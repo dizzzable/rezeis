@@ -106,6 +106,35 @@ function readBrandPaletteSource(value: unknown): BrandPaletteSource {
   return value === 'custom' ? 'custom' : 'concept';
 }
 
+/**
+ * The admin panel's own name, or `null` for its built-in one.
+ *
+ * A row that carries the key says what it means: a name, or nothing.
+ *
+ * A row WITHOUT the key was written before the panel had a name of its own.
+ * Its header was showing `brandName` — the only name there was — and an
+ * operator who had typed one must still see it after the upgrade, so the stored
+ * brand name is inherited. Two things keep that from being the old coupling
+ * under a new name:
+ *
+ *   • The stock brand name is not inherited. Every save stores the whole
+ *     resolved object, so a row saved for any reason carries
+ *     `brandName: <stock>` that nobody typed; inheriting it is exactly how a
+ *     fresh panel came to be headed with the cabinet's name.
+ *   • It happens once. `mergeBrandingSettings` resolves the existing row
+ *     through this function and stores the result, key included, so the first
+ *     save after the upgrade freezes the name and later renames of the cabinet
+ *     no longer reach the panel. A fresh installation has no stored brand name
+ *     to inherit, and its first save writes the key as `null`.
+ */
+function readAdminPanelName(record: Record<string, unknown>): string | null {
+  if (Object.prototype.hasOwnProperty.call(record, 'adminPanelName')) {
+    return readNullableString(record, 'adminPanelName');
+  }
+  const inherited = readNullableString(record, 'brandName');
+  return inherited === DEFAULT_BRANDING.brandName ? null : inherited;
+}
+
 export function readBrandingSettings(value: unknown): BrandingSettingsInterface {
   const record = readRecord(value);
   return {
@@ -120,6 +149,7 @@ export function readBrandingSettings(value: unknown): BrandingSettingsInterface 
     pwaIconUrl: readNullableImageUrl(record, 'pwaIconUrl'),
     brandLogo: readBrandLogo(record),
     adminPwaIconUrl: readNullableImageUrl(record, 'adminPwaIconUrl'),
+    adminPanelName: readAdminPanelName(record),
     primary: readHex(record, 'primary', DEFAULT_BRANDING.primary),
     primaryFg: readHex(record, 'primaryFg', DEFAULT_BRANDING.primaryFg),
     bgPrimary: readHex(record, 'bgPrimary', DEFAULT_BRANDING.bgPrimary),
@@ -229,6 +259,10 @@ export function mergeBrandingSettings(input: {
             ...readRecord(value),
           },
         });
+      } else if (key === 'adminPanelName') {
+        // Stored normalised — trimmed, and `null` rather than an empty string —
+        // because the KEY being present is what a later read goes by.
+        merged[key] = readAdminPanelName({ adminPanelName: value });
       } else if (key === 'profileNaming') {
         merged[key] = {
           ...current.profileNaming,

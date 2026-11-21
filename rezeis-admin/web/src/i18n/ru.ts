@@ -2158,7 +2158,7 @@ export const ru = {
   'threadId must be a valid integer string':
     'Thread ID должен быть корректной строкой с целым числом.',
   signInPage: {
-    appName: 'Rezeis Admin',
+    appName: 'Rezeis',
     login: {
       title: 'Вход',
       subtitle: 'Введите учётные данные для доступа в админ-панель',
@@ -6631,7 +6631,7 @@ export const ru = {
     cardDescription:
       'Эти настройки влияют только на админ-панель: её название в шапке, логотип и шаблон именования профилей в Remnawave. Брендинг для Reiwa (бот, web-приложение клиента) настраивается отдельно.',
     panelName: 'Название панели',
-    panelNamePlaceholder: 'Rezeis Admin',
+    panelNamePlaceholder: 'Rezeis',
     panelNameHint: 'Отображается в шапке и заголовке вкладки браузера.',
     logoUrl: 'Ссылка на логотип',
     logoUrlPlaceholder: 'https://example.com/logo.png',

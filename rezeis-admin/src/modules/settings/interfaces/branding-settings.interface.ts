@@ -872,6 +872,16 @@ export interface BrandingSettingsInterface {
    */
   readonly adminPwaIconUrl: string | null;
 
+  /**
+   * The ADMIN PANEL's own display name — its sidebar and its browser tab — or
+   * `null` for the panel's built-in one. Distinct from `brandName`, which is
+   * the cabinet's: until this field existed the panel showed `brandName` and
+   * its «Название панели» input wrote it, so the two could not be told apart
+   * and a panel nobody had renamed was headed with the cabinet's stock name.
+   * See `readAdminPanelName` for what a row from before the field resolves to.
+   */
+  readonly adminPanelName: string | null;
+
   /** Primary action / accent colour (hex, e.g. `#22c55e`). */
   readonly primary: string;
   /** Foreground colour for primary surfaces (hex). */
@@ -1137,6 +1147,7 @@ export const DEFAULT_BRANDING: BrandingSettingsInterface = {
     glow: 1,
   },
   adminPwaIconUrl: null,
+  adminPanelName: null,
   primary: '#22c55e',
   primaryFg: '#0a0a0a',
   bgPrimary: '#0a0a0a',

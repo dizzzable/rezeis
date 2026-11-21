@@ -2073,7 +2073,7 @@ export const en = {
   'chatId must be a valid integer string': 'Chat ID must be a valid integer string.',
   'threadId must be a valid integer string': 'Thread ID must be a valid integer string.',
   signInPage: {
-    appName: 'Rezeis Admin',
+    appName: 'Rezeis',
     login: {
       title: 'Sign In',
       subtitle: 'Enter your credentials to access the admin panel',
@@ -6491,7 +6491,7 @@ export const en = {
     cardDescription:
       'These settings affect the admin panel only: its display name, logo, and the Remnawave profile naming template. Reiwa-facing branding (bot, client web app) is configured separately.',
     panelName: 'Panel name',
-    panelNamePlaceholder: 'Rezeis Admin',
+    panelNamePlaceholder: 'Rezeis',
     panelNameHint: 'Shown in the header and the browser tab title.',
     logoUrl: 'Logo URL',
     logoUrlPlaceholder: 'https://example.com/logo.png',
