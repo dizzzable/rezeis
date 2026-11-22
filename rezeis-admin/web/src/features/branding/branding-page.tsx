@@ -78,6 +78,7 @@ import { createQrLogoCheckStore, qrLogoSaveRefusal } from "./qr-logo-check";
 import { createBrowserQrLogoChecker } from "./qr-logo-check-browser";
 import { createQrLogoUploadStore } from "./qr-logo-upload";
 import { AppBackgroundSection } from "./app-background-section";
+import { AuthBackgroundSection } from "./auth-background-section";
 import { CardEffectSlotsSection, type CardEffectSlot } from "./card-effect-slots-section";
 import { GradientBuilder } from "./gradient-builder";
 import { useCustomGradients } from "./use-custom-gradients";
@@ -206,7 +207,7 @@ export function tabForBrandingField(field: string): BrandingTab {
     return 'colors';
   }
   if (field.startsWith('card') || field === 'subscriptionCardText' || field === 'subscriptionCardGlass') return 'card';
-  if (field === 'bgEffect' || field === 'appBackground') return 'appbg';
+  if (field === 'bgEffect' || field === 'appBackground' || field === 'authBackground') return 'appbg';
   if (field.startsWith('icon')) return 'icons';
   if (field === 'planCardStyles') return 'planCards';
   if (field.startsWith('nav')) return 'nav';
@@ -233,6 +234,17 @@ async function uploadBrandingAsset(file: File): Promise<string> {
   form.append("file", file);
   const { data } = await api.post<{ url: string }>("/admin/settings/branding/logo-upload", form, {
     headers: { "Content-Type": "multipart/form-data" },
+  });
+  return data.url;
+}
+
+/** Upload the cabinet entry-screen background (a still or a clip) → its `/uploads/branding/...` URL. */
+async function uploadAuthBackground(file: File): Promise<string> {
+  const form = new FormData();
+  form.append("file", file);
+  const { data } = await api.post<{ url: string }>("/admin/settings/branding/auth-background-upload", form, {
+    headers: { "Content-Type": "multipart/form-data" },
+    timeout: 120_000,
   });
   return data.url;
 }
@@ -2211,6 +2223,17 @@ export default function WebReiwaPage() {
                   // Not `field.onChange`: the write has to reach both brightness
                   // snapshots as well as the root — see `setGlobalAppBackground`.
                   onChange={setGlobalAppBackground}
+                />
+              )}
+            />
+            <Controller
+              name="authBackground"
+              control={form.control}
+              render={({ field }) => (
+                <AuthBackgroundSection
+                  value={field.value ?? { kind: "none", url: null }}
+                  onChange={field.onChange}
+                  upload={uploadAuthBackground}
                 />
               )}
             />

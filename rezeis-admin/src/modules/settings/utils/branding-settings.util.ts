@@ -66,6 +66,9 @@ import {
   SubscriptionCardGlassSettings,
   SUBSCRIPTION_CARD_TEXT_MODES,
   SurfaceThemeSettings,
+  AUTH_BACKGROUND_KINDS,
+  type AuthBackgroundKind,
+  type AuthBackgroundSettings,
 } from '../interfaces/branding-settings.interface';
 import {
   isSafeBrandingGradient,
@@ -150,6 +153,7 @@ export function readBrandingSettings(value: unknown): BrandingSettingsInterface 
     iconDecor: readIconDecorMap(record, 'iconDecor'),
     serversGlobe: readServersGlobe(record, 'serversGlobe'),
     qrStyle: readQrStyle(record),
+    authBackground: readAuthBackground(record),
     borderRadius: readBorderRadius(record),
     cornerRadii: readCornerRadii(record),
     fontFamily: readString(record, 'fontFamily', DEFAULT_BRANDING.fontFamily),
@@ -234,6 +238,8 @@ export function mergeBrandingSettings(input: {
           ...current.profileNaming,
           ...readRecord(value),
         };
+      } else if (key === 'authBackground') {
+        merged[key] = readAuthBackground({ authBackground: value });
       } else if (key === 'qrStyle') {
         // Replaced WHOLE, never merged over the stored block. The DTO refuses
         // a partial block, so what arrives is always the operator's complete
@@ -1105,6 +1111,32 @@ function readServersGlobe(record: Record<string, unknown>, key: string): Servers
  *
  * The logo is read ALL OR NOTHING (`readQrLogo`), unlike the members above.
  */
+export const AUTH_BACKGROUND_URL_MAX_LENGTH = 2048;
+export const AUTH_BACKGROUND_URL_PATTERN = /^(?:https:\/\/[^\s@/]+\/\S*|\/uploads\/branding\/[A-Za-z0-9][A-Za-z0-9_-]*\.[A-Za-z0-9]+)$/;
+
+export function isSafeAuthBackgroundUrl(url: unknown): url is string {
+  return (
+    typeof url === 'string' &&
+    url.length <= AUTH_BACKGROUND_URL_MAX_LENGTH &&
+    AUTH_BACKGROUND_URL_PATTERN.test(url)
+  );
+}
+
+function readAuthBackground(record: Record<string, unknown>): AuthBackgroundSettings {
+  const block = readRecord(record['authBackground']);
+  const kind = block['kind'];
+  const url = typeof block['url'] === 'string' ? block['url'].trim() : null;
+  if (
+    typeof kind !== 'string' ||
+    kind === 'none' ||
+    !(AUTH_BACKGROUND_KINDS as readonly string[]).includes(kind) ||
+    !isSafeAuthBackgroundUrl(url)
+  ) {
+    return DEFAULT_BRANDING.authBackground;
+  }
+  return { kind: kind as AuthBackgroundKind, url };
+}
+
 function readQrStyle(record: Record<string, unknown>): QrStyleSettings {
   const value = readRecord(record['qrStyle']);
   const modules = value['modules'];

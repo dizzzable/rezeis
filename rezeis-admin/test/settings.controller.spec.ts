@@ -298,6 +298,7 @@ describe('SettingsController', () => {
       iconDecor: {},
   serversGlobe: { enabled: true, variant: 'globe', props: {} },
       qrStyle: { modules: 'square', eyes: 'square', dark: '#000000', logo: null },
+      authBackground: { kind: 'none', url: null },
       borderRadius: '1rem',
       cornerRadii: { cardPx: 24, itemPx: 14, pillPx: 9999 },
       fontFamily: 'Inter',

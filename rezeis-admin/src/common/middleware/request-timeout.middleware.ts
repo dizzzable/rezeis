@@ -32,6 +32,7 @@ const LONG_TIMEOUT_PATTERNS = [
   /\/admin\/imports\//,
   /\/admin\/broadcast\/upload-media/,
   /\/admin\/faq\/uploads(?:[/?]|$)/,
+  /\/admin\/settings\/branding\/auth-background-upload/,
   /\/admin\/backup\/download\//,
   // Both restore routes, and the reason the shapes differ: `restore/:filename`
   // ends in a slash, `restore-upload` ends at the path end. The pattern used to

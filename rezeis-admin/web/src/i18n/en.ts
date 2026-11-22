@@ -5477,6 +5477,12 @@ export const en = {
         presetKeptSlots_other:
           'Preset applied. {{count}} card positions keep their own background — reset them in “Background by card position” to follow the preset.',
       },
+      authBackground: {
+        title: 'Entry-screen background',
+        description: "A photo or a clip behind the cabinet's sign-in, sign-up and password-recovery forms. A veil in the background colour lies over it so the text stays readable. Empty keeps the screens as they were.",
+        label: 'Photo or clip',
+        hint: 'PNG, JPEG, WebP up to 8 MB or MP4, WebM up to 64 MB. A clip plays muted on a loop; the panel tells which one it is from the file itself.',
+      },
       appBackground: {
         title: 'App Background',
         description:
