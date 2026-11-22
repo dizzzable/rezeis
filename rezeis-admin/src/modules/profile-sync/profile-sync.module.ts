@@ -12,6 +12,7 @@ import { PanelLinkReconciliationService } from './panel-link-reconciliation.serv
 import { PanelProfileComparisonService } from './panel-profile-comparison.service';
 import { PROFILE_SYNC_QUEUE } from './profile-sync.constants';
 import { ProfileSyncProcessor } from './profile-sync.processor';
+import { SecondProfileSyncService } from './second-profile-sync.service';
 import { ProfileSyncQueueService } from './profile-sync-queue.service';
 import { RemnawaveProfileNamingService } from './remnawave-profile-naming.service';
 
@@ -48,6 +49,7 @@ import { RemnawaveProfileNamingService } from './remnawave-profile-naming.servic
     ProfileSyncProcessor,
     ProfileSyncQueueService,
     RemnawaveProfileNamingService,
+    SecondProfileSyncService,
   ],
   exports: [
     DuplicateSubscriptionMergeService,

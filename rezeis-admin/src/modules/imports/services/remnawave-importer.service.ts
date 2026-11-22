@@ -253,6 +253,14 @@ export class RemnawaveImporterService {
 
     for (const panelUser of panelUsers) {
       try {
+        const secondPartOf = await this.prismaService.subscription.findFirst({
+          where: { secondRemnawaveId: panelUser.uuid },
+          select: { id: true },
+        });
+        if (secondPartOf !== null) {
+          skipped += 1;
+          continue;
+        }
         // A profile an interrupted CREATE is still linking is that CREATE's —
         // see `pendingCreateClaim`. Asked before anything is matched, so not
         // even an account is made for it.

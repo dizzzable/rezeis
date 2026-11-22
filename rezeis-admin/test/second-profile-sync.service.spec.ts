@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { SubscriptionStatus } from '@prisma/client';
+
+import { SecondProfileSyncService, secondProfileUsername } from '../src/modules/profile-sync/second-profile-sync.service';
+
+const GB = 1024 ** 3;
+const PART = {
+  internalSquads: ['squad-bypass'],
+  trafficLimit: 100,
+  primaryLabel: 'Обычные',
+  serverLabel: 'Обход',
+  shownInApp: 'secondary',
+};
+
+type Row = Record<string, unknown>;
+
+function harness(row: Row, panel: Record<string, (...args: never[]) => unknown> = {}) {
+  const calls: Array<{ readonly method: string; readonly args: unknown }> = [];
+  const state = { row: { ...row } };
+  const prisma = {
+    subscription: {
+      findUnique: async () => ({ ...state.row }),
+      update: async ({ data }: { data: Row }) => {
+        state.row = { ...state.row, ...data };
+        calls.push({ method: 'db.update', args: data });
+        return state.row;
+      },
+    },
+  };
+  const user = (id: number, extra: Row = {}) => ({
+    kind: 'ok',
+    data: { response: { id, username: 'ivan-2', subscriptionUrl: `https://sub.example.com/${id}`, status: 'ACTIVE', ...extra } },
+  });
+  const panelUsers = {
+    createUser: async (body: unknown) => (calls.push({ method: 'createUser', args: body }), user(77)),
+    updateUser: async (body: unknown) => (calls.push({ method: 'updateUser', args: body }), user(77)),
+    getUserById: async (id: number) => (calls.push({ method: 'getUserById', args: id }), user(id)),
+    getUserByUsername: async (name: string) => (calls.push({ method: 'getUserByUsername', args: name }), user(77)),
+    deleteUser: async (id: number) => (calls.push({ method: 'deleteUser', args: id }), { kind: 'ok', data: {} }),
+    resetTraffic: async (id: number) => (calls.push({ method: 'resetTraffic', args: id }), user(id)),
+    ...panel,
+  };
+  const service = new SecondProfileSyncService(prisma as never, panelUsers as never);
+  return { service, calls, state };
+}
+
+const LINKED = {
+  id: 'sub-1',
+  status: SubscriptionStatus.ACTIVE,
+  expiresAt: new Date('2026-12-22T00:00:00.000Z'),
+  deviceLimit: 3,
+  externalSquad: null,
+  planSnapshot: { trafficLimitStrategy: 'MONTH' },
+  remnawaveId: '41',
+  remnawavePanelUsername: 'ivan',
+  secondPart: PART,
+  secondRemnawaveId: null,
+  secondConfigUrl: null,
+  mergedLinkToken: null,
+};
+
+describe('the second Remnawave profile of a subscription', () => {
+  it('is named after the first, within Remnawave\'s length', () => {
+    assert.equal(secondProfileUsername('ivan'), 'ivan-2');
+    assert.equal(secondProfileUsername('x'.repeat(40)).length, 34);
+    assert.equal(secondProfileUsername('a.b'), 'subab-2');
+  });
+
+  it('is created once the first is linked: the second part\'s squads and limit, the same end and devices, no contacts', async () => {
+    const { service, calls, state } = harness(LINKED);
+    await service.sync('sub-1');
+    const create = calls.find((call) => call.method === 'createUser')?.args as Row;
+    assert.equal(create['username'], 'ivan-2');
+    assert.deepEqual(create['activeInternalSquads'], ['squad-bypass']);
+    assert.equal(create['trafficLimitBytes'], 100 * GB);
+    assert.equal(create['hwidDeviceLimit'], 3);
+    assert.equal(create['trafficLimitStrategy'], 'MONTH');
+    assert.equal('telegramId' in create, false);
+    assert.equal('email' in create, false);
+    assert.equal(state.row['secondRemnawaveId'], '77');
+    assert.equal(state.row['secondConfigUrl'], 'https://sub.example.com/77');
+    assert.equal(typeof state.row['mergedLinkToken'], 'string');
+  });
+
+  it('waits for the first profile, and does nothing for a plan of one part', async () => {
+    const unlinked = harness({ ...LINKED, remnawaveId: null, remnawavePanelUsername: null });
+    await unlinked.service.sync('sub-1');
+    assert.equal(unlinked.calls.length, 0);
+    const onePart = harness({ ...LINKED, secondPart: null });
+    await onePart.service.sync('sub-1');
+    assert.equal(onePart.calls.length, 0);
+  });
+
+  it('follows the subscription: limits every sync, DISABLED with it and ACTIVE again after', async () => {
+    const disabled = harness({ ...LINKED, status: SubscriptionStatus.DISABLED, secondRemnawaveId: '77', mergedLinkToken: 'token' });
+    await disabled.service.sync('sub-1');
+    const patch = disabled.calls.find((call) => call.method === 'updateUser')?.args as Row;
+    assert.equal(patch['id'], 77);
+    assert.equal(patch['status'], 'DISABLED');
+    assert.equal(patch['trafficLimitBytes'], 100 * GB);
+
+    const back = harness({ ...LINKED, secondRemnawaveId: '77', mergedLinkToken: 'token' }, {
+      getUserById: async (id: number) => ({ kind: 'ok', data: { response: { id, subscriptionUrl: 'u', status: 'DISABLED' } } }),
+    });
+    await back.service.sync('sub-1');
+    assert.equal((back.calls.find((call) => call.method === 'updateUser')?.args as Row)['status'], 'ACTIVE');
+
+    const limited = harness({ ...LINKED, secondRemnawaveId: '77', mergedLinkToken: 'token' }, {
+      getUserById: async (id: number) => ({ kind: 'ok', data: { response: { id, subscriptionUrl: 'u', status: 'LIMITED' } } }),
+    });
+    await limited.service.sync('sub-1');
+    assert.equal('status' in (limited.calls.find((call) => call.method === 'updateUser')?.args as Row), false);
+  });
+
+  it('is deleted when the plan loses its second part or the subscription is deleted', async () => {
+    for (const row of [
+      { ...LINKED, secondPart: null, secondRemnawaveId: '77' },
+      { ...LINKED, status: SubscriptionStatus.DELETED, secondRemnawaveId: '77' },
+    ]) {
+      const { service, calls, state } = harness(row);
+      await service.sync('sub-1');
+      assert.deepEqual(calls.find((call) => call.method === 'deleteUser')?.args, 77);
+      assert.equal(state.row['secondRemnawaveId'], null);
+    }
+  });
+
+  it('has its traffic reset with the first', async () => {
+    const { service, calls } = harness({ ...LINKED, secondRemnawaveId: '77' });
+    await service.resetTraffic('sub-1');
+    assert.deepEqual(calls.map((call) => call.method), ['resetTraffic']);
+  });
+});

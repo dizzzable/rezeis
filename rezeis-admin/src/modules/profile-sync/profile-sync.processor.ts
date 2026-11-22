@@ -12,6 +12,7 @@ import { Job } from 'bullmq';
 import { createHash } from 'node:crypto';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { SecondProfileSyncService } from './second-profile-sync.service';
 import { SystemEventsService, EVENT_TYPES } from '../../common/services/system-events.service';
 import {
   PAID_TRAFFIC_RESET_CAUSE,
@@ -124,6 +125,7 @@ export class ProfileSyncProcessor extends WorkerHost {
      * positionally; absent, the status is still written and nobody is told.
      */
     @Optional() private readonly trafficLimitNotices?: RemnawaveWebhookService,
+    @Optional() private readonly secondProfiles?: SecondProfileSyncService,
   ) {
     super();
   }
@@ -168,15 +170,19 @@ export class ProfileSyncProcessor extends WorkerHost {
           if ((await this.handleCreate(syncJob)) === 'adopted') {
             await this.handleUpdate(syncJob);
           }
+          await this.runSecondProfile(syncJob.subscriptionId, 'sync');
           break;
         case SyncAction.UPDATE:
           await this.handleUpdate(syncJob);
+          await this.runSecondProfile(syncJob.subscriptionId, 'sync');
           break;
         case SyncAction.DELETE:
           await this.handleDelete(syncJob);
+          await this.runSecondProfile(syncJob.subscriptionId, 'remove');
           break;
         case SyncAction.TRAFFIC_RESET:
           await this.handleTrafficReset(syncJob);
+          await this.runSecondProfile(syncJob.subscriptionId, 'resetTraffic');
           break;
         default:
           this.logger.warn(`Unknown sync action: ${syncJob.action}`);
@@ -615,6 +621,22 @@ export class ProfileSyncProcessor extends WorkerHost {
     } catch (err: unknown) {
       this.logger.warn(
         `Sync job ${job.id}: the status it sent (${sent}) was not recorded: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  private async runSecondProfile(
+    subscriptionId: string | null,
+    step: 'sync' | 'remove' | 'resetTraffic',
+  ): Promise<void> {
+    if (this.secondProfiles === undefined || subscriptionId === null) return;
+    try {
+      await this.secondProfiles[step](subscriptionId);
+    } catch (error: unknown) {
+      this.logger.warn(
+        `The second Remnawave profile of subscription ${subscriptionId} (${step}) failed: ${
+          error instanceof Error ? error.message : String(error)
+        }. The next sync of the subscription asks again.`,
       );
     }
   }
