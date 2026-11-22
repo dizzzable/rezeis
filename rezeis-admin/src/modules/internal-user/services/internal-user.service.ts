@@ -719,6 +719,7 @@ export class InternalUserService {
           profileName: u.profileName,
           url: sub.configUrl,
           configUrl: sub.configUrl,
+          ...(sub.secondConfigUrl && sub.mergedLinkToken ? { mergedLinkToken: sub.mergedLinkToken } : {}),
           startedAt: mapDateValue(sub.startedAt),
           expiresAt: mapDateValue(o?.expiresAt !== undefined ? o.expiresAt : sub.expiresAt),
           createdAt: sub.createdAt.toISOString(),
@@ -786,6 +787,7 @@ export class InternalUserService {
       profileName: usage.profileName,
       url: subscription.configUrl,
       configUrl: subscription.configUrl,
+      ...(subscription.secondConfigUrl && subscription.mergedLinkToken ? { mergedLinkToken: subscription.mergedLinkToken } : {}),
       startedAt: mapDateValue(subscription.startedAt),
       expiresAt: mapDateValue(
         o?.expiresAt !== undefined ? o.expiresAt : subscription.expiresAt,

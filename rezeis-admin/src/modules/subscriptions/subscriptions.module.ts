@@ -16,6 +16,7 @@ import { AdminSubscriptionsListService } from './services/admin-subscriptions-li
 import { LifetimeRestoreService } from './services/lifetime-restore.service';
 import { PlanSnapshotSyncService } from './services/plan-snapshot-sync.service';
 import { SubscriptionDeletionService } from './services/subscription-deletion.service';
+import { MergedSubscriptionService } from '../subscription-parts/services/merged-subscription.service';
 import { SubscriptionMutationsService } from './services/subscription-mutations.service';
 import { SubscriptionQuoteService } from './services/subscription-quote.service';
 import { SubscriptionRenewalService } from './services/subscription-renewal.service';
@@ -36,6 +37,7 @@ import { SubscriptionRenewalService } from './services/subscription-renewal.serv
   ],
   controllers: [AdminSubscriptionsController, AdminLifetimeRestoreController, InternalSubscriptionsController],
   providers: [
+    MergedSubscriptionService,
     SubscriptionQuoteService,
     SubscriptionRenewalService,
     SubscriptionMutationsService,

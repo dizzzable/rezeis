@@ -57,6 +57,8 @@ export interface InternalUserSubscriptionInterface {
   readonly url: string | null;
   /** Legacy alias for url (backwards compatibility with older SPA builds). */
   readonly configUrl: string | null;
+  /** The merged link of a subscription of two parts (`/sub/m/<token>` on the cabinet); absent for one part. */
+  readonly mergedLinkToken?: string;
   readonly startedAt: string | null;
   readonly expiresAt: string | null;
   readonly createdAt: string;

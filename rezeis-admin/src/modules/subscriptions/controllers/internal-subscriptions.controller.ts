@@ -1,7 +1,11 @@
-import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, NotFoundException, Optional, Param, Post, UseGuards } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 
 import { InternalAdminAuthGuard } from '../../auth/guards/internal-admin-auth.guard';
+import {
+  MergedSubscriptionService,
+  type MergedSubscriptionAnswer,
+} from '../../subscription-parts/services/merged-subscription.service';
 import { SubscriptionActionPolicyDto } from '../dto/subscription-action-policy.dto';
 import { InternalRenewalOptionsDto } from '../dto/internal-renewal-options.dto';
 import { toDurationMap } from '../dto/renewal-duration.dto';
@@ -35,7 +39,17 @@ export class InternalSubscriptionsController {
     private readonly subscriptionQuoteService: SubscriptionQuoteService,
     private readonly subscriptionRenewalService: SubscriptionRenewalService,
     private readonly subscriptionDeletionService: SubscriptionDeletionService,
+    @Optional() private readonly mergedSubscriptionService?: MergedSubscriptionService,
   ) {}
+
+  @Get('merged/:token')
+  public async readMergedSubscription(
+    @Param('token') token: string,
+    @Headers('x-client-user-agent') userAgent?: string,
+  ): Promise<MergedSubscriptionAnswer> {
+    if (this.mergedSubscriptionService === undefined) throw new NotFoundException('Unknown subscription link');
+    return this.mergedSubscriptionService.read(token, userAgent ?? null);
+  }
 
   @Post('action-policy')
   public async getActionPolicy(
