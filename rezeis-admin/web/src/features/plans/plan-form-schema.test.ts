@@ -230,6 +230,7 @@ function validDraft(): PlanFormDraft {
     archivedRenewMode: 'SELF_RENEW',
     internalSquads: [],
     externalSquad: '__none__',
+    secondPart: null,
     upgradeToPlanIds: [],
     replacementPlanIds: [],
     allowedUserIds: [],

@@ -112,6 +112,7 @@ function planRecord(overrides: Partial<PlanRecord> = {}): PlanRecord {
     trialSettings: {},
     internalSquads: [],
     externalSquad: null,
+    secondPart: null,
     cashbackMode: PointsCashbackMode.INHERIT,
     cashbackPercent: null,
     deletedAt: null,

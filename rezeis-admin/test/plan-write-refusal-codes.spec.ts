@@ -84,6 +84,7 @@ const BASE_WRITE: NormalizedPlanWriteInput = {
   trafficLimitStrategy: TrafficLimitStrategyValue.NO_RESET,
   internalSquads: [],
   externalSquad: null,
+  secondPart: null,
   upgradeToPlanIds: [],
   replacementPlanIds: [],
   allowedUserIds: [],

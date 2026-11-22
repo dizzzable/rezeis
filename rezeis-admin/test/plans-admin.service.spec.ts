@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { PlanAvailability, PlanType, PointsCashbackMode } from '@prisma/client';
+import { PlanAvailability, PlanType, PointsCashbackMode, Prisma } from '@prisma/client';
 
 import { CreatePlanDto } from '../src/modules/plans/dto/create-plan.dto';
 import { PlanSquadPropagationService } from '../src/modules/plans/services/plan-squad-propagation.service';
@@ -239,6 +239,7 @@ describe('PlansAdminService', () => {
                   trafficLimitStrategy: 'NO_RESET',
                   internalSquads: ['11111111-1111-1111-1111-111111111111'],
                   externalSquad: null,
+                  secondPart: Prisma.DbNull,
                   upgradeToPlanIds: [],
                   replacementPlanIds: [],
                   allowedUserIds: [],
@@ -300,6 +301,7 @@ describe('PlansAdminService', () => {
       trafficLimitStrategy: 'NO_RESET',
       internalSquads: ['11111111-1111-1111-1111-111111111111'],
       externalSquad: null,
+      secondPart: Prisma.DbNull,
       upgradeToPlanIds: [],
       replacementPlanIds: [],
       allowedUserIds: [],
@@ -456,6 +458,7 @@ describe('PlansAdminService', () => {
       trafficLimitStrategy: 'MONTH',
       internalSquads: ['11111111-1111-1111-1111-111111111111'],
       externalSquad: '22222222-2222-2222-2222-222222222222',
+      secondPart: Prisma.DbNull,
       upgradeToPlanIds: [],
       replacementPlanIds: [],
       allowedUserIds: [],

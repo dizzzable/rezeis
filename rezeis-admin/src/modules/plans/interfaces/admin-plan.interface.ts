@@ -3,6 +3,7 @@ import { Currency, PlanAvailability, PlanType, PointsCashbackMode } from '@prism
 import { ArchivedPlanRenewModeValue } from '../utils/archived-plan-renew-mode.util';
 import { TrafficLimitStrategyValue } from '../dto/traffic-limit-strategy.dto';
 import { TrialSettings } from '../utils/trial-settings.util';
+import { PlanSecondPart } from '../utils/plan-second-part.util';
 
 export interface AdminPlanPriceInterface {
   readonly id: string;
@@ -39,6 +40,7 @@ export interface AdminPlanInterface {
   readonly trafficLimitStrategy: TrafficLimitStrategyValue;
   readonly internalSquads: readonly string[];
   readonly externalSquad: string | null;
+  readonly secondPart: PlanSecondPart | null;
   readonly upgradeToPlanIds: readonly string[];
   readonly replacementPlanIds: readonly string[];
   readonly allowedUserIds: readonly string[];

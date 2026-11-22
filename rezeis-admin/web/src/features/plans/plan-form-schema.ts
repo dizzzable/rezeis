@@ -51,6 +51,7 @@ export interface PlanFormDraft {
   readonly archivedRenewMode: string
   readonly internalSquads: string[]
   readonly externalSquad: string
+  readonly secondPart: PlanSecondPartDraft | null
   readonly upgradeToPlanIds: string[]
   readonly replacementPlanIds: string[]
   readonly allowedUserIds: string[]
@@ -88,6 +89,7 @@ export interface PlanFormData {
   readonly archivedRenewMode?: string
   readonly internalSquads?: string[]
   readonly externalSquad?: string
+  readonly secondPart?: PlanSecondPartPayload | null
   readonly upgradeToPlanIds?: string[]
   readonly replacementPlanIds?: string[]
   readonly allowedUserIds?: string[]
@@ -171,6 +173,16 @@ export function createPlanFormSchema(messages: PlanFormValidationMessages) {
       archivedRenewMode: z.enum(['SELF_RENEW', 'REPLACE_ON_RENEW']),
       internalSquads: z.array(z.string()),
       externalSquad: z.string().trim().max(128, messages.iconTooLong),
+      secondPart: z
+        .object({
+          internalSquads: z.array(z.string()),
+          trafficLimitGB: z.string(),
+          primaryLabel: z.string().trim(),
+          serverLabel: z.string().trim(),
+          shownInApp: z.enum(['primary', 'secondary']),
+        })
+        .nullable()
+        .optional(),
       upgradeToPlanIds: z.array(z.string()),
       replacementPlanIds: z.array(z.string()),
       allowedUserIds: z.array(z.string()),
@@ -230,6 +242,7 @@ export function createPlanFormSchema(messages: PlanFormValidationMessages) {
         archivedRenewMode: values.isArchived ? values.archivedRenewMode : undefined,
         internalSquads: optionalArray(internalSquads),
         externalSquad: optionalExternalSquad(values.externalSquad),
+        secondPart: toSecondPartPayload(values.secondPart ?? null),
         upgradeToPlanIds: optionalArray(upgradeToPlanIds),
         replacementPlanIds: values.isArchived ? optionalArray(replacementPlanIds) : undefined,
         allowedUserIds: values.availability === 'ALLOWED' ? optionalArray(allowedUserIds) : undefined,
@@ -391,4 +404,32 @@ function parseInteger(value: string): number {
 function parseCashbackPoints(value: string): number {
   const trimmed = value.trim()
   return trimmed.length === 0 ? 0 : parseInteger(trimmed)
+}
+
+export interface PlanSecondPartDraft {
+  readonly internalSquads: string[]
+  readonly trafficLimitGB: string
+  readonly primaryLabel: string
+  readonly serverLabel: string
+  readonly shownInApp: 'primary' | 'secondary'
+}
+
+export interface PlanSecondPartPayload {
+  readonly internalSquads: string[]
+  readonly trafficLimit: number | null
+  readonly primaryLabel: string
+  readonly serverLabel: string
+  readonly shownInApp: 'primary' | 'secondary'
+}
+
+export function toSecondPartPayload(draft: PlanSecondPartDraft | null): PlanSecondPartPayload | null {
+  if (draft === null) return null
+  const limit = Number.parseInt(draft.trafficLimitGB.trim(), 10)
+  return {
+    internalSquads: normalizeStringArray(draft.internalSquads),
+    trafficLimit: Number.isInteger(limit) && limit > 0 ? limit : null,
+    primaryLabel: draft.primaryLabel.trim(),
+    serverLabel: draft.serverLabel.trim(),
+    shownInApp: draft.shownInApp,
+  }
 }

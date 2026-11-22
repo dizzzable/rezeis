@@ -1988,6 +1988,11 @@ model Subscription {
   remnawaveLastTrafficResetAt DateTime?         @map("remnawave_last_traffic_reset_at") @db.Timestamptz(3)
   /// User-facing connect URL.
   configUrl                  String?            @map("config_url")
+  /// The plan's `secondPart` as it was issued; null for a subscription of one part.
+  secondPart                 Json?              @map("second_part")
+  secondRemnawaveId          String?            @map("second_remnawave_id")
+  secondConfigUrl            String?            @map("second_config_url")
+  mergedLinkToken            String?            @unique @map("merged_link_token")
   startedAt                  DateTime?          @map("started_at") @db.Timestamptz(3)
   expiresAt                  DateTime?          @map("expires_at") @db.Timestamptz(3)
   deviceType                 DeviceType?        @map("device_type")
@@ -2384,6 +2389,10 @@ model Plan {
   trialSettings        Json                  @default("{}") @map("trial_settings")
   internalSquads       String[]              @default([]) @map("internal_squads")
   externalSquad        String?               @map("external_squad")
+  /// A second part of the plan: its own squads and traffic limit, a second Remnawave
+  /// profile on every subscription of it. `{ internalSquads, trafficLimit, primaryLabel,
+  /// serverLabel, shownInApp }`; null for a plan of one part.
+  secondPart           Json?                 @map("second_part")
   /// Points cashback for a purchase of this plan. INHERIT follows the global
   /// rule; PERCENT reads `cashbackPercent`; FIXED reads the purchased
   /// duration's `PlanDuration.cashbackPoints` (a year and a month differ).

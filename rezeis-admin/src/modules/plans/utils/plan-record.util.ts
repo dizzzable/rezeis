@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { AdminPlanInterface } from '../interfaces/admin-plan.interface';
+import { readPlanSecondPart } from './plan-second-part.util';
 import { readTrialSettings } from './trial-settings.util';
 
 export const PLAN_INCLUDE = {
@@ -40,6 +41,7 @@ export function mapAdminPlan(plan: PlanRecord): AdminPlanInterface {
     trafficLimitStrategy: plan.trafficLimitStrategy,
     internalSquads: [...plan.internalSquads],
     externalSquad: plan.externalSquad,
+    secondPart: readPlanSecondPart(plan.secondPart),
     upgradeToPlanIds: [...plan.upgradeToPlanIds],
     replacementPlanIds: [...plan.replacementPlanIds],
     allowedUserIds: [...plan.allowedUserIds],

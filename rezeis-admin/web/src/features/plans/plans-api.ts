@@ -109,6 +109,7 @@ export interface Plan {
   readonly orderIndex: number
   readonly internalSquads: ReadonlyArray<string>
   readonly externalSquad: string | null
+  readonly secondPart?: PlanSecondPart | null
   readonly durations: ReadonlyArray<PlanDuration>
   readonly replacementPlanIds: ReadonlyArray<string>
   readonly upgradeToPlanIds: ReadonlyArray<string>
@@ -426,4 +427,12 @@ export function usePlanReferences(planId: string | null): UseQueryResult<readonl
     gcTime: 0,
     retry: false,
   })
+}
+
+export interface PlanSecondPart {
+  readonly internalSquads: ReadonlyArray<string>
+  readonly trafficLimit: number | null
+  readonly primaryLabel: string
+  readonly serverLabel: string
+  readonly shownInApp: 'primary' | 'secondary'
 }

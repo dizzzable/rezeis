@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { PlanAvailability, PointsCashbackMode, Prisma } from '@prisma/client';
 
 import { AdminPlanDurationDto } from '../dto/admin-plan-duration.dto';
@@ -6,6 +7,12 @@ import { TrafficLimitStrategyValue } from '../dto/traffic-limit-strategy.dto';
 import { UpdatePlanDto } from '../dto/update-plan.dto';
 import { ArchivedPlanRenewModeValue } from '../utils/archived-plan-renew-mode.util';
 import { PlanRecord } from '../utils/plan-record.util';
+import {
+  overlappingSecondPartSquads,
+  type PlanSecondPart,
+  readPlanSecondPart,
+  serializePlanSecondPart,
+} from '../utils/plan-second-part.util';
 import {
   DEFAULT_TRIAL_SETTINGS,
   readTrialSettings,
@@ -29,6 +36,7 @@ export interface NormalizedPlanWriteInput {
   readonly trafficLimitStrategy: TrafficLimitStrategyValue;
   readonly internalSquads: readonly string[];
   readonly externalSquad: string | null;
+  readonly secondPart: PlanSecondPart | null;
   readonly upgradeToPlanIds: readonly string[];
   readonly replacementPlanIds: readonly string[];
   readonly allowedUserIds: readonly string[];
@@ -90,6 +98,7 @@ export function normalizeCreatePlanInput(input: CreatePlanDto): NormalizedPlanWr
     trafficLimitStrategy: input.trafficLimitStrategy ?? TrafficLimitStrategyValue.NO_RESET,
     internalSquads: normalizeStringArray(input.internalSquads ?? []),
     externalSquad: normalizeNullableString(input.externalSquad),
+    secondPart: readPlanSecondPart(input.secondPart ?? null),
     upgradeToPlanIds: normalizeUuidArray(input.upgradeToPlanIds ?? []),
     replacementPlanIds: normalizeUuidArray(input.replacementPlanIds ?? []),
     allowedUserIds: normalizeUuidArray(input.allowedUserIds ?? []),
@@ -133,6 +142,7 @@ export function normalizeUpdatePlanInput(
       input.externalSquad === undefined
         ? currentPlan.externalSquad
         : normalizeNullableString(input.externalSquad),
+    secondPart: readPlanSecondPart(input.secondPart === undefined ? currentPlan.secondPart : input.secondPart),
     upgradeToPlanIds:
       input.upgradeToPlanIds === undefined
         ? [...currentPlan.upgradeToPlanIds]
@@ -171,6 +181,15 @@ export function normalizeUpdatePlanInput(
   });
 }
 
+export function assertSecondPartSquadsApart(input: NormalizedPlanWriteInput): void {
+  const shared = overlappingSecondPartSquads(input.internalSquads, input.secondPart);
+  if (shared.length > 0) {
+    throw new BadRequestException(
+      `A squad cannot be in both parts of a plan: ${shared.join(', ')}. The second part gives its own servers, with their own limit.`,
+    );
+  }
+}
+
 export function buildPlanWriteData(input: NormalizedPlanWriteInput): Prisma.PlanUncheckedCreateInput {
   return {
     name: input.name,
@@ -187,6 +206,7 @@ export function buildPlanWriteData(input: NormalizedPlanWriteInput): Prisma.Plan
     trafficLimitStrategy: input.trafficLimitStrategy as never,
     internalSquads: [...input.internalSquads],
     externalSquad: input.externalSquad,
+    secondPart: serializePlanSecondPart(input.secondPart),
     upgradeToPlanIds: [...input.upgradeToPlanIds],
     replacementPlanIds: [...input.replacementPlanIds],
     allowedUserIds: [...input.allowedUserIds],

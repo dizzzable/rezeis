@@ -18,6 +18,7 @@ import {
 } from 'class-validator';
 
 import { AdminPlanDurationDto } from './admin-plan-duration.dto';
+import { PlanSecondPartDto } from './plan-second-part.dto';
 import { ArchivedPlanRenewModeValue } from '../utils/archived-plan-renew-mode.util';
 import {
   REMNAWAVE_TAG_MAX_LENGTH,
@@ -141,6 +142,11 @@ export class CreatePlanDto {
   @IsString()
   @MaxLength(128)
   public externalSquad?: string | null;
+  @IsOptional()
+  @ValidateIf((_object: object, value: unknown): boolean => value !== null)
+  @ValidateNested()
+  @Type(() => PlanSecondPartDto)
+  public secondPart?: PlanSecondPartDto | null;
 
   @IsOptional()
   @IsArray()
