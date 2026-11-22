@@ -26,6 +26,10 @@ const WEBP = Buffer.concat([
   Buffer.from([0x00, 0x00]),
 ]);
 const PDF = Buffer.from('%PDF-1.4\n%binary\n');
+const GIF = Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1');
+const isoMedia = (brand: string): Buffer =>
+  Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from(`ftyp${brand}`, 'latin1'), Buffer.alloc(8)]);
+const WEBM = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81]);
 const b64 = (b: Buffer): string => b.toString('base64');
 
 describe('validateUpload', () => {
@@ -34,6 +38,22 @@ describe('validateUpload', () => {
     assert.equal(validateUpload({ dataBase64: b64(JPEG), filename: 'a.jpg' }).type.mime, 'image/jpeg');
     assert.equal(validateUpload({ dataBase64: b64(WEBP), filename: 'a.webp' }).type.mime, 'image/webp');
     assert.equal(validateUpload({ dataBase64: b64(PDF), filename: 'a.pdf' }).type.mime, 'application/pdf');
+    assert.equal(validateUpload({ dataBase64: b64(GIF), filename: 'a.gif' }).type.mime, 'image/gif');
+    assert.equal(validateUpload({ dataBase64: b64(isoMedia('isom')), filename: 'a.mp4' }).type.mime, 'video/mp4');
+    assert.equal(validateUpload({ dataBase64: b64(isoMedia('mp42')), filename: 'b.mp4' }).type.mime, 'video/mp4');
+    assert.equal(validateUpload({ dataBase64: b64(isoMedia('qt  ')), filename: 'a.mov' }).type.mime, 'video/quicktime');
+    assert.equal(validateUpload({ dataBase64: b64(WEBM), filename: 'a.webm' }).type.mime, 'video/webm');
+  });
+
+  it('takes a video the browser declared as such, and refuses a HEIC photo dressed as one', () => {
+    assert.equal(
+      validateUpload({ dataBase64: b64(isoMedia('qt  ')), filename: 'clip.mov', declaredMime: 'video/quicktime' }).type.ext,
+      'mov',
+    );
+    assert.throws(
+      () => validateUpload({ dataBase64: b64(isoMedia('heic')), filename: 'photo.heic' }),
+      (error: unknown) => error instanceof AttachmentValidationError && error.reason === 'content-mismatch',
+    );
   });
 
   it('rejects empty input', () => {
