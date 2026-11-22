@@ -261,6 +261,10 @@ export const en = {
         'X-Api-Token provided by your Valutix manager.',
       valutixServiceId:
         'The service a payment is routed through. Your Valutix manager issues the number: required on newly provisioned merchant accounts, leave blank on older single-service ones.',
+      casheraApiKey:
+        'The public pk_… key from the Cashera dashboard ("Получить ключи"). Sent as X-Api-Key when a payment is created.',
+      casheraApiSecret:
+        'The secret sk_… key from the Cashera dashboard. The panel checks every payment notification against it (the X-Secret header). The panel sends its notification address with each payment, and the payer picks the method on the Cashera page.',
       wataApiKey:
         'JWT API key from the WATA dashboard. Sent as Authorization: Bearer …',
       wataPublicKey:

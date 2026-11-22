@@ -30,6 +30,7 @@ import rollypayUrl from '@/assets/payments/rollypay.svg'
 import severpayUrl from '@/assets/payments/severpay.svg'
 import telegramStarsUrl from '@/assets/payments/TelegramStars.svg'
 import valutixUrl from '@/assets/payments/valutix.svg'
+import casheraUrl from '@/assets/payments/Cashera.svg'
 import wataUrl from '@/assets/payments/wata.svg'
 import yookassaUrl from '@/assets/payments/Yookassa.svg'
 
@@ -46,6 +47,7 @@ export type PaymentGatewayIconType =
   | 'PAYPALYCH'
   | 'RIOPAY'
   | 'VALUTIX'
+  | 'CASHERA'
   | 'WATA'
   | 'AURAPAY'
   | 'ROLLYPAY'
@@ -69,6 +71,7 @@ const URL_BY_TYPE: Record<PaymentGatewayIconType, string> = {
   PAYPALYCH: paypalychUrl,
   RIOPAY: riopayUrl,
   VALUTIX: valutixUrl,
+  CASHERA: casheraUrl,
   WATA: wataUrl,
   AURAPAY: aurapayUrl,
   ROLLYPAY: rollypayUrl,

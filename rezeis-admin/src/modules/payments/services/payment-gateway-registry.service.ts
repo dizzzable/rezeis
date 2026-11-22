@@ -65,6 +65,7 @@ export const PAYMENT_GATEWAY_DEFAULTS: readonly PaymentGatewayDefaultInput[] = [
   { type: PaymentGatewayType.LAVA, currency: Currency.RUB, isActive: false, orderIndex: 15 },
   { type: PaymentGatewayType.CRYPTOPAY, currency: Currency.USDT, isActive: false, orderIndex: 16 },
   { type: PaymentGatewayType.VALUTIX, currency: Currency.RUB, isActive: false, orderIndex: 17 },
+  { type: PaymentGatewayType.CASHERA, currency: Currency.RUB, isActive: false, orderIndex: 18 },
 ];
 
 @Injectable()

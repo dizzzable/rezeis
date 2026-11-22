@@ -99,6 +99,7 @@ export const GATEWAY_SECRET_SETTING_KEYS: Readonly<
   [PaymentGatewayType.PAYPALYCH]: ['apiKey', 'secretKey'],
   [PaymentGatewayType.RIOPAY]: ['apiToken'],
   [PaymentGatewayType.VALUTIX]: ['apiToken'],
+  [PaymentGatewayType.CASHERA]: ['apiKey', 'apiSecret'],
   [PaymentGatewayType.WATA]: ['apiKey', 'webhookSecret'],
   [PaymentGatewayType.AURAPAY]: ['apiKey', 'secretKey'],
   [PaymentGatewayType.ROLLYPAY]: ['apiKey', 'signingSecret'],

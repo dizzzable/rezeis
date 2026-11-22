@@ -31,6 +31,7 @@ describe('PaymentGatewayRegistryService', () => {
       PaymentGatewayType.LAVA,
       PaymentGatewayType.CRYPTOPAY,
       PaymentGatewayType.VALUTIX,
+      PaymentGatewayType.CASHERA,
     ];
 
     const firstCreate = await service.createDefaults();

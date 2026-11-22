@@ -605,6 +605,28 @@ const GATEWAY_META: ReadonlyArray<GatewayMeta> = [
     ],
   },
   {
+    type: 'CASHERA',
+    displayName: 'Cashera',
+    icon: CreditCard,
+    iconColor: 'text-emerald-500',
+    fields: [
+      {
+        key: 'apiKey',
+        labelKey: 'paymentGateways.fields.apiKey',
+        placeholder: 'pk_…',
+        secret: true,
+        hintKey: 'paymentGateways.hints.casheraApiKey',
+      },
+      {
+        key: 'apiSecret',
+        labelKey: 'paymentGateways.fields.secret',
+        placeholder: 'sk_…',
+        secret: true,
+        hintKey: 'paymentGateways.hints.casheraApiSecret',
+      },
+    ],
+  },
+  {
     type: 'WATA',
     displayName: 'WATA',
     icon: CreditCard,

@@ -162,6 +162,7 @@ export const GATEWAY_LABELS: Readonly<Record<string, string>> = {
   PAYPALYCH: 'PayPalych',
   RIOPAY: 'RioPay',
   VALUTIX: 'Valutix',
+  CASHERA: 'Cashera',
   WATA: 'WATA',
   AURAPAY: 'AuraPay',
   ROLLYPAY: 'RollyPay',
