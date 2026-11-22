@@ -84,11 +84,11 @@ describe('effects-store migrate', () => {
       2,
     )
 
-    expect(migrated.textAnimation).toBe('shiny')
+    expect(migrated.textAnimation).toBe('none')
     expect(migrated.cursorEffect).toBe('none')
-    expect(migrated.hoverEffect).toBe('spotlight')
-    expect(migrated.clickEffect).toBe('spark')
-    expect(migrated.contentAnimation).toBe('animatedContent')
+    expect(migrated.hoverEffect).toBe('none')
+    expect(migrated.clickEffect).toBe('none')
+    expect(migrated.contentAnimation).toBe('fadeContent')
 
     // And the fallback has to be a value that is actually in the catalogue —
     // "falls back cleanly" means renderable, not merely non-null.
@@ -98,14 +98,14 @@ describe('effects-store migrate', () => {
 
   it('replaces a non-string id rather than trusting it', () => {
     const migrated = migrate({ textAnimation: 42, cursorEffect: null }, 2)
-    expect(migrated.textAnimation).toBe('shiny')
+    expect(migrated.textAnimation).toBe('none')
     expect(migrated.cursorEffect).toBe('none')
   })
 
   it('survives a persisted blob with nothing in it', () => {
     expect(() => migrate(null, 2)).not.toThrow()
     const migrated = migrate({}, 2)
-    expect(migrated.textAnimation).toBe('shiny')
+    expect(migrated.textAnimation).toBe('none')
     expect(migrated.cursorEffect).toBe('none')
   })
 
@@ -117,7 +117,7 @@ describe('effects-store migrate', () => {
     expect(useEffectsStore.getState().cursorEffect).toBe('textTrail')
 
     useEffectsStore.getState().reset()
-    expect(useEffectsStore.getState().textAnimation).toBe('shiny')
+    expect(useEffectsStore.getState().textAnimation).toBe('none')
     expect(useEffectsStore.getState().cursorEffect).toBe('none')
   })
 })

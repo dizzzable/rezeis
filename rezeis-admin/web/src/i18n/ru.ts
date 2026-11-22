@@ -29,6 +29,7 @@ export const ru = {
     mainLandmark: 'Рабочая область',
     sidebarLandmark: 'Боковая панель',
     primaryNavigation: 'Основная навигация',
+    breadcrumb: 'Навигационная цепочка',
     github: {
       label: 'Обновления',
       title: 'Rezeis Admin',

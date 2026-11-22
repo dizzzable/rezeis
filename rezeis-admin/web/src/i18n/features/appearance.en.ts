@@ -63,7 +63,9 @@ export const en = {
     presets: {
       title: 'Preset themes',
       description:
-        'The 104 approved concepts plus legacy shadcn themes. Selecting a preset clears color overrides.',
+        'The standard Rezeis theme, the 104 approved concepts and the legacy shadcn themes. Selecting a preset clears color overrides.',
+      standard: 'Standard',
+      rezeisDescription: 'Monochrome — white on near-black, ink on paper',
       applied: 'Preset "{{id}}" applied',
       searchPlaceholder: 'Search by code, name, or style…',
       searchLabel: 'Search preset themes',

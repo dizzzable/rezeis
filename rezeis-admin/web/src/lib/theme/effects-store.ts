@@ -167,11 +167,11 @@ interface EffectsState {
 }
 
 const DEFAULTS = {
-  textAnimation: 'shiny' as TextAnimationId,
+  textAnimation: 'none' as TextAnimationId,
   cursorEffect: 'none' as CursorEffectId,
-  clickEffect: 'spark' as ClickEffectId,
-  hoverEffect: 'spotlight' as HoverEffectId,
-  contentAnimation: 'animatedContent' as ContentAnimationId,
+  clickEffect: 'none' as ClickEffectId,
+  hoverEffect: 'none' as HoverEffectId,
+  contentAnimation: 'fadeContent' as ContentAnimationId,
   effectsEnabled: true,
 }
 

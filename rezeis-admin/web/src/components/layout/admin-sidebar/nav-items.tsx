@@ -23,6 +23,7 @@ import { GripVertical, Pencil, RotateCcw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { usePermissionStore } from '@/features/rbac'
+import { cn } from '@/lib/utils'
 import { useSidebarStore } from '@/stores/sidebar-store'
 
 import { canShowNavItem, navGroups, navItemMap, resolveNavOrder } from '../admin-nav-config'
@@ -192,7 +193,7 @@ export function NavItems({ collapsed = false, onNavigate }: NavItemsProps) {
   return (
     <nav
       aria-label={t('adminShell.primaryNavigation', { defaultValue: 'Primary navigation' })}
-      className="flex flex-col gap-1 px-2"
+      className="flex flex-col px-2.5 pb-2"
     >
       <DndContext
         sensors={sensors}
@@ -206,11 +207,11 @@ export function NavItems({ collapsed = false, onNavigate }: NavItemsProps) {
             if (!editMode && group.items.length === 0) return null
 
             return (
-              <div key={group.key}>
-                {groupIndex > 0 && <div className="my-1 h-px bg-sidebar-border/50 mx-1" />}
+              <div key={group.key} className="flex flex-col gap-0.5">
+                {groupIndex > 0 && collapsed && <div className="mx-auto my-1.5 h-px w-5 bg-sidebar-border" />}
                 {!collapsed && (
-                  <div className="flex items-center justify-between px-3 py-1.5">
-                    <p className="text-[10px] font-semibold uppercase tracking-widest text-sidebar-foreground/40">
+                  <div className={cn('flex h-7 items-center justify-between px-2.5', groupIndex > 0 && 'mt-3')}>
+                    <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-sidebar-foreground/40">
                       {getGroupLabel(group.key)}
                     </p>
                     {groupIndex === 0 && !editMode && (
@@ -269,7 +270,7 @@ export function NavItems({ collapsed = false, onNavigate }: NavItemsProps) {
               const item = navItemMap.get(activeId)!
               const ItemIcon = item.icon as ComponentType<SVGProps<SVGSVGElement>>
               return (
-                <div className="flex items-center gap-3 rounded-md bg-sidebar-accent px-3 py-2 text-sm font-medium text-sidebar-foreground shadow-lg">
+                <div className="flex h-8 items-center gap-2.5 rounded-md border border-sidebar-border bg-sidebar-accent px-2.5 text-[13px] font-medium text-sidebar-foreground shadow-lg">
                   <GripVertical className="h-3.5 w-3.5 shrink-0 text-sidebar-foreground/40" />
                   <ItemIcon className="h-4 w-4 shrink-0" />
                   <span>{t(`adminNav.items.${item.key}`)}</span>

@@ -12,10 +12,10 @@
  *     whatever the system says. As `motion-safe:` it computes `none` there, and
  *     still `enter` with no preference. With the panel's switch off
  *     (`data-animations="off"`) the duration collapses to 0.001 ms either way.
- *   - a strip given `flex-wrap` kept `h-10`: on a phone the admins strip wrapped
+ *   - a strip given `flex-wrap` kept its one-row height: on a phone the admins strip wrapped
  *     to three rows inside a one-row box, and the two rows below it covered the
  *     page. Released to `h-auto` it grows with its rows; a strip on one row is
- *     40 px tall either way, so nothing that fit before moves.
+ *     36 px tall either way, so nothing that fit before moves.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -77,16 +77,16 @@ describe('TabsList', () => {
     const tokens = screen.getByRole('tablist').className.split(/\s+/)
 
     expect(tokens).toContain('flex-wrap')
-    // Beats `h-10` on specificity (two classes to one) — only on a strip that wraps.
+    // Beats `h-9` on specificity (two classes to one) — only on a strip that wraps.
     expect(tokens).toContain('[&.flex-wrap]:h-auto')
   })
 
-  it('keeps a strip that does not wrap at one row of 40 px', () => {
+  it('keeps a strip that does not wrap at one row of 36 px', () => {
     renderTabs()
     const tokens = screen.getByRole('tablist').className.split(/\s+/)
 
-    expect(tokens).toContain('h-10')
+    expect(tokens).toContain('h-9')
     expect(tokens).not.toContain('flex-wrap')
-    expect(tokens.filter((token) => /^h-(?!10$)/.test(token))).toEqual([])
+    expect(tokens.filter((token) => /^h-(?!9$)/.test(token))).toEqual([])
   })
 })

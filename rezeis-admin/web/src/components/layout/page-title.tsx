@@ -54,7 +54,7 @@ interface PageTitleProps {
   readonly icon?: ComponentType<SVGProps<SVGSVGElement>>
   /** Extra classes for the `<h1>` itself. */
   readonly className?: string
-  /** Extra classes for the icon; the default is the panel-wide `h-6 w-6`. */
+  /** Extra classes for the icon. In the workspace index.css draws it as the 36 px title tile. */
   readonly iconClassName?: string
   /** Rendered after the animated text — badges, counts, status pills. */
   readonly children?: ReactNode
@@ -72,7 +72,7 @@ export function PageTitle({
   return (
     <h1
       id={id}
-      className={cn('flex items-center gap-2 text-2xl font-bold tracking-tight', className)}
+      className={cn('flex items-center gap-3 text-[22px] font-semibold leading-tight tracking-[-0.02em]', className)}
     >
       {Icon ? (
         // `shrink-0`: several animations (`split`, `blur`, `shuffle`) turn the

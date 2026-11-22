@@ -21,6 +21,7 @@ export const en = {
     mainLandmark: 'Admin workspace',
     sidebarLandmark: 'Admin sidebar',
     primaryNavigation: 'Primary navigation',
+    breadcrumb: 'Breadcrumb',
     github: {
       label: 'Updates',
       title: 'Rezeis Admin',

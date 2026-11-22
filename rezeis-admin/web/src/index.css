@@ -17,6 +17,17 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
+ * The panel's typeface. Geist carries Latin and Cyrillic; IBM Plex Mono is for
+ * ids, code and anything read digit by digit. Concept presets set their own
+ * `--font-sans` / `font-family` on `:root` at runtime and win by source order.
+ */
+@theme {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif,
+    "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/*
  * shadcn/ui — 2024 OKLCH theme variables.
  *
  * Compatible with themes from:
@@ -72,79 +83,81 @@
 }
 
 /*
- * Default theme — shadcn neutral. Operators may override these via the
- * Appearance page (custom-theme.css block) without touching the file.
+ * Default theme — «Rezeis»: monochrome, white on near-black. The same values
+ * live in REZEIS_CSS (lib/theme/presets.ts); these paint the first frame, before
+ * the runtime theme is injected. Operators may override them via the Appearance
+ * page (custom-theme.css block) without touching the file.
  */
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
+  --background: #f5f5f6;
+  --foreground: #0a0a0b;
+  --card: #ffffff;
+  --card-foreground: #0a0a0b;
+  --popover: #ffffff;
+  --popover-foreground: #0a0a0b;
+  --primary: #0a0a0b;
+  --primary-foreground: #fafafa;
+  --secondary: #ebebee;
+  --secondary-foreground: #0a0a0b;
+  --muted: #ededf0;
+  --muted-foreground: #62626d;
+  --accent: #e8e8ec;
+  --accent-foreground: #0a0a0b;
+  --destructive: oklch(0.575 0.21 20);
+  --destructive-foreground: #ffffff;
+  --border: #e0e0e5;
+  --input: #d4d4da;
+  --ring: #0a0a0b;
+  --chart-1: #3b5bdb;
+  --chart-2: #0d9488;
+  --chart-3: #d97706;
+  --chart-4: #db2777;
+  --chart-5: #7c3aed;
+  --sidebar: #f5f5f6;
+  --sidebar-foreground: #0a0a0b;
+  --sidebar-primary: #0a0a0b;
+  --sidebar-primary-foreground: #fafafa;
+  --sidebar-accent: #e8e8ec;
+  --sidebar-accent-foreground: #0a0a0b;
+  --sidebar-border: #e0e0e5;
+  --sidebar-ring: #0a0a0b;
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: #050506;
+  --foreground: #f4f4f5;
+  --card: #0d0d0f;
+  --card-foreground: #f4f4f5;
+  --popover: #111114;
+  --popover-foreground: #f4f4f5;
+  --primary: #fafafa;
+  --primary-foreground: #09090b;
+  --secondary: #1b1b1f;
+  --secondary-foreground: #f4f4f5;
+  --muted: #17171a;
+  --muted-foreground: #8f8f9a;
+  --accent: #1e1e23;
+  --accent-foreground: #fafafa;
+  --destructive: oklch(0.644 0.205 18.7);
+  --destructive-foreground: #ffffff;
+  --border: rgb(255 255 255 / 9%);
+  --input: rgb(255 255 255 / 13%);
+  --ring: #d4d4d8;
+  --chart-1: #7c9cff;
+  --chart-2: #5eead4;
+  --chart-3: #fbbf24;
+  --chart-4: #f472b6;
+  --chart-5: #a78bfa;
+  --sidebar: #050506;
+  --sidebar-foreground: #f4f4f5;
+  --sidebar-primary: #fafafa;
+  --sidebar-primary-foreground: #09090b;
+  --sidebar-accent: #17171a;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: rgb(255 255 255 / 9%);
+  --sidebar-ring: #d4d4d8;
 }
 
 /*
@@ -160,7 +173,17 @@
     @apply border-border;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
+  }
+
+  /* Headings sit a touch tighter than body copy; figures in tables line up. */
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.015em;
+  }
+  table {
+    font-variant-numeric: tabular-nums;
   }
 
   /* Inlined country flags from `country-flag-icons` — make the SVG fill
@@ -172,6 +195,58 @@
     display: block;
     object-fit: cover;
   }
+}
+
+/* ── Blade cut ────────────────────────────────────────────────────────────
+ * The brand mark is an R drawn with slanted cuts. The same cut — top-right and
+ * bottom-left corners taken off at 45° — marks the few places that say "this
+ * is where you are": the active sidebar row and the tile beside a page title.
+ * `--rz-cut` sets the depth. A clip, so it must not sit on an element whose
+ * border or focus ring has to stay whole.
+ */
+.rz-blade {
+  clip-path: polygon(
+    0 0,
+    calc(100% - var(--rz-cut, 8px)) 0,
+    100% var(--rz-cut, 8px),
+    100% 100%,
+    var(--rz-cut, 8px) 100%,
+    0 calc(100% - var(--rz-cut, 8px))
+  );
+}
+
+.rz-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+  background-repeat: repeat;
+}
+
+/* ── Page title ───────────────────────────────────────────────────────────
+ * Every section opens with one `<h1>`: a few through `PageTitle`, most written
+ * out by hand with their own size and weight. Styled here, by position, so all
+ * of them read as one heading — and the icon that leads it becomes the title
+ * tile (the blade cut again) without forty files each drawing their own.
+ */
+#admin-main-content h1 {
+  gap: 0.75rem;
+  font-size: 1.375rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+#admin-main-content h1 > svg:first-child {
+  box-sizing: border-box;
+  flex-shrink: 0;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0.5625rem;
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+}
+#admin-main-content h1 + p {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
 }
 
 /* ── Appearance — density / font size / animations ────────────────────── */
@@ -315,8 +390,10 @@
   --glass-opacity: 60%;
 }
 
-:root[data-glass-blur="on"] .glass-card,
-:root[data-glass-blur="on"] .rounded-lg.border.bg-card {
+/* Only under Liquid Glass: on a solid panel the same ring reads as a second,
+ * heavier border around every card. */
+:root[data-liquid-glass="on"][data-glass-blur="on"] .glass-card,
+:root[data-liquid-glass="on"][data-glass-blur="on"] .rounded-lg.border.bg-card {
   backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
   box-shadow:

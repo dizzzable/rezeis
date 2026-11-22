@@ -137,7 +137,7 @@ const DEFAULT_BACKGROUND: BackgroundConfig = {
 }
 
 const DEFAULTS = {
-  glassEnabled: true,
+  glassEnabled: false,
   // Defaults match the percentages previously hard-coded in index.css so
   // the visual baseline doesn't change when this version migrates.
   // Refraction is OFF by default for static, large surfaces (sidebar,

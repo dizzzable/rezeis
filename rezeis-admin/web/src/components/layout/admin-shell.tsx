@@ -142,12 +142,12 @@ export default function AdminShell() {
         <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
           <SheetContent side="left" className="flex w-64 flex-col overflow-hidden bg-sidebar p-0 text-sidebar-foreground">
             <SheetHeader className="flex h-14 flex-row items-center px-4">
-              <SheetTitle className="flex items-center gap-2 text-lg font-bold text-sidebar-foreground">
-                <RezeisLogo className="h-7 w-7" src={branding.logoUrl} />
+              <SheetTitle className="flex items-center gap-2.5 text-[15px] font-semibold tracking-tight text-sidebar-foreground">
+                <RezeisLogo micro className="h-7 w-7" src={branding.logoUrl} />
                 {branding.brandName}
               </SheetTitle>
             </SheetHeader>
-            <ScrollArea className="min-h-0 flex-1 py-2">
+            <ScrollArea className="min-h-0 flex-1">
               <NavItems onNavigate={() => setMobileOpen(false)} />
             </ScrollArea>
           </SheetContent>
@@ -173,6 +173,10 @@ export default function AdminShell() {
             aria-label={t('adminShell.mainLandmark', { defaultValue: 'Admin workspace' })}
             className={cn(
               'flex-1 overflow-auto relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+              // The workspace is a sheet laid into the frame: the sidebar and the
+              // top bar stay on the page colour, and the sheet's own edge is the
+              // only line between them.
+              'border-t border-border md:rounded-tl-2xl md:border-l',
               glassEnabled ? 'bg-transparent' : 'bg-muted/20',
             )}
           >

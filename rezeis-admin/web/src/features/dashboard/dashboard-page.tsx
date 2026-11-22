@@ -5,7 +5,7 @@ import { AlertTriangle, Loader2, LayoutDashboard } from 'lucide-react'
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Skeleton } from '@/components/ui/skeleton'
-import { TitleEffect } from '@/components/effects/TitleEffect'
+import { PageTitle } from '@/components/layout/page-title'
 import { AnimatedContent } from '@/components/effects/AnimatedContent'
 import { adminQueryKeys } from '@/lib/admin-query-keys'
 
@@ -157,10 +157,7 @@ function DashboardHeader({ summary }: { readonly summary: DashboardSummaryInterf
   const { t } = useTranslation()
   return (
     <div className="flex flex-col gap-1">
-      <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-        <LayoutDashboard className="h-6 w-6" />
-        <TitleEffect>{t('dashboardPage.title')}</TitleEffect>
-      </h1>
+      <PageTitle title={t('dashboardPage.title')} icon={LayoutDashboard} />
       <p className="text-sm text-muted-foreground">
         {t('dashboardPage.snapshotAt', { time: new Date(summary.checkedAt).toLocaleString(activeLocale()) })}
       </p>

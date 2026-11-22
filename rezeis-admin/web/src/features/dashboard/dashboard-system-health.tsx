@@ -62,7 +62,7 @@ export function DashboardSystemHealth({
         <Tabs defaultValue="rezeis">
           <TabsList className="mb-4">
             <TabsTrigger value="rezeis" className="gap-1.5">
-              <RezeisLogo className="h-3.5 w-3.5" />
+              <RezeisLogo micro className="h-3.5 w-3.5" />
               {t('dashboardPage.systemHealth.rezeisTab')}
             </TabsTrigger>
             <TabsTrigger value="reiwa" className="gap-1.5">

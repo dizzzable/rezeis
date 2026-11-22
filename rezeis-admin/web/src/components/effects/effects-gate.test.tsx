@@ -384,36 +384,47 @@ describe('the dashboard honours the hover effect the operator picked', () => {
 
 // ── Part 3: with effects on and the shipped defaults, nothing moved ──────────
 
-describe('the shipped defaults are unchanged', () => {
+describe('the shipped defaults', () => {
   beforeAll(async () => {
     await loadFeatureBundle('dashboard')
   })
 
-  it('keeps the KPI tiles wrapped in a spotlight carrying the layout classes', () => {
+  it('draws the KPI tiles with no hover wrapper, each still carrying the layout classes', () => {
     useAppearanceStore.setState({ animationsEnabled: false })
     // No setState at all — this is `reset()` from beforeEach, i.e. what an
     // operator who never opened the settings page has.
-    expect(useEffectsStore.getState().hoverEffect).toBe('spotlight')
+    expect(useEffectsStore.getState().hoverEffect).toBe('none')
     expect(useEffectsStore.getState().effectsEnabled).toBe(true)
 
     const { container } = renderWithProviders(<DashboardKpiGrid summary={SUMMARY} />)
 
-    const wrappers = container.querySelectorAll('.spotlight-effect')
-    expect(wrappers).toHaveLength(KPI_COUNT)
-    for (const wrapper of wrappers) {
+    expect(container.querySelectorAll('.spotlight-effect')).toHaveLength(0)
+    expect(container.querySelectorAll('.glare-hover-effect')).toHaveLength(0)
+    const tiles = container.querySelectorAll('.grid > *')
+    expect(tiles).toHaveLength(KPI_COUNT)
+    for (const tile of tiles) {
       // The grid sizes its tiles through these two; losing them on the way
       // through the new wrapper would collapse every row.
-      expect(wrapper).toHaveClass('h-full', 'rounded-lg')
+      expect(tile).toHaveClass('h-full', 'rounded-lg')
     }
     expect(container.querySelectorAll('feTurbulence')).toHaveLength(KPI_COUNT)
+  })
+
+  it('keeps the spotlight wrapper carrying the layout classes once an operator picks it', () => {
+    useAppearanceStore.setState({ animationsEnabled: false })
+    const { container } = renderKpiGrid('spotlight')
+
+    const wrappers = container.querySelectorAll('.spotlight-effect')
+    expect(wrappers).toHaveLength(KPI_COUNT)
+    for (const wrapper of wrappers) expect(wrapper).toHaveClass('h-full', 'rounded-lg')
   })
 
   it('keeps every quick action a working button inside its rounded wrapper', () => {
     const { container } = renderWithProviders(<DashboardQuickActions />)
 
-    const wrappers = container.querySelectorAll('.spotlight-effect')
-    expect(wrappers).toHaveLength(6)
-    for (const wrapper of wrappers) expect(wrapper).toHaveClass('rounded-md')
-    expect(container.querySelectorAll('button')).toHaveLength(6)
+    expect(container.querySelectorAll('.spotlight-effect')).toHaveLength(0)
+    const buttons = container.querySelectorAll('button')
+    expect(buttons).toHaveLength(6)
+    for (const button of buttons) expect(button.parentElement).toHaveClass('rounded-md')
   })
 })

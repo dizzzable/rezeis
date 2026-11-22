@@ -286,8 +286,8 @@ function KpiCard({ id, title, value, description, info, icon: Icon, trend }: Kpi
     // `HoverEffect`, not `SpotlightCard` directly: the hover category has a
     // <Select> in Settings → Appearance whose value nothing read while this
     // call site hard-coded one of the three options. Picking "Блик" or "Нет"
-    // changed nothing here. The wrapper keeps the same className, so the
-    // default (`spotlight`) renders exactly the markup this used to.
+    // changed nothing here. The wrapper keeps the same className, so
+    // `spotlight` renders exactly the markup this used to.
     <HoverEffect className="h-full rounded-lg">
       <Card className="relative flex h-full flex-col overflow-hidden p-3" data-dashboard-kpi={id}>
         <Noise opacity={0.03} />

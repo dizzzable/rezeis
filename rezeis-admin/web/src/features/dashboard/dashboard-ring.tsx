@@ -41,7 +41,7 @@ export function DashboardRingHeading({
       <h3
         id={id}
         data-concept-heading=""
-        className="text-2xl font-semibold leading-none tracking-tight"
+        className="text-[17px] font-semibold leading-snug tracking-[-0.015em]"
       >
         {title}
       </h3>

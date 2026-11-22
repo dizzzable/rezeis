@@ -71,8 +71,8 @@ export function DashboardQuickActions(): JSX.Element {
             // Was a hard-coded `<GlareHover>`, which is why this row looked the
             // same under all three menu choices — and why the KPI tiles above
             // and these buttons could never match. Both now ask the store the
-            // same question. Note the visible consequence: with the shipped
-            // default (`spotlight`) these buttons glow rather than glint.
+            // same question. Note the visible consequence: with `spotlight`
+            // picked these buttons glow rather than glint.
             <HoverEffect key={action.nav} className="rounded-md">
               <Button
                 variant="outline"

@@ -20,6 +20,7 @@ import { LanguageToggle } from './language-toggle'
 import { NotificationBell } from './notification-bell'
 import { SupportDropdown } from './support-dropdown'
 import { ThemeToggle } from './theme-toggle'
+import { TopbarBreadcrumb } from './topbar-breadcrumb'
 import { UpdateIndicator } from './update-indicator'
 
 interface AdminTopbarProps {
@@ -53,15 +54,11 @@ export function AdminTopbar({ onOpenMobileSidebar, onOpenSearch }: AdminTopbarPr
     <header
       aria-label={t('adminShell.topbarLandmark', { defaultValue: 'Admin toolbar' })}
       className={cn(
-        'flex h-14 items-center justify-between px-4 md:px-6',
-        !glassEnabled
-          ? 'bg-background border-b border-border'
-          : headerGlassActive
-            ? 'bg-background/50 border-b border-border/30'
-            : 'bg-transparent',
+        'flex h-14 shrink-0 items-center justify-between gap-3 px-4 md:px-5',
+        headerGlassActive ? 'bg-background/50 border-b border-border/30' : 'bg-transparent',
       )}
     >
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2">
         {/* Mobile hamburger */}
         <Button
           variant="ghost"
@@ -72,19 +69,20 @@ export function AdminTopbar({ onOpenMobileSidebar, onOpenSearch }: AdminTopbarPr
           <Menu className="h-5 w-5" />
           <span className="sr-only">{t('adminShell.openMenu')}</span>
         </Button>
+        <TopbarBreadcrumb />
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1">
         {/* Quick search button */}
         <Button
           variant="outline"
           size="sm"
-          className="hidden md:flex items-center gap-2 text-muted-foreground w-48 justify-start"
+          className="mr-1 hidden h-8 w-56 items-center justify-start gap-2 border-border bg-muted/40 px-2.5 text-muted-foreground hover:bg-muted hover:text-foreground md:flex"
           onClick={onOpenSearch}
         >
           <Search className="h-3.5 w-3.5" />
           <span className="text-xs">{t('adminShell.search')}</span>
-          <kbd className="ml-auto font-mono text-[10px] bg-muted px-1.5 py-0.5 rounded">⌘K</kbd>
+          <kbd className="ml-auto rounded border border-border bg-background px-1.5 font-mono text-[10px] leading-4">⌘K</kbd>
         </Button>
         <Button
           variant="ghost"
@@ -119,7 +117,7 @@ export function AdminTopbar({ onOpenMobileSidebar, onOpenSearch }: AdminTopbarPr
               aria-label={t('adminShell.accountMenu', { defaultValue: 'Admin account menu' })}
             >
               <Avatar className="h-8 w-8">
-                <AvatarFallback className="bg-primary text-primary-foreground text-xs">
+                <AvatarFallback className="bg-primary text-[11px] font-semibold text-primary-foreground">
                   {adminInitials}
                 </AvatarFallback>
               </Avatar>

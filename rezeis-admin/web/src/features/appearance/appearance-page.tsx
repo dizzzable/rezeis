@@ -58,6 +58,7 @@ import {
 import { useTheme } from '@/lib/theme/theme-provider'
 import { useAppearanceStore } from '@/lib/theme/appearance-store'
 import {
+  REZEIS_THEME_PRESET,
   THEME_PRESETS,
   getPresetRecommendedRadiusRem,
 } from '@/lib/theme/presets'
@@ -302,9 +303,14 @@ function PresetsCard() {
                       </Badge>
                     )}
                     <p className="truncate text-sm font-semibold">{preset.name}</p>
+                    {preset.id === REZEIS_THEME_PRESET.id && (
+                      <Badge variant="secondary" className="px-1.5 text-[10px]">
+                        {t('appearancePage.presets.standard')}
+                      </Badge>
+                    )}
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {preset.description}
+                    {preset.descriptionKey ? t(preset.descriptionKey) : preset.description}
                   </p>
                 </button>
               </HoverLift>
