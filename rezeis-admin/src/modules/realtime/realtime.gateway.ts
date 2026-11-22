@@ -4,10 +4,12 @@ import {
   Logger,
   OnModuleDestroy,
   Optional,
+  UseFilters,
 } from '@nestjs/common';
 import { ConfigType } from '@nestjs/config';
 import { ModuleRef } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
+import { SkipThrottle } from '@nestjs/throttler';
 import {
   ConnectedSocket,
   MessageBody,
@@ -27,6 +29,7 @@ import { buildTrustedProxyValue } from '../../common/http/trusted-proxy';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AdminJwtPayloadInterface } from '../auth/interfaces/admin-jwt-payload.interface';
 import { RbacService } from '../rbac/services/rbac.service';
+import { describeError, LoggingWsExceptionFilter } from './logging-ws-exception.filter';
 import {
   REALTIME_CLOSE,
   REALTIME_EVENT,
@@ -104,6 +107,8 @@ interface AuthenticatedSocket extends Socket {
  *   push without coupling to the gateway constructor surface.
  */
 @Injectable()
+@SkipThrottle()
+@UseFilters(LoggingWsExceptionFilter)
 @WebSocketGateway({
   namespace: REALTIME_NAMESPACE,
   // The frontend connects to `/api/socket.io` because the rest of the
@@ -176,6 +181,15 @@ export class RealtimeGateway
   // ── Connection ─────────────────────────────────────────────────────────
 
   public async handleConnection(client: Socket): Promise<void> {
+    try {
+      await this.acceptConnection(client);
+    } catch (error: unknown) {
+      this.logger.error(`Realtime handshake failed: ${describeError(error)}`);
+      throw error;
+    }
+  }
+
+  private async acceptConnection(client: Socket): Promise<void> {
     // Address gate BEFORE the token, mirroring the ordering the HTTP side
     // already chose for the same two lists (`app.module.ts`: the allowlist
     // guard "sits BEFORE the JWT guard so we never even consult the auth
