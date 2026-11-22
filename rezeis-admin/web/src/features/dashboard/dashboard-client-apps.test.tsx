@@ -11,6 +11,7 @@
 import { cloneElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('react-i18next', () => ({
@@ -41,10 +42,13 @@ vi.mock('@/features/remnawave/remnawave-api', () => ({
 
 import { remnawaveApi } from '@/features/remnawave/remnawave-api'
 import { usePermissionStore } from '@/features/rbac/use-permission-store'
+import { useAppearanceStore } from '@/lib/theme/appearance-store'
+import { activeLocale } from '@/lib/utils'
 
 import {
   CLIENT_APPS_SHOWN,
   CLIENT_APPS_TOOLTIP_STYLE,
+  CLIENT_APPS_VIEW_KEY,
   DashboardClientApps,
 } from './dashboard-client-apps'
 
@@ -67,6 +71,8 @@ function renderApps() {
 
 beforeEach(() => {
   getHwidStats.mockReset()
+  localStorage.removeItem(CLIENT_APPS_VIEW_KEY)
+  useAppearanceStore.setState({ animationsEnabled: false })
 })
 
 afterEach(() => {
@@ -201,5 +207,99 @@ describe('DashboardClientApps', () => {
       expect(value).not.toMatch(/hsl\(\s*var\(--/)
     }
     expect(CLIENT_APPS_TOOLTIP_STYLE.backgroundColor).toBe('var(--background)')
+  })
+
+  const TOGGLE = 'dashboardPage.clientAppsChart.toggle.label'
+  const RANKED = [
+    { app: 'Happ', count: 41 },
+    { app: 'Hiddify', count: 24 },
+    { app: 'v2rayTun', count: 12 },
+    { app: 'Streisand', count: 6 },
+    { app: 'Incy', count: 2 },
+    { app: 'FoXray', count: 1 },
+  ]
+  const rows = () => [...document.querySelectorAll('[data-client-app-row]')]
+
+  it('opens as the ring, with the table one press away', async () => {
+    grant('remnawave:view')
+    getHwidStats.mockResolvedValue({ byPlatform: [], stats: STATS, apps: RANKED })
+
+    renderApps()
+
+    expect(await screen.findByRole('button', { name: TOGGLE })).toHaveAttribute('aria-pressed', 'false')
+    expect(document.querySelector('[data-client-apps-view="ring"]')).not.toBeNull()
+    expect(rows()).toHaveLength(0)
+  })
+
+  it('turns the ring into the ranking of the new charts, and back', async () => {
+    const user = userEvent.setup()
+    grant('remnawave:view')
+    getHwidStats.mockResolvedValue({ byPlatform: [], stats: STATS, apps: RANKED })
+
+    renderApps()
+    await user.click(await screen.findByRole('button', { name: TOGGLE }))
+
+    expect(screen.getByRole('button', { name: TOGGLE })).toHaveAttribute('aria-pressed', 'true')
+    expect(document.querySelector('[data-client-apps-view="table"]')).not.toBeNull()
+    expect(rows().map((row) => row.getAttribute('data-client-app-row'))).toEqual([
+      'Happ', 'Hiddify', 'v2rayTun', 'Streisand', 'Incy', '__other__',
+    ])
+    const share = (value: number) => new Intl.NumberFormat(activeLocale(), { style: 'percent', maximumFractionDigits: 0 }).format(value)
+    expect(rows()[0]).toHaveTextContent('Happ')
+    expect(rows()[0]).toHaveTextContent('41')
+    expect(rows()[0]).toHaveTextContent(share(41 / 86))
+    expect(rows()[5]).toHaveTextContent('dashboardPage.clientAppsChart.other')
+    const bars = rows().map((row) => (row.querySelector('[style]') as HTMLElement).style.width)
+    expect(bars[0]).toBe('100%')
+    expect(Number.parseFloat(bars[1] ?? '')).toBeCloseTo((24 / 41) * 100, 5)
+
+    await user.click(screen.getByRole('button', { name: TOGGLE }))
+
+    expect(screen.getByRole('button', { name: TOGGLE })).toHaveAttribute('aria-pressed', 'false')
+    expect(document.querySelector('[data-client-apps-view="ring"]')).not.toBeNull()
+    expect(rows()).toHaveLength(0)
+  })
+
+  it('remembers the table for the next visit in this browser', async () => {
+    const user = userEvent.setup()
+    grant('remnawave:view')
+    getHwidStats.mockResolvedValue({ byPlatform: [], stats: STATS, apps: RANKED })
+
+    const first = renderApps()
+    await user.click(await screen.findByRole('button', { name: TOGGLE }))
+    expect(localStorage.getItem(CLIENT_APPS_VIEW_KEY)).toBe('table')
+    first.unmount()
+
+    renderApps()
+
+    expect(await screen.findByRole('button', { name: TOGGLE })).toHaveAttribute('aria-pressed', 'true')
+    expect(rows()).toHaveLength(6)
+  })
+
+  it('offers no switch while there is nothing to switch between', async () => {
+    grant('remnawave:view')
+    getHwidStats.mockResolvedValue({ byPlatform: [], stats: STATS, apps: [] })
+
+    renderApps()
+
+    expect(await screen.findByText('dashboardPage.clientAppsChart.empty')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: TOGGLE })).not.toBeInTheDocument()
+  })
+
+  it('never prints 0 % beside an app that has devices', async () => {
+    const user = userEvent.setup()
+    grant('remnawave:view')
+    getHwidStats.mockResolvedValue({
+      byPlatform: [],
+      stats: STATS,
+      apps: [{ app: 'Happ', count: 999 }, { app: 'Karing', count: 1 }],
+    })
+
+    renderApps()
+    await user.click(await screen.findByRole('button', { name: TOGGLE }))
+
+    const percent = new Intl.NumberFormat(activeLocale(), { style: 'percent', maximumFractionDigits: 0 })
+    expect(rows()[1]).toHaveTextContent(`<${percent.format(0.01)}`)
+    expect(rows()[1]).not.toHaveTextContent(percent.format(0))
   })
 })

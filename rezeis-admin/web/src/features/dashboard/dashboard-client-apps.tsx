@@ -15,13 +15,19 @@
  * unguarded query would simply fail — and a dashboard that shows an error to an
  * operator who was never meant to see this is worse than one that shows nothing.
  */
-import { type JSX, useId, useMemo } from 'react'
+import { type JSX, type ReactNode, useId, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { Table2 } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
 
+import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { useSurfaceMotion } from '@/features/analytics/surface-motion'
 import { remnawaveApi } from '@/features/remnawave/remnawave-api'
 import { KEYS } from '@/features/remnawave/remnawave-query-keys'
 import { usePermissionStore } from '@/features/rbac/use-permission-store'
+import { activeLocale, cn } from '@/lib/utils'
 
 import { DashboardRing, DashboardRingHeading, type DashboardRingSlice } from './dashboard-ring'
 
@@ -75,9 +81,33 @@ export const CLIENT_APPS_TOOLTIP_STYLE = {
   backgroundColor: 'var(--background)',
 } as const
 
+export type ClientAppsView = 'ring' | 'table'
+
+export const CLIENT_APPS_VIEW_KEY = 'rezeis.dashboard.clientAppsView'
+
+const EASE_OUT = [0.16, 1, 0.3, 1] as const
+
+function readView(): ClientAppsView {
+  try {
+    return window.localStorage.getItem(CLIENT_APPS_VIEW_KEY) === 'table' ? 'table' : 'ring'
+  } catch {
+    return 'ring'
+  }
+}
+
+function writeView(view: ClientAppsView): void {
+  try {
+    window.localStorage.setItem(CLIENT_APPS_VIEW_KEY, view)
+  } catch {
+    // Private window or blocked storage: the choice lasts this page only.
+  }
+}
+
 export function DashboardClientApps(): JSX.Element | null {
   const { t } = useTranslation()
   const titleId = useId()
+  const animate = useSurfaceMotion()
+  const [view, setView] = useState<ClientAppsView>(readView)
   // A boolean selector, so the ring appears the moment permissions load rather
   // than on some later unrelated render.
   const canView = usePermissionStore((s) => s.hasPermission('remnawave', 'view'))
@@ -115,17 +145,20 @@ export function DashboardClientApps(): JSX.Element | null {
 
   const total = slices.reduce((sum, slice) => sum + slice.value, 0)
   const ready = !isLoading && !isError && data !== null && data !== undefined
+  const hasData = ready && slices.length > 0
+  const toggleView = (): void => {
+    const next: ClientAppsView = view === 'ring' ? 'table' : 'ring'
+    setView(next)
+    writeView(next)
+  }
 
   return (
     <section aria-labelledby={titleId} className="flex min-w-0 flex-col gap-5">
       <DashboardRingHeading
         id={titleId}
         title={t('dashboardPage.clientAppsChart.title')}
-        description={
-          ready && slices.length > 0
-            ? t('dashboardPage.clientAppsChart.description', { total })
-            : undefined
-        }
+        description={hasData ? t('dashboardPage.clientAppsChart.description', { total }) : undefined}
+        action={hasData ? <ViewToggle view={view} onToggle={toggleView} /> : undefined}
       />
 
       {isLoading ? (
@@ -138,10 +171,115 @@ export function DashboardClientApps(): JSX.Element | null {
         <p className="text-sm text-muted-foreground">{t('dashboardPage.clientAppsChart.empty')}</p>
       ) : (
         <>
-          <DashboardRing slices={slices} total={total} tooltipStyle={CLIENT_APPS_TOOLTIP_STYLE} />
+          <ViewSwap view={view} animate={animate}>
+            {view === 'ring' ? (
+              <DashboardRing slices={slices} total={total} tooltipStyle={CLIENT_APPS_TOOLTIP_STYLE} />
+            ) : (
+              <ClientAppsTable slices={slices} total={total} />
+            )}
+          </ViewSwap>
           <p className="text-xs text-muted-foreground">{t('dashboardPage.clientAppsChart.note')}</p>
         </>
       )}
     </section>
+  )
+}
+
+function ViewToggle({
+  view,
+  onToggle,
+}: {
+  readonly view: ClientAppsView
+  readonly onToggle: () => void
+}): JSX.Element {
+  const { t } = useTranslation()
+  const pressed = view === 'table'
+  return (
+    <TooltipProvider delayDuration={200}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant={pressed ? 'secondary' : 'ghost'}
+            size="icon"
+            className="size-8"
+            aria-pressed={pressed}
+            aria-label={t('dashboardPage.clientAppsChart.toggle.label')}
+            onClick={onToggle}
+          >
+            <Table2 aria-hidden="true" className={cn(pressed && 'text-primary')} />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">
+          {pressed
+            ? t('dashboardPage.clientAppsChart.toggle.showRing')
+            : t('dashboardPage.clientAppsChart.toggle.showTable')}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
+function ViewSwap({
+  view,
+  animate,
+  children,
+}: {
+  readonly view: ClientAppsView
+  readonly animate: boolean
+  readonly children: ReactNode
+}): JSX.Element {
+  if (!animate) return <div data-client-apps-view={view}>{children}</div>
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={view}
+        data-client-apps-view={view}
+        initial={{ opacity: 0, y: 8, scale: 0.985 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: -8, scale: 0.985 }}
+        transition={{ duration: 0.22, ease: EASE_OUT }}
+      >
+        {children}
+      </motion.div>
+    </AnimatePresence>
+  )
+}
+
+function formatShare(share: number): string {
+  const percent = new Intl.NumberFormat(activeLocale(), { style: 'percent', maximumFractionDigits: 0 })
+  return share > 0 && share < 0.005 ? `<${percent.format(0.01)}` : percent.format(share)
+}
+
+function ClientAppsTable({
+  slices,
+  total,
+}: {
+  readonly slices: readonly DashboardRingSlice[]
+  readonly total: number
+}): JSX.Element {
+  const widest = Math.max(...slices.map((slice) => slice.value))
+  return (
+    <ol className="flex flex-col gap-3">
+      {slices.map((slice, index) => (
+        <li key={slice.key} className="flex flex-col gap-2" data-client-app-row={slice.key}>
+          <div className="flex min-w-0 items-baseline gap-3 text-sm">
+            <span className={cn('min-w-0 break-words', index === 0 ? 'font-semibold' : 'text-muted-foreground')}>
+              {slice.name}
+            </span>
+            <span className="ml-auto shrink-0 font-semibold tabular-nums">{slice.value}</span>
+            <span className="w-12 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">
+              {formatShare(total > 0 ? slice.value / total : 0)}
+            </span>
+          </div>
+          <div aria-hidden className="h-1.5 overflow-hidden rounded-full bg-foreground/10">
+            <div
+              className={cn('h-full rounded-full', index === 0 ? 'bg-primary' : 'bg-muted-foreground/60')}
+              style={{ width: `${widest > 0 ? (slice.value / widest) * 100 : 0}%` }}
+            />
+          </div>
+        </li>
+      ))}
+    </ol>
   )
 }
