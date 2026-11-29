@@ -3,7 +3,9 @@
  *
  * Reiwa-facing branding (support links, channels, public messages) lives
  * elsewhere — this tab only controls the admin panel's own appearance:
- *   - Panel display name (header / browser tab)
+ *   - Panel display name (header / browser tab) — `adminPanelName`, the
+ *     panel's own field. It used to write `brandName`, the cabinet's display
+ *     name, so renaming the panel renamed the cabinet, its emails and pushes.
  *   - Panel logo URL (sidebar)
  *   - Remnawave profile naming template (since admin operates the profiles)
  */
@@ -45,8 +47,7 @@ import {
 } from './profile-naming-rule'
 
 interface BrandingSettings {
-  readonly projectName?: string | null
-  readonly brandName?: string | null
+  readonly adminPanelName?: string | null
   readonly logoUrl?: string | null
   readonly adminPwaIconUrl?: string | null
   readonly profileNaming?: {
@@ -135,7 +136,7 @@ function PanelBrandingForm({ branding }: PanelBrandingFormProps) {
   const queryClient = useQueryClient()
 
   const schema = z.object({
-    brandName: z.string().trim(),
+    adminPanelName: z.string().trim(),
     logoUrl: z.string().trim(),
     adminPwaIconUrl: z.string().trim(),
     namingPrefix: z.string().trim().regex(NAMING_PREFIX, t('panelBrandingTab.naming.errors.prefix')),
@@ -168,7 +169,7 @@ function PanelBrandingForm({ branding }: PanelBrandingFormProps) {
     // the middle of the screen; two competing focus moves would fight.
     shouldFocusError: false,
     defaultValues: {
-      brandName: branding.projectName ?? branding.brandName ?? '',
+      adminPanelName: branding.adminPanelName ?? '',
       logoUrl: branding.logoUrl ?? '',
       adminPwaIconUrl: branding.adminPwaIconUrl ?? '',
       namingPrefix: branding.profileNaming?.prefix ?? 'rz',
@@ -244,7 +245,8 @@ function PanelBrandingForm({ branding }: PanelBrandingFormProps) {
   const saveMutation = useMutation({
     mutationFn: (values: FormValues) =>
       api.patch('/admin/settings/branding', {
-        brandName: values.brandName,
+        // Empty means "the panel's built-in name"; the server stores that as null.
+        adminPanelName: values.adminPanelName === '' ? null : values.adminPanelName,
         logoUrl: values.logoUrl,
         adminPwaIconUrl: values.adminPwaIconUrl.trim() === '' ? null : values.adminPwaIconUrl.trim(),
         profileNaming: {
@@ -311,13 +313,14 @@ function PanelBrandingForm({ branding }: PanelBrandingFormProps) {
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField
                 control={form.control}
-                name="brandName"
+                name="adminPanelName"
                 render={({ field }) => (
                   <FormItem className="space-y-1.5">
                     <FormLabel>{t('panelBrandingTab.panelName')}</FormLabel>
                     <FormControl>
                       <Input
                         {...field}
+                        maxLength={64}
                         placeholder={t('panelBrandingTab.panelNamePlaceholder')}
                       />
                     </FormControl>

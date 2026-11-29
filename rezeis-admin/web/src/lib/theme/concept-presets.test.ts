@@ -17,11 +17,12 @@ import {
 } from './presets'
 
 describe('concept presets catalog', () => {
-  it('contains all 104 approved concepts and retains legacy themes', () => {
+  it('starts with Rezeis, then retains legacy themes and all 104 approved concepts', () => {
     expect(CONCEPT_PRESETS).toHaveLength(104)
     expect(CONCEPT_THEME_PRESETS).toHaveLength(104)
     expect(LEGACY_THEME_PRESETS).toHaveLength(8)
-    expect(THEME_PRESETS).toHaveLength(112)
+    expect(THEME_PRESETS).toHaveLength(113)
+    expect(THEME_PRESETS[0]?.id).toBe('rezeis')
   })
 
   it('keeps concept ids unique and stable from A through CZ', () => {

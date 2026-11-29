@@ -31,20 +31,32 @@ export function DashboardRingHeading({
   id,
   title,
   description,
+  action,
 }: {
   readonly id: string
   readonly title: ReactNode
   readonly description?: ReactNode
+  readonly action?: ReactNode
 }): JSX.Element {
+  const heading = (
+    <h3
+      id={id}
+      data-concept-heading=""
+      className="text-[17px] font-semibold leading-snug tracking-[-0.015em]"
+    >
+      {title}
+    </h3>
+  )
   return (
     <div className="flex flex-col gap-1.5">
-      <h3
-        id={id}
-        data-concept-heading=""
-        className="text-2xl font-semibold leading-none tracking-tight"
-      >
-        {title}
-      </h3>
+      {action === undefined ? (
+        heading
+      ) : (
+        <div className="flex items-center justify-between gap-3">
+          {heading}
+          <div className="-my-1.5 shrink-0">{action}</div>
+        </div>
+      )}
       <p className="min-h-5 text-sm text-muted-foreground">{description}</p>
     </div>
   )

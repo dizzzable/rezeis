@@ -286,7 +286,7 @@ describe('PlanForm transition targets', () => {
     expect(chip).toHaveTextContent('archived')
     // Marked, not merely listed. `destructive` is the theme-token variant, so
     // it stays legible in both light and dark.
-    expect(chip).toHaveClass('bg-destructive')
+    expect(chip).toHaveClass('bg-destructive/15', 'text-destructive')
     // …and it is NOT the ordinary selected-chip styling used next to it.
     expect(chip).not.toHaveClass('bg-primary')
   })

@@ -1184,6 +1184,18 @@ export class UpdateBrandingSettingsDto {
   @IsBrandingImageUrl()
   public adminPwaIconUrl?: string | null;
 
+  /**
+   * The admin panel's own name. `null` or an empty string clears it, which
+   * returns the panel to its built-in name — hence no `@MinLength`, unlike
+   * `brandName`, which the cabinet cannot go without. The length is the brand
+   * name's, measured after trimming.
+   */
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MaxLength(64)
+  public adminPanelName?: string | null;
+
   @IsOptional()
   @IsBrandingHexColour()
   public primary?: string;

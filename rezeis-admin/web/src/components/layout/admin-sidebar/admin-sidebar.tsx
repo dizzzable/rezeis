@@ -1,4 +1,4 @@
-import { ChevronLeft } from 'lucide-react'
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { RezeisLogo } from '@/components/branding/rezeis-logo'
@@ -25,12 +25,16 @@ export function AdminSidebar({ collapsed, onToggleCollapsed }: AdminSidebarProps
   const sidebarGlassEnabled = useGlassStore((s) => s.sidebar.enabled)
   const sidebarGlassActive = glassEnabled && sidebarGlassEnabled
   const branding = useAdminBranding()
+  const toggleLabel = t(
+    collapsed ? 'adminShell.expandSidebar' : 'adminShell.collapseSidebar',
+    { defaultValue: collapsed ? 'Expand sidebar' : 'Collapse sidebar' },
+  )
 
   return (
     <aside
       aria-label={t('adminShell.sidebarLandmark', { defaultValue: 'Admin sidebar' })}
       className={cn(
-        'relative hidden md:flex flex-col text-sidebar-foreground transition-all duration-300',
+        'relative hidden md:flex flex-col text-sidebar-foreground transition-[width] duration-300 ease-out',
         collapsed ? 'w-16' : 'w-64',
         sidebarGlassActive
           ? 'bg-sidebar/50 border-r border-sidebar-border/30'
@@ -40,40 +44,34 @@ export function AdminSidebar({ collapsed, onToggleCollapsed }: AdminSidebarProps
       {/* Logo */}
       <div
         className={cn(
-          'flex h-14 items-center gap-2 px-4',
+          'flex h-14 shrink-0 items-center gap-2.5 px-4',
           collapsed && 'justify-center px-0',
         )}
       >
-        <RezeisLogo className="h-7 w-7 shrink-0" src={branding.logoUrl} />
+        <RezeisLogo micro className="h-7 w-7 shrink-0" src={branding.logoUrl} />
         {!collapsed && (
-          <span className="truncate text-lg font-bold text-sidebar-foreground">{branding.brandName}</span>
+          <span className="truncate text-[15px] font-semibold tracking-tight text-sidebar-foreground">{branding.brandName}</span>
         )}
       </div>
 
       {/* Nav */}
-      <ScrollArea className="min-h-0 flex-1 py-2">
+      <ScrollArea className="min-h-0 flex-1">
         <NavItems collapsed={collapsed} />
       </ScrollArea>
 
       {/* Collapse toggle */}
-      <div className="p-2">
+      <div className="shrink-0 px-2.5 pb-2.5 pt-1.5">
         <Button
           variant="ghost"
-          size="icon"
-          className="w-full text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-          onClick={onToggleCollapsed}
-          aria-label={t(
-            collapsed ? 'adminShell.expandSidebar' : 'adminShell.collapseSidebar',
-            { defaultValue: collapsed ? 'Expand sidebar' : 'Collapse sidebar' },
+          className={cn(
+            'h-8 w-full gap-2.5 px-2.5 text-[13px] font-medium text-sidebar-foreground/50 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+            collapsed ? 'justify-center px-0' : 'justify-start',
           )}
+          onClick={onToggleCollapsed}
+          aria-label={toggleLabel}
         >
-          <ChevronLeft
-            className={cn(
-              'h-4 w-4 transition-transform duration-200 ease-out',
-              collapsed && 'rotate-180',
-            )}
-            aria-hidden
-          />
+          {collapsed ? <PanelLeftOpen aria-hidden /> : <PanelLeftClose aria-hidden />}
+          {!collapsed && <span className="truncate">{toggleLabel}</span>}
         </Button>
       </div>
     </aside>

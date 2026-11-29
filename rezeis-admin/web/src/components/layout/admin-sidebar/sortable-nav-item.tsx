@@ -83,11 +83,11 @@ export function SortableNavItem({
             end
             onClick={editMode ? (e) => e.preventDefault() : onNavigate}
             className={cn(
-              'group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+              'group relative flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors [@media(pointer:coarse)]:h-10',
               isCurrent
                 ? 'text-sidebar-primary-foreground'
-                : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
-              collapsed && 'justify-center px-2',
+                : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+              collapsed && 'justify-center px-0',
               editMode && 'cursor-grab active:cursor-grabbing',
               isDragging && 'bg-sidebar-accent rounded-md shadow-lg',
             )}
@@ -97,7 +97,7 @@ export function SortableNavItem({
               {isCurrent && !editMode && (
                 <motion.span
                   layoutId="sidebar-active-indicator"
-                  className="absolute inset-0 rounded-md bg-sidebar-primary"
+                  className="rz-blade absolute inset-0 rounded-md bg-sidebar-primary [--rz-cut:7px]"
                   transition={{ type: 'spring', stiffness: 400, damping: 32 }}
                 />
               )}
@@ -105,13 +105,13 @@ export function SortableNavItem({
                 initial={{ opacity: 0, x: -6 }}
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ duration: 0.22, delay: globalIndex * 0.015, ease: [0.16, 1, 0.3, 1] }}
-                className="relative z-10 flex items-center gap-3 w-full"
+                className="relative z-10 flex w-full items-center gap-2.5"
               >
                 {editMode && !collapsed && (
                   <GripVertical className="h-3.5 w-3.5 shrink-0 text-sidebar-foreground/40" />
                 )}
                 <ItemIcon className="h-4 w-4 shrink-0" />
-                {!collapsed && <span>{label}</span>}
+                {!collapsed && <span className="truncate">{label}</span>}
                 {showBadge && !collapsed && (
                   <span
                     className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white"

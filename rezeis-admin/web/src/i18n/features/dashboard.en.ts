@@ -180,6 +180,11 @@ export const en = {
       empty: 'No device has reported an HWID yet.',
       unavailable: 'Device statistics are unavailable right now.',
       note: 'Counts devices, not subscription fetches. Clients that send no HWID are not included.',
+      toggle: {
+        label: 'Apps table',
+        showTable: 'Show as a table',
+        showRing: 'Back to the ring',
+      },
     },
     systemHealth: {
       title: 'System monitoring',

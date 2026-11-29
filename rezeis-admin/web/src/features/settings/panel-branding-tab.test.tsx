@@ -30,7 +30,8 @@ function serve(profileNaming: StoredNaming) {
   vi.spyOn(api, 'get').mockResolvedValue({
     data: {
       branding: {
-        projectName: 'Rezeis Admin',
+        brandName: 'Winger VPN',
+        adminPanelName: null,
         logoUrl: '',
         adminPwaIconUrl: null,
         profileNaming,
@@ -125,6 +126,42 @@ describe('PanelBrandingTab — Remnawave profile naming', () => {
       separator: '_',
       suffixBase: 'sub',
     })
+  })
+
+  // ── The panel's name is the panel's ───────────────────────────────────────
+  //
+  // This input used to write `brandName` — the cabinet's display name — under
+  // a card that says the settings affect only the admin panel. Renaming the
+  // panel renamed the cabinet, its emails and its pushes.
+
+  it('saves the panel name into its own field and never sends the cabinet brand', async () => {
+    const user = userEvent.setup()
+    const patch = serve(VALID)
+    renderWithProviders(<PanelBrandingTab />)
+
+    const name = await screen.findByLabelText('Panel name')
+    // The cabinet is called «Winger VPN»; the panel has no name yet, so the
+    // field is empty rather than pre-filled with the cabinet's.
+    expect(name).toHaveValue('')
+    await user.type(name, 'Ops room')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+    const body = patch.mock.calls[0]?.[1] as Record<string, unknown>
+    expect(body.adminPanelName).toBe('Ops room')
+    expect(body).not.toHaveProperty('brandName')
+  })
+
+  it('sends null for an emptied panel name, which returns the panel to its built-in one', async () => {
+    const user = userEvent.setup()
+    const patch = serve(VALID)
+    renderWithProviders(<PanelBrandingTab />)
+
+    await screen.findByLabelText('Panel name')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+    expect((patch.mock.calls[0]?.[1] as Record<string, unknown>).adminPanelName).toBeNull()
   })
 
   // ── The save gate is LOUD ──────────────────────────────────────────────────

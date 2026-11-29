@@ -31,6 +31,10 @@ export interface ThemePreset {
   swatch: string
   /** Full `:root { … } .dark { … }` block. */
   css: string
+  /** i18n key of the blurb, for a preset described in both languages. */
+  descriptionKey?: string
+  /** The radius the preset is drawn for, in rem; picking the preset applies it. */
+  radiusRem?: number
   /** Present only for presets derived from the 104-concept source book. */
   kind?: 'concept'
   code?: string
@@ -41,6 +45,79 @@ export interface ThemePreset {
   classification?: ConceptClassification
   sourceMode?: ConceptSourceMode
 }
+
+// ── Rezeis — the panel's own look: ink on paper, white on near-black ──────────
+// Monochrome on purpose: the only saturated colours on a screen are the ones
+// that carry meaning (status, charts). Kept in step with the `:root` / `.dark`
+// blocks in index.css, which paint the first frame before this is injected.
+const REZEIS_CSS = `:root {
+  --background: #f5f5f6;
+  --foreground: #0a0a0b;
+  --card: #ffffff;
+  --card-foreground: #0a0a0b;
+  --popover: #ffffff;
+  --popover-foreground: #0a0a0b;
+  --primary: #0a0a0b;
+  --primary-foreground: #fafafa;
+  --secondary: #ebebee;
+  --secondary-foreground: #0a0a0b;
+  --muted: #ededf0;
+  --muted-foreground: #62626d;
+  --accent: #e8e8ec;
+  --accent-foreground: #0a0a0b;
+  --destructive: oklch(0.575 0.21 20);
+  --destructive-foreground: #ffffff;
+  --border: #e0e0e5;
+  --input: #d4d4da;
+  --ring: #0a0a0b;
+  --chart-1: #3b5bdb;
+  --chart-2: #0d9488;
+  --chart-3: #d97706;
+  --chart-4: #db2777;
+  --chart-5: #7c3aed;
+  --sidebar: #f5f5f6;
+  --sidebar-foreground: #0a0a0b;
+  --sidebar-primary: #0a0a0b;
+  --sidebar-primary-foreground: #fafafa;
+  --sidebar-accent: #e8e8ec;
+  --sidebar-accent-foreground: #0a0a0b;
+  --sidebar-border: #e0e0e5;
+  --sidebar-ring: #0a0a0b;
+}
+.dark {
+  --background: #050506;
+  --foreground: #f4f4f5;
+  --card: #0d0d0f;
+  --card-foreground: #f4f4f5;
+  --popover: #111114;
+  --popover-foreground: #f4f4f5;
+  --primary: #fafafa;
+  --primary-foreground: #09090b;
+  --secondary: #1b1b1f;
+  --secondary-foreground: #f4f4f5;
+  --muted: #17171a;
+  --muted-foreground: #8f8f9a;
+  --accent: #1e1e23;
+  --accent-foreground: #fafafa;
+  --destructive: oklch(0.644 0.205 18.7);
+  --destructive-foreground: #ffffff;
+  --border: rgb(255 255 255 / 9%);
+  --input: rgb(255 255 255 / 13%);
+  --ring: #d4d4d8;
+  --chart-1: #7c9cff;
+  --chart-2: #5eead4;
+  --chart-3: #fbbf24;
+  --chart-4: #f472b6;
+  --chart-5: #a78bfa;
+  --sidebar: #050506;
+  --sidebar-foreground: #f4f4f5;
+  --sidebar-primary: #fafafa;
+  --sidebar-primary-foreground: #09090b;
+  --sidebar-accent: #17171a;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: rgb(255 255 255 / 9%);
+  --sidebar-ring: #d4d4d8;
+}`
 
 // ── Default — shadcn 2024 neutral ────────────────────────────────────────────
 const DEFAULT_CSS = `:root {
@@ -602,6 +679,17 @@ const LIQUID_GLASS_CSS = `:root {
   --sidebar-ring: oklch(0.623 0.214 259.815);
 }`
 
+/** The panel's own look, and what a new installation opens with. */
+export const REZEIS_THEME_PRESET: ThemePreset = {
+  id: 'rezeis',
+  name: 'Rezeis',
+  description: 'Monochrome — white on near-black, ink on paper',
+  descriptionKey: 'appearancePage.presets.rezeisDescription',
+  swatch: '#fafafa',
+  css: REZEIS_CSS,
+  radiusRem: 0.625,
+}
+
 export const LEGACY_THEME_PRESETS: ThemePreset[] = [
   {
     id: 'default',
@@ -685,6 +773,7 @@ export const CONCEPT_THEME_PRESETS: ThemePreset[] = CONCEPT_PRESETS.map(
 )
 
 export const THEME_PRESETS: ThemePreset[] = [
+  REZEIS_THEME_PRESET,
   ...LEGACY_THEME_PRESETS,
   ...CONCEPT_THEME_PRESETS,
 ]
@@ -700,6 +789,7 @@ export function getPresetCss(id: string): string {
 export function getPresetRecommendedRadiusRem(
   preset: ThemePreset,
 ): number | null {
+  if (typeof preset.radiusRem === 'number') return preset.radiusRem
   const radiusPx = preset.classification?.canonicalRadius
   if (typeof radiusPx !== 'number' || !Number.isFinite(radiusPx)) {
     return null

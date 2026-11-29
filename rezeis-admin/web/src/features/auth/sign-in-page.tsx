@@ -16,7 +16,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Aurora } from '@/components/effects/Aurora'
 import { SplitText } from '@/components/effects/SplitText'
 import { useWarmAdminShellOnIntent, warmAdminShellAfterSubmit } from '@/app/admin-shell-loader'
 
@@ -112,15 +111,21 @@ function PageShell({ children }: { children: React.ReactNode }) {
     // clips the text out of the panel's h-7 inputs. Auth is where iOS's
     // zoom-on-focus actually costs something — it fires on the first field
     // an operator touches and never unwinds.
-    <div className="relative min-h-dvh overflow-hidden" data-auth-surface>
-      <Aurora />
+    <div className="relative min-h-dvh overflow-hidden bg-background" data-auth-surface>
+      {/* Backdrop: the mark itself, oversized and barely there, under a soft
+          light from the top edge. Static — nothing here animates or blurs. */}
+      <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="absolute inset-0 bg-[radial-gradient(70%_55%_at_50%_0%,color-mix(in_oklch,var(--foreground)_7%,transparent),transparent_70%)]" />
+        <RezeisLogo className="absolute left-1/2 top-1/2 h-[150vmin] w-[150vmin] -translate-x-[18%] -translate-y-1/2 text-foreground/[0.03]" />
+        <div className="rz-grain absolute inset-0 opacity-[0.25] dark:opacity-[0.16]" />
+      </div>
       <div className="relative z-10 flex min-h-dvh items-center justify-center pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
-        <div className="w-full max-w-md space-y-6">
-          <div className="flex flex-col items-center gap-2">
-            <div className="flex h-14 w-14 items-center justify-center">
-              <RezeisLogo className="h-12 w-12" alt={t('signInPage.appName')} />
+        <div className="w-full max-w-sm space-y-6">
+          <div className="flex flex-col items-center gap-3">
+            <div className="rz-blade flex h-14 w-14 items-center justify-center bg-primary text-primary-foreground [--rz-cut:12px]">
+              <RezeisLogo className="h-9 w-9" alt={t('signInPage.appName')} />
             </div>
-            <h1 className="text-xl font-bold">
+            <h1 className="text-xl font-semibold tracking-tight">
               <SplitText text={t('signInPage.appName')} />
             </h1>
           </div>

@@ -97,12 +97,12 @@ const INITIAL: Pick<
   ThemeState,
   'presetId' | 'mode' | 'radius' | 'customCss' | 'overridesLight' | 'overridesDark'
 > = {
-  presetId: 'default',
+  presetId: 'rezeis',
   mode: 'dark',
   radius: 0.625,
   customCss: '',
   overridesLight: {},
-  overridesDark: { 'sidebar-primary': '#aa1d8b' },
+  overridesDark: {},
 }
 
 export const useThemeStore = create<ThemeState>()(

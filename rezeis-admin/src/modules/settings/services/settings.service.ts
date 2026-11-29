@@ -1953,6 +1953,7 @@ export function extractUpdatedBrandingFields(dto: UpdateBrandingSettingsDto): re
     'pwaIconUrl',
     'brandLogo',
     'adminPwaIconUrl',
+    'adminPanelName',
     'primary',
     'primaryFg',
     'bgPrimary',

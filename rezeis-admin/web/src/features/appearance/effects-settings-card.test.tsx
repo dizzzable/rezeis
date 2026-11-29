@@ -20,6 +20,7 @@ describe('EffectsSettingsCard accessibility', () => {
   it('makes the click-effect preview keyboard-operable and named', async () => {
     const user = userEvent.setup()
     await loadFeatureBundle('appearance')
+    useEffectsStore.getState().setClickEffect('spark')
 
     renderWithProviders(<EffectsSettingsCard />)
 
@@ -33,6 +34,7 @@ describe('EffectsSettingsCard accessibility', () => {
 
   it('makes the hover-effect preview focusable and named', async () => {
     await loadFeatureBundle('appearance')
+    useEffectsStore.getState().setHoverEffect('spotlight')
 
     renderWithProviders(<EffectsSettingsCard />)
 

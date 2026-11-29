@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">
+  <title>Rezeis</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      .tile { fill: #fafafa; }
+      .mark { fill: #09090b; }
+    }
+  </style>
+  <path class="tile" fill="#0a0a0b" d="M0 0H44L56 12V56H12L0 44Z"/>
+  <g class="mark" fill="#fafafa" transform="translate(7 7) scale(.42)">
+    <path d="M12.5 6.25 L87.5 6.25 C87.5 42 51 68.75 12.5 68.75 L12.5 50 C33 50 55 40 65 25 L12.5 25 Z"/>
+    <path d="M51 69.5 Q60.5 65.5 69 59 C80.5 67 87.5 80.5 87.5 93.75 L68.75 93.75 C68.75 84.5 62 75.5 51 69.5 Z"/>
+  </g>
+</svg>
