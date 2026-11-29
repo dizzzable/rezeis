@@ -248,6 +248,9 @@ export class PaymentWebhookNormalizerService {
       case PaymentGatewayType.VALUTIX:
         verifyValutixSignature(input.rawBody, input.headers, input.gatewaySettings);
         return;
+      case PaymentGatewayType.CASHERA:
+        verifyCasheraHeaders(input.headers, input.gatewaySettings);
+        return;
       case PaymentGatewayType.WATA:
         verifyWataSignature(input.rawBody, input.headers, input.gatewaySettings);
         return;
@@ -337,6 +340,12 @@ export class PaymentWebhookNormalizerService {
         return readRequiredString(
           input.rawPayload,
           ['externalId', 'id'],
+          'PAYMENT_WEBHOOK_PAYMENT_ID_MISSING',
+        );
+      case PaymentGatewayType.CASHERA:
+        return readRequiredString(
+          casheraTransaction(input.rawPayload),
+          ['external_id'],
           'PAYMENT_WEBHOOK_PAYMENT_ID_MISSING',
         );
       case PaymentGatewayType.WATA:
@@ -441,6 +450,8 @@ export class PaymentWebhookNormalizerService {
       case PaymentGatewayType.RIOPAY:
       case PaymentGatewayType.VALUTIX:
         return readOptionalString(input.rawPayload, ['id']);
+      case PaymentGatewayType.CASHERA:
+        return readOptionalString(casheraTransaction(input.rawPayload), ['uuid']);
       case PaymentGatewayType.WATA:
         return readOptionalString(input.rawPayload, ['id', 'paymentId']);
       case PaymentGatewayType.AURAPAY:
@@ -493,6 +504,8 @@ export class PaymentWebhookNormalizerService {
       case PaymentGatewayType.RIOPAY:
       case PaymentGatewayType.VALUTIX:
         return readOptionalString(input.rawPayload, ['status']);
+      case PaymentGatewayType.CASHERA:
+        return readOptionalString(casheraTransaction(input.rawPayload), ['status']);
       case PaymentGatewayType.WATA: {
         // Wata reports a completed REFUND with the same `transactionStatus:
         // "Paid"` as a completed payment — the two are told apart only by
@@ -652,6 +665,14 @@ function resolveNotifiedMoneySource(input: {
         amount: readOptionalString(input.rawPayload, ['amount']),
         currency: readOptionalString(input.rawPayload, ['currency']),
       };
+    case PaymentGatewayType.CASHERA: {
+      const transaction = casheraTransaction(input.rawPayload);
+      const minor = Number(readOptionalString(transaction, ['amount']));
+      return {
+        amount: Number.isFinite(minor) ? (minor / 100).toFixed(2) : null,
+        currency: readOptionalString(transaction, ['currency']),
+      };
+    }
     case PaymentGatewayType.ROLLYPAY:
       // `payment_currency` is the name our checkout request uses; accept the
       // plain `currency` first in case the callback spells it either way.
@@ -1481,4 +1502,31 @@ function compareSecrets(actualValue: string, expectedValue: string): boolean {
     return false;
   }
   return timingSafeEqual(actualBuffer, expectedBuffer);
+}
+
+function verifyCasheraHeaders(
+  headers: Record<string, string | string[] | undefined>,
+  gatewaySettings: Record<string, unknown>,
+): void {
+  const apiKey = readStringSetting(gatewaySettings, 'apiKey');
+  const apiSecret = readStringSetting(gatewaySettings, 'apiSecret');
+  const sentKey = readHeader(headers, 'x-api-key');
+  const sentSecret = readHeader(headers, 'x-secret');
+  if (
+    !apiKey ||
+    !apiSecret ||
+    !sentKey ||
+    !sentSecret ||
+    !compareSecrets(apiKey, sentKey) ||
+    !compareSecrets(apiSecret, sentSecret)
+  ) {
+    throw new ForbiddenException('PAYMENT_WEBHOOK_SIGNATURE_INVALID');
+  }
+}
+
+function casheraTransaction(payload: Record<string, unknown>): Record<string, unknown> {
+  const transaction = payload['transaction'];
+  return transaction !== null && typeof transaction === 'object' && !Array.isArray(transaction)
+    ? (transaction as Record<string, unknown>)
+    : {};
 }

@@ -12,6 +12,7 @@ const SUPPORTED_PAYMENT_ASSETS: Readonly<Record<PaymentGatewayType, readonly str
   [PaymentGatewayType.PAYPALYCH]: [],
   [PaymentGatewayType.RIOPAY]: [],
   [PaymentGatewayType.VALUTIX]: [],
+  [PaymentGatewayType.CASHERA]: [],
   [PaymentGatewayType.WATA]: [],
   [PaymentGatewayType.AURAPAY]: [],
   [PaymentGatewayType.ROLLYPAY]: [],

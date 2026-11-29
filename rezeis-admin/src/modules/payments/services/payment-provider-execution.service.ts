@@ -285,6 +285,8 @@ export class PaymentProviderExecutionService {
           return await this.createRiopayCheckout(input);
         case PaymentGatewayType.VALUTIX:
           return await this.createValutixCheckout(input);
+        case PaymentGatewayType.CASHERA:
+          return await this.createCasheraCheckout(input);
         case PaymentGatewayType.WATA:
           return await this.createWataCheckout(input);
         case PaymentGatewayType.AURAPAY:
@@ -1382,6 +1384,51 @@ export class PaymentProviderExecutionService {
       providerMode: 'REDIRECT',
       providerStatus: readOptionalString(data, ['status']) ?? 'PENDING',
       gatewayData: { provider: 'VALUTIX', providerResponse: this.redactProviderResponse(data), checkoutUrl: readOptionalString(data, ['paymentLink']) },
+    };
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  CASHERA — https://api.cashera.cash/api/v1/integration/transactions
+  //  Auth: X-Api-Key. No payment_method: the common form lets the buyer choose.
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  private async createCasheraCheckout(input: {
+    readonly gateway: PaymentGateway;
+    readonly transaction: Transaction;
+    readonly description: string;
+    readonly successUrl?: string | null;
+    readonly failUrl?: string | null;
+  }): Promise<ProviderCheckoutResult> {
+    const settings = readGatewaySettings(input.gateway.settings);
+    const apiKey = requireSetting(settings, 'apiKey');
+    const successUrl = await this.resolveSuccessUrl(input.transaction.paymentId, input.successUrl);
+    const failUrl = await this.resolveFailUrl(input.transaction.paymentId, input.failUrl, input.successUrl);
+
+    const payload = {
+      amount: Math.round(Number(input.transaction.amount.toString()) * 100),
+      currency: 'RUB',
+      external_id: input.transaction.paymentId,
+      description: input.description.slice(0, 255),
+      callback_url: this.buildWebhookUrl(PaymentGatewayType.CASHERA),
+      success_url: successUrl,
+      fail_url: failUrl,
+      metadata: { userId: input.transaction.userId },
+    };
+
+    const response = await firstValueFrom(
+      this.httpService.post('https://api.cashera.cash/api/v1/integration/transactions', payload, {
+        headers: { 'Content-Type': 'application/json', 'X-Api-Key': apiKey },
+      }),
+    );
+
+    const data = response.data as Record<string, unknown>;
+    const checkoutUrl = readOptionalString(data, ['payment_url']);
+    return {
+      gatewayId: readOptionalString(data, ['uuid']),
+      checkoutUrl,
+      providerMode: 'REDIRECT',
+      providerStatus: readOptionalString(data, ['status']) ?? 'pending',
+      gatewayData: { provider: 'CASHERA', providerResponse: this.redactProviderResponse(data), checkoutUrl },
     };
   }
 

@@ -355,6 +355,13 @@ const riopaySettingsSchema = z
   })
   .strict();
 
+const casheraSettingsSchema = z
+  .object({
+    apiKey: z.string().min(1).optional(),
+    apiSecret: z.string().min(1).optional(),
+  })
+  .strict();
+
 const valutixSettingsSchema = z
   .object({
     apiToken: z.string().min(1).optional(),
@@ -499,6 +506,8 @@ export function normalizeGatewaySettingsForStorage(
         return stripUndefinedEntries(riopaySettingsSchema.parse(rawSettings));
       case PaymentGatewayType.VALUTIX:
         return stripUndefinedEntries(valutixSettingsSchema.parse(rawSettings));
+      case PaymentGatewayType.CASHERA:
+        return stripUndefinedEntries(casheraSettingsSchema.parse(rawSettings));
       case PaymentGatewayType.WATA:
         return stripUndefinedEntries(wataSettingsSchema.parse(rawSettings));
       case PaymentGatewayType.AURAPAY:
@@ -711,6 +720,8 @@ export function isGatewayConfigured(
       return hasRequiredStrings(settings, ['apiToken']);
     case PaymentGatewayType.VALUTIX:
       return hasRequiredStrings(settings, ['apiToken']);
+    case PaymentGatewayType.CASHERA:
+      return hasRequiredStrings(settings, ['apiKey', 'apiSecret']);
     case PaymentGatewayType.WATA:
       // Wata's pre-payment webhook declines the transaction outright if we do
       // not answer 200 within 10 seconds, so a missing `publicKey` — the

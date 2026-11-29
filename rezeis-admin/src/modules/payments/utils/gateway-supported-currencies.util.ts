@@ -31,6 +31,7 @@ export const GATEWAY_SUPPORTED_CURRENCIES: Readonly<
   PAYPALYCH: ['RUB'],
   RIOPAY: ['RUB'],
   VALUTIX: ['RUB'],
+  CASHERA: ['RUB'],
   ANTILOPAY: ['RUB'],
   AURAPAY: ['RUB'],
   ROLLYPAY: ['RUB'],

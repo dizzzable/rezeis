@@ -1445,3 +1445,33 @@ describe('PaymentProviderExecutionService — Platega buyer metadata', () => {
     assert.equal(calls.length, 0);
   });
 });
+
+describe('PaymentProviderExecutionService — Cashera', () => {
+  it('opens the common payment form: kopecks, our payment id, no payment method', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown>; headers: Record<string, unknown> }> = [];
+    const service = createService({
+      post: (url: string, body: Record<string, unknown>, config: { headers: Record<string, unknown> }) => {
+        calls.push({ url, body, headers: config.headers });
+        return of({
+          data: { uuid: 'cashera-uuid-1', status: 'pending', payment_url: 'https://pay.cashera.cash/c/1' },
+        });
+      },
+    });
+
+    const result = await service.createCheckout({
+      gateway: createGateway({ type: PaymentGatewayType.CASHERA, settings: { apiKey: 'pk_test', apiSecret: 'sk_test' } }),
+      transaction: createTransaction({ paymentId: 'payment-cashera-1', gatewayType: PaymentGatewayType.CASHERA, amount: '499.90' }),
+      description: 'Plan purchase',
+    });
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'https://api.cashera.cash/api/v1/integration/transactions');
+    assert.equal(calls[0].headers['X-Api-Key'], 'pk_test');
+    assert.equal(calls[0].body.amount, 49990);
+    assert.equal(calls[0].body.currency, 'RUB');
+    assert.equal(calls[0].body.external_id, 'payment-cashera-1');
+    assert.equal('payment_method' in calls[0].body, false);
+    assert.equal(result.gatewayId, 'cashera-uuid-1');
+    assert.equal(result.checkoutUrl, 'https://pay.cashera.cash/c/1');
+  });
+});

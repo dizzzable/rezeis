@@ -427,3 +427,44 @@ describe('PaymentWebhookNormalizerService — CryptoPay', () => {
     );
   });
 });
+
+describe('PaymentWebhookNormalizerService — Cashera', () => {
+  const service = new PaymentWebhookNormalizerService();
+  const gatewaySettings = { apiKey: 'pk_live_test', apiSecret: 'sk_live_test' };
+  const body = {
+    event: 'transaction.status_updated',
+    transaction: {
+      uuid: '0a8f3c1e-cashera',
+      external_id: 'local-payment-cashera',
+      status: 'paid',
+      amount: 49990,
+      currency: 'RUB',
+      payment_method: 'sbp',
+    },
+  };
+
+  function normalize(headers: Record<string, string>) {
+    return service.normalizeWebhook({
+      gatewayType: PaymentGatewayType.CASHERA,
+      rawBody: Buffer.from(JSON.stringify(body), 'utf8'),
+      headers,
+      clientIp: null,
+      gatewaySettings,
+      verifySignature: true,
+    });
+  }
+
+  it('takes a webhook whose X-Api-Key and X-Secret are the gateway\'s own, reading the nested transaction', () => {
+    const result = normalize({ 'x-api-key': 'pk_live_test', 'x-secret': 'sk_live_test' });
+
+    assert.equal(result.paymentId, 'local-payment-cashera');
+    assert.equal(result.providerEventId, '0a8f3c1e-cashera');
+    assert.equal(result.eventStatus, 'paid');
+  });
+
+  it('refuses a webhook with the wrong secret or without the headers', () => {
+    assert.throws(() => normalize({ 'x-api-key': 'pk_live_test', 'x-secret': 'sk_other' }), ForbiddenException);
+    assert.throws(() => normalize({ 'x-api-key': 'pk_live_test' }), ForbiddenException);
+    assert.throws(() => normalize({}), ForbiddenException);
+  });
+});

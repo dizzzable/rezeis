@@ -161,6 +161,7 @@ export const en = {
       PAYPALYCH: 'PayPalych',
       RIOPAY: 'RioPay',
       VALUTIX: 'Valutix',
+      CASHERA: 'Cashera',
       WATA: 'WATA',
       AURAPAY: 'AuraPay',
       ROLLYPAY: 'RollyPay',
