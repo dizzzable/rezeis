@@ -14,6 +14,25 @@ interface InternalUserSubscriptionPlanInterface {
 }
 
 /**
+ * One part of a subscription of two parts (`Plan.secondPart`): the first
+ * Remnawave profile, or the second one with its own squads and traffic limit.
+ * The cabinet draws one traffic row per part, the bot one traffic line.
+ */
+export interface InternalUserSubscriptionPartInterface {
+  readonly key: 'primary' | 'secondary';
+  /** The plan's `primaryLabel` for the first part, its `serverLabel` for the second. */
+  readonly label: string;
+  /** GB; `null` = unlimited. */
+  readonly trafficLimit: number | null;
+  /** GB (2 decimals); `null` = unknown (no panel read, a failed one, a profile not linked yet). */
+  readonly trafficUsed: number | null;
+  /** Remnawave reports this part's profile LIMITED. */
+  readonly limited: boolean;
+  /** This part's usage is the one the VPN app shows (`shownInApp` of the plan's second part). */
+  readonly shownInApp: boolean;
+}
+
+/**
  * Describes the current read-only subscription payload exposed to internal user clients.
  *
  * Used by reiwa SPA to render the subscription card (bank-card style):
@@ -43,6 +62,12 @@ export interface InternalUserSubscriptionInterface {
    * then hides the progress bar rather than showing a wrong value.
    */
   readonly trafficUsed: number | null;
+  /**
+   * The two parts of a subscription of two parts, the first one first; absent
+   * for one part, so those payloads are unchanged. The first part repeats the
+   * top-level `trafficLimit` / `trafficUsed`.
+   */
+  readonly parts?: readonly InternalUserSubscriptionPartInterface[];
   readonly deviceLimit: number;
   /** Remnawave profile UUID — the stable upstream identifier (not shown on the card). */
   readonly userRemnaId: string | null;
