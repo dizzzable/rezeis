@@ -12,6 +12,7 @@ import { AURAPAY_SUBSCRIPTION_MAX_AMOUNT } from './aurapay-subscription.util';
 import {
   antilopayPeriodForDays,
   aurapayPeriodForDays,
+  casheraPeriodForDays,
   plategaPeriodForDays,
   type ProviderIntervalUnit,
   type ProviderPeriod,
@@ -30,6 +31,8 @@ export const PROVIDER_SUBSCRIPTION_GATEWAY_TYPES: ReadonlySet<PaymentGatewayType
   PaymentGatewayType.ROLLYPAY,
   PaymentGatewayType.ANTILOPAY,
   PaymentGatewayType.AURAPAY,
+  // Cashera's recurring SBP subscriptions (`sbp_recurring`, roubles only).
+  PaymentGatewayType.CASHERA,
 ]);
 
 function providerPeriodForDays(gatewayType: PaymentGatewayType, durationDays: number): ProviderPeriod | null {
@@ -42,6 +45,8 @@ function providerPeriodForDays(gatewayType: PaymentGatewayType, durationDays: nu
       return antilopayPeriodForDays(durationDays);
     case PaymentGatewayType.AURAPAY:
       return aurapayPeriodForDays(durationDays);
+    case PaymentGatewayType.CASHERA:
+      return casheraPeriodForDays(durationDays);
     default:
       return null;
   }

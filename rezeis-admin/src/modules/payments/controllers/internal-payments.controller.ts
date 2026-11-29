@@ -195,6 +195,17 @@ export class InternalPaymentsController {
                 audience.can(CABINET_CAPABILITY.aurapayAutopay),
             };
           }
+          // Cashera's subscription the same way (`web.cashera-autopay`), and for
+          // the same reason: an older cabinet would take it for a kept card.
+          if (gateway.type === PaymentGatewayType.CASHERA) {
+            return {
+              ...base,
+              autopay:
+                isAutopayApproved(gateway.type, gateway.settings) &&
+                audience !== undefined &&
+                audience.can(CABINET_CAPABILITY.casheraAutopay),
+            };
+          }
           return { ...base, autopay: isAutopayApproved(gateway.type, gateway.settings) };
         }),
     );

@@ -21,6 +21,7 @@ import {
   aurapayPaidInvoiceId,
   readAurapayCallbackReferences,
 } from '../utils/aurapay-subscription.util';
+import { readCasheraWebhookRoute } from '../utils/cashera-api.util';
 import {
   PAYMENT_WEBHOOK_STATUS_ENQUEUED,
   PaymentWebhookInboxService,
@@ -144,6 +145,43 @@ export class PaymentWebhookIngressService {
         paymentMethodEvent.object,
       );
       this.announceWebhook(input.gatewayType, 'card-binding');
+      return { accepted: true, duplicate: false, lifecycleStatus: PAYMENT_WEBHOOK_STATUS_ENQUEUED };
+    }
+
+    // Cashera posts everything to the one address. A subscription's own event
+    // and a charge of one — an ordinary payment event with the subscription at
+    // the root, under an `external_id` Cashera made up — name no payment of
+    // ours, so the pipeline below would look for one and refuse the delivery,
+    // and a 4xx makes Cashera stop retrying. Both are only a reason to read the
+    // subscription with our own key: its history says what was paid. The
+    // dashboard's «тест вебхука», a payout's event and an event this build does
+    // not know are answered 2xx and change nothing («Допускайте неизвестные
+    // события»). The keys are checked first, as for every Cashera callback.
+    const casheraRoute = readCasheraWebhookRoute(input.gatewayType, input.rawBody);
+    if (casheraRoute !== null) {
+      if (input.verifySignature) {
+        this.paymentWebhookNormalizerService.verifyWebhookSignature({
+          gatewayType: input.gatewayType,
+          rawBody: input.rawBody,
+          headers: input.headers,
+          clientIp: input.clientIp,
+          gatewaySettings: gateway.settings,
+        });
+      }
+      if (casheraRoute.kind === 'IGNORED') {
+        this.logger.log(`Cashera event ${casheraRoute.event ?? '(none)'} acknowledged; nothing to do`);
+        return { accepted: true, duplicate: false, lifecycleStatus: PAYMENT_WEBHOOK_STATUS_ENQUEUED };
+      }
+      this.announceWebhook(input.gatewayType, casheraRoute.chargeUuid === null ? 'subscription-status' : 'subscription-charge', {
+        providerSubscriptionId: casheraRoute.subscriptionUuid,
+        ...(casheraRoute.chargeUuid === null ? {} : { providerPaymentId: casheraRoute.chargeUuid }),
+      });
+      await this.providerSubscriptionService.enqueueSync(
+        input.gatewayType,
+        casheraRoute.subscriptionUuid,
+        0,
+        casheraRoute.chargeUuid,
+      );
       return { accepted: true, duplicate: false, lifecycleStatus: PAYMENT_WEBHOOK_STATUS_ENQUEUED };
     }
 

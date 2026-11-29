@@ -86,6 +86,12 @@ export const CABINET_CAPABILITY = {
    */
   aurapayAutopay: 'web.aurapay-autopay',
   /**
+   * Cashera «по СБП, для автоматического списания»: the cabinet knows Cashera
+   * runs the subscription, offers it only on Cashera's terms, and sends the
+   * consent that makes one.
+   */
+  casheraAutopay: 'web.cashera-autopay',
+  /**
    * The «Интерактивный» connect mode: «Подключить» opens the guided walk
    * (subscription, device, app, adding, the first connection).
    */
@@ -201,6 +207,20 @@ export const CABINET_CAPABILITY_REGISTRY: readonly CabinetCapabilityRow[] = [
     // (reiwa `web/src/lib/autopay-offer.ts`, `PROVIDER_SUBSCRIPTION_GATEWAYS`).
     operatorText: 'автосписание AuraPay не предлагается: старый кабинет оформил бы вместо него разовый платёж',
     operatorTextEn: 'automatic charging at AuraPay is not offered: an older cabinet would make a one-off payment instead',
+    gatedIn: ['src/modules/payments/controllers/internal-payments.controller.ts'],
+  },
+  {
+    id: CABINET_CAPABILITY.casheraAutopay,
+    surface: 'web',
+    since: '0.9.7.64',
+    kind: 'gate',
+    // Reiwa 0.9.7.63 and older take Cashera for a gateway that keeps the card,
+    // as ЮKassa does: they would offer «для автоматического списания» on any
+    // purchase, with «Способ оплаты сохранится…», send no consent, and the panel
+    // would make a one-off payment the customer takes for autopay
+    // (reiwa `web/src/lib/autopay-offer.ts`, `PROVIDER_SUBSCRIPTION_GATEWAYS`).
+    operatorText: 'автосписание Cashera не предлагается: старый кабинет оформил бы вместо него разовый платёж',
+    operatorTextEn: 'automatic charging at Cashera is not offered: an older cabinet would make a one-off payment instead',
     gatedIn: ['src/modules/payments/controllers/internal-payments.controller.ts'],
   },
   {

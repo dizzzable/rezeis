@@ -359,6 +359,9 @@ const casheraSettingsSchema = z
   .object({
     apiKey: z.string().min(1).optional(),
     apiSecret: z.string().min(1).optional(),
+    // «Автоплатежи одобрены провайдером»: recurring SBP subscriptions, once
+    // Cashera has switched `sbp_recurring` on for the merchant (gateway-autopay.util.ts).
+    savePaymentMethod: yookassaBooleanSetting.optional(),
   })
   .strict();
 

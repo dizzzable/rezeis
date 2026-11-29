@@ -53,8 +53,10 @@ export function approvedAutopayMethods(
 
 /**
  * The gateways whose repeat charges this build can run: ЮKassa charges a saved
- * method on the panel's schedule, Platega, RollyPay, Antilopay and AuraPay run
- * a subscription on their own (`PROVIDER_SUBSCRIPTION_GATEWAY_TYPES`).
+ * method on the panel's schedule, Platega, RollyPay, Antilopay, AuraPay and
+ * Cashera run a subscription on their own (`PROVIDER_SUBSCRIPTION_GATEWAY_TYPES`).
+ * Cashera's needs `sbp_recurring` switched on for the merchant by Cashera, so
+ * its switch is off until the operator says Cashera did.
  */
 export const AUTOPAY_GATEWAY_TYPES: ReadonlySet<PaymentGatewayType> = new Set([
   PaymentGatewayType.YOOKASSA,
@@ -62,6 +64,7 @@ export const AUTOPAY_GATEWAY_TYPES: ReadonlySet<PaymentGatewayType> = new Set([
   PaymentGatewayType.ROLLYPAY,
   PaymentGatewayType.ANTILOPAY,
   PaymentGatewayType.AURAPAY,
+  PaymentGatewayType.CASHERA,
 ]);
 
 /**

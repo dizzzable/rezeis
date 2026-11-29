@@ -332,6 +332,7 @@ function providerName(gatewayType: string): string {
   if (gatewayType === PaymentGatewayType.ROLLYPAY) return 'RollyPay';
   if (gatewayType === PaymentGatewayType.ANTILOPAY) return 'Antilopay';
   if (gatewayType === PaymentGatewayType.AURAPAY) return 'AuraPay';
+  if (gatewayType === PaymentGatewayType.CASHERA) return 'Cashera';
   return gatewayType;
 }
 
