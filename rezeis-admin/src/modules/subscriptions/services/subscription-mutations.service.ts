@@ -18,7 +18,7 @@ import { displayPlanName } from '../../plans/utils/plan-deletion.util';
 import { readTrialSettings, TRIAL_CLAIM_LIMIT_MESSAGE } from '../../plans/utils/trial-settings.util';
 import { ProfileSyncQueueService } from '../../profile-sync/profile-sync-queue.service';
 import { countCommittedTrialClaimUnits } from './trial-claim-ledger.util';
-import { readPlanSecondPart, serializePlanSecondPart } from '../../plans/utils/plan-second-part.util';
+import { readPlanSecondPart, secondPartColumns } from '../../plans/utils/plan-second-part.util';
 
 interface ToggleStatusInput {
   readonly subscriptionId: string;
@@ -216,7 +216,7 @@ export class SubscriptionMutationsService {
           deviceLimit: plan.deviceLimit,
           internalSquads: plan.internalSquads,
           externalSquad: plan.externalSquad,
-          secondPart: serializePlanSecondPart(readPlanSecondPart(plan.secondPart)),
+          ...secondPartColumns(readPlanSecondPart(plan.secondPart)),
           startedAt: now,
           expiresAt,
         },

@@ -28,6 +28,7 @@ const SECOND_PROFILE_SELECT = {
   remnawaveId: true,
   remnawavePanelUsername: true,
   secondPart: true,
+  secondTrafficLimit: true,
   secondRemnawaveId: true,
   secondConfigUrl: true,
   mergedLinkToken: true,
@@ -60,7 +61,10 @@ export class SecondProfileSyncService {
     const strategy = readResetPeriod(row.planSnapshot);
     const limits = {
       expireAt: toPanelExpireAt(row.expiresAt),
-      trafficLimitBytes: toPanelTrafficLimitBytes(part.trafficLimit),
+      // The EFFECTIVE limit, not `part.trafficLimit`: that one is what the plan
+      // issued, and a traffic add-on addressed to the second part — or an
+      // operator's edit — raises the column, never the snapshot.
+      trafficLimitBytes: toPanelTrafficLimitBytes(row.secondTrafficLimit),
       hwidDeviceLimit: toPanelDeviceLimit(row.deviceLimit),
       activeInternalSquads: [...part.internalSquads],
       externalSquadUuid: row.externalSquad,

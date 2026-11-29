@@ -1990,6 +1990,13 @@ model Subscription {
   configUrl                  String?            @map("config_url")
   /// The plan's `secondPart` as it was issued; null for a subscription of one part.
   secondPart                 Json?              @map("second_part")
+  /// The second part's EFFECTIVE traffic limit in GB — what its Remnawave
+  /// profile is given; `null` = unlimited (and on a subscription of one part).
+  /// `secondPart.trafficLimit` stays what the plan issued; this is that plus
+  /// whatever a traffic add-on addressed to the second part added, or what an
+  /// operator typed. Written with `secondPart` through `secondPartColumns`
+  /// (`plans/utils/plan-second-part.util.ts`).
+  secondTrafficLimit         Int?               @map("second_traffic_limit")
   secondRemnawaveId          String?            @map("second_remnawave_id")
   secondConfigUrl            String?            @map("second_config_url")
   mergedLinkToken            String?            @unique @map("merged_link_token")
@@ -2283,6 +2290,13 @@ model SubscriptionEffectiveProjection {
   activeDeviceContribution       Int                      @default(0) @map("active_device_contribution")
   desiredTrafficLimitBytes       BigInt?                  @map("desired_traffic_limit_bytes")
   desiredDeviceLimit             Int?                     @map("desired_device_limit")
+  /// The same pair for the SECOND part of a subscription of two parts: the
+  /// ACTIVE traffic add-ons addressed to it (`applicabilitySnapshot.targetPart
+  /// = 'secondary'`), kept apart from the first part's, and the limit they
+  /// make — mirrored into `Subscription.secondTrafficLimit`. `0` and `null`
+  /// (unlimited, or no second part) on every other subscription.
+  activeSecondTrafficContributionBytes BigInt             @default(0) @map("active_second_traffic_contribution_bytes")
+  desiredSecondTrafficLimitBytes       BigInt?            @map("desired_second_traffic_limit_bytes")
   state                          EffectiveProjectionState @default(SHADOW) @map("state")
   lastAppliedRevision            BigInt?                  @map("last_applied_revision")
   lastAppliedAt                  DateTime?                @map("last_applied_at") @db.Timestamptz(3)
@@ -4330,6 +4344,11 @@ model SubscriptionTrafficReset {
   termId         String?  @map("term_id")
   addOnId        String?  @map("add_on_id")
   transactionId  String?  @map("transaction_id")
+  /// Which part's counter was zeroed on a subscription of two parts:
+  /// `primary` or `secondary`. `null` on a subscription of one part, and on
+  /// every row written before the parts were told apart. The free allowance
+  /// is counted over all of them — it is per subscription term, not per part.
+  part           String?  @map("part")
   performedAt    DateTime @default(now()) @map("performed_at") @db.Timestamptz(3)
 
   subscription Subscription @relation("SubscriptionTrafficResets", fields: [subscriptionId], references: [id], onDelete: Cascade)

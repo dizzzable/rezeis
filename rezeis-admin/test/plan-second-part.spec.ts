@@ -15,6 +15,7 @@ import {
 } from '../src/modules/plans/services/plans-admin.normalizers';
 import {
   readPlanSecondPart,
+  secondPartColumns,
   serializePlanSecondPart,
 } from '../src/modules/plans/utils/plan-second-part.util';
 import type { CreatePlanDto } from '../src/modules/plans/dto/create-plan.dto';
@@ -32,6 +33,16 @@ describe('the second part of a plan', () => {
     assert.deepEqual(readPlanSecondPart(BYPASS), BYPASS);
     assert.equal(readPlanSecondPart(null), null);
     assert.equal(readPlanSecondPart({}), null);
+  });
+
+  it('reaches a subscription as two columns written together: the part as issued and its effective limit', () => {
+    assert.deepEqual(secondPartColumns(readPlanSecondPart(BYPASS)), { secondPart: { ...BYPASS }, secondTrafficLimit: 100 });
+    assert.deepEqual(secondPartColumns(readPlanSecondPart({ ...BYPASS, trafficLimit: null })), {
+      secondPart: { ...BYPASS, trafficLimit: null },
+      secondTrafficLimit: null,
+    });
+    // A plan of one part clears both.
+    assert.deepEqual(secondPartColumns(null), { secondPart: Prisma.DbNull, secondTrafficLimit: null });
   });
 
   it('is unlimited without a positive whole limit', () => {

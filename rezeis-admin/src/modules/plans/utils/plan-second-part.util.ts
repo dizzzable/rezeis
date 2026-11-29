@@ -42,6 +42,28 @@ export function serializePlanSecondPart(
   };
 }
 
+/**
+ * The two columns a subscription's second part lives in, written TOGETHER by
+ * everything that issues a subscription or moves it onto a plan: `secondPart`
+ * is the part as the plan issued it, `secondTrafficLimit` its effective limit
+ * in GB (`null` = unlimited) — what the second Remnawave profile is given
+ * (`SecondProfileSyncService`), and what a traffic add-on addressed to the
+ * second part raises. They start equal; written apart, a subscription of two
+ * parts would hold a second part whose profile has no limit at all.
+ *
+ * Spread into a `subscription.create` / `update`: `...secondPartColumns(part)`.
+ * A plan of one part clears both.
+ */
+export function secondPartColumns(part: PlanSecondPart | null): {
+  secondPart: Prisma.InputJsonValue | typeof Prisma.DbNull;
+  secondTrafficLimit: number | null;
+} {
+  return {
+    secondPart: serializePlanSecondPart(part),
+    secondTrafficLimit: part === null ? null : part.trafficLimit,
+  };
+}
+
 export function overlappingSecondPartSquads(
   internalSquads: readonly string[],
   part: PlanSecondPart | null,

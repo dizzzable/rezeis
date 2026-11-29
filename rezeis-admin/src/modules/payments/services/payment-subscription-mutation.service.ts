@@ -75,7 +75,7 @@ import {
 import { UserNotificationsService } from '../../notifications/services/user-notifications.service';
 import { displayPlanName } from '../../plans/utils/plan-deletion.util';
 import { readTrialSettings } from '../../plans/utils/trial-settings.util';
-import { readPlanSecondPart, serializePlanSecondPart } from '../../plans/utils/plan-second-part.util';
+import { readPlanSecondPart, secondPartColumns } from '../../plans/utils/plan-second-part.util';
 import {
   patchSnapshotNumeric,
   resolveInheritedPlanLimitRefresh,
@@ -3080,7 +3080,7 @@ export class PaymentSubscriptionMutationService {
           deviceLimit: input.purchasedPlan.deviceLimit,
           internalSquads: input.purchasedPlan.internalSquads,
           externalSquad: input.purchasedPlan.externalSquad,
-          secondPart: serializePlanSecondPart(readPlanSecondPart(input.purchasedPlan.secondPart)),
+          ...secondPartColumns(readPlanSecondPart(input.purchasedPlan.secondPart)),
           deviceType: resolveDeviceType(input.transaction.deviceTypes),
           startedAt: now,
           expiresAt: calculateExpiry(now, input.selectedDurationDays),
@@ -4251,7 +4251,7 @@ export class PaymentSubscriptionMutationService {
           deviceLimit: carry.columns.deviceLimit,
           internalSquads: input.purchasedPlan.internalSquads,
           externalSquad: input.purchasedPlan.externalSquad,
-          secondPart: serializePlanSecondPart(readPlanSecondPart(input.purchasedPlan.secondPart)),
+          ...secondPartColumns(readPlanSecondPart(input.purchasedPlan.secondPart)),
           startedAt: now,
           expiresAt,
         },

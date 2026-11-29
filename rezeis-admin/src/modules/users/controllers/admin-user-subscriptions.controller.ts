@@ -106,7 +106,7 @@ import { PLAN_ASSIGNMENT_REFUSAL_CODES } from './plan-assignment-refusals';
 import type { SubscriptionSyncPanelLimits, SubscriptionSyncReadback } from './subscription-sync-readback';
 import { SUBSCRIPTION_SYNC_REFUSAL_CODES } from './subscription-sync-refusals';
 import { OPERATOR_LIMIT_SOURCE } from '../../anti-fraud/detectors/sharing-detectors';
-import { readPlanSecondPart, serializePlanSecondPart } from '../../plans/utils/plan-second-part.util';
+import { readPlanSecondPart, secondPartColumns } from '../../plans/utils/plan-second-part.util';
 
 /**
  * Longest identity we accept, in characters. A numeric 3.x id needs 20 at the
@@ -1655,7 +1655,7 @@ export class AdminUserSubscriptionsController {
           deviceLimit: plan.deviceLimit,
           internalSquads: plan.internalSquads,
           externalSquad: plan.externalSquad,
-          secondPart: serializePlanSecondPart(readPlanSecondPart(plan.secondPart)),
+          ...secondPartColumns(readPlanSecondPart(plan.secondPart)),
           startedAt,
           expiresAt,
         },

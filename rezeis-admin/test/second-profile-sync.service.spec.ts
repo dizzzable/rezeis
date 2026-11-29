@@ -56,6 +56,7 @@ const LINKED = {
   remnawaveId: '41',
   remnawavePanelUsername: 'ivan',
   secondPart: PART,
+  secondTrafficLimit: 100,
   secondRemnawaveId: null,
   secondConfigUrl: null,
   mergedLinkToken: null,
@@ -112,6 +113,17 @@ describe('the second Remnawave profile of a subscription', () => {
     });
     await limited.service.sync('sub-1');
     assert.equal('status' in (limited.calls.find((call) => call.method === 'updateUser')?.args as Row), false);
+  });
+
+  it('is given the second part\'s EFFECTIVE limit — the column an add-on or an operator raises — not the one the plan issued', async () => {
+    const raised = harness({ ...LINKED, secondTrafficLimit: 150, secondRemnawaveId: '77', mergedLinkToken: 'token' });
+    await raised.service.sync('sub-1');
+    assert.equal((raised.calls.find((call) => call.method === 'updateUser')?.args as Row)['trafficLimitBytes'], 150 * GB);
+
+    // `null` is unlimited, which Remnawave spells as 0 bytes — whatever the snapshot says.
+    const unlimited = harness({ ...LINKED, secondTrafficLimit: null });
+    await unlimited.service.sync('sub-1');
+    assert.equal((unlimited.calls.find((call) => call.method === 'createUser')?.args as Row)['trafficLimitBytes'], 0);
   });
 
   it('is deleted when the plan loses its second part or the subscription is deleted', async () => {
