@@ -7,7 +7,29 @@ import { mergeSubscriptionBodies } from '../utils/merge-subscription-bodies.util
 import { mergeSubscriptionHeaders } from '../utils/merge-subscription-lists.util';
 import { readSubscriptionClientHeaders, type SubscriptionClientHeaders } from '../utils/subscription-client-headers.util';
 
-const RELAYED_HEADERS = [
+/**
+ * The headers of a part's answer that the merged answer may carry. An
+ * allow-list, because the answer is rebuilt rather than passed through: these
+ * are the ones an app reads the subscription by, and nothing else of what
+ * Remnawave or the proxy in front of it sent crosses over.
+ *
+ * NOT here, and never to be: `content-length`, `transfer-encoding` and
+ * `content-encoding` (nor `etag` and its kind). They describe the bytes
+ * Remnawave sent. The body served is other bytes - two answers merged, already
+ * decompressed by `fetch` - and the cabinet frames its own answer; a relayed
+ * length or encoding would cut that answer short or have the app decode plain
+ * text as gzip.
+ *
+ * `x-hwid-*` are Remnawave's half of the HWID device limit
+ * (https://docs.rw/docs/features/hwid-device-limit, "HWID Headers sent by
+ * Remnawave"): what an app shows the customer when the device was turned
+ * away. They are the first part's, like every header but the usage line.
+ *
+ * The cabinet keeps its own copy of this list and drops what is not on it
+ * (reiwa `src/api/routes/merged-subscription.ts`), so a header added here has
+ * to be added there as well.
+ */
+export const MERGED_SUBSCRIPTION_HEADERS = [
   'content-type',
   'content-disposition',
   'subscription-userinfo',
@@ -17,6 +39,10 @@ const RELAYED_HEADERS = [
   'support-url',
   'announce',
   'routing',
+  'x-hwid-active',
+  'x-hwid-not-supported',
+  'x-hwid-max-devices-reached',
+  'x-hwid-limit',
 ] as const;
 
 const PART_TIMEOUT_MS = 10_000;
@@ -83,7 +109,7 @@ async function fetchPart(url: string, clientHeaders: SubscriptionClientHeaders):
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const headers: Record<string, string> = {};
-  for (const name of RELAYED_HEADERS) {
+  for (const name of MERGED_SUBSCRIPTION_HEADERS) {
     const value = response.headers.get(name);
     if (value !== null) headers[name] = value;
   }
