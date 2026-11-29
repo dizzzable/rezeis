@@ -33,10 +33,12 @@ import {
   recordConsumedTrialSubscription,
 } from '../../subscriptions/services/trial-claim-ledger.util';
 import { ImportSummary } from '../interfaces/import-summary.interface';
+import { loadSecondProfileIndex } from '../../profile-sync/second-profile-ownership.util';
 import { panelProfileClaims } from './remnawave-importer.service';
 import {
   buildPanelLookup,
   isLivePanelStatus,
+  namesSecondProfile,
   overlaidProfileFactsColumns,
   panelSubscriptionState,
   reconcileMissingPanelStatus,
@@ -251,8 +253,11 @@ export class AltshopImporterService {
     const webAccountByTelegramId = firstByKey(input.webAccounts ?? [], (row) => row.user_telegram_id);
     const subscriptionsByTelegramId = groupBy(subscriptions, (row) => row.user_telegram_id);
     const transactionsByTelegramId = groupBy(transactions, (row) => row.user_telegram_id);
-    const panelLookup = await buildPanelLookup(() =>
-      this.remnawaveApiService.strictGetAllPanelUsers(),
+    const panelLookup = await buildPanelLookup(
+      () => this.remnawaveApiService.strictGetAllPanelUsers(),
+      // The second profiles of this install's subscriptions of two parts: a
+      // backup row is never linked to one (`namesSecondProfile`).
+      () => loadSecondProfileIndex(this.prismaService),
     );
 
     // …and only if it is the panel these customers were actually on. On a
@@ -641,6 +646,12 @@ export class AltshopImporterService {
             (uuid) => this.remnawaveApiService.getPanelUser(uuid),
             this.panelAbsenceProbe(),
           );
+    // The second profile of a subscription of two parts here is never a
+    // backup row's profile (`namesSecondProfile`). It carries no Telegram id,
+    // so the owner check below would let it through.
+    if (namesSecondProfile(panelLookup, panelAnchor, panel)) {
+      return { outcome: 'panel-owner-mismatch', leftUnlinked: false };
+    }
     if (
       panel &&
       panel.telegramId !== null &&

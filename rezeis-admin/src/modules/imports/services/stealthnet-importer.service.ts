@@ -24,10 +24,12 @@ import {
 } from '../../remnawave/services/term-model-readback';
 import { panelTrafficLimitToGb } from '../../remnawave/utils/panel-traffic-limit.util';
 import { ImportSummary } from '../interfaces/import-summary.interface';
+import { loadSecondProfileIndex } from '../../profile-sync/second-profile-ownership.util';
 import { panelProfileClaims } from './remnawave-importer.service';
 import { StealthnetReferralSyncService } from './stealthnet-referral-sync.service';
 import {
   buildPanelLookup,
+  namesSecondProfile,
   overlaidProfileFactsColumns,
   panelSubscriptionState,
   reconcileMissingPanelStatus,
@@ -166,8 +168,11 @@ export class StealthnetImporterService {
     // the bulk read refusing rather than shortening (see `buildPanelLookup`)
     // AND on the per-UUID fallback proving a 404 before it calls a profile gone
     // (see `panelAbsenceProbe`).
-    const panelLookup = await buildPanelLookup(() =>
-      this.remnawaveApiService.strictGetAllPanelUsers(),
+    const panelLookup = await buildPanelLookup(
+      () => this.remnawaveApiService.strictGetAllPanelUsers(),
+      // The second profiles of this install's subscriptions of two parts: a
+      // backup row is never linked to one (`namesSecondProfile`).
+      () => loadSecondProfileIndex(this.prismaService),
     );
 
     // …and only if it is the panel these customers were actually on. Every
@@ -666,6 +671,15 @@ export class StealthnetImporterService {
             (uuid) => this.remnawaveApiService.getPanelUser(uuid),
             this.panelAbsenceProbe(),
           );
+    // The second profile of a subscription of two parts here is never a
+    // backup row's profile (`namesSecondProfile`). Nothing else in this
+    // importer asks whose the profile is, and the row would be written with
+    // that profile's id as its own link.
+    if (namesSecondProfile(panelLookup, panelAnchor, panel)) {
+      throw new Error(
+        `panel profile ${String(panelAnchor)} is the second part of a subscription of this panel, not this client's profile`,
+      );
+    }
     const backupExpiresAt = parseOptionalDate(sub.expire_at);
     const dataShared = panel
       ? (() => {

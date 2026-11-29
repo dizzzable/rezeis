@@ -19,6 +19,8 @@ describe('StealthnetImporterService live panel overlay', () => {
           updateMany: async () => ({ count: 0 }),
         },
         subscription: {
+          // `loadSecondProfileIndex`: no subscription here has a second part.
+          findMany: async () => [],
           findFirst: async () => ({ id: 'sub-1', userId: 'user-1' }),
           update: async (input: { data: Record<string, unknown> }) => subscriptionUpdates.push(input),
         },

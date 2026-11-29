@@ -100,6 +100,8 @@ function fakes(options: FakeOptions = {}): Fakes {
   let seq = 0;
 
   const subscription = {
+    // `loadSecondProfileIndex`: no subscription here has a second part.
+    findMany: async () => [],
     // The importers ask two different questions depending on the verdict: by
     // panel identity on the same panel, by their own import stamp on a foreign
     // one. Only the second is answered from `alreadyHere`.

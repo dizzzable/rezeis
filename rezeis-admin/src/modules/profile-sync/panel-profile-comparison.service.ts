@@ -18,6 +18,7 @@ import {
   readProfileSubscriptionMarkers,
   subscriptionMarkerAllows,
 } from './panel-owner-marker';
+import { loadSecondProfileIndex, secondProfileCandidateOf } from './second-profile-ownership.util';
 
 /** How many ids one `IN` list carries. Bounds a statement, not the comparison. */
 const COMPARISON_BATCH = 1000;
@@ -149,7 +150,11 @@ export interface PanelProfileComparison {
   /** `partial`: Remnawave's list stopped at the read ceiling, so nothing was linked. */
   readonly readOutcome: 'complete' | 'partial';
   readonly profilesRead: number;
-  /** Profiles with no single `reiwa_id` line (or no numeric id): not compared, not listed. */
+  /**
+   * Profiles with no single `reiwa_id` line (or no numeric id): not compared, not listed.
+   * The second profile of a subscription of two parts is not one of them: it is
+   * not compared at all, and counted only in `profilesRead`.
+   */
   readonly profilesWithoutOwner: number;
   readonly autoLinked: number;
   /** Customers with an extra profile — including the ones linked by this run. */
@@ -401,10 +406,24 @@ export class PanelProfileComparisonService {
     }
     const { users, complete } = read.value;
 
+    // ── 0. The second profiles of subscriptions of two parts ──────────────
+    //
+    // NEVER COMPARED (`second-profile-ownership.util.ts`). Such a profile is
+    // half of a subscription whose row links the OTHER profile, so by this
+    // comparison's own test — "does a live row of its owner link it?" — it is
+    // always extra. With a `reiwa_id` line on it (an operator's edit) it would
+    // be listed under its customer, and when that customer also had one
+    // subscription without a link it would be LINKED to it: the second part of
+    // one subscription made the profile of another. Without the line it is not
+    // a profile without an owner either — its owner is the subscription — so it
+    // is not counted among those. Asked first, on either proof.
+    const secondProfiles = await loadSecondProfileIndex(this.prismaService);
+
     // ── 1. Every profile that names an owner, by owner ────────────────────
     const byOwner = new Map<string, OwnedProfile[]>();
     let withoutOwner = 0;
     for (const user of users) {
+      if (secondProfiles.isSecondProfile(secondProfileCandidateOf(user))) continue;
       const panelId = panelIdOf(user);
       const owner = readProfileOwnerMarker(user.description);
       if (panelId === null || owner === null) {

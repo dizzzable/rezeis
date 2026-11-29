@@ -31,6 +31,8 @@ describe('AltshopImporterService', () => {
     const service = createService({
       user: { findUnique: async () => ({ id: 'user-1' }), update: async () => undefined },
       subscription: {
+        // `loadSecondProfileIndex`: no subscription here has a second part.
+        findMany: async () => [],
         findFirst: async () => ({ id: 'subscription-1', userId: 'user-other', planSnapshot: {} }),
         update: async (value: Prisma.SubscriptionUpdateArgs) => updates.push(value),
       },
@@ -49,6 +51,8 @@ describe('AltshopImporterService', () => {
     const service = createService({
       user: { findUnique: async () => ({ id: 'user-1' }), update: async () => undefined },
       subscription: {
+        // `loadSecondProfileIndex`: no subscription here has a second part.
+        findMany: async () => [],
         findFirst: async () => ({ id: 'subscription-1', userId: 'user-1', planSnapshot: { planId: 'target-plan' } }),
         update: async (value: SubscriptionPlanSnapshotUpdate) => updates.push(value),
       },
@@ -63,7 +67,7 @@ describe('AltshopImporterService', () => {
     const service = createService(
       {
         user: { findUnique: async () => ({ id: 'user-1' }), update: async () => undefined },
-        subscription: { findFirst: async () => null, create: async () => ({ id: 'sub-1' }) },
+        subscription: { findMany: async () => [], findFirst: async () => null, create: async () => ({ id: 'sub-1' }) },
         importRecord: { create: async (input: ImportRecordCreate) => {
           summaries.push(input.data.result);
           return { id: 'import-1' };
@@ -80,7 +84,7 @@ describe('AltshopImporterService', () => {
     let consumedClaimExists = false;
     const service = createService({
       user: { findUnique: async () => ({ id: 'user-1' }), update: async () => undefined },
-      subscription: { findFirst: async () => null },
+      subscription: { findMany: async () => [], findFirst: async () => null },
       importRecord: { create: async () => ({ id: 'import-1' }) },
       $transaction: async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) =>
         callback(
@@ -128,7 +132,7 @@ describe('AltshopImporterService', () => {
         },
         update: async () => undefined,
       },
-      subscription: { findFirst: async () => null },
+      subscription: { findMany: async () => [], findFirst: async () => null },
       transaction: {
         findUnique: async () => null,
         create: async (input: Prisma.TransactionCreateArgs) => {
@@ -172,7 +176,7 @@ describe('AltshopImporterService', () => {
         findUnique: async (input: UserByTelegramId) => ({ id: input.where.telegramId === 1n ? 'partner' : 'referred' }),
         update: async () => undefined,
       },
-      subscription: { findFirst: async () => null },
+      subscription: { findMany: async () => [], findFirst: async () => null },
       referral: {
         findUnique: async () => null,
         create: async (row: Prisma.ReferralCreateArgs) => {
@@ -199,7 +203,7 @@ describe('AltshopImporterService', () => {
     const partnerTransactions: Prisma.PartnerTransactionCreateArgs[] = [];
     const service = createService({
       user: { findUnique: async () => ({ id: 'partner-user' }), update: async () => undefined },
-      subscription: { findFirst: async () => null },
+      subscription: { findMany: async () => [], findFirst: async () => null },
       partner: { findUnique: async () => null, create: async () => ({ id: 'partner-1' }) },
       partnerTransaction: {
         findUnique: async () => null,
@@ -221,7 +225,7 @@ describe('AltshopImporterService', () => {
     const summaries: ImportSummary[] = [];
     const service = createService({
       user: { findUnique: async () => ({ id: 'user-1' }), update: async () => undefined },
-      subscription: { findFirst: async () => null },
+      subscription: { findMany: async () => [], findFirst: async () => null },
       partnerTransaction: {
         findUnique: async () => null,
         create: async (row: Prisma.PartnerTransactionCreateArgs) => created.push(row),
@@ -279,6 +283,8 @@ interface AltshopPrismaSurface {
     readonly update: StubWrite;
   };
   readonly subscription: {
+    /** `loadSecondProfileIndex`: the rows with a second part, read once per run. */
+    readonly findMany: (...args: never[]) => PromiseLike<readonly unknown[]>;
     readonly findFirst: StubRead<Pick<Subscription, 'id' | 'userId' | 'planSnapshot'>>;
     readonly update: StubWrite;
     readonly create: StubWriteReturning<Pick<Subscription, 'id'>>;

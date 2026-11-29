@@ -32,6 +32,8 @@ describe('RemnashopImporterService', () => {
         update: async () => undefined,
       },
       subscription: {
+        // `loadSecondProfileIndex`: no subscription here has a second part.
+        findMany: async () => [],
         findFirst: async () => ({ id: 'subscription-1', userId: 'another-user', planSnapshot: null }),
         update: async (input: Prisma.SubscriptionUpdateArgs) => subscriptionUpdates.push(input),
       },
@@ -66,6 +68,8 @@ describe('RemnashopImporterService', () => {
         update: async () => undefined,
       },
       subscription: {
+        // `loadSecondProfileIndex`: no subscription here has a second part.
+        findMany: async () => [],
         findFirst: async () => ({
           id: 'subscription-1',
           userId: 'user-matched',
@@ -98,7 +102,7 @@ describe('RemnashopImporterService', () => {
     const service = createService(
       {
         user: { findUnique: async () => ({ id: 'user-matched' }), update: async () => undefined },
-        subscription: { findFirst: async () => null, create: async () => ({ id: 'sub-1' }) },
+        subscription: { findMany: async () => [], findFirst: async () => null, create: async () => ({ id: 'sub-1' }) },
         referral: { findUnique: async () => null },
         partnerReferral: { findFirst: async () => null },
         referralReward: { findUnique: async () => null },
@@ -121,7 +125,7 @@ describe('RemnashopImporterService', () => {
     let consumedClaimExists = false;
     const service = createService({
       user: { findUnique: async () => ({ id: 'user-1' }), update: async () => undefined },
-      subscription: { findFirst: async () => null },
+      subscription: { findMany: async () => [], findFirst: async () => null },
       referral: { findUnique: async () => null },
       partnerReferral: { findFirst: async () => null },
       referralReward: { findUnique: async () => null },
@@ -168,7 +172,7 @@ describe('RemnashopImporterService', () => {
     const users = new Map<bigint, string>([[100000001n, 'referrer'], [100000002n, 'referred']]);
     const service = createService({
       user: { findUnique: async (input: UserByTelegramId) => userRow(users, input), update: async () => undefined },
-      subscription: { findFirst: async () => null },
+      subscription: { findMany: async () => [], findFirst: async () => null },
       referral: { findUnique: async () => null, create: async () => assert.fail('must not create referral') },
       partnerReferral: { findFirst: async () => ({ id: 'partner-attribution' }) },
       referralReward: { findUnique: async () => null },
@@ -198,7 +202,7 @@ describe('RemnashopImporterService', () => {
         findUnique: async (input: UserByTelegramId) => userRow(userByTelegram, input),
         update: async () => undefined,
       },
-      subscription: { findFirst: async () => null },
+      subscription: { findMany: async () => [], findFirst: async () => null },
       transaction: {
         findUnique: async () => null,
         create: async (input: Prisma.TransactionCreateArgs) => {
@@ -321,6 +325,8 @@ interface RemnashopPrismaSurface {
     readonly update: StubWrite;
   };
   readonly subscription: {
+    /** `loadSecondProfileIndex`: the rows with a second part, read once per run. */
+    readonly findMany: (...args: never[]) => PromiseLike<readonly unknown[]>;
     readonly findFirst: StubRead<Pick<Subscription, 'id' | 'userId' | 'planSnapshot'>>;
     readonly update: StubWrite;
     readonly create: StubWriteReturning<Pick<Subscription, 'id'>>;

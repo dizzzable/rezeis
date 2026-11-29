@@ -28,10 +28,12 @@ import {
   recordConsumedTrialSubscription,
 } from '../../subscriptions/services/trial-claim-ledger.util';
 import { ImportSummary } from '../interfaces/import-summary.interface';
+import { loadSecondProfileIndex } from '../../profile-sync/second-profile-ownership.util';
 import { panelProfileClaims } from './remnawave-importer.service';
 import {
   buildPanelLookup,
   isLivePanelStatus,
+  namesSecondProfile,
   overlaidProfileFactsColumns,
   panelSubscriptionState,
   reconcileMissingPanelStatus,
@@ -250,8 +252,11 @@ export class RemnashopImporterService {
     // bulk ceiling via per-UUID fallback; fail-soft to backup if unreachable —
     // which now includes a read the adapter could not vouch for, so a lossy
     // bulk read can no longer masquerade as "these profiles are gone").
-    const panelLookup = await buildPanelLookup(() =>
-      this.remnawaveApiService.strictGetAllPanelUsers(),
+    const panelLookup = await buildPanelLookup(
+      () => this.remnawaveApiService.strictGetAllPanelUsers(),
+      // The second profiles of this install's subscriptions of two parts: a
+      // backup row is never linked to one (`namesSecondProfile`).
+      () => loadSecondProfileIndex(this.prismaService),
     );
 
     // …and only if it is the panel these customers were actually on. On a
@@ -615,6 +620,12 @@ export class RemnashopImporterService {
               (uuid) => this.remnawaveApiService.getPanelUser(uuid),
               this.panelAbsenceProbe(),
             );
+      // The second profile of a subscription of two parts here is never a
+      // backup row's profile (`namesSecondProfile`). It carries no Telegram
+      // id, so the owner check below would let it through.
+      if (namesSecondProfile(panelLookup, panelAnchor, panel)) {
+        return { outcome: 'panel-owner-mismatch', leftUnlinked: false };
+      }
       // A donor backup is only a snapshot. It cannot authorize a transfer of a
       // live profile or overwrite an existing local ownership relation.
       if (panel && panel.telegramId !== null && panel.telegramId !== expectedTelegramId) {

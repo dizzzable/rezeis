@@ -30,9 +30,11 @@ import {
   withoutWithheldReadbackFields,
 } from '../../remnawave/services/term-model-readback';
 import { ImportSummary } from '../interfaces/import-summary.interface';
+import { loadSecondProfileIndex } from '../../profile-sync/second-profile-ownership.util';
 import { panelProfileClaims } from './remnawave-importer.service';
 import {
   buildPanelLookup,
+  namesSecondProfile,
   overlaidProfileFactsColumns,
   panelSubscriptionState,
   reconcileMissingPanelStatus,
@@ -117,8 +119,11 @@ export class BedolagaImporterService {
     };
 
     // The live panel is the truth about who is still connected. Read once.
-    const panelLookup = await buildPanelLookup(() =>
-      this.remnawaveApiService.strictGetAllPanelUsers(),
+    const panelLookup = await buildPanelLookup(
+      () => this.remnawaveApiService.strictGetAllPanelUsers(),
+      // The second profiles of this install's subscriptions of two parts: a
+      // backup row is never linked to one (`namesSecondProfile`).
+      () => loadSecondProfileIndex(this.prismaService),
     );
 
     // …but only if it is the panel these customers were actually on. Decided
@@ -612,6 +617,15 @@ export class BedolagaImporterService {
             (id) => this.remnawaveApiService.getPanelUser(id),
             this.panelAbsenceProbe(),
           );
+
+    // The second profile of a subscription of two parts here is never a dump
+    // row's profile (`namesSecondProfile`). It carries no Telegram id, so the
+    // owner check below would let it through.
+    if (namesSecondProfile(panelLookup, panelAnchor, panel)) {
+      throw new Error(
+        `panel profile ${String(panelAnchor)} is the second part of a subscription of this panel, not a profile of ${String(donor.telegram_id)}`,
+      );
+    }
 
     // The local check above only sees rows we already have; on a first import
     // there are none. This one asks the PANEL who the profile belongs to. A
