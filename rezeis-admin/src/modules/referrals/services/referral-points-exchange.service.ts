@@ -14,6 +14,7 @@ import {
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { SubscriptionTermHooksService } from '../../add-on-entitlements/services/subscription-term-hooks.service';
 import { displayPlanName } from '../../plans/utils/plan-deletion.util';
+import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
 import { PointsWalletService } from '../../points/services/points-wallet.service';
 import { ProfileSyncQueueService } from '../../profile-sync/profile-sync-queue.service';
 import { patchSnapshotNumeric } from '../../subscriptions/services/plan-inherited-limits.util';
@@ -425,10 +426,12 @@ export class ReferralPointsExchangeService {
             trafficLimitStrategy: true,
             internalSquads: true,
             externalSquad: true,
+            secondPart: true,
             deletedAt: true,
           },
         });
         if (plan === null) throw new BadRequestException('Gift subscription plan not found');
+        const secondPart = readPlanSecondPart(plan.secondPart);
         await this.spendPoints(input.tx, input.input.userId, input.pointsToCharge, input.exchangeId, input.input.type);
         const giftCode = generateExchangePromoCode();
         const gift = await input.tx.promocode.create({
@@ -445,6 +448,11 @@ export class ReferralPointsExchangeService {
                 ...plan,
                 name: displayPlanName(plan),
               }) as Record<string, unknown>),
+              // The plan's second part beside its squads: the gift's
+              // subscription gets both.
+              ...(secondPart === null
+                ? {}
+                : { secondPart: { ...secondPart, internalSquads: [...secondPart.internalSquads] } }),
               duration: giftConfig.giftDurationDays,
             } as Prisma.InputJsonValue,
             maxActivations: 1,

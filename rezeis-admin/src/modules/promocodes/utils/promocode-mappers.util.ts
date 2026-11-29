@@ -12,6 +12,7 @@ import {
   PromocodeInterface,
   PromocodePlanSnapshotInterface,
 } from '../interfaces/promocode.interface';
+import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
 
 type PromocodeWithCount = Promocode & {
   readonly _count?: { readonly activations: number };
@@ -81,6 +82,7 @@ export function parsePromocodePlanSnapshot(
   if (typeof candidate.id !== 'string' || candidate.id.length === 0) {
     return null;
   }
+  const secondPart = readPlanSecondPart(candidate.secondPart);
   return {
     id: candidate.id,
     name: typeof candidate.name === 'string' ? candidate.name : '',
@@ -111,6 +113,9 @@ export function parsePromocodePlanSnapshot(
     description:
       typeof candidate.description === 'string' ? candidate.description : null,
     icon: typeof candidate.icon === 'string' ? candidate.icon : null,
+    // Only when the snapshot carries one, so a snapshot of one part reads
+    // exactly as it always has.
+    ...(secondPart === null ? {} : { secondPart }),
   };
 }
 

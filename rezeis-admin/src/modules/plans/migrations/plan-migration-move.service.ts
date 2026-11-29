@@ -20,6 +20,7 @@ import { SubscriptionTermService } from '../../add-on-entitlements/services/subs
 import { OPERATOR_LIMIT_SOURCE } from '../../anti-fraud/detectors/sharing-detectors';
 import { ProfileSyncQueueService } from '../../profile-sync/profile-sync-queue.service';
 import { isRetryableTransactionConflict } from '../../referrals/services/referral-qualification.service';
+import { readPlanSecondPart, serializePlanSecondPart } from '../utils/plan-second-part.util';
 import { subscriptionsOnPlanWhere } from '../utils/subscriptions-on-plan.util';
 import {
   PLAN_MIGRATION_BENIGN_SKIP_REASONS,
@@ -542,6 +543,9 @@ export class PlanMigrationMoveService {
         deviceLimit: computed.after.deviceLimit,
         internalSquads: [...computed.after.internalSquads],
         externalSquad: computed.after.externalSquad,
+        // Q's second part, or none: the next sync creates, follows or removes
+        // the second profile to match.
+        secondPart: serializePlanSecondPart(readPlanSecondPart(target.secondPart)),
         isTrial: computed.after.isTrial,
       },
     });

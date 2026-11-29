@@ -13,6 +13,7 @@ import type { RecomputeProjectionResult } from '../../add-on-entitlements/servic
 import { SubscriptionTermHooksService } from '../../add-on-entitlements/services/subscription-term-hooks.service';
 import type { PlanChangeTarget } from '../../add-on-entitlements/services/subscription-term.service';
 import { numericColumnsFromProjection } from '../../plans/migrations/plan-migration-compute.util';
+import { readPlanSecondPart, serializePlanSecondPart } from '../../plans/utils/plan-second-part.util';
 import { ProfileSyncQueueService } from '../../profile-sync/profile-sync-queue.service';
 import { carryImportDomainKeys } from '../utils/import-domain-snapshot.util';
 
@@ -90,7 +91,11 @@ class BulkAssignmentSkip {
 }
 
 /** The plan as {@link BulkPlanAssignmentService.assignPlan} loads it: the row and its active durations. */
-type AssignedPlan = PlanChangeTarget & { readonly durations: ReadonlyArray<{ readonly days: number }> };
+type AssignedPlan = PlanChangeTarget & {
+  readonly durations: ReadonlyArray<{ readonly days: number }>;
+  /** `Plan.secondPart`; copied with the squads (`readPlanSecondPart`). */
+  readonly secondPart?: Prisma.JsonValue;
+};
 
 export interface BulkPlanAssignmentInput {
   /** Plan ID to assign */
@@ -431,6 +436,8 @@ export class BulkPlanAssignmentService {
             deviceLimit: carry.columns.deviceLimit,
             internalSquads: [...plan.internalSquads],
             externalSquad: plan.externalSquad,
+            // The plan's second part with its squads, or none for one part.
+            secondPart: serializePlanSecondPart(readPlanSecondPart(plan.secondPart)),
             // The plan's snapshot, with the import's own keys of the one read
             // under the lock carried across (`carryImportDomainKeys`): replaced
             // wholesale it lost `sourceSubscriptionId`, and on an installation

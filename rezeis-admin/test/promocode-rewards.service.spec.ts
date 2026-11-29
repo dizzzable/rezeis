@@ -1,10 +1,16 @@
+import 'reflect-metadata';
+
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { PromocodeAvailability, PromocodeRewardType, SubscriptionStatus } from '@prisma/client';
+import { Prisma, PromocodeAvailability, PromocodeRewardType, SubscriptionStatus } from '@prisma/client';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 
+import { PromocodePlanSnapshotDto } from '../src/modules/promocodes/dto/promocode-plan-snapshot.dto';
 import { PromocodeInterface } from '../src/modules/promocodes/interfaces/promocode.interface';
 import { PromocodeRewardsService } from '../src/modules/promocodes/services/promocode-rewards.service';
+import { parsePromocodePlanSnapshot } from '../src/modules/promocodes/utils/promocode-mappers.util';
 import { NOT_IN_TERM_MODEL } from './helpers/term-model-hooks';
 
 function buildPromocode(overrides: Partial<PromocodeInterface> = {}): PromocodeInterface {
@@ -166,5 +172,100 @@ describe('PromocodeRewardsService', () => {
       (createCalls[0] as { data: { internalSquads: string[] } }).data.internalSquads,
       ['squad-a'],
     );
+    // A snapshot of one part mints a subscription of one part.
+    assert.equal((createCalls[0] as { data: { secondPart: unknown } }).data.secondPart, Prisma.DbNull);
+  });
+
+  it('gives a subscription minted from a snapshot of two parts its second part', async () => {
+    const secondPart = {
+      internalSquads: ['squad-bypass'],
+      trafficLimit: 50,
+      primaryLabel: 'Обычные',
+      serverLabel: 'Обход',
+      shownInApp: 'secondary',
+    } as const;
+    // As stored in `Promocode.plan` and read back: the second part beside the squads.
+    const plan = parsePromocodePlanSnapshot({
+      id: 'plan-1',
+      name: 'Premium',
+      type: 'BOTH',
+      trafficLimit: 100,
+      deviceLimit: 5,
+      trafficLimitStrategy: 'NO_RESET',
+      internalSquads: ['squad-a'],
+      externalSquad: null,
+      duration: 30,
+      secondPart,
+    });
+    assert.deepStrictEqual(plan?.secondPart, secondPart);
+    const createCalls: Array<{ data: { internalSquads: string[]; secondPart: unknown } }> = [];
+    const service = new PromocodeRewardsService(NOT_IN_TERM_MODEL as never);
+
+    const result = await service.applyReward({
+      transactionClient: {
+        subscription: {
+          create: async (args: { data: { internalSquads: string[]; secondPart: unknown } }) => {
+            createCalls.push(args);
+            return { id: 'new-sub-1' };
+          },
+        },
+        user: { updateMany: async () => ({ count: 1 }) },
+        profileSyncJob: { create: async () => ({ id: 'sync-1' }) },
+      } as never,
+      promocode: buildPromocode({ rewardType: PromocodeRewardType.SUBSCRIPTION, reward: null, plan }),
+      userId: 'user-1',
+      targetSubscriptionId: null,
+    });
+
+    assert.equal(result.applied, true);
+    assert.deepStrictEqual(createCalls[0]?.data.internalSquads, ['squad-a']);
+    assert.deepStrictEqual(createCalls[0]?.data.secondPart, secondPart);
+  });
+
+  it('reads a snapshot without a usable second part as a plan of one part', () => {
+    const base = {
+      id: 'plan-1',
+      name: 'Premium',
+      type: 'BOTH',
+      deviceLimit: 5,
+      trafficLimitStrategy: 'NO_RESET',
+      internalSquads: ['squad-a'],
+    };
+    // Stored before plans had one, an explicit null, and one with no squads.
+    for (const secondPart of [undefined, null, { internalSquads: [], primaryLabel: 'A', serverLabel: 'B' }]) {
+      const plan = parsePromocodePlanSnapshot(secondPart === undefined ? base : { ...base, secondPart });
+      assert.notEqual(plan, null);
+      assert.equal('secondPart' in (plan as object), false);
+    }
+  });
+
+  it('lets the panel form send the second part in the snapshot, and checks its shape', async () => {
+    const snapshot = {
+      id: 'plan-1',
+      name: 'Premium',
+      type: 'BOTH',
+      deviceLimit: 5,
+      trafficLimit: 100,
+      trafficLimitStrategy: 'NO_RESET',
+      internalSquads: ['squad-a'],
+      externalSquad: null,
+      duration: 30,
+    };
+    // The global pipe's own options: an undeclared key is a refusal.
+    const errorsOf = (raw: Record<string, unknown>) =>
+      validate(plainToInstance(PromocodePlanSnapshotDto, raw), { whitelist: true, forbidNonWhitelisted: true });
+    const secondPart = {
+      internalSquads: ['squad-bypass'],
+      trafficLimit: null,
+      primaryLabel: 'Обычные',
+      serverLabel: 'Обход',
+      shownInApp: 'secondary',
+    };
+
+    assert.deepStrictEqual(await errorsOf({ ...snapshot, secondPart }), []);
+    assert.deepStrictEqual(await errorsOf({ ...snapshot, secondPart: null }), []);
+    assert.deepStrictEqual(await errorsOf(snapshot), []);
+    const refused = await errorsOf({ ...snapshot, secondPart: { ...secondPart, internalSquads: [] } });
+    assert.equal(refused[0]?.property, 'secondPart');
   });
 });

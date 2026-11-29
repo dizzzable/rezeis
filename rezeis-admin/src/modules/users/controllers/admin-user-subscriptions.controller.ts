@@ -578,6 +578,9 @@ export class AdminUserSubscriptionsController {
       const planInternalSquads = Array.isArray(plan.internalSquads) ? [...plan.internalSquads] : [];
       data.internalSquads = planInternalSquads;
       data.externalSquad = plan.externalSquad ?? null;
+      // The second part with them: the plan's, or none for a plan of one part
+      // (the next sync then removes a second profile the old plan gave).
+      data.secondPart = serializePlanSecondPart(readPlanSecondPart(plan.secondPart));
       writtenLimits.internalSquads = planInternalSquads;
       writtenLimits.externalSquad = plan.externalSquad ?? null;
       assignedPlanLimits = { trafficLimit: plan.trafficLimit, deviceLimit: plan.deviceLimit };

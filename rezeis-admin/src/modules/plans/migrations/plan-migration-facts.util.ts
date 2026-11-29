@@ -84,6 +84,7 @@ export const MIGRATION_TARGET_SELECT = {
   trafficLimitStrategy: true,
   internalSquads: true,
   externalSquad: true,
+  secondPart: true,
 } as const satisfies Prisma.PlanSelect;
 
 export type MigrationTargetRow = Prisma.PlanGetPayload<{ select: typeof MIGRATION_TARGET_SELECT }>;

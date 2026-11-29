@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Separator } from '@/components/ui/separator'
-import { usePlans } from '@/features/plans/plans-api'
+import { usePlans, type PlanSecondPart } from '@/features/plans/plans-api'
 
 const REWARD_TYPES = [
   'DURATION',
@@ -47,6 +47,11 @@ export interface PromocodePlanSnapshot {
   duration?: number
   tag?: string | null
   description?: string | null
+  /**
+   * The plan's second part, frozen with its squads: the subscription the code
+   * mints gets both. Absent for a plan of one part.
+   */
+  secondPart?: PlanSecondPart
 }
 
 /**
@@ -229,6 +234,14 @@ export function PromocodeForm({ promo, onSubmit, isLoading }: Props) {
         ...(selectedDuration ? { duration: Number.parseInt(selectedDuration, 10) } : {}),
         tag: selectedPlan.tag,
         description: selectedPlan.description,
+        ...(selectedPlan.secondPart
+          ? {
+              secondPart: {
+                ...selectedPlan.secondPart,
+                internalSquads: [...selectedPlan.secondPart.internalSquads],
+              },
+            }
+          : {}),
       }
     }
     // Plan-eligibility filter only applies to subscription-targeting rewards.

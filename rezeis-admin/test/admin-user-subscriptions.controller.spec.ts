@@ -9,7 +9,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { SubscriptionStatus, SyncAction, SyncJobStatus } from '@prisma/client';
+import { Prisma, SubscriptionStatus, SyncAction, SyncJobStatus } from '@prisma/client';
 
 import {
   strictOk,
@@ -2257,6 +2257,43 @@ describe('subscription limit edits are recorded', () => {
       (harness.txUpdates[0]?.planSnapshot as { readonly deviceLimit: number }).deviceLimit,
       10,
     );
+    // A plan of one part: whatever second part the old plan gave goes with it.
+    assert.equal(harness.txUpdates[0]?.secondPart, Prisma.DbNull);
+  });
+
+  it('gives the assigned plan\'s second part with its squads, and an individual edit none', async () => {
+    const secondPart = {
+      internalSquads: ['squad-bypass'],
+      trafficLimit: 50,
+      primaryLabel: 'Обычные',
+      serverLabel: 'Обход',
+      shownInApp: 'secondary',
+    };
+    const assigned = editorHarness({
+      plan: {
+        id: 'plan-2',
+        name: 'Pro',
+        tag: null,
+        type: 'TRAFFIC',
+        icon: null,
+        trafficLimit: 500,
+        deviceLimit: 10,
+        trafficLimitStrategy: 'MONTH',
+        internalSquads: ['squad-b'],
+        externalSquad: null,
+        secondPart,
+      },
+    });
+
+    await assigned.controller.updateSubscription('sub-1', { planId: 'plan-2' }, ACTING_ADMIN, ACTING_REQUEST);
+
+    assert.deepStrictEqual(assigned.txUpdates[0]?.internalSquads, ['squad-b']);
+    assert.deepStrictEqual(assigned.txUpdates[0]?.secondPart, secondPart);
+
+    // Limits typed by hand name no plan: the second part is not theirs to move.
+    const edited = editorHarness();
+    await edited.controller.updateSubscription('sub-1', { deviceLimit: 5 }, ACTING_ADMIN, ACTING_REQUEST);
+    assert.equal('secondPart' in (edited.txUpdates[0] ?? {}), false);
   });
 
   it('tells the trigger that a human set the device limit', async () => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { SubscriptionStatus, SyncAction } from '@prisma/client';
+import { Prisma, SubscriptionStatus, SyncAction } from '@prisma/client';
 
 import {
   BulkPlanAssignmentService,
@@ -71,6 +71,55 @@ describe('BulkPlanAssignmentService', () => {
       select: { id: true },
     }]);
     assert.deepStrictEqual(enqueued, ['sync-plan-1']);
+  });
+
+  it('gives the subscription the plan\'s second part with its squads, or none for a plan of one part', async () => {
+    const secondPart = {
+      internalSquads: ['squad-bypass'],
+      trafficLimit: 50,
+      primaryLabel: 'Обычные',
+      serverLabel: 'Обход',
+      shownInApp: 'secondary',
+    };
+    const importedSnapshot = { importedFrom: 'remnawave' };
+    for (const planSecondPart of [secondPart, null]) {
+      const updates: Array<{ data: Record<string, unknown> }> = [];
+      const db = {
+        plan: {
+          findUnique: async () => ({
+            id: 'plan-1', name: 'Plan', tag: null, type: 'BOTH', trafficLimit: 100, deviceLimit: 3,
+            trafficLimitStrategy: 'NO_RESET', internalSquads: ['squad-1'], externalSquad: null,
+            secondPart: planSecondPart, isActive: true, durations: [{ days: 30 }],
+          }),
+        },
+        subscription: {
+          findMany: async () => [{
+            id: 'sub-1', status: SubscriptionStatus.ACTIVE, remnawaveId: 'panel-user-1',
+            planSnapshot: importedSnapshot,
+          }],
+          findUnique: async () => ({ trafficLimit: 40, deviceLimit: 9, planSnapshot: importedSnapshot }),
+          update: async (input: { data: Record<string, unknown> }) => updates.push(input),
+        },
+        subscriptionEffectiveProjection: { findUnique: async () => null },
+        transaction: { findFirst: async () => null },
+        transactionItem: { findFirst: async () => null },
+        profileSyncJob: { create: async () => ({ id: 'sync-plan-1' }) },
+        $queryRaw: async () => [{ id: 'sub-1' }],
+        $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback(db),
+      };
+      const service = new BulkPlanAssignmentService(
+        db as never,
+        { enqueue: async () => undefined } as never,
+        NOT_IN_TERM_MODEL as never,
+      );
+
+      const result = await service.assignPlan({ planId: 'plan-1', userIds: ['user-1'], createdBy: 'admin-1' });
+
+      assert.equal(result.updated, 1);
+      assert.deepStrictEqual(updates[0].data.internalSquads, ['squad-1']);
+      if (planSecondPart === null) assert.equal(updates[0].data.secondPart, Prisma.DbNull);
+      else assert.deepStrictEqual(updates[0].data.secondPart, secondPart);
+    }
   });
 
   it('resolves users via the durable planSnapshot.importRecordId stamp (no time window)', async () => {

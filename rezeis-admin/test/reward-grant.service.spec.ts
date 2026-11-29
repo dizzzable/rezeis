@@ -21,6 +21,8 @@ interface World {
   readonly user: { personalDiscount: number; points: number; telegramId: bigint | null };
   readonly subscriptions: Array<{ id: string; expiresAt: Date | null; trafficLimit: number | null; planSnapshot: unknown }>;
   readonly writes: Array<{ op: string; args: Record<string, unknown> }>;
+  /** `Plan.secondPart` of the plan a code is minted for; absent = a plan of one part. */
+  readonly planSecondPart?: unknown;
 }
 
 function makeTx(world: World) {
@@ -71,6 +73,7 @@ function makeTx(world: World) {
       findUnique: async () => ({
         id: 'plan-1', name: 'Plan', tag: null, type: 'STANDARD', icon: null, trafficLimit: 100,
         deviceLimit: 3, trafficLimitStrategy: 'NO_RESET', internalSquads: [], externalSquad: null,
+        secondPart: world.planSecondPart ?? null,
       }),
     },
     promocode: {
@@ -353,6 +356,33 @@ describe('RewardGrantService — minted codes', () => {
     assert.equal(minted.data.plan['trafficLimit'], 100, 'the plan is frozen, not referenced');
     assert.equal(minted.data.maxActivations, 1);
     assert.equal(applied.syncSubscriptionId, null);
+    // A plan of one part freezes no second part at all.
+    assert.equal('secondPart' in minted.data.plan, false);
+  });
+
+  it('freezes the second part of a plan of two parts beside its squads', async () => {
+    const secondPart = {
+      internalSquads: ['squad-bypass'],
+      trafficLimit: 50,
+      primaryLabel: 'Обычные',
+      serverLabel: 'Обход',
+      shownInApp: 'secondary',
+    };
+    const state = world({ planSecondPart: secondPart });
+
+    await service.apply(makeTx(state), {
+      userId: 'u1',
+      grant: grant('PROMOCODE', 30, 'plan-1'),
+      origin: ORIGIN,
+    });
+
+    const minted = state.writes.find((entry) => entry.op === 'promocode.create')!.args as {
+      data: { plan: Record<string, unknown> };
+    };
+    assert.deepStrictEqual(minted.data.plan['secondPart'], secondPart);
+    // The snapshot is still the plan's: the second part rides beside its keys.
+    assert.deepStrictEqual(minted.data.plan['internalSquads'], []);
+    assert.equal(minted.data.plan['duration'], 30);
   });
 
   it('carries the caller prefix, so a person can see where a code came from', async () => {

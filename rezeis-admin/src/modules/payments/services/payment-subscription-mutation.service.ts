@@ -1422,6 +1422,9 @@ export class PaymentSubscriptionMutationService {
               ? {}
               : { planSnapshot: planSnapshotWrite as Prisma.InputJsonValue }),
             ...(inheritedLimitRefresh === null ? {} : inheritedLimitRefresh.columns),
+            // The LIVE plan's: the paid draft's snapshot (`plan`) froze the
+            // limits and squads the customer was quoted, and no second part.
+            ...refreshedSecondPart(inheritedLimitRefresh, livePlan),
           },
         });
         // «Подписка продлена» only for a line that renewed something.
@@ -3422,6 +3425,7 @@ export class PaymentSubscriptionMutationService {
             ? {}
             : { planSnapshot: planSnapshotWrite as Prisma.InputJsonValue }),
           ...(inheritedLimitRefresh === null ? {} : inheritedLimitRefresh.columns),
+          ...refreshedSecondPart(inheritedLimitRefresh, input.purchasedPlan),
         },
       });
       const syncJob = await transactionClient.profileSyncJob.create({
@@ -4444,6 +4448,30 @@ function patchSnapshotInheritedLimits(
     patched = { ...(patched ?? readJsonObject(snapshot)), externalSquad: refreshed.externalSquad };
   }
   return patched;
+}
+
+/**
+ * The plan's second part, as a renewal refreshes it: with the squads, by the
+ * squads' own rule. It is written exactly when `internalSquads` is — the plan
+ * still owns the row's squads — so an edit of the plan's second part (its
+ * squads, its limit, its labels, the part added or removed) reaches at renewal
+ * everyone a squad edit reaches, and the sync job of the renewal creates,
+ * follows or removes the second profile to match.
+ *
+ * A row whose squads an operator set by hand, or whose snapshot cannot say whose
+ * they are (an import), keeps the second part it has: nothing sets one by hand,
+ * so the squads' verdict is the only one there is to follow. A `null` refresh —
+ * a renewal a plan migration or an upgrade keeps off the paid plan — refreshes
+ * nothing, and neither does a plan row that is gone (`plan === null`, a combined
+ * renewal paid from its draft's snapshot alone): not knowing the plan's second
+ * part is no reason to take the customer's away.
+ */
+function refreshedSecondPart(
+  refresh: { readonly columns: PlanInheritedLimitUpdate } | null,
+  plan: Pick<Plan, 'secondPart'> | null,
+): { secondPart?: Prisma.InputJsonValue | typeof Prisma.DbNull } {
+  if (refresh === null || plan === null || refresh.columns.internalSquads === undefined) return {};
+  return { secondPart: serializePlanSecondPart(readPlanSecondPart(plan.secondPart)) };
 }
 
 /**
