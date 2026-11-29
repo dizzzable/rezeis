@@ -94,7 +94,7 @@ describe('whether a backup row names a second profile', () => {
 
   it('the rows are read even when the panel cannot be: the link must be refused all the same', async () => {
     const lookup = await buildPanelLookup(
-      async () => strictUnavailable('panel down'),
+      async () => strictUnavailable(),
       async () => index([OWNER]),
     );
     assert.equal(lookup.reachable, false);
