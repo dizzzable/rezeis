@@ -43,8 +43,17 @@ const PNG = { mime: 'image/png', ext: 'png' } as const;
 const JPEG = { mime: 'image/jpeg', ext: 'jpg' } as const;
 const WEBP = { mime: 'image/webp', ext: 'webp' } as const;
 const PDF = { mime: 'application/pdf', ext: 'pdf' } as const;
+const GIF = { mime: 'image/gif', ext: 'gif' } as const;
+const MP4 = { mime: 'video/mp4', ext: 'mp4' } as const;
+const MOV = { mime: 'video/quicktime', ext: 'mov' } as const;
+const WEBM = { mime: 'video/webm', ext: 'webm' } as const;
 
-const ALLOWED: ReadonlyArray<AllowedType> = [PNG, JPEG, WEBP, PDF];
+const MP4_BRANDS: ReadonlySet<string> = new Set([
+  'isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1',
+  'M4V ', 'M4VP', 'dash', 'mmp4', 'MSNV', '3gp4', '3gp5', '3gp6',
+]);
+
+const ALLOWED: ReadonlyArray<AllowedType> = [PNG, JPEG, WEBP, GIF, PDF, MP4, MOV, WEBM];
 
 const DEFAULT_MAX_MB = 10;
 
@@ -161,6 +170,17 @@ function sniffType(buf: Buffer): AllowedType | null {
     buf[11] === 0x50
   ) {
     return WEBP;
+  }
+  if (buf.length >= 6 && /^GIF8[79]a$/.test(buf.toString('latin1', 0, 6))) {
+    return GIF;
+  }
+  if (buf.length >= 12 && buf.toString('latin1', 4, 8) === 'ftyp') {
+    const brand = buf.toString('latin1', 8, 12);
+    if (brand === 'qt  ') return MOV;
+    if (MP4_BRANDS.has(brand)) return MP4;
+  }
+  if (buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    return WEBM;
   }
   // PDF: "%PDF-"
   if (

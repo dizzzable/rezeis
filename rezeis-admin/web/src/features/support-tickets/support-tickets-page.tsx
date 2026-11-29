@@ -46,6 +46,7 @@ import { cn } from '@/lib/utils';
 import { usePermissionStore } from '@/features/rbac';
 import { useMediaViewer } from '@/components/media/use-media-viewer';
 import { useAttachmentBlobs } from '@/components/media/use-attachment-blobs';
+import { LinkifiedText } from '@/components/text/linkified-text';
 import {
   collectViewableAttachments,
   indexOfAttachment,
@@ -971,7 +972,7 @@ function MessageBubble({
             <FileText className="h-3 w-3" />
             {t('supportTicketsPage.docRequest.badge')}
           </p>
-          <p className="text-sm mt-1 whitespace-pre-wrap">{message.content}</p>
+          <p className="text-sm mt-1 whitespace-pre-wrap"><LinkifiedText text={message.content} /></p>
         </div>
       </div>
     );
@@ -991,7 +992,7 @@ function MessageBubble({
             {t('supportTicketsPage.detail.ai.author')}
           </p>
         )}
-        {message.content && <p className="text-sm whitespace-pre-wrap">{message.content}</p>}
+        {message.content && <p className="text-sm whitespace-pre-wrap"><LinkifiedText text={message.content} /></p>}
         {message.attachments && message.attachments.length > 0 && (
           <div className="mt-2 space-y-1">
             {message.attachments.map((att) => {
@@ -1185,7 +1186,7 @@ function AttachmentUpload({ ticketId, onChanged }: { ticketId: string; onChanged
       <input
         ref={inputRef}
         type="file"
-        accept="image/png,image/jpeg,image/webp,application/pdf"
+        accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,video/mp4,video/quicktime,video/webm"
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];
