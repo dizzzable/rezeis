@@ -242,7 +242,7 @@ describe('resetting the link of a subscription of two parts', () => {
       assert.equal(h.writes.length, 1);
       assert.equal(h.events.length, 1);
       assert.equal(h.events[0]?.severity, 'INFO');
-      assert.match(String(h.events[0]?.metadata['note']), /Пересинхронизировать профили VPN/);
+      assert.match(String(h.events[0]?.metadata['note']), /«Синхронизировать все»/);
     }
   });
 
