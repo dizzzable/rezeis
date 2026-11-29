@@ -6,6 +6,10 @@ import {
   MergedSubscriptionService,
   type MergedSubscriptionAnswer,
 } from '../../subscription-parts/services/merged-subscription.service';
+import {
+  CLIENT_HEADER_PREFIX,
+  readSubscriptionClientHeaders,
+} from '../../subscription-parts/utils/subscription-client-headers.util';
 import { SubscriptionActionPolicyDto } from '../dto/subscription-action-policy.dto';
 import { InternalRenewalOptionsDto } from '../dto/internal-renewal-options.dto';
 import { toDurationMap } from '../dto/renewal-duration.dto';
@@ -42,13 +46,16 @@ export class InternalSubscriptionsController {
     @Optional() private readonly mergedSubscriptionService?: MergedSubscriptionService,
   ) {}
 
+  // The request's own `user-agent` is the cabinet's. What the customer's app
+  // said about itself arrives as `x-client-*` - its User-Agent and the HWID
+  // device headers - and only the allow-listed, well-formed ones go further.
   @Get('merged/:token')
   public async readMergedSubscription(
     @Param('token') token: string,
-    @Headers('x-client-user-agent') userAgent?: string,
+    @Headers() headers: Readonly<Record<string, unknown>> = {},
   ): Promise<MergedSubscriptionAnswer> {
     if (this.mergedSubscriptionService === undefined) throw new NotFoundException('Unknown subscription link');
-    return this.mergedSubscriptionService.read(token, userAgent ?? null);
+    return this.mergedSubscriptionService.read(token, readSubscriptionClientHeaders(headers, CLIENT_HEADER_PREFIX));
   }
 
   @Post('action-policy')

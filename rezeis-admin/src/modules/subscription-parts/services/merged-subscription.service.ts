@@ -4,6 +4,7 @@ import { SubscriptionStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
 import { mergeSubscriptionHeaders, mergeSubscriptionLists } from '../utils/merge-subscription-lists.util';
+import { readSubscriptionClientHeaders, type SubscriptionClientHeaders } from '../utils/subscription-client-headers.util';
 
 const RELAYED_HEADERS = [
   'content-type',
@@ -28,7 +29,13 @@ export interface MergedSubscriptionAnswer {
 export class MergedSubscriptionService {
   public constructor(private readonly prismaService: PrismaService) {}
 
-  public async read(token: string, userAgent: string | null): Promise<MergedSubscriptionAnswer> {
+  /**
+   * `clientHeaders` is what the customer's app said about itself (its
+   * User-Agent, its HWID and device). Both profiles are asked with all of it:
+   * Remnawave picks the format by the User-Agent and counts the device by the
+   * rest, and each profile keeps its own list of devices.
+   */
+  public async read(token: string, clientHeaders: SubscriptionClientHeaders = {}): Promise<MergedSubscriptionAnswer> {
     const row = await this.prismaService.subscription.findUnique({
       where: { mergedLinkToken: token },
       select: { status: true, configUrl: true, secondConfigUrl: true, secondPart: true },
@@ -36,14 +43,14 @@ export class MergedSubscriptionService {
     if (row === null || row.status === SubscriptionStatus.DELETED || row.configUrl === null) {
       throw new NotFoundException('Unknown subscription link');
     }
-    const primary = await fetchPart(row.configUrl, userAgent).catch((error: unknown) => {
+    const primary = await fetchPart(row.configUrl, clientHeaders).catch((error: unknown) => {
       throw new ServiceUnavailableException(
         `The subscription could not be read: ${error instanceof Error ? error.message : String(error)}`,
       );
     });
     const part = readPlanSecondPart(row.secondPart);
     if (part === null || row.secondConfigUrl === null) return primary;
-    const secondary = await fetchPart(row.secondConfigUrl, userAgent).catch(() => null);
+    const secondary = await fetchPart(row.secondConfigUrl, clientHeaders).catch(() => null);
     if (secondary === null) return primary;
     const body = mergeSubscriptionLists({
       primary: primary.body,
@@ -62,9 +69,11 @@ export class MergedSubscriptionService {
   }
 }
 
-async function fetchPart(url: string, userAgent: string | null): Promise<MergedSubscriptionAnswer> {
+async function fetchPart(url: string, clientHeaders: SubscriptionClientHeaders): Promise<MergedSubscriptionAnswer> {
   const response = await fetch(url, {
-    headers: userAgent === null || userAgent === '' ? {} : { 'User-Agent': userAgent },
+    // Filtered here as well as in the controller: what leaves for Remnawave is
+    // the allow-list whoever the caller is.
+    headers: { ...readSubscriptionClientHeaders(clientHeaders) },
     signal: AbortSignal.timeout(PART_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
