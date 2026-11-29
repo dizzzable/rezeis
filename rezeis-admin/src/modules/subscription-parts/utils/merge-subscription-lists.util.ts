@@ -1,3 +1,5 @@
+import { labelPartServer } from './part-server-name.util';
+
 const URI_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 const BASE64_TEXT = /^[A-Za-z0-9+/_-]+={0,2}$/;
 
@@ -24,7 +26,7 @@ export function labelServer(uri: string, label: string): string {
   const hash = uri.indexOf('#');
   const base = hash < 0 ? uri : uri.slice(0, hash);
   const name = hash < 0 ? '' : safeDecode(uri.slice(hash + 1)).trim();
-  return `${base}#${encodeURIComponent(name === '' ? prefix : `${prefix} · ${name}`)}`;
+  return `${base}#${encodeURIComponent(labelPartServer(name, prefix))}`;
 }
 
 export function mergeSubscriptionLists(input: {
@@ -82,7 +84,7 @@ function labelVmess(uri: string, prefix: string): string {
   try {
     const config = JSON.parse(payload) as Record<string, unknown>;
     const name = typeof config['ps'] === 'string' ? config['ps'].trim() : '';
-    config['ps'] = name === '' ? prefix : `${prefix} · ${name}`;
+    config['ps'] = labelPartServer(name, prefix);
     return `vmess://${Buffer.from(JSON.stringify(config), 'utf8').toString('base64')}`;
   } catch {
     return uri;
