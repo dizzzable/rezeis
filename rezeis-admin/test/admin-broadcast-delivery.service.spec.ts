@@ -57,8 +57,10 @@ function botNotifier(
       return {
         status,
         messageId,
-        httpStatus: status === 'confirmed' ? 200 : status === 'unconfirmed' ? 204 : null,
-        detail: null,
+        // `rejected` always names its HTTP status (the real client does), and
+        // the retry classifier reads a `rejected` with NO status as transient.
+        httpStatus: status === 'confirmed' ? 200 : status === 'unconfirmed' ? 204 : status === 'rejected' ? 400 : null,
+        detail: status === 'rejected' ? 'HTTP 400 Bad Request' : null,
       };
     },
     notifyBroadcast: async (input: unknown) => {
@@ -108,6 +110,22 @@ function relayQueue(options?: {
       options?.enqueued?.push({ event, metadata });
       return submission;
     },
+  } as never;
+}
+
+/**
+ * Minimal ReiwaPeerRegistry stub, for the media-relay gate. `can` answers the
+ * `bot.broadcast-media-notify` capability for the bot surface — the one
+ * `canRelayMedia()` consults. Absent (constructor position 10), the gate is
+ * fail-safe: every pre-capability test below runs media through the direct
+ * Bot API send exactly as it did before the capability existed.
+ */
+function reiwaPeers(canBroadcastMedia: boolean): never {
+  return {
+    view: async (surface: string) => ({
+      basis: `stub ${surface}`,
+      can: (id: string) => canBroadcastMedia && surface === 'bot' && id === 'bot.broadcast-media-notify',
+    }),
   } as never;
 }
 
@@ -1250,6 +1268,468 @@ describe('BroadcastDeliveryService', () => {
     );
   });
 
+  it('delivers a media broadcast through the relay when the cabinet renders media captions', async () => {
+    const notifyCalls: unknown[] = [];
+    const fetchCalls: unknown[] = [];
+    const messageUpdates: unknown[] = [];
+    const service = new BroadcastDeliveryService(
+      {
+        broadcast: {
+          findUnique: async (args: { readonly select?: { readonly payload?: boolean } }) => {
+            if (args.select?.payload) {
+              return {
+                id: 'broadcast-1',
+                status: BroadcastStatus.PROCESSING,
+                payload: {
+                  title: 'Обновление',
+                  text: 'Hello',
+                  mediaType: 'photo',
+                  mediaFileId: 'file-1',
+                  menuButton: true,
+                },
+                // The row deliverBatch loads is the same call — `select.payload`
+                // is set on it, so the promo code rides here.
+                promoCode: 'SUMMER',
+              };
+            }
+            return { status: BroadcastStatus.PROCESSING };
+          },
+          update: async () => undefined,
+        },
+        broadcastMessage: {
+          findUnique: async () => ({ status: BroadcastMessageStatus.PENDING }),
+          findMany: async () => [{ id: 'message-1', userId: 'user-1' }],
+          updateMany: async (args: unknown) => {
+            messageUpdates.push(args);
+            return { count: 1 };
+          },
+          update: async (args: unknown) => {
+            messageUpdates.push(args);
+          },
+          count: async () => 0,
+        },
+        userNotificationEvent: { findMany: async () => [] },
+        user: {
+          findUnique: async () => ({ telegramId: 12345n }),
+        },
+      } as never,
+      // NO token on the panel: the relay path is what makes media deliverable
+      // here at all — the pre-capability behaviour would have failed every row.
+      configService(null),
+      { info: () => undefined } as never,
+      { create: async () => 'event-1' } as never,
+      { getDecryptedBotToken: async () => null } as never,
+      botNotifier(777, notifyCalls),
+      relayQueue(),
+      { checkPromoCodeDispatchable: async () => ({ ok: true }) } as never,
+      undefined,
+      undefined,
+      reiwaPeers(true),
+    );
+
+    await withFetch(async (...args: unknown[]) => {
+      fetchCalls.push(args);
+      return { ok: true, json: async () => ({}), text: async () => '' } as Response;
+    }, async () => {
+      assert.deepStrictEqual(await service.deliverBatch('broadcast-1', ['message-1']), {
+        sent: 1,
+        failed: 0,
+        unresolved: 0,
+        emailAttempted: 0,
+        emailSent: 0,
+      });
+    });
+
+    // No direct Bot API call — the photo went through the bot, not the panel.
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(notifyCalls.length, 1);
+    const notify = notifyCalls[0] as {
+      readonly eventId: string;
+      readonly telegramId: string;
+      readonly text: string;
+      readonly parseMode?: string;
+      readonly media?: { readonly type: string; readonly fileId: string };
+      readonly buttons?: ReadonlyArray<{ readonly text: string; readonly webAppPath?: string; readonly callbackData?: string }>;
+    };
+    assert.equal(notify.eventId, 'broadcast:message-1');
+    assert.equal(notify.telegramId, '12345');
+    // The relay caption is composed the way the direct send, the test send and
+    // an edit compose it: this operator chose no mode, so it is plain text.
+    assert.equal(notify.text, 'Обновление\n\nHello');
+    assert.equal(notify.parseMode, undefined);
+    assert.deepStrictEqual(notify.media, { type: 'photo', fileId: 'file-1' });
+    // The promo button the direct Bot API path cannot build rides along now.
+    assert.deepStrictEqual(notify.buttons, [
+      { text: '🎁 Активировать промокод', webAppPath: '/promo?code=SUMMER' },
+      { text: '🏠 Главное меню', callbackData: 'menu:new' },
+    ]);
+    const update = messageUpdates[0] as { readonly data: { readonly status: BroadcastMessageStatus; readonly telegramMessageId: bigint } };
+    assert.equal(update.data.status, BroadcastMessageStatus.SENT);
+    assert.equal(update.data.telegramMessageId, 777n);
+  });
+
+  it('keeps the direct Bot API media send when the cabinet does not declare the capability', async () => {
+    const notifyCalls: unknown[] = [];
+    const service = new BroadcastDeliveryService(
+      {
+        broadcast: {
+          findUnique: async (args: { readonly select?: { readonly payload?: boolean } }) => {
+            if (args.select?.payload) {
+              return {
+                id: 'broadcast-1',
+                status: BroadcastStatus.PROCESSING,
+                payload: { text: 'Hello', mediaType: 'photo', mediaFileId: 'file-1' },
+              };
+            }
+            return { status: BroadcastStatus.PROCESSING };
+          },
+          update: async () => undefined,
+        },
+        broadcastMessage: {
+          findUnique: async () => ({ status: BroadcastMessageStatus.PENDING }),
+          findMany: async () => [{ id: 'message-1', userId: 'user-1' }],
+          updateMany: async () => ({ count: 1 }),
+          update: async () => undefined,
+          count: async () => 0,
+        },
+        userNotificationEvent: { findMany: async () => [] },
+        user: {
+          findUnique: async () => ({ telegramId: 12345n }),
+        },
+      } as never,
+      configService('bot-token'),
+      { info: () => undefined } as never,
+      { create: async () => 'event-1' } as never,
+      { getDecryptedBotToken: async () => null } as never,
+      botNotifier(777, notifyCalls),
+      relayQueue(),
+      { checkPromoCodeDispatchable: async () => ({ ok: true }) } as never,
+      undefined,
+      undefined,
+      reiwaPeers(false),
+    );
+
+    let fetchBody = '';
+    await withFetch(async (_input, init) => {
+      fetchBody = String(init?.body ?? '');
+      return { ok: true, json: async () => ({ result: { message_id: 5 } }), text: async () => '' } as Response;
+    }, async () => {
+      assert.deepStrictEqual(await service.deliverBatch('broadcast-1', ['message-1']), {
+        sent: 1,
+        failed: 0,
+        unresolved: 0,
+        emailAttempted: 0,
+        emailSent: 0,
+      });
+    });
+
+    // The direct send happened, and the relay was never asked for the media.
+    assert.ok(fetchBody.includes('"photo"'), 'sendPhoto with the file id');
+    assert.ok(fetchBody.includes('file-1'));
+    assert.equal(notifyCalls.length, 0);
+  });
+
+  it('marks a relay-carried media recipient FAILED when the relay refuses the send', async () => {
+    const notifyCalls: unknown[] = [];
+    const messageUpdates: Array<{ data: Record<string, unknown> }> = [];
+    const service = new BroadcastDeliveryService(
+      {
+        broadcast: {
+          findUnique: async (args: { readonly select?: { readonly payload?: boolean } }) => {
+            if (args.select?.payload) {
+              return {
+                id: 'broadcast-1',
+                status: BroadcastStatus.PROCESSING,
+                payload: { text: 'Hello', mediaType: 'video', mediaFileId: 'file-1' },
+              };
+            }
+            return { status: BroadcastStatus.PROCESSING };
+          },
+          update: async () => undefined,
+        },
+        broadcastMessage: {
+          findUnique: async () => ({ status: BroadcastMessageStatus.PENDING }),
+          findMany: async () => [{ id: 'message-1', userId: 'user-1' }],
+          updateMany: async (args: { data: Record<string, unknown> }) => {
+            messageUpdates.push(args);
+            return { count: 1 };
+          },
+          update: async (args: { data: Record<string, unknown> }) => {
+            messageUpdates.push(args);
+          },
+          count: async () => 0,
+        },
+        userNotificationEvent: { findMany: async () => [] },
+        user: {
+          findUnique: async () => ({ telegramId: 12345n, isBotBlocked: false }),
+        },
+      } as never,
+      configService(null),
+      { info: () => undefined } as never,
+      { create: async () => 'event-1' } as never,
+      { getDecryptedBotToken: async () => null } as never,
+      botNotifier(null, notifyCalls, { relayStatus: 'rejected' }),
+      relayQueue(),
+      { checkPromoCodeDispatchable: async () => ({ ok: true }) } as never,
+      undefined,
+      undefined,
+      reiwaPeers(true),
+    );
+
+    await service.deliverBatch('broadcast-1', ['message-1']);
+
+    // No text fallback, no SENT: a media broadcast's Telegram leg IS the
+    // delivery, so the refusal is the recipient's outcome, named by the relay.
+    const failed = messageUpdates.find((u) => u.data.status === BroadcastMessageStatus.FAILED);
+    assert.ok(failed, 'a refused media relay is FAILED');
+    assert.ok(
+      String(failed.data.errorMessage).startsWith('telegram_relay_rejected'),
+      `with the relay refusal as the reason, got ${String(failed.data.errorMessage)}`,
+    );
+  });
+
+  it('reads isBotBlocked back for a relay-carried media recipient the bot answered 204 for', async () => {
+    const notifyCalls: unknown[] = [];
+    const messageUpdates: Array<{ data: Record<string, unknown> }> = [];
+    const service = new BroadcastDeliveryService(
+      {
+        broadcast: {
+          findUnique: async (args: { readonly select?: { readonly payload?: boolean } }) => {
+            if (args.select?.payload) {
+              return {
+                id: 'broadcast-1',
+                status: BroadcastStatus.PROCESSING,
+                payload: { text: 'Hello', mediaType: 'photo', mediaFileId: 'file-1' },
+              };
+            }
+            return { status: BroadcastStatus.PROCESSING };
+          },
+          update: async () => undefined,
+        },
+        broadcastMessage: {
+          findUnique: async () => ({ status: BroadcastMessageStatus.PENDING }),
+          findMany: async () => [{ id: 'message-1', userId: 'user-1' }],
+          updateMany: async (args: { data: Record<string, unknown> }) => {
+            messageUpdates.push(args);
+            return { count: 1 };
+          },
+          update: async (args: { data: Record<string, unknown> }) => {
+            messageUpdates.push(args);
+          },
+          count: async () => 0,
+        },
+        userNotificationEvent: { findMany: async () => [] },
+        user: {
+          findUnique: async () => ({ telegramId: 12345n, isBotBlocked: true }),
+        },
+      } as never,
+      configService(null),
+      { info: () => undefined } as never,
+      { create: async () => 'event-1' } as never,
+      { getDecryptedBotToken: async () => null } as never,
+      botNotifier(null, notifyCalls, { relayStatus: 'unconfirmed' }),
+      relayQueue(),
+      { checkPromoCodeDispatchable: async () => ({ ok: true }) } as never,
+      undefined,
+      undefined,
+      reiwaPeers(true),
+    );
+
+    await service.deliverBatch('broadcast-1', ['message-1']);
+
+    const failed = messageUpdates.find((u) => u.data.status === BroadcastMessageStatus.FAILED);
+    assert.ok(failed, 'a blocked recipient is FAILED');
+    assert.equal(failed.data.errorMessage, 'telegram_blocked_by_user');
+  });
+
+  /** A service whose only Prisma need is a broadcast row: an addressable post, and a media payload. */
+  function channelEditService(canBroadcastMedia: boolean): BroadcastDeliveryService {
+    return new BroadcastDeliveryService(
+      {
+        broadcast: {
+          findUnique: async (args: { readonly select?: Record<string, boolean> }) => {
+            // `channelPostAddress` selects three columns; `syncChannelPost`
+            // selects the payload alone — that is the discriminator.
+            if (args.select?.payload === true && Object.keys(args.select).length === 1) {
+              return {
+                payload: {
+                  title: 'Обновление',
+                  text: 'Hello',
+                  mediaType: 'photo',
+                  mediaFileId: 'file-1',
+                },
+              };
+            }
+            return {
+              channelChatId: '-100123',
+              channelMessageId: 55n,
+              payload: { telegramChannelChatId: '-100123' },
+            };
+          },
+          update: async () => undefined,
+        },
+      } as never,
+      configService('bot-token'),
+      { info: () => undefined } as never,
+      { create: async () => 'event-1' } as never,
+      { getDecryptedBotToken: async () => null } as never,
+      botNotifier(777, []),
+      relayQueue(),
+      { checkPromoCodeDispatchable: async () => ({ ok: true }) } as never,
+      undefined,
+      undefined,
+      reiwaPeers(canBroadcastMedia),
+    );
+  }
+
+  it('edits a media broadcast’s channel copy as a caption when the cabinet takes media', async () => {
+    const calls: Array<{ readonly url: string; readonly body: string }> = [];
+    const service = channelEditService(true);
+
+    await withFetch(async (input, init) => {
+      calls.push({ url: String(input), body: String(init?.body ?? '') });
+      return { ok: true, json: async () => ({}), text: async () => '' } as Response;
+    }, async () => {
+      assert.equal(await service.syncChannelPost('broadcast-1', 'Fixed', 'HTML'), 'edited');
+    });
+
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].url.endsWith('/editMessageCaption'), calls[0].url);
+    // The caption is the composed text — headline included — and the photo
+    // itself is untouched.
+    assert.ok(calls[0].body.includes('"caption":"<b>Обновление</b>\\n\\nFixed"'), calls[0].body);
+  });
+
+  it('edits that same channel copy as text when the cabinet takes no media', async () => {
+    const calls: Array<{ readonly url: string; readonly body: string }> = [];
+    // The post went up as a plain text message (the capability was absent at
+    // post time), so a caption edit would be refused — the edit follows the post.
+    const service = channelEditService(false);
+
+    await withFetch(async (input, init) => {
+      calls.push({ url: String(input), body: String(init?.body ?? '') });
+      return { ok: true, json: async () => ({}), text: async () => '' } as Response;
+    }, async () => {
+      assert.equal(await service.syncChannelPost('broadcast-1', 'Fixed', 'HTML'), 'edited');
+    });
+
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].url.endsWith('/editMessageText'), calls[0].url);
+    assert.ok(calls[0].body.includes('"text":"<b>Обновление</b>\\n\\nFixed"'), calls[0].body);
+  });
+
+  function relayMediaService(payload: Record<string, unknown>, notifyCalls: unknown[]): BroadcastDeliveryService {
+    return new BroadcastDeliveryService(
+      {
+        broadcast: {
+          findUnique: async (args: { readonly select?: { readonly payload?: boolean } }) =>
+            args.select?.payload
+              ? { id: 'broadcast-1', status: BroadcastStatus.PROCESSING, payload, promoCode: null }
+              : { status: BroadcastStatus.PROCESSING },
+          update: async () => undefined,
+        },
+        broadcastMessage: {
+          findUnique: async () => ({ status: BroadcastMessageStatus.PENDING }),
+          findMany: async () => [{ id: 'message-1', userId: 'user-1' }],
+          updateMany: async () => ({ count: 1 }),
+          update: async () => undefined,
+          count: async () => 0,
+        },
+        userNotificationEvent: { findMany: async () => [] },
+        user: { findUnique: async () => ({ telegramId: 12345n }) },
+      } as never,
+      configService(null),
+      { info: () => undefined } as never,
+      { create: async () => 'event-1' } as never,
+      { getDecryptedBotToken: async () => null } as never,
+      botNotifier(777, notifyCalls),
+      relayQueue(),
+      { checkPromoCodeDispatchable: async () => ({ ok: true }) } as never,
+      undefined,
+      undefined,
+      reiwaPeers(true),
+    );
+  }
+
+  it('keeps the operator’s caption mode on the relay, as the direct send and an edit do', async () => {
+    const html: Array<{ readonly text: string; readonly parseMode?: string }> = [];
+    await relayMediaService(
+      { title: 'Обновление', text: '<i>Hello</i>', mediaType: 'photo', mediaFileId: 'file-1', parseMode: 'HTML' },
+      html,
+    ).deliverBatch('broadcast-1', ['message-1']);
+    assert.equal(html[0]?.text, '<b>Обновление</b>\n\n<i>Hello</i>');
+    assert.equal(html[0]?.parseMode, 'HTML');
+
+    const markdown: Array<{ readonly text: string; readonly parseMode?: string }> = [];
+    await relayMediaService(
+      { text: '*Hello*', mediaType: 'video', mediaFileId: 'file-2', parseMode: 'MarkdownV2' },
+      markdown,
+    ).deliverBatch('broadcast-1', ['message-1']);
+    assert.equal(markdown[0]?.text, '*Hello*');
+    assert.equal(markdown[0]?.parseMode, 'MarkdownV2');
+  });
+
+  it('relays a plain caption with a bare < or & as plain text, which Telegram takes', async () => {
+    const plain: Array<{ readonly text: string; readonly parseMode?: string }> = [];
+    await relayMediaService(
+      { title: 'A & B', text: 'Цены < 100 ₽', mediaType: 'photo', mediaFileId: 'file-1' },
+      plain,
+    ).deliverBatch('broadcast-1', ['message-1']);
+    assert.equal(plain[0]?.text, 'A & B\n\nЦены < 100 ₽');
+    assert.equal(plain[0]?.parseMode, undefined);
+  });
+
+  function telegramRefusal(description: string): Response {
+    const body = JSON.stringify({ ok: false, error_code: 400, description });
+    return { ok: false, json: async () => JSON.parse(body), text: async () => body } as Response;
+  }
+
+  it('edits the channel copy as text when the cabinet takes media now but the post went up as text', async () => {
+    const urls: string[] = [];
+    const service = channelEditService(true);
+
+    await withFetch(async (input) => {
+      urls.push(String(input));
+      return String(input).endsWith('/editMessageCaption')
+        ? telegramRefusal('Bad Request: there is no caption in the message to edit')
+        : ({ ok: true, json: async () => ({}), text: async () => '' } as Response);
+    }, async () => {
+      assert.equal(await service.syncChannelPost('broadcast-1', 'Fixed', 'HTML'), 'edited');
+    });
+
+    assert.deepStrictEqual(urls.map((url) => url.slice(url.lastIndexOf('/'))), ['/editMessageCaption', '/editMessageText']);
+  });
+
+  it('edits the channel copy as a caption when the cabinet reads no media but the post went up as a photo', async () => {
+    const urls: string[] = [];
+    const service = channelEditService(false);
+
+    await withFetch(async (input) => {
+      urls.push(String(input));
+      return String(input).endsWith('/editMessageText')
+        ? telegramRefusal('Bad Request: there is no text in the message to edit')
+        : ({ ok: true, json: async () => ({}), text: async () => '' } as Response);
+    }, async () => {
+      assert.equal(await service.syncChannelPost('broadcast-1', 'Fixed', 'HTML'), 'edited');
+    });
+
+    assert.deepStrictEqual(urls.map((url) => url.slice(url.lastIndexOf('/'))), ['/editMessageText', '/editMessageCaption']);
+  });
+
+  it('does not try the other endpoint when Telegram refused the channel edit for another reason', async () => {
+    const urls: string[] = [];
+    const service = channelEditService(true);
+
+    await withFetch(async (input) => {
+      urls.push(String(input));
+      return telegramRefusal('Bad Request: chat not found');
+    }, async () => {
+      assert.equal(await service.syncChannelPost('broadcast-1', 'Fixed', 'HTML'), 'failed');
+    });
+
+    assert.equal(urls.length, 1);
+  });
+
   it('delivers to web-only users via the cabinet feed without Telegram', async () => {
     const messageUpdates: unknown[] = [];
     const createCalls: Array<{ userId: string; skipTelegram?: boolean }> = [];
@@ -1367,6 +1847,31 @@ describe('BroadcastDeliveryService', () => {
     assert.equal(String(relayEventCalls[0]?.metadata['text']).includes('Preview body'), true);
   });
 
+  it('shows the promo button in a media test send exactly when recipients get it', async () => {
+    const media = { title: 'Preview', text: 'Preview body', mediaType: 'photo', mediaFileId: 'file-1' };
+    const viaRelay: Array<{ event: string; metadata: Record<string, unknown> }> = [];
+    const direct: Array<{ event: string; metadata: Record<string, unknown> }> = [];
+    await testSendService({
+      devUsers: [],
+      payload: media,
+      promoCode: 'SUMMER',
+      canBroadcastMedia: true,
+      notifier: { relayEventCalls: viaRelay },
+    }).sendTestToDev('broadcast-1');
+    await testSendService({
+      devUsers: [],
+      payload: media,
+      promoCode: 'SUMMER',
+      canBroadcastMedia: false,
+      notifier: { relayEventCalls: direct },
+    }).sendTestToDev('broadcast-1');
+
+    const labels = (calls: ReadonlyArray<{ metadata: Record<string, unknown> }>): string[] =>
+      ((calls[0]?.metadata['buttons'] ?? []) as ReadonlyArray<{ readonly text: string }>).map((button) => button.text);
+    assert.ok(labels(viaRelay).includes('🎁 Активировать промокод'), labels(viaRelay).join(', '));
+    assert.ok(!labels(direct).includes('🎁 Активировать промокод'), labels(direct).join(', '));
+  });
+
   it('does not report a test preview as sent when the dev relay refused it', async () => {
     // No DEV users, so the cabinet leg cannot rescue the answer: the relay is
     // the only surface, and it said no. `relayed = true` used to be set
@@ -1418,6 +1923,9 @@ function testSendService(input: {
   readonly devUsers: readonly string[];
   readonly relayEnabled?: boolean;
   readonly cabinetThrows?: boolean;
+  readonly payload?: Record<string, unknown>;
+  readonly promoCode?: string | null;
+  readonly canBroadcastMedia?: boolean;
   readonly notifier?: {
     readonly devNotifyCalls?: unknown[];
     readonly relayEventCalls?: Array<{ event: string; metadata: Record<string, unknown> }>;
@@ -1427,7 +1935,7 @@ function testSendService(input: {
   return new BroadcastDeliveryService(
     {
       broadcast: {
-        findUnique: async () => ({ payload: { title: 'Preview', text: 'Preview body' } }),
+        findUnique: async () => ({ payload: input.payload ?? { title: 'Preview', text: 'Preview body' }, promoCode: input.promoCode ?? null }),
       },
       user: {
         findMany: async () => input.devUsers.map((id) => ({ id })),
@@ -1452,6 +1960,9 @@ function testSendService(input: {
       // Promo gate dependency (position 8). Answers "usable" so these tests
       // exercise what they are about; the gate itself is covered separately.
       { checkPromoCodeDispatchable: async () => ({ ok: true }) } as never,
+    undefined,
+    undefined,
+    input.canBroadcastMedia === undefined ? undefined : reiwaPeers(input.canBroadcastMedia),
   );
 }
 
