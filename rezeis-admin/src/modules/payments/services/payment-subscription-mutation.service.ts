@@ -36,6 +36,7 @@ import { planNameMetadata, planNamesMetadata } from '../../../common/utils/plan-
 import { type AddOnRolloutFlags, readAddOnRolloutFlags } from '../../add-on-entitlements/add-on-rollout.config';
 import { type AddOnQuote, readAddOnQuote } from '../../add-on-entitlements/domain/add-on-quote';
 import { GIB_BYTES } from '../../add-on-entitlements/domain/cutover-baseline';
+import { carrySecondPartOntoPlan } from '../../add-on-entitlements/domain/second-part-limit';
 import {
   nextRemnawaveReset,
   planResetEpoch,
@@ -50,6 +51,7 @@ import {
   resolveConfiguredEntitlementBaseline,
   resolvePlanChangeLimitCarryInTransaction,
   resolveRecordedAddOnContribution,
+  resolveRecordedSecondPartContribution,
 } from '../../add-on-entitlements/services/configured-baseline.util';
 import {
   bindResetEpochWindow,
@@ -1418,6 +1420,18 @@ export class PaymentSubscriptionMutationService {
         // lifted a LIMITED one with no traffic reset. The operator is asked to
         // refund it (the completion's note and card line).
         const boughtNothing = pricedBeforeUpgrade !== null && renewedDays === 0;
+        // The second part follows the plan wherever the squads above do
+        // (`resolveSecondPartRenewalInTransaction`), and from the LIVE plan: the
+        // paid draft's snapshot (`plan`) froze the limits and squads the
+        // customer was quoted, and no second part. A plan row that is gone
+        // refreshes nothing — not knowing the plan's second part is no reason
+        // to take the customer's away.
+        const secondPartRefresh =
+          inheritedLimitRefresh === null ||
+          inheritedLimitRefresh.columns.internalSquads === undefined ||
+          livePlan === null
+            ? null
+            : await this.resolveSecondPartRenewalInTransaction(transactionClient, lockedSubscription, livePlan);
         const renewedSubscription = await transactionClient.subscription.update({
           where: { id: currentSubscription.id },
           data: {
@@ -1428,9 +1442,7 @@ export class PaymentSubscriptionMutationService {
               ? {}
               : { planSnapshot: planSnapshotWrite as Prisma.InputJsonValue }),
             ...(inheritedLimitRefresh === null ? {} : inheritedLimitRefresh.columns),
-            // The LIVE plan's: the paid draft's snapshot (`plan`) froze the
-            // limits and squads the customer was quoted, and no second part.
-            ...refreshedSecondPart(inheritedLimitRefresh, livePlan),
+            ...(secondPartRefresh === null ? {} : secondPartRefresh),
           },
         });
         // «Подписка продлена» only for a line that renewed something.
@@ -3521,6 +3533,26 @@ export class PaymentSubscriptionMutationService {
       // now and lifted a LIMITED one with no traffic reset. The operator is
       // asked to refund it (the completion's note and card line).
       const boughtNothing = pricedBeforeUpgrade !== null && renewedDays === 0;
+      // ── THE SECOND PART FOLLOWS THE PLAN WHERE THE COLUMNS ABOVE DO ───────
+      //
+      // A renewal that refreshes the subscription from its plan refreshes the
+      // second part too (`carrySecondPartOntoPlan`): the part's squads, labels
+      // and issued limit become the plan's — a plan that gained a second part
+      // gives it, one that lost it takes it away — and the effective limit is
+      // reset to the plan's, plus the still-live add-ons of the second part,
+      // unless it is the subscription's own (an operator's number, a legacy
+      // add-on's permanent increment), which a renewal leaves alone exactly as
+      // it leaves an overridden `trafficLimit`. Skipped where the limit refresh
+      // is: a renewal that keeps the plan the subscription is on — and where
+      // the squads are the operator's own, since the second part goes with them.
+      const secondPartRefresh =
+        inheritedLimitRefresh === null || inheritedLimitRefresh.columns.internalSquads === undefined
+          ? null
+          : await this.resolveSecondPartRenewalInTransaction(
+              transactionClient,
+              lockedSubscription,
+              input.purchasedPlan,
+            );
       const renewedSubscription = await transactionClient.subscription.update({
         where: { id: currentSubscription.id },
         data: {
@@ -3531,7 +3563,7 @@ export class PaymentSubscriptionMutationService {
             ? {}
             : { planSnapshot: planSnapshotWrite as Prisma.InputJsonValue }),
           ...(inheritedLimitRefresh === null ? {} : inheritedLimitRefresh.columns),
-          ...refreshedSecondPart(inheritedLimitRefresh, input.purchasedPlan),
+          ...(secondPartRefresh === null ? {} : secondPartRefresh),
         },
       });
       const syncJob = await transactionClient.profileSyncJob.create({
@@ -3579,6 +3611,37 @@ export class PaymentSubscriptionMutationService {
     });
 
     return result;
+  }
+
+  /**
+   * The second part's two columns as a move onto `plan` writes them
+   * (`carrySecondPartOntoPlan`) — `null` when neither the subscription nor the
+   * plan has a second part, which is nearly every renewal and costs no query.
+   * Under the subscription's row lock, which the caller holds.
+   */
+  private async resolveSecondPartMoveInTransaction(
+    tx: Prisma.TransactionClient,
+    subscription: Pick<Subscription, 'id' | 'secondPart' | 'secondTrafficLimit'>,
+    plan: Pick<Plan, 'secondPart'>,
+    move: 'RENEWAL' | 'PLAN_CHANGE',
+  ): Promise<ReturnType<typeof secondPartColumns> | null> {
+    const planPart = readPlanSecondPart(plan.secondPart);
+    if (planPart === null && readPlanSecondPart(subscription.secondPart) === null) return null;
+    return carrySecondPartOntoPlan({
+      current: subscription,
+      plan: planPart,
+      recordedContributionBytes: await resolveRecordedSecondPartContribution(tx, subscription.id),
+      move,
+    });
+  }
+
+  /** {@link resolveSecondPartMoveInTransaction} for a renewal on `plan`. */
+  private resolveSecondPartRenewalInTransaction(
+    tx: Prisma.TransactionClient,
+    subscription: Pick<Subscription, 'id' | 'secondPart' | 'secondTrafficLimit'>,
+    plan: Pick<Plan, 'secondPart'>,
+  ): Promise<ReturnType<typeof secondPartColumns> | null> {
+    return this.resolveSecondPartMoveInTransaction(tx, subscription, plan, 'RENEWAL');
   }
 
   /**
@@ -3850,9 +3913,15 @@ export class PaymentSubscriptionMutationService {
         trafficLimitStrategy: input.plan.trafficLimitStrategy,
         internalSquads: input.plan.internalSquads,
         externalSquad: input.plan.externalSquad,
+        // The plan's second part as this renewal bought it: what the term
+        // gives the subscription when it starts
+        // (`EntitlementBoundaryService.activateDueScheduledTerm`). `null` is a
+        // plan of one part — said, so that a term which says nothing (minted
+        // before the key) can be told apart and read from its plan instead.
+        secondPart: readPlanSecondPart(input.plan.secondPart),
         selectedDurationDays: input.durationDays,
         snapshotSource: 'RENEWAL_TERM',
-      } as Prisma.InputJsonValue,
+      } as unknown as Prisma.InputJsonValue,
       startsAt,
       endsAt,
       baseTrafficLimitBytes,
@@ -4332,6 +4401,18 @@ export class PaymentSubscriptionMutationService {
         currentSubscription.id,
         input.purchasedPlan,
       );
+      // The same for the second part's own limit: what it held above what the
+      // old plan issued — a legacy add-on, an operator's raise — carries onto
+      // the new plan's part, and the live add-ons of the second part stay on
+      // top (`carrySecondPartOntoPlan`). A plan of one part takes the second
+      // part away, and a subscription that had none gets the plan's as issued.
+      const secondPartCarry =
+        (await this.resolveSecondPartMoveInTransaction(
+          transactionClient,
+          currentSubscription,
+          input.purchasedPlan,
+          'PLAN_CHANGE',
+        )) ?? secondPartColumns(null);
       let upgradedSubscription = await transactionClient.subscription.update({
         where: { id: currentSubscription.id },
         data: {
@@ -4357,7 +4438,7 @@ export class PaymentSubscriptionMutationService {
           deviceLimit: carry.columns.deviceLimit,
           internalSquads: input.purchasedPlan.internalSquads,
           externalSquad: input.purchasedPlan.externalSquad,
-          ...secondPartColumns(readPlanSecondPart(input.purchasedPlan.secondPart)),
+          ...secondPartCarry,
           startedAt: now,
           expiresAt,
         },
@@ -4554,30 +4635,6 @@ function patchSnapshotInheritedLimits(
     patched = { ...(patched ?? readJsonObject(snapshot)), externalSquad: refreshed.externalSquad };
   }
   return patched;
-}
-
-/**
- * The plan's second part, as a renewal refreshes it: with the squads, by the
- * squads' own rule. It is written exactly when `internalSquads` is — the plan
- * still owns the row's squads — so an edit of the plan's second part (its
- * squads, its limit, its labels, the part added or removed) reaches at renewal
- * everyone a squad edit reaches, and the sync job of the renewal creates,
- * follows or removes the second profile to match.
- *
- * A row whose squads an operator set by hand, or whose snapshot cannot say whose
- * they are (an import), keeps the second part it has: nothing sets one by hand,
- * so the squads' verdict is the only one there is to follow. A `null` refresh —
- * a renewal a plan migration or an upgrade keeps off the paid plan — refreshes
- * nothing, and neither does a plan row that is gone (`plan === null`, a combined
- * renewal paid from its draft's snapshot alone): not knowing the plan's second
- * part is no reason to take the customer's away.
- */
-function refreshedSecondPart(
-  refresh: { readonly columns: PlanInheritedLimitUpdate } | null,
-  plan: Pick<Plan, 'secondPart'> | null,
-): { secondPart?: Prisma.InputJsonValue | typeof Prisma.DbNull } {
-  if (refresh === null || plan === null || refresh.columns.internalSquads === undefined) return {};
-  return { secondPart: serializePlanSecondPart(readPlanSecondPart(plan.secondPart)) };
 }
 
 /**

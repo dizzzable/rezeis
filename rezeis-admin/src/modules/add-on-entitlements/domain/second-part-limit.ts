@@ -1,4 +1,8 @@
-import type { PlanSecondPart } from '../../plans/utils/plan-second-part.util';
+import {
+  readPlanSecondPart,
+  secondPartColumns,
+  type PlanSecondPart,
+} from '../../plans/utils/plan-second-part.util';
 import { GIB_BYTES } from './cutover-baseline';
 import { addTrafficLimit } from './subscription-limit';
 
@@ -87,9 +91,84 @@ export function resolveSecondPartLimit(input: {
 function ownShareBytes(column: number, issued: number | null, recorded: bigint): bigint {
   const held = BigInt(column) * GIB_BYTES;
   if (issued !== null && column === issued) return held;
-  const remaining = held - recorded;
-  if (recorded >= 0n && remaining >= 0n && remaining % GIB_BYTES === 0n) return remaining;
+  const remaining = splitOwnShareBytes(held, recorded);
+  if (remaining !== null) return remaining;
   return issued !== null ? BigInt(issued) * GIB_BYTES : held;
+}
+
+/** The column less the recorded share, when it reads as a whole number of GiB above it; else `null`. */
+function splitOwnShareBytes(held: bigint, recorded: bigint): bigint | null {
+  const remaining = held - recorded;
+  return recorded >= 0n && remaining >= 0n && remaining % GIB_BYTES === 0n ? remaining : null;
+}
+
+/**
+ * WHAT A MOVE ONTO A PLAN WRITES FOR THE SECOND PART — the two columns, for a
+ * renewal that refreshes the subscription from its plan, a term that starts on
+ * a plan, and a plan change.
+ *
+ * `secondPart` — the part's squads, labels and issued limit — always becomes
+ * the plan's: nothing lets an operator configure one subscription's second
+ * part apart from its plan, so there is no override to keep, and a plan of one
+ * part takes the second part away (the sync then removes its profile).
+ *
+ * `secondTrafficLimit` follows the rule the first part's column follows in the
+ * same place, with what the plan ISSUED (`secondPart.trafficLimit`) standing
+ * where the first part reads its `planSnapshot`:
+ *
+ *   RENEWAL — `resolveInheritedPlanLimitRefresh`
+ *     still what the plan issued (INHERITED) → the plan's limit now;
+ *     anything else — an operator's number, a legacy add-on's permanent
+ *     increment, a limit that cannot be read — is LEFT AS IT IS.
+ *
+ *   PLAN_CHANGE — `resolvePlanChangeLimitCarry`
+ *     INHERITED → the new plan's limit;
+ *     above what the old plan issued → the new plan's limit plus the
+ *     difference: what was paid for or granted above the old plan carries;
+ *     below it, or unreadable → the new plan's limit;
+ *     made unlimited over a finite issued limit → stays unlimited.
+ *
+ * and in every finite case the live add-ons of the second part the ledger
+ * recorded stay on top ({@link withRecordedSecondTraffic}), so they are in the
+ * column until the next recompute reads them back out. A plan that issues the
+ * part unlimited makes it unlimited; nothing is added to that.
+ */
+export function carrySecondPartOntoPlan(input: {
+  /** The subscription's two columns as they are now — read under its row lock. */
+  readonly current: { readonly secondPart: unknown; readonly secondTrafficLimit: number | null };
+  /** `readPlanSecondPart(plan.secondPart)` of the plan it moves onto or renews on. */
+  readonly plan: PlanSecondPart | null;
+  /** The previous projection row's `activeSecondTrafficContributionBytes`; `0n` without a row. */
+  readonly recordedContributionBytes: bigint;
+  readonly move: 'RENEWAL' | 'PLAN_CHANGE';
+}): ReturnType<typeof secondPartColumns> {
+  const columns = secondPartColumns(input.plan);
+  const issuedNow = input.plan === null ? null : input.plan.trafficLimit;
+  // A plan of one part, or a part the plan issues unlimited: nothing to carry onto.
+  if (input.plan === null || issuedNow === null) return columns;
+  const planLimit = withRecordedSecondTraffic(issuedNow, input.recordedContributionBytes);
+  const old = readPlanSecondPart(input.current.secondPart);
+  // No second part until now: it starts at what the plan issues.
+  if (old === null) return { ...columns, secondTrafficLimit: planLimit };
+
+  const held = input.current.secondTrafficLimit;
+  if (held === null) {
+    // Unlimited because the plan issued it so (INHERITED), or because an
+    // operator made it so over a finite issued limit — which stays.
+    return { ...columns, secondTrafficLimit: old.trafficLimit === null ? planLimit : null };
+  }
+  const ownBytes =
+    old.trafficLimit !== null && held === old.trafficLimit
+      ? BigInt(held) * GIB_BYTES
+      : splitOwnShareBytes(BigInt(held) * GIB_BYTES, input.recordedContributionBytes);
+  const own = ownBytes === null ? null : Number(ownBytes / GIB_BYTES);
+  if (own !== null && own === old.trafficLimit) return { ...columns, secondTrafficLimit: planLimit };
+  if (input.move === 'RENEWAL') return { ...columns, secondTrafficLimit: held };
+  const above = own !== null && old.trafficLimit !== null && own > old.trafficLimit ? own - old.trafficLimit : 0;
+  return {
+    ...columns,
+    secondTrafficLimit: withRecordedSecondTraffic(issuedNow + above, input.recordedContributionBytes),
+  };
 }
 
 /**

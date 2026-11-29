@@ -12,7 +12,13 @@ import {
 } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { readJsonObject } from '../../../common/utils/read-json-object.util';
 import { carryImportDomainKeys } from '../../imports/utils/import-domain-snapshot.util';
+import {
+  readPlanSecondPart,
+  type PlanSecondPart,
+  type secondPartColumns,
+} from '../../plans/utils/plan-second-part.util';
 import { storedIdentityOf } from '../../remnawave/services/panel-user-address';
 import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.service';
 import {
@@ -22,9 +28,11 @@ import {
 import { readAddOnRolloutFlags, resolveResetCapabilities } from '../add-on-rollout.config';
 import { GIB_BYTES } from '../domain/cutover-baseline';
 import { resolveOperatorConfiguredLimits } from '../domain/entitlement-baseline';
+import { carrySecondPartOntoPlan } from '../domain/second-part-limit';
 import { withoutTermLimitBonuses } from '../domain/term-limit-bonus';
 import { AddOnSwitchesService } from '../switches/add-on-switches.service';
 import { AddOnEntitlementService } from './add-on-entitlement.service';
+import { resolveRecordedSecondPartContribution } from './configured-baseline.util';
 import { DurableRetirementResult, retireDurableRowsInTransaction } from './durable-retirement.util';
 import { EffectiveProjectionService } from './effective-projection.service';
 import { isHeldForResetConfirmation } from './reset-boundary-confirmation.service';
@@ -69,11 +77,15 @@ function decodeDeferredPlanActivation(
   if (typeof value.id !== 'string' || value.id.trim().length === 0) return null;
   // The term's free limit bonuses stay on the term, the one place they count
   // (`../domain/term-limit-bonus.ts`); the row's snapshot is what the plan gave.
+  // The plan's second part stays on the term too: the subscription keeps its
+  // own in the `secondPart` column (`resolveDeferredSecondPartWrite`), never in
+  // its snapshot.
+  const { secondPart: _secondPart, ...planSnapshot } = withoutTermLimitBonuses(value) as Record<string, unknown>;
   const decoded: {
     planSnapshot: Prisma.InputJsonValue;
     internalSquads?: readonly string[];
     externalSquad?: string | null;
-  } = { planSnapshot: withoutTermLimitBonuses(value) as Prisma.InputJsonValue };
+  } = { planSnapshot: planSnapshot as Prisma.InputJsonValue };
   if (Array.isArray(value.internalSquads) && value.internalSquads.every((entry) => typeof entry === 'string')) {
     decoded.internalSquads = value.internalSquads;
   }
@@ -166,6 +178,7 @@ export class EntitlementBoundaryService {
         orderBy: { generation: 'asc' },
         select: {
           id: true,
+          planId: true,
           trafficResetStrategy: true,
           planSnapshot: true,
           startsAt: true,
@@ -198,12 +211,30 @@ export class EntitlementBoundaryService {
 
       const activation = await this.subscriptionTermService.activateInTransaction(tx, due.id, now);
 
+      const deferredPlan = decodeDeferredPlanActivation(due.planSnapshot);
+      // ── THE SECOND PART THE TERM'S PLAN GIVES, BEFORE THE RECOMPUTE ──────
+      //
+      // The term's plan reaches the subscription here — its snapshot and its
+      // squads, below — and its second part with them
+      // (`resolveDeferredSecondPartWrite`): the part's squads, labels and
+      // issued limit become the plan's, and the second part's limit is reset
+      // to it, the live add-ons of the second part kept on top, unless that
+      // limit is the subscription's own. Written BEFORE the recompute, under
+      // the row lock the activation took, so the recompute reads the second
+      // part as it now is and its own mirror of `secondTrafficLimit` is the
+      // last word — written after, the projection would keep the limit of a
+      // part the subscription no longer has until something else recomputed.
+      const secondPartWrite =
+        deferredPlan === null ? null : await this.resolveDeferredSecondPartWrite(tx, subscriptionId, due);
+      if (secondPartWrite !== null) {
+        await tx.subscription.update({ where: { id: subscriptionId }, data: secondPartWrite });
+      }
+
       const projection = await this.effectiveProjectionService.recomputeInTransaction(tx, {
         subscriptionId,
         mode: 'ACTIVE',
       });
       const syncJobIds: string[] = [];
-      const deferredPlan = decodeDeferredPlanActivation(due.planSnapshot);
       // Resolved BEFORE the update below replaces `planSnapshot`, which is what
       // the override test reads the subscription against.
       const deferredSquads =
@@ -259,6 +290,53 @@ export class EntitlementBoundaryService {
         desiredRevision: projection.desiredRevision,
         syncJobIds,
       };
+    });
+  }
+
+  /**
+   * The second part's two columns as the activating term's plan writes them
+   * (`carrySecondPartOntoPlan`, the renewal's rule) — or `null` when there is
+   * nothing to write: neither the plan nor the subscription has a second part,
+   * or the plan's cannot be read.
+   *
+   * WHERE THE PLAN'S SECOND PART IS READ FROM. A renewal's term records it in
+   * its own snapshot (`secondPart`, `null` for a plan of one part), so the term
+   * gives what was bought even when the plan was edited since. A term that says
+   * nothing — minted before the key, or by a writer that does not record it —
+   * is read from the plan it was minted from (`planId`), as it is now. With
+   * neither — the plan is gone — the subscription keeps the second part it has:
+   * taking a profile away on a guess is the direction that cannot be undone.
+   */
+  private async resolveDeferredSecondPartWrite(
+    tx: Prisma.TransactionClient,
+    subscriptionId: string,
+    due: { readonly planId: string | null; readonly planSnapshot: Prisma.JsonValue },
+  ): Promise<ReturnType<typeof secondPartColumns> | null> {
+    const snapshot = readJsonObject(due.planSnapshot);
+    let planPart: PlanSecondPart | null;
+    if ('secondPart' in snapshot) {
+      planPart = readPlanSecondPart(snapshot['secondPart']);
+    } else {
+      // A term with no plan id at all (the cutover mints one from an import's
+      // columns) names no plan to ask: the same as a plan that is gone.
+      const plan =
+        typeof due.planId !== 'string' || due.planId === ''
+          ? null
+          : await tx.plan.findUnique({ where: { id: due.planId }, select: { secondPart: true } });
+      if (plan === null) return null;
+      planPart = readPlanSecondPart(plan.secondPart);
+    }
+    const current = await tx.subscription.findUnique({
+      where: { id: subscriptionId },
+      select: { secondPart: true, secondTrafficLimit: true },
+    });
+    if (current === null) return null;
+    if (planPart === null && readPlanSecondPart(current.secondPart) === null) return null;
+    return carrySecondPartOntoPlan({
+      current,
+      plan: planPart,
+      recordedContributionBytes: await resolveRecordedSecondPartContribution(tx, subscriptionId),
+      move: 'RENEWAL',
     });
   }
 
