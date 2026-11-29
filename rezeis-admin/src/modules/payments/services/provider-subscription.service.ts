@@ -127,6 +127,39 @@ const LIVE_STATUSES: readonly ProviderSubscriptionStatus[] = [
   ProviderSubscriptionStatus.PAST_DUE,
 ];
 
+const DUE_CHARGE_FIRST_LOOK_MS = 2 * 60 * 1000;
+const DUE_CHARGE_RECHECK_MS = 5 * 60 * 1000;
+const DUE_CHARGE_EAGER_FOR_MS = 2 * 60 * 60 * 1000;
+
+export function providerSubscriptionSweepWhere(now: number): Prisma.ProviderSubscriptionWhereInput {
+  return {
+    OR: [
+      {
+        status: ProviderSubscriptionStatus.PENDING,
+        createdAt: { gt: new Date(now - DAY_MS), lt: new Date(now - 2 * 60 * 1000) },
+      },
+      {
+        status: { in: [...LIVE_STATUSES] },
+        OR: [
+          { lastSyncedAt: null },
+          { lastSyncedAt: { lt: new Date(now - DAY_MS) } },
+          {
+            nextChargeAt: {
+              lt: new Date(now - DUE_CHARGE_FIRST_LOOK_MS),
+              gt: new Date(now - DUE_CHARGE_EAGER_FOR_MS),
+            },
+            lastSyncedAt: { lt: new Date(now - DUE_CHARGE_RECHECK_MS) },
+          },
+          {
+            nextChargeAt: { lt: new Date(now - 15 * 60 * 1000) },
+            lastSyncedAt: { lt: new Date(now - 60 * 60 * 1000) },
+          },
+        ],
+      },
+    ],
+  };
+}
+
 /**
  * How recently a refund's cancel still counts as this refund's, for its card:
  * the panel's own refund ends the autopay, and the provider's notice of that
@@ -2253,30 +2286,11 @@ export class ProviderSubscriptionService {
    * checkout not yet confirmed, a charge that is due and not yet seen, and
    * every live one once a day for a cancellation made from the payer's email.
    */
-  @Cron(CronExpression.EVERY_10_MINUTES, { name: 'provider-subscription-sweep' })
+  @Cron(CronExpression.EVERY_5_MINUTES, { name: 'provider-subscription-sweep' })
   public async sweep(): Promise<void> {
     if (!shouldRunSchedules()) return;
-    const now = Date.now();
     const rows = await this.prismaService.providerSubscription.findMany({
-      where: {
-        OR: [
-          {
-            status: ProviderSubscriptionStatus.PENDING,
-            createdAt: { gt: new Date(now - DAY_MS), lt: new Date(now - 2 * 60 * 1000) },
-          },
-          {
-            status: { in: [...LIVE_STATUSES] },
-            OR: [
-              { lastSyncedAt: null },
-              { lastSyncedAt: { lt: new Date(now - DAY_MS) } },
-              {
-                nextChargeAt: { lt: new Date(now - 15 * 60 * 1000) },
-                lastSyncedAt: { lt: new Date(now - 60 * 60 * 1000) },
-              },
-            ],
-          },
-        ],
-      },
+      where: providerSubscriptionSweepWhere(Date.now()),
       select: { gatewayType: true, providerSubscriptionId: true },
       orderBy: { updatedAt: 'asc' },
       take: 200,
