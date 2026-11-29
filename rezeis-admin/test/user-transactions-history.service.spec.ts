@@ -136,7 +136,7 @@ describe('InternalUserEdgeService activity feed', () => {
     const result = await service.listAddOnEntitlements('12345');
 
     assert.deepStrictEqual(state.subscriptionFindManyCalls, [
-      { where: { userId: 'user-1' }, select: { id: true } },
+      { where: { userId: 'user-1' }, select: { id: true, secondPart: true } },
     ]);
     const include = { expiryEpoch: { select: { plannedEndsAt: true } } };
     assert.deepStrictEqual(state.entitlementFindManyCalls, [
@@ -235,6 +235,31 @@ describe('InternalUserEdgeService activity feed', () => {
     assert.equal(byId.get('ent-term')?.resetAt, null);
   });
 
+  it('names the part a traffic add-on was bought for on a subscription of two parts — and sends no such key for one part', async () => {
+    const rows = [
+      { ...createEntitlement(), id: 'ent-second', applicabilitySnapshot: { targetPart: 'secondary' } },
+      { ...createEntitlement(), id: 'ent-first', applicabilitySnapshot: { targetPart: 'primary' } },
+      // Bought before the parts were told apart: it raised the first part.
+      { ...createEntitlement(), id: 'ent-before', applicabilitySnapshot: {} },
+      { ...createEntitlement(), id: 'ent-devices', type: 'EXTRA_DEVICES', applicabilitySnapshot: {} },
+    ];
+    const twoParts = createState({
+      liveEntitlements: rows,
+      secondPart: { internalSquads: ['squad-bypass'], trafficLimit: 50, primaryLabel: 'Обычные', serverLabel: 'Обход', shownInApp: 'secondary' },
+    });
+
+    const result = await buildService(createPrismaDouble(twoParts)).listAddOnEntitlements('12345');
+
+    const byId = new Map(result.entitlements.map((row) => [row.id, row]));
+    assert.equal(byId.get('ent-second')?.targetPart, 'secondary');
+    assert.equal(byId.get('ent-first')?.targetPart, 'primary');
+    assert.equal(byId.get('ent-before')?.targetPart, 'primary');
+    assert.equal('targetPart' in (byId.get('ent-devices') ?? {}), false, 'devices are for the whole subscription');
+
+    const onePart = await buildService(createPrismaDouble(createState({ liveEntitlements: rows }))).listAddOnEntitlements('12345');
+    for (const row of onePart.entitlements) assert.equal('targetPart' in row, false, row.id);
+  });
+
   it('keeps an older live entitlement when more than 100 newer terminal rows exist', async () => {
     const live = {
       ...createEntitlement(),
@@ -308,7 +333,7 @@ function createPrismaDouble(state: ReturnType<typeof createState>) {
     subscription: {
       findMany: async (args: unknown) => {
         state.subscriptionFindManyCalls.push(args);
-        return [{ id: 'sub-1' }];
+        return [{ id: 'sub-1', secondPart: state.secondPart }];
       },
     },
     addOnEntitlement: {
@@ -334,8 +359,11 @@ function createState(input: {
   readonly updateManyCount?: number;
   readonly liveEntitlements?: ReturnType<typeof createEntitlement>[];
   readonly terminalEntitlements?: ReturnType<typeof createEntitlement>[];
+  /** `Subscription.secondPart` of the one subscription; unset = a subscription of one part. */
+  readonly secondPart?: Record<string, unknown>;
 } = {}) {
   return {
+    secondPart: input.secondPart ?? null,
     userId: input.userId ?? 'user-1',
     notificationOwnerId: input.notificationOwnerId ?? input.userId ?? 'user-1',
     unreadCount: input.unreadCount ?? 0,
@@ -371,6 +399,7 @@ function createEntitlement() {
     activatedAt: new Date('2026-04-20T00:00:00.000Z'),
     expiresAt: null as Date | null,
     expiryEpoch: null as { plannedEndsAt: Date } | null,
+    applicabilitySnapshot: {} as Record<string, unknown>,
   };
 }
 

@@ -73,7 +73,12 @@ import {
   ADD_ON_NOT_APPLIED_OTHER_NOTICE_TYPE,
 } from '../../notifications/catalog/default-templates.catalog';
 import { UserNotificationsService } from '../../notifications/services/user-notifications.service';
-import { readAddOnTargetPart, type AddOnTargetPart } from '../../add-on-entitlements/domain/add-on-target-part';
+import {
+  isSecondPartFinite,
+  readAddOnTargetPart,
+  secondPartSharesResetCycle,
+  type AddOnTargetPart,
+} from '../../add-on-entitlements/domain/add-on-target-part';
 import { displayPlanName } from '../../plans/utils/plan-deletion.util';
 import { readTrialSettings } from '../../plans/utils/trial-settings.util';
 import { readPlanSecondPart, secondPartColumns } from '../../plans/utils/plan-second-part.util';
@@ -2825,17 +2830,60 @@ export class PaymentSubscriptionMutationService {
     // fulfillment IS stamped, no ledger row is created, and the whole
     // transaction is the add-on, so the transaction row itself remains the
     // durable record a refund is made against.
-    const baseline = await resolveConfiguredEntitlementBaseline(tx, {
-      subscriptionId: subscription.id,
-      term,
-      subscription,
-    });
-    if (!isBaselineExtendable(marker.addOnType, baseline)) {
-      this.logger.warn(
-        `Add-on ${marker.addOnId} captured against an unlimited baseline for subscription ` +
-          `${subscription.id} (payment ${transaction.paymentId}); fulfillment recorded as a no-op`,
-      );
-      return { ...(await this.recordAddOnLedgerNoOp(tx, transaction, subscription)), quoteNote: null };
+    //
+    // ── FOR THE SECOND PART, THE SAME QUESTION ABOUT THE SECOND PART ──────
+    //
+    // Traffic bought for the second part of a subscription of two parts
+    // (`marker.targetPart`) is judged against the second part's own limit, as
+    // the offer and the checkout judged it (`add-on-target-part.ts`), and
+    // never against the first part's baseline: the first may be unlimited
+    // while the second is what the customer is topping up. Three verdicts,
+    // each the one the first part's has:
+    //  - the subscription has LOST its second part since the checkout: not
+    //    applied, the operator's card — never given to the first part;
+    //  - the second part is unlimited now: the recorded no-op;
+    //  - «до сброса» on a rolling plan whose second profile no longer resets
+    //    on the first one's day (made again since the checkout): not applied —
+    //    it would come off on a day the second counter was not zeroed.
+    const forSecondPart = isTraffic && marker.targetPart === 'secondary';
+    if (forSecondPart) {
+      if (readPlanSecondPart(subscription.secondPart) === null) {
+        return notApplied('TARGET_PART_GONE', subscription);
+      }
+      if (!isSecondPartFinite(subscription.secondTrafficLimit)) {
+        this.logger.warn(
+          `Add-on ${marker.addOnId} captured against an unlimited second part of subscription ` +
+            `${subscription.id} (payment ${transaction.paymentId}); fulfillment recorded as a no-op`,
+        );
+        return { ...(await this.recordAddOnLedgerNoOp(tx, transaction, subscription)), quoteNote: null };
+      }
+      if (
+        resetQuoted &&
+        !secondPartSharesResetCycle({
+          trafficResetStrategy: term.trafficResetStrategy,
+          resetAnchorAt: saleResetAnchor(
+            term.trafficResetStrategy,
+            term.resetAnchorAt,
+            subscription.remnawaveProfileCreatedAt ?? null,
+          ),
+          second: subscription,
+        })
+      ) {
+        return notApplied('SECOND_PART_RESET_DIFFERS', subscription);
+      }
+    } else {
+      const baseline = await resolveConfiguredEntitlementBaseline(tx, {
+        subscriptionId: subscription.id,
+        term,
+        subscription,
+      });
+      if (!isBaselineExtendable(marker.addOnType, baseline)) {
+        this.logger.warn(
+          `Add-on ${marker.addOnId} captured against an unlimited baseline for subscription ` +
+            `${subscription.id} (payment ${transaction.paymentId}); fulfillment recorded as a no-op`,
+        );
+        return { ...(await this.recordAddOnLedgerNoOp(tx, transaction, subscription)), quoteNote: null };
+      }
     }
 
     const now = new Date();
@@ -2913,7 +2961,11 @@ export class PaymentSubscriptionMutationService {
       valuePerUnit: marker.addOnValue,
       totalValue,
       lifetime: marker.lifetime,
-      applicabilitySnapshot: {},
+      // The part of a subscription of two parts the entitlement counts for:
+      // what the projection reads to keep the second part's add-ons out of
+      // the first part's sum (`EffectiveProjectionService`). Empty on a
+      // subscription of one part and on devices, as it always was.
+      applicabilitySnapshot: marker.targetPart === undefined ? {} : { targetPart: marker.targetPart },
       unitAmount: transaction.amount,
       totalAmount: transaction.amount,
       currency: transaction.currency,
@@ -2942,7 +2994,8 @@ export class PaymentSubscriptionMutationService {
     });
 
     // Mirror the desired effective limits into the limit columns: they are what
-    // the profile sync pushes to Remnawave.
+    // the profile sync pushes to Remnawave. (The second part's column is
+    // mirrored by the recompute itself; the row read back below carries it.)
     const mirroredTraffic =
       projection.desiredTrafficLimitBytes === null
         ? null
@@ -2967,6 +3020,7 @@ export class PaymentSubscriptionMutationService {
           entitlementId: created.entitlementId,
           addOnType: marker.addOnType,
           addOnValue: marker.addOnValue,
+          ...(marker.targetPart === undefined ? {} : { targetPart: marker.targetPart }),
         } as Prisma.InputJsonObject,
       },
     });
@@ -4749,7 +4803,9 @@ type AddOnNotAppliedReason =
   | 'ENDED_BEFORE_CAPTURE'
   | 'RESET_NOT_PERFORMED'
   /** Bought for the second part of a subscription that has since lost it (a plan of one part). */
-  | 'TARGET_PART_GONE';
+  | 'TARGET_PART_GONE'
+  /** «До сброса» for a second part whose profile no longer resets on the first one's day. */
+  | 'SECOND_PART_RESET_DIFFERS';
 
 /** Something about an add-on's capture the operator must hear about. */
 type AddOnQuoteNote =
@@ -4770,6 +4826,7 @@ const ADD_ON_NOT_APPLIED_WHY: Readonly<Record<AddOnNotAppliedReason, string>> = 
   ENDED_BEFORE_CAPTURE: 'оплата пришла уже после окончания её срока',
   RESET_NOT_PERFORMED: 'сбросить трафик не удалось',
   TARGET_PART_GONE: 'у подписки больше нет второй части, для которой она куплена',
+  SECOND_PART_RESET_DIFFERS: 'профиль второй части теперь сбрасывает трафик в другой день, чем первая',
 };
 
 /** Why Remnawave did not reset a paid «Обнулить трафик», in the words the operator reads. */

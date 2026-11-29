@@ -135,12 +135,23 @@ function secondPartCanTake(input: {
   readonly second: SecondProfileFacts;
 }): boolean {
   if (input.type === AddOnType.RESET_TRAFFIC) return input.second.secondRemnawaveId !== null;
-  if (
-    input.lifetime !== AddOnLifetime.UNTIL_NEXT_RESET ||
-    input.trafficResetStrategy !== TrafficLimitStrategy.MONTH_ROLLING
-  ) {
-    return true;
-  }
+  return input.lifetime !== AddOnLifetime.UNTIL_NEXT_RESET || secondPartSharesResetCycle(input);
+}
+
+/**
+ * Whether Remnawave resets the second profile whenever it resets the first —
+ * what a «до сброса» add-on of the second part stands on. Always, on a
+ * calendar reset; on a rolling one, only when the second profile was created
+ * on the UTC date the cycle is counted from. Asked at the sale
+ * ({@link addressableParts}) and again at the capture, where the second
+ * profile may have been made again in between.
+ */
+export function secondPartSharesResetCycle(input: {
+  readonly trafficResetStrategy: TrafficLimitStrategy;
+  readonly resetAnchorAt: Date | null;
+  readonly second: Pick<SecondProfileFacts, 'secondRemnawaveProfileCreatedAt'>;
+}): boolean {
+  if (input.trafficResetStrategy !== TrafficLimitStrategy.MONTH_ROLLING) return true;
   return sameUtcDate(input.resetAnchorAt, input.second.secondRemnawaveProfileCreatedAt);
 }
 
@@ -196,6 +207,27 @@ export function resolveAddOnTargetPart(input: {
  */
 export function addOnSourceLineKey(addOnId: string, part: AddOnTargetPart | null): string {
   return part === 'secondary' ? `${addOnId}:secondary` : addOnId;
+}
+
+/**
+ * The part a bought add-on counts for, as the customer's «Мои доп. услуги»
+ * names it: only on a subscription of two parts, and only for traffic — the
+ * one kind of entitlement that addresses a part. One bought before the parts
+ * were told apart carries no part and counts for the first, which is what it
+ * always raised. `undefined` leaves the key off the wire.
+ */
+export function entitlementTargetPart(
+  row: { readonly type: AddOnType; readonly applicabilitySnapshot: unknown },
+  /** `Subscription.secondPart` of the subscription the add-on is on. */
+  secondPart: unknown,
+): AddOnTargetPart | undefined {
+  if (row.type !== AddOnType.EXTRA_TRAFFIC || readPlanSecondPart(secondPart) === null) return undefined;
+  const snapshot = row.applicabilitySnapshot;
+  const stored =
+    typeof snapshot === 'object' && snapshot !== null && !Array.isArray(snapshot)
+      ? readAddOnTargetPart((snapshot as Record<string, unknown>)['targetPart'])
+      : null;
+  return stored ?? 'primary';
 }
 
 /** What the refusal says beside its code. */
