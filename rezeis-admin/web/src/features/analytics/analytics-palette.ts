@@ -1,5 +1,13 @@
 /**
- * The colours of the analytics charts — the panel's own palette, given jobs.
+ * The colours of the analytics charts — the operator's theme, given jobs.
+ *
+ * ONE SERIES IS THE THEME'S MAIN COLOUR (owner, 22.11.2026, the charts board):
+ * a single series, the current period, a funnel, a heatmap and a ranking are
+ * drawn in `--primary`, the previous period in the muted ink, the grid and the
+ * tracks in the text colour at a whisper. So every operator theme recolours
+ * them: white on the Rezeis dark card, ink on the paper, cyan on concept G,
+ * orange on concept O. What only says a status keeps the status colour on
+ * every theme — a failed payment is `--destructive`, a canceled one a neutral.
  *
  * CATEGORICAL: `SURFACE_HUES` from `surface-palette.ts`, the five hues the usage
  * rings already use, searched and measured there to stay apart from each other
@@ -17,32 +25,48 @@
  *     drops the worst pair to 14.4 — under the hard floor of 15. Kept, as the
  *     surface palette keeps it.
  *
+ * The stacks by currency, by kind of purchase and by kind of expiry keep these
+ * hues for now, as the rings do: on the concept themes three of the five
+ * `--chart-*` colours are greys, and five categories in three greys cannot be
+ * told apart. Revenue over time in a single currency is one series, and is
+ * drawn in the accent.
+ *
  * KEYED BY WHAT IS DRAWN, NEVER BY RANK. RUB is blue in every chart of the page
  * and stays blue when USDT overtakes it; a renewal is sky wherever renewals are.
  *
- * ORDINAL (the funnel's steps) and SEQUENTIAL (the cohort heatmap) are one hue —
- * the blue — mixed toward an anchor with `color-mix`, so they follow the theme
- * the operator runs, not a fixed white or black. Mixed IN OKLAB, never oklch:
- * the theme writes its card as `oklch(1 0 0)`, an explicit hue of 0°, not a
- * missing one, so an oklch mix swings the blue's 258° round through 300° and
- * the lighter steps came out lavender (seen in the browser). Oklab is
- * rectangular: the mix walks straight toward the anchor and keeps the hue.
+ * ORDINAL (the funnel's steps) and SEQUENTIAL (the heatmaps) are the accent
+ * mixed toward the card with `color-mix`, so they follow the theme the operator
+ * runs, not a fixed white or black. Toward the CARD in both modes: the accent is
+ * the colour that stands out from the card on every theme, so each step toward
+ * it is a step back. Mixed IN OKLAB, never oklch: a theme may write its card as
+ * `oklch(1 0 0)`, an explicit hue of 0°, not a missing one, so an oklch mix
+ * swings the accent's hue round the wheel on its way (seen in the browser with
+ * the old blue accent: the lighter steps came out lavender). Oklab is
+ * rectangular: the mix walks straight toward the card and keeps the hue.
  *
- *   funnel, light: toward the card — #0b66d6 → #8bb3ef, every step ΔL ≥ 0.06,
- *     the palest 2.14:1 on white;
- *   funnel, dark: toward the text colour — the palest step on a dark card is the
- *     blue itself, 3.32:1 (toward the dark card the steps collapse: 1.71:1);
- *   heatmap: toward the card in both themes, capped at 80 % so the cell's text
- *     in the theme's own foreground stays above 5:1 in either.
+ *   funnel: 100 / 83 / 67 / 51 % of the accent, as the board draws its steps;
+ *   heatmaps: four steps, 20 / 40 / 60 / 80 % of the accent, as the board's
+ *     scale «меньше ■ ■ ■ ■ больше»; a cell that prints its number takes the
+ *     primary's own ink from the third step on (`heatInk`), where the theme's
+ *     text colour stops reading on it.
  */
 import { SURFACE_HUES, SURFACE_OTHER_COLOR, SURFACE_UNKNOWN_COLOR } from './surface-palette'
 import type { PurchaseKind } from './analytics-api'
 
-/** Every single-series chart, and the current period. */
-export const ACCENT = SURFACE_HUES.blue
+/** Every single-series chart, and the current period: the theme's main colour. */
+export const ACCENT = 'var(--primary)'
 
-/** The previous period, and "everything else": the dashboard's neutral. */
-export const GHOST = SURFACE_OTHER_COLOR
+/** The previous period, drawn dashed behind the current one: the theme's secondary ink. */
+export const GHOST = 'var(--muted-foreground)'
+
+/**
+ * A series that is there but not the point — a payment the customer canceled:
+ * the text colour at a quarter over the card, a grey on every neutral theme.
+ */
+export const MUTED_SERIES = 'color-mix(in oklab, var(--foreground) 26%, var(--card))'
+
+/** The track a bar grows along: the text colour at a whisper. */
+export const TRACK = 'color-mix(in oklab, var(--foreground) 8%, transparent)'
 
 /** A currency the palette names; the rest fold into «Другие» in grey. */
 const CURRENCY_COLORS: Readonly<Record<string, string>> = {
@@ -86,49 +110,67 @@ export const EXPIRING_COLORS = {
 } as const
 
 /**
- * Outcomes of a payment attempt: these ARE statuses, so they wear status
- * colours — green for paid, the theme's `--destructive` for failed — and a
- * neutral for canceled, which is a customer changing their mind, not a fault.
- * Each is named in the legend and the tooltip, never by colour alone.
+ * Outcomes of a payment attempt, as the board draws them: paid in the accent,
+ * canceled in the muted grey — a customer changing their mind, not a fault —
+ * and failed in the theme's `--destructive`, the one status here. Each is named
+ * in the legend and the tooltip, never by colour alone.
  *
- * DRAWN paid | canceled | failed, so the grey always stands between green and
- * red: side by side those two measure ΔE 5.2–5.8 under protanopia and
- * deuteranopia, below the floor of 6. With the grey between them and this
- * darker green: light 11.3 worst pair; dark 6.1 (red↔grey) — the warn band,
- * carried by the 2 px gaps between segments, the legend and the numbers.
+ * DRAWN paid | canceled | failed, so the grey always stands between the accent
+ * and the red, with a 2 px gap of card between segments. The accent and the red
+ * also differ in lightness on every theme the panel ships (white or ink against
+ * a mid red), which a green beside a red did not: those two measured ΔE 5.2–5.8
+ * under protanopia and deuteranopia, below the floor of 6, and needed the grey
+ * between them to be told apart at all.
  */
 export const OUTCOME_COLORS = {
-  paid: 'oklch(0.52 0.14 150)',
+  paid: ACCENT,
   failed: 'var(--destructive)',
-  canceled: SURFACE_OTHER_COLOR,
+  canceled: MUTED_SERIES,
   pending: SURFACE_UNKNOWN_COLOR,
 } as const
 
-/**
- * Sets the funnel's anchor on the page root: the card in the light theme, the
- * text colour in the dark one (see the note at the top).
- */
-export const RAMP_ANCHOR_CLASS = '[--analytics-ramp-anchor:var(--card)] dark:[--analytics-ramp-anchor:var(--foreground)]'
-
-/** The shares of the accent in the funnel's four steps — measured, see the note at the top. */
+/** The shares of the accent in the funnel's four steps — the board's, see the note at the top. */
 const FUNNEL_STEPS = [100, 83, 67, 51] as const
 
 export function funnelColor(step: number): string {
   const share = FUNNEL_STEPS[Math.min(step, FUNNEL_STEPS.length - 1)] as number
-  return share === 100 ? ACCENT : `color-mix(in oklab, ${ACCENT} ${share}%, var(--analytics-ramp-anchor, var(--card)))`
+  return share === 100 ? ACCENT : `color-mix(in oklab, ${ACCENT} ${share}%, var(--card))`
 }
 
-/** The heatmap's strongest cell: the accent at 80 % over the card. */
+/** How many steps a heatmap's scale has above «nothing». */
+export const HEAT_LEVELS = 4
+/** The heatmap's strongest step: the accent at 80 % over the card. */
 export const HEAT_MAX_SHARE = 0.8
-/** Its faintest non-zero cell, still visibly a tint. */
-export const HEAT_MIN_SHARE = 0.08
+
+/**
+ * The step of a value at `intensity` (0–1 of the table's largest value): 0 for
+ * nothing, then 1–4 by quarters. Any value above zero is at least step 1, so a
+ * single payment in a busy table still shows.
+ */
+export function heatLevel(intensity: number): number {
+  if (!(intensity > 0)) return 0
+  return Math.min(HEAT_LEVELS, Math.max(1, Math.ceil(Math.min(1, intensity) * HEAT_LEVELS)))
+}
 
 /**
  * A heatmap cell's background for a value at `intensity` (0–1 of the table's
- * largest value). Zero is the card itself.
+ * largest value): one of four steps of the accent over the card. Zero is the
+ * card itself.
  */
 export function heatColor(intensity: number): string {
-  if (!(intensity > 0)) return 'transparent'
-  const share = HEAT_MIN_SHARE + (HEAT_MAX_SHARE - HEAT_MIN_SHARE) * Math.min(1, intensity)
-  return `color-mix(in oklab, ${ACCENT} ${Math.round(share * 100)}%, var(--card))`
+  const level = heatLevel(intensity)
+  if (level === 0) return 'transparent'
+  const share = Math.round(((HEAT_MAX_SHARE * level) / HEAT_LEVELS) * 100)
+  return `color-mix(in oklab, ${ACCENT} ${share}%, var(--card))`
+}
+
+/**
+ * The ink for the number printed on a heat cell: the theme's own text colour on
+ * the two light steps, the primary's foreground on the two strong ones — the
+ * text colour is the accent's neighbour on most themes (white on white-ish in
+ * the dark, ink on ink in the light), and stops reading from 60 % on.
+ * `undefined`: inherit.
+ */
+export function heatInk(intensity: number): string | undefined {
+  return heatLevel(intensity) >= 3 ? 'var(--primary-foreground)' : undefined
 }

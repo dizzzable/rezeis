@@ -46,10 +46,12 @@ import {
 } from './analytics-chart-kit'
 import {
   approx,
+  AXIS_LINE,
   AXIS_TICK,
   BAR_CURSOR,
   BAR_MAX,
   MONEY_AXIS_WIDTH,
+  GRID_DASH,
   GRID_STROKE,
   hoveredRow,
   type RechartsTooltipProps,
@@ -259,7 +261,12 @@ function RevenueOverTime({ report, played }: { readonly report: RevenueReport; r
   const chartRef = useRef<HTMLDivElement>(null)
   const entrance = useChartEntrance('revenue.overTime', played, chartRef)
   const { money, period } = report
-  const series = useMemo(() => currencySeries(report, t('analyticsPage.revenue.overTime.other')), [report, t])
+  const series = useMemo(() => {
+    const all = currencySeries(report, t('analyticsPage.revenue.overTime.other'))
+    // One currency is one series, drawn in the accent like every other
+    // single-series chart; the currency hues are for telling several apart.
+    return all.length === 1 ? all.map((entry) => ({ ...entry, color: ACCENT })) : all
+  }, [report, t])
   const seriesOrder = useMemo(() => series.map((entry) => entry.key), [series])
   const single = series.length <= 1
   const rows: StackRow[] = useMemo(
@@ -322,8 +329,8 @@ function RevenueOverTime({ report, played }: { readonly report: RevenueReport; r
             {entrance.show && (
               <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
                 <BarChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barCategoryGap="20%">
-                  <CartesianGrid vertical={false} stroke={GRID_STROKE} />
-                  <XAxis dataKey="axis" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: GRID_STROKE }} minTickGap={16} />
+                  <CartesianGrid vertical={false} stroke={GRID_STROKE} strokeDasharray={GRID_DASH} />
+                  <XAxis dataKey="axis" tick={AXIS_TICK} tickLine={false} axisLine={AXIS_LINE} minTickGap={16} />
                   <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} width={MONEY_AXIS_WIDTH} tickFormatter={(value: number) => formatMoney(value, money.currency, { compact: true })} />
                   <Tooltip
                     cursor={BAR_CURSOR}
@@ -478,8 +485,8 @@ function KindsCard({ report, played, className }: { readonly report: RevenueRepo
             {entrance.show && (
               <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
                 <BarChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barCategoryGap="20%">
-                  <CartesianGrid vertical={false} stroke={GRID_STROKE} />
-                  <XAxis dataKey="axis" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: GRID_STROKE }} minTickGap={16} />
+                  <CartesianGrid vertical={false} stroke={GRID_STROKE} strokeDasharray={GRID_DASH} />
+                  <XAxis dataKey="axis" tick={AXIS_TICK} tickLine={false} axisLine={AXIS_LINE} minTickGap={16} />
                   <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} width={MONEY_AXIS_WIDTH} tickFormatter={(value: number) => formatMoney(value, money.currency, { compact: true })} />
                   <Tooltip
                     cursor={BAR_CURSOR}
