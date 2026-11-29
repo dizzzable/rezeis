@@ -10,7 +10,11 @@ import {
 } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import { resolveRecordedAddOnContribution } from '../../add-on-entitlements/services/configured-baseline.util';
+import { carrySecondPartOntoPlan } from '../../add-on-entitlements/domain/second-part-limit';
+import {
+  resolveRecordedAddOnContribution,
+  resolveRecordedSecondPartContribution,
+} from '../../add-on-entitlements/services/configured-baseline.util';
 import {
   EffectiveProjectionService,
   type RecomputeProjectionResult,
@@ -20,7 +24,7 @@ import { SubscriptionTermService } from '../../add-on-entitlements/services/subs
 import { OPERATOR_LIMIT_SOURCE } from '../../anti-fraud/detectors/sharing-detectors';
 import { ProfileSyncQueueService } from '../../profile-sync/profile-sync-queue.service';
 import { isRetryableTransactionConflict } from '../../referrals/services/referral-qualification.service';
-import { readPlanSecondPart, serializePlanSecondPart } from '../utils/plan-second-part.util';
+import { readPlanSecondPart } from '../utils/plan-second-part.util';
 import { subscriptionsOnPlanWhere } from '../utils/subscriptions-on-plan.util';
 import {
   PLAN_MIGRATION_BENIGN_SKIP_REASONS,
@@ -535,6 +539,19 @@ export class PlanMigrationMoveService {
     if (computed.after.deviceLimit !== subscription.deviceLimit) {
       await tx.$executeRaw`SELECT set_config('rezeis.device_limit_source', ${OPERATOR_LIMIT_SOURCE}, true)`;
     }
+    // Q's second part by a plan change's rule (`carrySecondPartOntoPlan`): what
+    // the second part held above P's and its live add-ons stay; a plan of one
+    // part takes it away. Read under the row lock this move holds.
+    const heldSecondPart = await tx.subscription.findUnique({
+      where: { id: subscription.id },
+      select: { secondPart: true, secondTrafficLimit: true },
+    });
+    const secondPartWrite = carrySecondPartOntoPlan({
+      current: heldSecondPart ?? { secondPart: null, secondTrafficLimit: null },
+      plan: readPlanSecondPart(target.secondPart),
+      recordedContributionBytes: await resolveRecordedSecondPartContribution(tx, subscription.id),
+      move: 'PLAN_CHANGE',
+    });
     await tx.subscription.update({
       where: { id: subscription.id },
       data: {
@@ -545,7 +562,7 @@ export class PlanMigrationMoveService {
         externalSquad: computed.after.externalSquad,
         // Q's second part, or none: the next sync creates, follows or removes
         // the second profile to match.
-        secondPart: serializePlanSecondPart(readPlanSecondPart(target.secondPart)),
+        ...secondPartWrite,
         isTrial: computed.after.isTrial,
       },
     });

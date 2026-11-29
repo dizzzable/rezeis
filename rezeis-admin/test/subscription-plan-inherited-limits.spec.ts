@@ -230,6 +230,8 @@ interface SubState {
   externalSquad: string | null;
   /** `Subscription.secondPart`; absent on a row of one part. */
   secondPart?: unknown;
+  /** `Subscription.secondTrafficLimit`: the part's effective limit, written with it. */
+  secondTrafficLimit?: number | null;
 }
 
 interface PlanRow {
@@ -261,8 +263,17 @@ function makeSubscription(overrides: Partial<SubState> = {}): SubState {
     deviceLimit: ASSIGNED_LIMITS.deviceLimit,
     internalSquads: [...ASSIGNED_LIMITS.internalSquads],
     externalSquad: ASSIGNED_LIMITS.externalSquad,
+    // Written together everywhere (`secondPartColumns`): a row given a part
+    // has the limit the part issued unless a case says otherwise.
+    secondTrafficLimit: issuedSecondLimit(overrides.secondPart),
     ...overrides,
   };
+}
+
+function issuedSecondLimit(part: unknown): number | null {
+  if (typeof part !== 'object' || part === null) return null;
+  const limit = (part as { readonly trafficLimit?: unknown }).trafficLimit;
+  return typeof limit === 'number' ? limit : null;
 }
 
 function makePlan(overrides: Partial<PlanRow> = {}): PlanRow {
@@ -1225,6 +1236,8 @@ describe('a renewal refreshes the second part with the squads', () => {
         });
 
         assert.deepStrictEqual(outcome.updateData.secondPart, SECOND_PART_EDITED);
+        // And its effective limit: a never-adjusted part takes the plan's new one.
+        assert.equal(outcome.updateData.secondTrafficLimit, SECOND_PART_EDITED.trafficLimit);
         // Written before the sync job, which is what creates, follows or
         // removes the second profile.
         assert.deepStrictEqual(outcome.syncJobView.secondPart, SECOND_PART_EDITED);

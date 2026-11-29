@@ -3918,7 +3918,13 @@ export class PaymentSubscriptionMutationService {
         // (`EntitlementBoundaryService.activateDueScheduledTerm`). `null` is a
         // plan of one part — said, so that a term which says nothing (minted
         // before the key) can be told apart and read from its plan instead.
-        secondPart: readPlanSecondPart(input.plan.secondPart),
+        // A plan read from a paid draft's snapshot (a combined renewal) does
+        // not know its second part at all and says nothing for the same
+        // reason: written as `null`, the term would take the customer's second
+        // part away when it starts.
+        ...(input.plan.secondPart === undefined
+          ? {}
+          : { secondPart: readPlanSecondPart(input.plan.secondPart) }),
         selectedDurationDays: input.durationDays,
         snapshotSource: 'RENEWAL_TERM',
       } as unknown as Prisma.InputJsonValue,

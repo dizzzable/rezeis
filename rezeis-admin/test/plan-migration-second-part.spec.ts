@@ -81,6 +81,8 @@ async function move(secondPart: unknown): Promise<{
     subscriptionEffectiveProjection: { findUnique: async () => null },
     $executeRaw: async () => 1,
     subscription: {
+      // The row on P has no second part: the carry reads it under the lock.
+      findUnique: async () => ({ secondPart: null, secondTrafficLimit: null }),
       update: async (args: { readonly data: Record<string, unknown> }) => {
         writes.push('subscription.update');
         updates.push(args.data);
@@ -142,6 +144,8 @@ describe('a plan migration moves the second part with the plan', () => {
 
     assert.deepStrictEqual(update['internalSquads'], ['squad-q']);
     assert.deepStrictEqual(update['secondPart'], SECOND_PART);
+    // With its effective limit: what Q issues.
+    assert.equal(update['secondTrafficLimit'], SECOND_PART.trafficLimit);
     // Before the push: the sync job reads the row whole.
     assert.deepStrictEqual(writes, ['subscription.update', 'profileSyncJob.create']);
   });
@@ -152,6 +156,7 @@ describe('a plan migration moves the second part with the plan', () => {
 
       assert.equal('secondPart' in update, true);
       assert.equal(update['secondPart'], Prisma.DbNull);
+      assert.equal(update['secondTrafficLimit'], null);
     }
   });
 });
