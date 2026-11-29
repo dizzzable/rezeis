@@ -6,6 +6,8 @@ import { SubscriptionStatus } from '@prisma/client';
 // the alias would make this service unloadable from a test.
 import { RawCacheService } from '../../../common/cache';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
+import { expectedSecondProfileUsername } from '../../profile-sync/second-profile-ownership.util';
 import {
   RemnawaveExternalSquadHostOverrideInterface,
   RemnawaveHostInterface,
@@ -48,6 +50,12 @@ import { RemnawaveApiService } from './remnawave-api.service';
  * this opens on a double tap, and a double tap is cheap to repeat. What belongs
  * to one subscriber — the remark rendered for them, their external squad's
  * badge — is applied over the snapshot on every request and never stored in it.
+ *
+ * A SUBSCRIPTION OF TWO PARTS reaches two sets of servers: its own squads
+ * through its first Remnawave profile, and the second part's squads
+ * (`Subscription.secondPart`) through the second. The merged link puts both in
+ * the customer's app, so both are listed — the second part's after the first,
+ * named as the app names them; see {@link withSecondPartServers}.
  */
 @Injectable()
 export class SubscriberServersService {
@@ -87,6 +95,10 @@ export class SubscriberServersService {
         status: true,
         expiresAt: true,
         remnawavePanelUsername: true,
+        // The second part of a subscription of two parts, and whether its
+        // profile exists yet.
+        secondPart: true,
+        secondRemnawaveId: true,
       },
     });
 
@@ -98,7 +110,12 @@ export class SubscriberServersService {
       });
       return { servers: [], recommendedServerId: null };
     }
-    if (subscription.internalSquads.length === 0) {
+    // The second part's servers are the customer's only once its profile
+    // exists: until the sync has made it, the merged link carries the first
+    // part alone, and listing servers no app of theirs has would be a promise.
+    const secondPart =
+      subscription.secondRemnawaveId === null ? null : readPlanSecondPart(subscription.secondPart);
+    if (subscription.internalSquads.length === 0 && secondPart === null) {
       this.explain(subscriptionId, explainEmpty([], EMPTY_SNAPSHOT));
       return { servers: [], recommendedServerId: null };
     }
@@ -108,17 +125,38 @@ export class SubscriberServersService {
     // more than anything this could add.
     if (!snapshot) return { servers: [], recommendedServerId: null };
 
-    const servers = buildServers(subscription.internalSquads, snapshot, {
+    const subscriber: SubscriberView = {
       externalSquad: subscription.externalSquad,
       status: subscription.status,
       expiresAt: subscription.expiresAt,
       panelUsername: subscription.remnawavePanelUsername,
       now: Date.now(),
-    });
+    };
+    const own = buildServers(subscription.internalSquads, snapshot, subscriber);
+    const servers =
+      secondPart === null
+        ? own
+        : withSecondPartServers(
+            own,
+            // Rendered for the SECOND profile: a remark's `{{USERNAME}}` is that
+            // profile's name in the customer's app, and here too.
+            buildServers(secondPart.internalSquads, snapshot, {
+              ...subscriber,
+              panelUsername:
+                subscription.remnawavePanelUsername === null
+                  ? null
+                  : expectedSecondProfileUsername(subscription.remnawavePanelUsername),
+            }),
+            secondPart.serverLabel,
+          );
     if (servers.length === 0) {
       this.explain(subscriptionId, explainEmpty(subscription.internalSquads, snapshot));
     }
-    return { servers, recommendedServerId: pickRecommended(servers) };
+    // The first part's servers are recommended first: the second part is the
+    // one with a traffic limit of its own, and "use this one now" must not
+    // spend it while an ordinary server is up. With none of those to
+    // recommend, the least busy of the whole list is.
+    return { servers, recommendedServerId: pickRecommended(own) ?? pickRecommended(servers) };
   }
 
   /**
@@ -373,6 +411,40 @@ export function buildServers(
       describeHost(host, nodesByUuid, subscriber, badge),
     ),
   );
+}
+
+/**
+ * The list of a subscription of two parts: its own servers, then the second
+ * part's.
+ *
+ * NAMED AS THE APP NAMES THEM. The merged link the customer's app loads puts
+ * the second part's label before each of its servers — «Обход · Germany - 1»
+ * (`labelServer`, `subscription-parts/utils/merge-subscription-lists.util.ts`)
+ * — and this list has to read the same, or the customer cannot find here the
+ * server they are looking at there. The label goes into `name`, the field that
+ * is already "the string the customer reads in their VPN client"; a section
+ * header of the second part gets it too, as it does in the app. Nothing is
+ * added to the row, so a cabinet that knows nothing of parts draws it as is.
+ *
+ * A host BOTH parts reach is listed once, as the first part's: `id` is the
+ * key the cabinet animates the list by, and the same place twice would be two
+ * rows under one key. A header of the second part left with no server of its
+ * own under it goes with them ({@link withoutEmptySections}).
+ *
+ * Exported for the spec, like {@link buildServers}.
+ */
+export function withSecondPartServers(
+  own: readonly SubscriberServerInterface[],
+  second: readonly SubscriberServerInterface[],
+  label: string,
+): readonly SubscriberServerInterface[] {
+  const listed = new Set(own.map((row) => row.id));
+  const prefix = label.trim();
+  const added = withoutEmptySections(second.filter((row) => !listed.has(row.id))).map((row) => ({
+    ...row,
+    name: prefix === '' ? row.name : row.name === '' ? prefix : `${prefix} · ${row.name}`,
+  }));
+  return [...own, ...added];
 }
 
 /**
