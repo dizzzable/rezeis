@@ -32,10 +32,13 @@ import { EmailService } from '../../email/services/email.service';
 import { PlanCatalogService } from '../../plans/services/plan-catalog.service';
 import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
 import {
-  isNumericPanelIdentity,
   storedIdentityOf,
   type PanelIdentityColumns,
 } from '../../remnawave/services/panel-user-address';
+import {
+  secondPanelProfileRef,
+  type SecondPanelProfileColumns,
+} from '../../remnawave/services/second-panel-profile';
 import {
   RemnawaveApiService,
   type PanelUserTraffic,
@@ -141,9 +144,8 @@ function usedTrafficGb(bytes: number | null): number | null {
  * The columns of a subscription of two parts the card read needs. Optional, as
  * in `PanelIdentityColumns`: a row read without them is a row of one part.
  */
-interface SecondProfileColumns {
+interface SecondProfileColumns extends SecondPanelProfileColumns {
   readonly secondPart?: unknown;
-  readonly secondRemnawaveId?: string | null;
 }
 
 /**
@@ -1094,18 +1096,15 @@ export class InternalUserService {
    * that failed: the row then shows the copied limit and no usage, and the
    * payload never fails over the second part.
    *
-   * `secondRemnawaveId` is the profile's numeric 3.x id
-   * (`SecondProfileSyncService` stores nothing else), so the bare string
-   * addresses it.
+   * The profile is named by its bare numeric id (`secondPanelProfileRef`).
    */
   private async readSecondPartUsage(
     subscription: SecondProfileColumns | null,
   ): Promise<SecondPartUsage | null> {
-    const panelId = subscription?.secondRemnawaveId ?? null;
+    const panelId = secondPanelProfileRef(subscription);
     if (
       this.remnawaveApiService === undefined ||
       panelId === null ||
-      !isNumericPanelIdentity(panelId) ||
       readPlanSecondPart(subscription?.secondPart) === null
     ) {
       return null;

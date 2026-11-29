@@ -64,6 +64,7 @@ import {
   isNumericPanelIdentity,
   storedIdentityOf,
 } from '../../remnawave/services/panel-user-address';
+import { removeDeviceFromSecondPanelProfile } from '../../remnawave/services/second-panel-profile';
 import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.service';
 import {
   isStalePanelIdentity,
@@ -1516,6 +1517,9 @@ export class AdminUserSubscriptionsController {
         remnawavePanelUsername: true,
         planSnapshot: true,
         userId: true,
+        // The second profile of a subscription of two parts: the device is
+        // unbound from it too.
+        secondRemnawaveId: true,
         user: { select: { telegramId: true, username: true, name: true } },
       },
     });
@@ -1548,6 +1552,17 @@ export class AdminUserSubscriptionsController {
     }
 
     const result = await this.remnawaveApiService.deletePanelUserDevice(identity, hwid);
+    // …and from the second profile of a subscription of two parts, where the
+    // merged link bound it as well (`removeDeviceFromSecondPanelProfile`).
+    // Best-effort: the device is gone from the list this screen shows, so a
+    // second profile that did not answer is a log line, not a failed removal.
+    const stillBound = await removeDeviceFromSecondPanelProfile(this.remnawaveApiService, sub, hwid);
+    if (stillBound !== null) {
+      this.logger.warn(
+        `Device ${hwid} was removed from subscription ${subscriptionId} but is still bound to its ` +
+          `second profile ${sub.secondRemnawaveId ?? 'unknown'}: ${stillBound}`,
+      );
+    }
 
     this.systemEvents.info(
       EVENT_TYPES.SUBSCRIPTION_DEVICE_REVOKED,

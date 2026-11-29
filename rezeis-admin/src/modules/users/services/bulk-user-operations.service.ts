@@ -19,6 +19,7 @@ import {
   RemnawaveApiService,
   StalePanelIdentityRefusal,
 } from '../../remnawave/services/remnawave-api.service';
+import { secondPanelProfileRef } from '../../remnawave/services/second-panel-profile';
 import { UNLINKED_SUBSCRIPTIONS_PATH } from '../../remnawave/services/stale-panel-link';
 import { recordOperatorTrafficReset } from '../../remnawave/services/term-model-readback';
 import { UserBlockService } from './user-block.service';
@@ -328,6 +329,8 @@ export class BulkUserOperationsService {
       readonly remnawaveId: string | null;
       readonly remnawavePanelId: number | null;
       readonly remnawavePanelUsername: string | null;
+      /** The second profile of a subscription of two parts (`secondPanelProfileRef`). */
+      readonly secondRemnawaveId: string | null;
     }>
   > {
     return this.prismaService.subscription.findMany({
@@ -339,6 +342,7 @@ export class BulkUserOperationsService {
         remnawaveId: true,
         remnawavePanelId: true,
         remnawavePanelUsername: true,
+        secondRemnawaveId: true,
       },
     });
   }
@@ -367,6 +371,10 @@ export class BulkUserOperationsService {
    * verbs refuse such a row before any request, since the address fallback
    * could resolve it to another customer. They are failures too, but the one
    * failure a retry cannot fix, so the row's message names them apart.
+   *
+   * `secondRef` names the second profile of a subscription of two parts, or is
+   * `null`. An action that reaches it does so inside the same `run`, so the
+   * subscription is counted once and a second profile that failed fails it.
    */
   private async forEachPanelProfile(
     userId: string,
@@ -377,6 +385,7 @@ export class BulkUserOperationsService {
         readonly panelUsername: string | null;
       },
       subscriptionId: string,
+      secondRef: string | null,
     ) => Promise<void>,
   ): Promise<{
     readonly attempted: number;
@@ -407,6 +416,7 @@ export class BulkUserOperationsService {
             panelUsername: subscription.remnawavePanelUsername,
           },
           subscription.id,
+          secondPanelProfileRef(subscription),
         );
         succeeded += 1;
       } catch (err) {
@@ -641,8 +651,16 @@ export class BulkUserOperationsService {
         // an address — the fallback could land on another customer's profile
         // and unbind THEIR devices. This action used to reach that call with no
         // stale-link check at all.
-        const outcome = await this.forEachPanelProfile(user.id, async (identity) => {
+        //
+        // A subscription of two parts has the same devices bound to its second
+        // profile (the merged link registers them on both), in a list no screen
+        // shows — so it is wiped in the same step, and a second profile that
+        // did not answer fails the subscription: the run is repeatable.
+        const outcome = await this.forEachPanelProfile(user.id, async (identity, _subscriptionId, secondRef) => {
           await this.remnawaveApiService?.deleteAllPanelUserDevices(identity);
+          if (secondRef !== null) {
+            await this.remnawaveApiService?.deleteAllPanelUserDevices(secondRef);
+          }
         });
         if (outcome.attempted === 0) {
           return { userId, status: 'skipped', message: outcome.reason };
