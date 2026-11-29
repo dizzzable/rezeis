@@ -13,6 +13,7 @@ import {
   type UpdatePanelUserBody,
 } from '../remnawave/services/panel-users.client';
 import { toPanelDeviceLimit, toPanelTrafficLimitBytes } from '../remnawave/utils/panel-limit-wire.util';
+import { readRemnawaveProfileFacts } from '../remnawave/utils/remnawave-profile-facts.util';
 
 type PanelResetPeriod = NonNullable<UpdatePanelUserBody['trafficLimitStrategy']>;
 
@@ -30,6 +31,7 @@ const SECOND_PROFILE_SELECT = {
   secondPart: true,
   secondTrafficLimit: true,
   secondRemnawaveId: true,
+  secondRemnawaveProfileCreatedAt: true,
   secondConfigUrl: true,
   mergedLinkToken: true,
 } satisfies Prisma.SubscriptionSelect;
@@ -104,7 +106,7 @@ export class SecondProfileSyncService {
       if (current.kind === 'rejected' && current.status === 404) {
         await this.prismaService.subscription.update({
           where: { id: row.id },
-          data: { secondRemnawaveId: null, secondConfigUrl: null },
+          data: { secondRemnawaveId: null, secondConfigUrl: null, secondRemnawaveProfileCreatedAt: null },
         });
         await this.sync(subscriptionId);
         return;
@@ -138,7 +140,7 @@ export class SecondProfileSyncService {
     }
     await this.prismaService.subscription.update({
       where: { id: row.id },
-      data: { secondRemnawaveId: null, secondConfigUrl: null },
+      data: { secondRemnawaveId: null, secondConfigUrl: null, secondRemnawaveProfileCreatedAt: null },
     });
   }
 
@@ -161,16 +163,24 @@ export class SecondProfileSyncService {
     const secondRemnawaveId = String(user.id);
     const secondConfigUrl = typeof user.subscriptionUrl === 'string' && user.subscriptionUrl !== '' ? user.subscriptionUrl : null;
     const mergedLinkToken = row.mergedLinkToken ?? randomBytes(24).toString('base64url');
+    // The profile's own `createdAt`, the fact a rolling reset is counted from
+    // (`add-on-target-part.ts`). It belongs to the PROFILE: another profile
+    // linked in its place brings its own, and an answer that carries none
+    // leaves a known one of the same profile alone.
+    const answered = readRemnawaveProfileFacts(user).createdAt;
+    const secondRemnawaveProfileCreatedAt =
+      answered ?? (row.secondRemnawaveId === secondRemnawaveId ? row.secondRemnawaveProfileCreatedAt : null);
     if (
       row.secondRemnawaveId === secondRemnawaveId &&
       row.secondConfigUrl === secondConfigUrl &&
-      row.mergedLinkToken === mergedLinkToken
+      row.mergedLinkToken === mergedLinkToken &&
+      row.secondRemnawaveProfileCreatedAt?.getTime() === secondRemnawaveProfileCreatedAt?.getTime()
     ) {
       return;
     }
     await this.prismaService.subscription.update({
       where: { id: row.id },
-      data: { secondRemnawaveId, secondConfigUrl, mergedLinkToken },
+      data: { secondRemnawaveId, secondConfigUrl, mergedLinkToken, secondRemnawaveProfileCreatedAt },
     });
   }
 }

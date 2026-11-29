@@ -285,6 +285,7 @@ export class AddOnEligibilityService {
         secondPart: true,
         secondTrafficLimit: true,
         secondRemnawaveId: true,
+        secondRemnawaveProfileCreatedAt: true,
       },
     });
     if (subscription === null) {
@@ -422,7 +423,8 @@ export class AddOnEligibilityService {
             type: addOn.type,
             lifetime,
             trafficResetStrategy: baseline.trafficResetStrategy,
-            secondProfileLinked: subscription.secondRemnawaveId !== null,
+            resetAnchorAt: baseline.resetAnchorAt,
+            second: subscription,
           })
         : undefined;
       if (targetParts !== undefined && targetParts.length === 0) continue;

@@ -19,7 +19,7 @@ const statements = sql
 describe('second part add-ons migration', () => {
   it('adds every column only if it is missing, and drops or alters nothing', () => {
     const adds = statements.match(/ADD COLUMN[^;]*;/g) ?? [];
-    assert.equal(adds.length, 4);
+    assert.equal(adds.length, 5);
     for (const add of adds) assert.match(add, /ADD COLUMN IF NOT EXISTS/);
     assert.doesNotMatch(statements, /\bDROP\b|ALTER COLUMN|RENAME/);
   });
@@ -34,6 +34,7 @@ describe('second part add-ons migration', () => {
   it('adds exactly the columns the schema maps', () => {
     for (const column of [
       'second_traffic_limit',
+      'second_remnawave_profile_created_at',
       'active_second_traffic_contribution_bytes',
       'desired_second_traffic_limit_bytes',
     ]) {

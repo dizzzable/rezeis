@@ -215,6 +215,7 @@ export class AddOnPurchaseService {
         secondPart: true,
         secondTrafficLimit: true,
         secondRemnawaveId: true,
+        secondRemnawaveProfileCreatedAt: true,
       },
     });
     if (subscription === null || subscription.userId !== userId) {
@@ -483,7 +484,8 @@ export class AddOnPurchaseService {
             type: addOn.type,
             lifetime: lifetimeGrant === null ? AddOnLifetime.UNTIL_SUBSCRIPTION_END : lifetimeGrant.lifetime,
             trafficResetStrategy: lifetimeBaseline.trafficResetStrategy,
-            secondProfileLinked: subscription.secondRemnawaveId !== null,
+            resetAnchorAt: lifetimeBaseline.resetAnchorAt,
+            second: subscription,
           })
         : undefined,
       requested: input.targetPart ?? null,

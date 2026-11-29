@@ -1998,6 +1998,13 @@ model Subscription {
   /// (`plans/utils/plan-second-part.util.ts`).
   secondTrafficLimit         Int?               @map("second_traffic_limit")
   secondRemnawaveId          String?            @map("second_remnawave_id")
+  /// The SECOND Remnawave profile's own `createdAt`, stamped when the profile
+  /// is created or linked and cleared with the link. A MONTH_ROLLING profile
+  /// is reset on the day of month it was created, so a «до сброса» add-on —
+  /// whose cycle is counted from the first profile — is sold for the second
+  /// part only when both were created on the same UTC date
+  /// (`add-on-entitlements/domain/add-on-target-part.ts`). `null` = not known.
+  secondRemnawaveProfileCreatedAt DateTime?     @map("second_remnawave_profile_created_at") @db.Timestamptz(3)
   secondConfigUrl            String?            @map("second_config_url")
   mergedLinkToken            String?            @unique @map("merged_link_token")
   startedAt                  DateTime?          @map("started_at") @db.Timestamptz(3)

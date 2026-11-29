@@ -58,6 +58,7 @@ const LINKED = {
   secondPart: PART,
   secondTrafficLimit: 100,
   secondRemnawaveId: null,
+  secondRemnawaveProfileCreatedAt: null,
   secondConfigUrl: null,
   mergedLinkToken: null,
 };
@@ -124,6 +125,32 @@ describe('the second Remnawave profile of a subscription', () => {
     const unlimited = harness({ ...LINKED, secondTrafficLimit: null });
     await unlimited.service.sync('sub-1');
     assert.equal((unlimited.calls.find((call) => call.method === 'createUser')?.args as Row)['trafficLimitBytes'], 0);
+  });
+
+  it('keeps the profile\'s own creation date — the day a rolling reset is counted from — and forgets it with the profile', async () => {
+    const createdAt = '2026-11-05T10:00:04.000Z';
+    const answer = (id: number) => ({
+      kind: 'ok',
+      data: { response: { id, username: 'ivan-2', subscriptionUrl: `https://sub.example.com/${id}`, status: 'ACTIVE', createdAt } },
+    });
+    const created = harness(LINKED, { createUser: async () => answer(77) });
+    await created.service.sync('sub-1');
+    assert.deepEqual(created.state.row['secondRemnawaveProfileCreatedAt'], new Date(createdAt));
+
+    // An answer without the date leaves the date of the same profile alone.
+    const kept = harness({
+      ...LINKED,
+      secondRemnawaveId: '77',
+      secondConfigUrl: 'https://sub.example.com/77',
+      mergedLinkToken: 'token',
+      secondRemnawaveProfileCreatedAt: new Date(createdAt),
+    });
+    await kept.service.sync('sub-1');
+    assert.deepEqual(kept.state.row['secondRemnawaveProfileCreatedAt'], new Date(createdAt));
+    assert.equal(kept.calls.some((call) => call.method === 'db.update'), false, 'nothing about the link changed');
+
+    await kept.service.remove('sub-1');
+    assert.equal(kept.state.row['secondRemnawaveProfileCreatedAt'], null);
   });
 
   it('is deleted when the plan loses its second part or the subscription is deleted', async () => {

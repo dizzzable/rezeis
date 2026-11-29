@@ -80,7 +80,8 @@ describe('the part of a subscription an add-on is for', () => {
         type,
         lifetime: AddOnLifetime.UNTIL_SUBSCRIPTION_END,
         trafficResetStrategy: TrafficLimitStrategy.MONTH,
-        secondProfileLinked: true,
+        resetAnchorAt: null,
+        second: { secondRemnawaveId: '77', secondRemnawaveProfileCreatedAt: null },
         ...over,
       });
     assert.deepEqual(ask(AddOnType.EXTRA_TRAFFIC), ['primary', 'secondary']);
@@ -97,28 +98,57 @@ describe('the part of a subscription an add-on is for', () => {
   });
 
   it('withholds from the second part what could not be delivered to it', () => {
+    const anchor = new Date('2026-11-05T10:00:00.000Z');
+    const second = (createdAt: string | null) => ({
+      secondRemnawaveId: '77',
+      secondRemnawaveProfileCreatedAt: createdAt === null ? null : new Date(createdAt),
+    });
     const base = {
       parts: BOTH_FINITE,
       lifetime: AddOnLifetime.UNTIL_NEXT_RESET,
       trafficResetStrategy: TrafficLimitStrategy.MONTH_ROLLING,
-      secondProfileLinked: true,
+      resetAnchorAt: anchor,
+      second: second('2026-11-05T10:00:04.000Z'),
     };
-    // «До сброса» on a rolling plan ends on the FIRST profile's day; the
-    // second profile's own day is not known.
-    assert.deepEqual(addressableParts({ ...base, type: AddOnType.EXTRA_TRAFFIC }), ['primary']);
-    // A calendar reset happens to both profiles at once.
+    // «До сброса» on a rolling plan ends on the FIRST profile's day: sold for
+    // the second part when its profile was made on that same UTC date…
+    assert.deepEqual(addressableParts({ ...base, type: AddOnType.EXTRA_TRAFFIC }), ['primary', 'secondary']);
+    // …and not when it was made on another day, in another month, or nobody knows when.
+    for (const createdAt of ['2026-11-06T00:00:01.000Z', '2026-12-05T10:00:00.000Z', null]) {
+      assert.deepEqual(
+        addressableParts({ ...base, type: AddOnType.EXTRA_TRAFFIC, second: second(createdAt) }),
+        ['primary'],
+        String(createdAt),
+      );
+    }
+    assert.deepEqual(addressableParts({ ...base, type: AddOnType.EXTRA_TRAFFIC, resetAnchorAt: null }), ['primary']);
+    // A calendar reset happens to both profiles at once, whenever they were made.
     assert.deepEqual(
-      addressableParts({ ...base, type: AddOnType.EXTRA_TRAFFIC, trafficResetStrategy: TrafficLimitStrategy.MONTH }),
+      addressableParts({
+        ...base,
+        type: AddOnType.EXTRA_TRAFFIC,
+        trafficResetStrategy: TrafficLimitStrategy.MONTH,
+        second: second(null),
+      }),
       ['primary', 'secondary'],
     );
     // «До конца подписки» on a rolling plan has no reset to miss.
     assert.deepEqual(
-      addressableParts({ ...base, type: AddOnType.EXTRA_TRAFFIC, lifetime: AddOnLifetime.UNTIL_SUBSCRIPTION_END }),
+      addressableParts({
+        ...base,
+        type: AddOnType.EXTRA_TRAFFIC,
+        lifetime: AddOnLifetime.UNTIL_SUBSCRIPTION_END,
+        second: second(null),
+      }),
       ['primary', 'secondary'],
     );
     // A reset of a profile that is not there yet.
     assert.deepEqual(
-      addressableParts({ ...base, type: AddOnType.RESET_TRAFFIC, secondProfileLinked: false }),
+      addressableParts({
+        ...base,
+        type: AddOnType.RESET_TRAFFIC,
+        second: { secondRemnawaveId: null, secondRemnawaveProfileCreatedAt: null },
+      }),
       ['primary'],
     );
   });
@@ -170,6 +200,7 @@ function subscriptionRow(world: World): Record<string, unknown> {
     secondPart: world.secondPart ?? null,
     secondTrafficLimit: world.secondPart == null ? null : world.secondTrafficLimit === undefined ? 50 : world.secondTrafficLimit,
     secondRemnawaveId: world.secondPart == null ? null : world.secondRemnawaveId === undefined ? '77' : world.secondRemnawaveId,
+    secondRemnawaveProfileCreatedAt: null,
   };
 }
 

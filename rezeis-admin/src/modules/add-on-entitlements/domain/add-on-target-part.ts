@@ -86,14 +86,20 @@ export function describeSubscriptionParts(input: {
  * The parts ONE add-on can address, first part first: the finite ones, less
  * what cannot be delivered to the second part.
  *
- *  - «ДО СБРОСА» ON A ROLLING PLAN IS NOT SOLD FOR THE SECOND PART. Such an
- *    add-on ends at Remnawave's reset, and a MONTH_ROLLING profile is reset on
- *    the day of month IT was created. The ledger counts that day from the first
- *    profile; the second one is created after it — on another day when a plan
- *    gained its second part later, or when Remnawave lost the profile and it
- *    was made again — and nothing records when. Sold anyway, the add-on would
- *    come off the second part on a day its counter was not reset. Calendar
- *    resets (day, week, month) happen to both profiles at once and are sold.
+ *  - «ДО СБРОСА» ON A ROLLING PLAN NEEDS BOTH PROFILES TO RESET ON ONE DAY.
+ *    Such an add-on ends at Remnawave's reset, and a MONTH_ROLLING profile is
+ *    reset on the UTC day IT was created — never in its first month
+ *    (`reset-cycle-policy.ts`). The ledger counts the cycle from the first
+ *    profile's anchor. The second profile is made seconds after the first, by
+ *    the same sync job, so normally they share that day; but one made later —
+ *    a plan that gained its second part, a profile Remnawave lost and the sync
+ *    made again, a job that ran across midnight UTC — resets on another day.
+ *    Sold anyway, the add-on would come off the second part on a day its
+ *    counter was not zeroed, and the customer would be cut off with traffic
+ *    still paid for. So it is sold for the second part only when both
+ *    profiles' `createdAt` are known and fall on the same UTC date — the same
+ *    day of month and the same first month. Calendar resets (day, week, month)
+ *    happen to both profiles at once and are always sold.
  *  - A RESET NEEDS A PROFILE TO RESET. Until the second profile is linked there
  *    is no counter to zero, and a paid reset of it could only be refunded.
  */
@@ -103,8 +109,10 @@ export function addressableParts(input: {
   /** The lifetime SOLD (`resolveEffectiveAddOnLifetime`), not the catalogue row's. */
   readonly lifetime: AddOnLifetime;
   readonly trafficResetStrategy: TrafficLimitStrategy;
-  /** `Subscription.secondRemnawaveId !== null`. */
-  readonly secondProfileLinked: boolean;
+  /** The anchor the sale counts its reset cycle from: the baseline's `resetAnchorAt`. */
+  readonly resetAnchorAt: Date | null;
+  /** The second part's profile, as the subscription row holds it. */
+  readonly second: SecondProfileFacts;
 }): readonly AddOnTargetPart[] {
   if (!addressesPart(input.type)) return [];
   const targets: AddOnTargetPart[] = [];
@@ -113,17 +121,34 @@ export function addressableParts(input: {
   return targets;
 }
 
+/** `Subscription.secondRemnawaveId` and `secondRemnawaveProfileCreatedAt`. */
+export interface SecondProfileFacts {
+  readonly secondRemnawaveId: string | null;
+  readonly secondRemnawaveProfileCreatedAt: Date | null;
+}
+
 function secondPartCanTake(input: {
   readonly type: AddOnType;
   readonly lifetime: AddOnLifetime;
   readonly trafficResetStrategy: TrafficLimitStrategy;
-  readonly secondProfileLinked: boolean;
+  readonly resetAnchorAt: Date | null;
+  readonly second: SecondProfileFacts;
 }): boolean {
-  if (input.type === AddOnType.RESET_TRAFFIC) return input.secondProfileLinked;
-  return !(
-    input.lifetime === AddOnLifetime.UNTIL_NEXT_RESET &&
-    input.trafficResetStrategy === TrafficLimitStrategy.MONTH_ROLLING
-  );
+  if (input.type === AddOnType.RESET_TRAFFIC) return input.second.secondRemnawaveId !== null;
+  if (
+    input.lifetime !== AddOnLifetime.UNTIL_NEXT_RESET ||
+    input.trafficResetStrategy !== TrafficLimitStrategy.MONTH_ROLLING
+  ) {
+    return true;
+  }
+  return sameUtcDate(input.resetAnchorAt, input.second.secondRemnawaveProfileCreatedAt);
+}
+
+/** Both known, and the same calendar day in UTC — the clock Remnawave's rolling reset reads. */
+function sameUtcDate(left: Date | null, right: Date | null): boolean {
+  if (!(left instanceof Date) || !(right instanceof Date)) return false;
+  if (Number.isNaN(left.getTime()) || Number.isNaN(right.getTime())) return false;
+  return left.toISOString().slice(0, 10) === right.toISOString().slice(0, 10);
 }
 
 export type AddOnTargetPartResolution =

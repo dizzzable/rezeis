@@ -7,6 +7,11 @@
 --       profile is given. `second_part->>'trafficLimit'` stays what the plan
 --       issued; this is that plus the add-ons addressed to the second part,
 --       or what an operator typed. Backfilled from the issued value.
+--   subscriptions.second_remnawave_profile_created_at
+--       the second Remnawave profile's own `createdAt`. A MONTH_ROLLING profile
+--       is reset on the day of month it was created; a «до сброса» add-on is
+--       sold for the second part only when both profiles share that day.
+--       NULL = not known yet: the next sync of the subscription stamps it.
 --   subscription_traffic_resets.part
 --       which part a reset zeroed ('primary' / 'secondary'); NULL on a
 --       subscription of one part and on every earlier row.
@@ -27,6 +32,8 @@ UPDATE "subscriptions"
    AND "second_traffic_limit" IS NULL
    AND jsonb_typeof("second_part"->'trafficLimit') = 'number'
    AND ("second_part"->>'trafficLimit') ~ '^[1-9][0-9]{0,8}$';
+
+ALTER TABLE "subscriptions" ADD COLUMN IF NOT EXISTS "second_remnawave_profile_created_at" TIMESTAMPTZ(3);
 
 ALTER TABLE "subscription_traffic_resets" ADD COLUMN IF NOT EXISTS "part" TEXT;
 
