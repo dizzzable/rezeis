@@ -95,7 +95,7 @@ describe('the operator unbinds one device of a subscription of two parts', () =>
     const result = await controller.revokeDevice('sub-1', 'hwid-x', ADMIN, REQ);
 
     assert.equal((result as { revoked: boolean }).revoked, true);
-    assert.equal(calls.at(-1), 'audit');
+    assert.equal(calls[calls.length - 1], 'audit');
   });
 
   it('asks nothing of a second profile for a subscription of one part', async () => {

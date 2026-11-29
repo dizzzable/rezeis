@@ -183,7 +183,7 @@ describe('PromocodeRewardsService', () => {
       primaryLabel: 'Обычные',
       serverLabel: 'Обход',
       shownInApp: 'secondary',
-    } as const;
+    };
     // As stored in `Promocode.plan` and read back: the second part beside the squads.
     const plan = parsePromocodePlanSnapshot({
       id: 'plan-1',
