@@ -14,6 +14,7 @@ import {
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { readAddOnRolloutFlags } from '../../add-on-entitlements/add-on-rollout.config';
 import { ADD_ON_NOTICE_COMMAND_KEY } from '../../add-on-entitlements/addon-expiry-notice.constants';
+import { readAddOnTargetPart, type AddOnTargetPart } from '../../add-on-entitlements/domain/add-on-target-part';
 import { GIB_BYTES } from '../../add-on-entitlements/domain/cutover-baseline';
 import { AddOnEntitlementService } from '../../add-on-entitlements/services/add-on-entitlement.service';
 import { resolveRecordedAddOnContribution } from '../../add-on-entitlements/services/configured-baseline.util';
@@ -22,6 +23,7 @@ import { DeviceReductionPlanService } from '../../add-on-entitlements/services/d
 import { EffectiveProjectionService } from '../../add-on-entitlements/services/effective-projection.service';
 import { SubscriptionTermService } from '../../add-on-entitlements/services/subscription-term.service';
 import { AddOnSwitchesService } from '../../add-on-entitlements/switches/add-on-switches.service';
+import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
 import { ProfileSyncQueueService } from '../../profile-sync/profile-sync-queue.service';
 import { writeTransactionGatewayData } from '../utils/transaction-gateway-data.util';
 import {
@@ -90,6 +92,12 @@ interface RefundedAddOnMarker {
   readonly addOnType: AddOnType;
   readonly addOnValue: number;
   readonly targetSubscriptionId: string | null;
+  /**
+   * The part of a subscription of two parts the add-on was bought for
+   * (`add-on-target-part.ts`); `null` on a subscription of one part, on
+   * devices and on every earlier payment — the first part's columns.
+   */
+  readonly targetPart: AddOnTargetPart | null;
 }
 
 /**
@@ -645,11 +653,25 @@ export class AddOnRefundService {
         locked.length === 1
           ? await tx.subscription.findUnique({
               where: { id: subscriptionId },
-              select: { status: true, trafficLimit: true, deviceLimit: true, planSnapshot: true, remnawaveId: true },
+              select: {
+                status: true,
+                trafficLimit: true,
+                deviceLimit: true,
+                planSnapshot: true,
+                remnawaveId: true,
+                secondPart: true,
+                secondTrafficLimit: true,
+              },
             })
           : null;
       if (subscription === null || subscription.status === SubscriptionStatus.DELETED) {
         return { ...base, ended: true, note: `Подписка удалена — докупку «${name}» отключать не нужно.`, audit: {} };
+      }
+      // Traffic bought for the SECOND part was added to its own column, and
+      // comes off that column — never off the first part's, which this
+      // payment did not raise.
+      if (marker.addOnType === AddOnType.EXTRA_TRAFFIC && marker.targetPart === 'secondary') {
+        return this.endLegacySecondPart(tx, { transaction, marker, name, subscriptionId, subscription, base });
       }
       const lowered = lowerByAddOn(marker, subscription);
       if (lowered.kind === 'UNLIMITED') {
@@ -824,6 +846,86 @@ export class AddOnRefundService {
   }
 
   /**
+   * A legacy add-on (a raw `+N`) bought for the SECOND part, refunded — under
+   * the subscription lock the caller holds.
+   *
+   * The second part's limit comes down by the add-on's value, never below what
+   * the plan issued for the part (`secondPart.trafficLimit`) and never up
+   * ({@link lowerSecondPartByAddOn}). What the ledger recorded as live add-ons
+   * of the second part is not this add-on's and stays on top. There is no term
+   * base to rotate, as the first part has: the second part's base is its
+   * column less that recorded share, so the column is the whole of it.
+   */
+  private async endLegacySecondPart(
+    tx: Prisma.TransactionClient,
+    input: {
+      readonly transaction: Transaction;
+      readonly marker: RefundedAddOnMarker;
+      readonly name: string;
+      readonly subscriptionId: string;
+      readonly subscription: {
+        readonly secondPart: unknown;
+        readonly secondTrafficLimit: number | null;
+        readonly remnawaveId: string | null;
+      };
+      readonly base: Omit<AddOnRefundOutcome, 'ended' | 'note' | 'audit'>;
+    },
+  ): Promise<AddOnRefundOutcome> {
+    const { marker, name, subscriptionId, subscription, base } = input;
+    const part = readPlanSecondPart(subscription.secondPart);
+    if (part === null) {
+      return {
+        ...base,
+        ended: true,
+        note: `У подписки больше нет второй части — докупку «${name}» для неё отключать не нужно.`,
+        audit: {},
+      };
+    }
+    const recorded = await tx.subscriptionEffectiveProjection.findUnique({
+      where: { subscriptionId },
+      select: { activeSecondTrafficContributionBytes: true },
+    });
+    const lowered = lowerSecondPartByAddOn(marker.addOnValue, {
+      secondTrafficLimit: subscription.secondTrafficLimit,
+      issuedTrafficLimit: part.trafficLimit,
+      recordedContributionBytes: recorded?.activeSecondTrafficContributionBytes ?? 0n,
+    });
+    if (lowered.kind === 'UNLIMITED') {
+      return {
+        ...base,
+        ended: true,
+        note: `Докупка «${name}» ничего не добавляла: трафик второй части у подписки без ограничений.`,
+        audit: {},
+      };
+    }
+    if (lowered.kind === 'PLAN_UNKNOWN') {
+      return {
+        ...base,
+        ended: false,
+        note: `Докупку «${name}» панель не отключила: по тарифу вторая часть без ограничений, а у подписки её лимит задан вручную. ${MANUAL_SECOND_PART_LIMIT_HINT}`,
+        audit: { addOnRefundNeedsManualReview: true },
+      };
+    }
+    const audit: Record<string, unknown> = {
+      [ADDON_REFUND_ENDED_AT_KEY]: new Date().toISOString(),
+      addOnRefundLimit: { column: 'secondTrafficLimit', from: lowered.from, to: lowered.to },
+    };
+    if (lowered.to === lowered.from) {
+      await writeTransactionGatewayData(tx, input.transaction.id, { merge: audit });
+      return {
+        ...base,
+        ended: true,
+        note: `Докупка «${name}» отключена: лимит второй части уже был на уровне тарифа.`,
+        audit,
+      };
+    }
+    await tx.subscription.update({ where: { id: subscriptionId }, data: { secondTrafficLimit: lowered.to } });
+    const jobId = await this.createSyncJob(tx, subscriptionId, subscription.remnawaveId, input.transaction.paymentId, null);
+    await writeTransactionGatewayData(tx, input.transaction.id, { merge: audit });
+    return { ...base, syncJobIds: jobId === null ? [] : [jobId], ended: true, note: `Докупка «${name}» отключена.`, audit };
+  }
+
+  /**
    * Recomputes the projection a reversal changed, mirrors it into the columns
    * and writes the sync that pushes it — the way `reverseEntitlement` and the
    * boundary expiry do. Nothing when the subscription holds no single ACTIVE
@@ -891,6 +993,10 @@ const MANUAL_LIMIT_HINT: Readonly<Record<AddOnType, string>> = {
     'уменьшите «Лимит устройств» вручную: «Пользователи» → клиент → вкладка «Подписки» → «Быстрые действия» → «Сохранить».',
   [AddOnType.RESET_TRAFFIC]: 'проверить, выполнен ли он, не удалось — проверьте трафик подписчика в Remnawave.',
 };
+
+/** The same, for the second part's limit of a subscription of two parts (the «Вторая часть» block). */
+const MANUAL_SECOND_PART_LIMIT_HINT =
+  'Уменьшите «Лимит трафика второй части (GB)» вручную: «Пользователи» → клиент → вкладка «Подписки» → «Быстрые действия» → «Вторая часть» → «Сохранить».';
 
 /**
  * The card's line when the extra devices were not taken off by the panel. The
@@ -992,6 +1098,38 @@ export function lowerByAddOn(
   return { kind: 'LOWER', from: subscription.deviceLimit, to: Math.min(to, subscription.deviceLimit) };
 }
 
+/**
+ * {@link lowerByAddOn} for the SECOND part of a subscription of two parts: its
+ * effective limit after the add-on's value is taken off — never below what the
+ * plan issued for the part, never up, and nothing at all on an unlimited limit
+ * or when the plan issued the part unlimited (no floor exists, and the limit
+ * there is an operator's own). The share the ledger recorded as live add-ons of
+ * the second part is set aside first and put back on top: it is not this
+ * add-on's. Pure.
+ */
+export function lowerSecondPartByAddOn(
+  addOnValue: number,
+  part: {
+    readonly secondTrafficLimit: number | null;
+    /** `secondPart.trafficLimit`: what the plan issued. */
+    readonly issuedTrafficLimit: number | null;
+    /** `SubscriptionEffectiveProjection.activeSecondTrafficContributionBytes`; 0 without a row. */
+    readonly recordedContributionBytes: bigint;
+  },
+): LegacyLowering {
+  if (part.secondTrafficLimit === null) return { kind: 'UNLIMITED' };
+  if (part.issuedTrafficLimit === null) return { kind: 'PLAN_UNKNOWN' };
+  const recordedGb =
+    part.recordedContributionBytes > 0n && part.recordedContributionBytes % GIB_BYTES === 0n
+      ? Number(part.recordedContributionBytes / GIB_BYTES)
+      : 0;
+  // A limit below the recorded share cannot be split: all of it is read as its own.
+  const recorded = recordedGb <= part.secondTrafficLimit ? recordedGb : 0;
+  const own = part.secondTrafficLimit - recorded;
+  const loweredOwn = Math.min(own, Math.max(own - addOnValue, part.issuedTrafficLimit));
+  return { kind: 'LOWER', from: part.secondTrafficLimit, to: loweredOwn + recorded };
+}
+
 /** The add-on checkout's marker (`snapshotSource: 'ADDON_PURCHASE'`), or `null`. */
 export function readRefundedAddOnMarker(planSnapshot: unknown): RefundedAddOnMarker | null {
   const snapshot = asRecord(planSnapshot);
@@ -1007,7 +1145,12 @@ export function readRefundedAddOnMarker(planSnapshot: unknown): RefundedAddOnMar
     return null;
   }
   const target = snapshot['targetSubscriptionId'];
-  return { addOnType: type, addOnValue: value, targetSubscriptionId: typeof target === 'string' && target.length > 0 ? target : null };
+  return {
+    addOnType: type,
+    addOnValue: value,
+    targetSubscriptionId: typeof target === 'string' && target.length > 0 ? target : null,
+    targetPart: readAddOnTargetPart(snapshot['targetPart']),
+  };
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

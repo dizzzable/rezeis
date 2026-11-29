@@ -447,7 +447,8 @@ describe('per-caller treatment: the panel importer REFUSES, it does not degrade'
             return null;
           },
         },
-        subscription: { findFirst: async () => null },
+        // The importer's one read of the rows with a second part (`loadSecondProfileIndex`): none here.
+        subscription: { findFirst: async () => null, findMany: async () => [] },
         importRecord: { create: async () => ({ id: 'import-1' }) },
       } as never,
       {

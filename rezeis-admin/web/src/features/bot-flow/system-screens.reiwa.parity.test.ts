@@ -23,7 +23,12 @@
  *      `test/bot-map-route-parity.spec.ts`);
  *   4. every page alias the route model follows (`MINI_APP_PAGE_ALIASES`) is
  *      a route of the cabinet's `web/src/App.tsx` that sends on to that page —
- *      the map draws a button to the alias green only because it does.
+ *      the map draws a button to the alias green only because it does;
+ *   5. the emoji slots the map lists under the main menu
+ *      (`MAIN_MENU_EMOJI_SLOTS`) are the ones the greeting's builder draws the
+ *      subscription lines with, all of them and no other — a line reiwa gives
+ *      an icon of its own, as it did the second traffic line of a plan of two
+ *      parts, is a slot the operator has to be able to find.
  * "Reads" is a literal census: a key of reiwa's ru pack quoted in `src/bot/**`
  * or `src/infrastructure/bot-message/**`, or built by a template there
  * (`commands.${…}.description`, `lang.name.${…}`).
@@ -35,6 +40,7 @@ import { describe, expect, it } from 'vitest'
 
 import { CALLBACK_VOCABULARY, MINI_APP_PAGE_ALIASES, callbackRoute } from './components/reply-keyboard-utils'
 import {
+  MAIN_MENU_EMOJI_SLOTS,
   MAIN_MENU_SYSTEM_BUTTONS,
   MAIN_MENU_TEXT_KEYS,
   SCREEN_TEXT_KEYS,
@@ -44,7 +50,10 @@ import { systemButtonsFor } from './utils'
 
 const REIWA = join(__dirname, '..', '..', '..', '..', '..', '..', 'reiwa')
 const PACK = join(REIWA, 'src', 'infrastructure', 'i18n', 'packs', 'ru.pack.ts')
-const BOT_SOURCES = [join(REIWA, 'src', 'bot'), join(REIWA, 'src', 'infrastructure', 'bot-message')]
+const MESSAGE_BUILDER = join(REIWA, 'src', 'infrastructure', 'bot-message')
+const BOT_SOURCES = [join(REIWA, 'src', 'bot'), MESSAGE_BUILDER]
+/** reiwa's table of slot glyphs (`DEFAULT_UNICODE`): every emoji slot it knows by name. */
+const EMOJI_SLOTS = join(REIWA, 'src', 'infrastructure', 'bot-config', 'emoji-utils.ts')
 /**
  * Only a missing checkout skips this file. A checkout where a file this reads
  * has moved fails, naming the path: skipping then would switch the census off
@@ -134,7 +143,7 @@ function isExcused(key: string): boolean {
 
 describe.skipIf(!hasSibling)('the map’s copy of the bot, against reiwa’s source', () => {
   it('finds, in the reiwa checkout, every file it reads', () => {
-    const missing = [PACK, ...BOT_SOURCES].filter((path) => !existsSync(path))
+    const missing = [PACK, ...BOT_SOURCES, EMOJI_SLOTS].filter((path) => !existsSync(path))
     expect(missing, 'moved in reiwa — point this test at their new place').toEqual([])
   })
 
@@ -148,6 +157,19 @@ describe.skipIf(!hasSibling)('the map’s copy of the bot, against reiwa’s sou
     const listed = mapKeys()
     const missing = [...readKeys(botSource())].filter((key) => !listed.has(key) && !isExcused(key)).sort()
     expect(missing, 'texts reiwa sends that the map has no editor for').toEqual([])
+  })
+
+  it('lists the emoji slots the subscription lines are drawn with, and no other', () => {
+    // A slot is drawn with when the builder names it: `copyLine("SUB_DEVICES", …)`,
+    // `"TRAFFIC_WARN"` for a dot. Its texts and statuses are quoted too, so the
+    // census is of reiwa's own slot names, not of everything in quotes.
+    const known = [...readFileSync(EMOJI_SLOTS, 'utf8').matchAll(/^ +([A-Z][A-Z0-9_]*): +'/gm)].map((match) => match[1])
+    expect(known, 'no slot read from reiwa’s `DEFAULT_UNICODE` — has the table changed shape?').toContain('SUB_TRAFFIC')
+    const builder = tsFiles(MESSAGE_BUILDER)
+      .map((file) => readFileSync(file, 'utf8'))
+      .join('\n')
+    const drawn = known.filter((key) => builder.includes(`"${key}"`) || builder.includes(`'${key}'`))
+    expect([...drawn].sort()).toEqual([...MAIN_MENU_EMOJI_SLOTS].sort())
   })
 
   it('routes every callback reiwa registers, and no word reiwa does not', () => {

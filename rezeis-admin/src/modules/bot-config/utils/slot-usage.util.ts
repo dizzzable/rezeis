@@ -15,6 +15,8 @@ export const CODE_SLOT_USAGE: Readonly<Record<string, readonly string[]>> = {
   SUB_PROFILE: ['welcome.mini-profile'],
   SUB_DEVICES: ['welcome.mini-profile'],
   SUB_TRAFFIC: ['welcome.mini-profile'],
+  // The second traffic line of a subscription from a plan of two parts.
+  SUB_TRAFFIC_2: ['welcome.mini-profile'],
   SUB_EXPIRY: ['welcome.mini-profile'],
   STATUS_ACTIVE: ['welcome.subscription-card'],
   STATUS_LIMITED: ['welcome.subscription-card'],

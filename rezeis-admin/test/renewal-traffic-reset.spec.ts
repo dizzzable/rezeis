@@ -154,7 +154,11 @@ describe('a paid renewal asks for the counter to be cleared', () => {
 });
 
 /** One UPDATE job through the processor, reporting the order of panel calls. */
-async function runUpdateJob(payload: Record<string, unknown>): Promise<readonly string[]> {
+async function runUpdateJob(
+  payload: Record<string, unknown>,
+  /** A subscription of two parts: the second profile's steps are reported too (`second:…`). */
+  options: { readonly twoParts?: boolean } = {},
+): Promise<readonly string[]> {
   const calls: string[] = [];
   const processor = new ProfileSyncProcessor(
     {
@@ -223,6 +227,19 @@ async function runUpdateJob(payload: Record<string, unknown>): Promise<readonly 
       getContactInfo: async () => ({ email: 'user@example.test', telegramId: 123n }),
     } as never,
     { error: () => undefined, info: () => undefined } as never,
+    undefined,
+    undefined,
+    undefined,
+    options.twoParts === true
+      ? ({
+          sync: async () => {
+            calls.push('second:sync');
+          },
+          resetTraffic: async () => {
+            calls.push('second:reset');
+          },
+        } as never)
+      : undefined,
   );
 
   await processor.process({ data: { syncJobId: 'sync-job-1' } } as never);
@@ -253,5 +270,17 @@ describe('the processor clears the counter only when the job asks', () => {
     const calls = await runUpdateJob({});
 
     assert.deepStrictEqual(calls, ['update']);
+  });
+
+  it('on a subscription of two parts the second part\'s counter starts over with the first — after its own limit is right', async () => {
+    const renewed = await runUpdateJob({ source: 'PAYMENT_COMPLETION', resetTraffic: true }, { twoParts: true });
+
+    // The paid period is one period for both parts. The second profile is
+    // brought up to date first, then zeroed — the first profile's own order.
+    assert.deepStrictEqual(renewed, ['update', 'reset', 'second:sync', 'second:reset']);
+
+    const ordinary = await runUpdateJob({ source: 'ADMIN_MUTATION' }, { twoParts: true });
+
+    assert.deepStrictEqual(ordinary, ['update', 'second:sync'], 'an ordinary update zeroes neither counter');
   });
 });

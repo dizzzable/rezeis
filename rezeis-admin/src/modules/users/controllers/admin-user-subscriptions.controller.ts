@@ -53,6 +53,7 @@ import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.inter
 import { extractRequestMetadata } from '../../auth/utils/request-metadata.util';
 import { readProfileOwnerMarkers } from '../../profile-sync/panel-owner-marker';
 import { ProfileSyncQueueService } from '../../profile-sync/profile-sync-queue.service';
+import { readSecondProfileMarker } from '../../profile-sync/second-profile-ownership.util';
 import { sameSquadSet } from '../../plans/utils/plan-squads.util';
 import { withLocalOpenEndKept } from '../../remnawave/services/panel-expiry';
 import {
@@ -64,6 +65,7 @@ import {
   isNumericPanelIdentity,
   storedIdentityOf,
 } from '../../remnawave/services/panel-user-address';
+import { removeDeviceFromSecondPanelProfile } from '../../remnawave/services/second-panel-profile';
 import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.service';
 import {
   isStalePanelIdentity,
@@ -91,7 +93,11 @@ import type {
   PlanInheritedLimitKey,
   QuantityLimits,
 } from '../../subscriptions/services/plan-inherited-limits.util';
-import { resolvePlanChangeLimitCarryInTransaction } from '../../add-on-entitlements/services/configured-baseline.util';
+import { carrySecondPartOntoPlan } from '../../add-on-entitlements/domain/second-part-limit';
+import {
+  resolvePlanChangeLimitCarryInTransaction,
+  resolveRecordedSecondPartContribution,
+} from '../../add-on-entitlements/services/configured-baseline.util';
 import type { RecomputeProjectionResult } from '../../add-on-entitlements/services/effective-projection.service';
 import { SubscriptionTermHooksService } from '../../add-on-entitlements/services/subscription-term-hooks.service';
 import type { AlignTailOptions } from '../../add-on-entitlements/services/subscription-term.service';
@@ -105,6 +111,7 @@ import { PLAN_ASSIGNMENT_REFUSAL_CODES } from './plan-assignment-refusals';
 import type { SubscriptionSyncPanelLimits, SubscriptionSyncReadback } from './subscription-sync-readback';
 import { SUBSCRIPTION_SYNC_REFUSAL_CODES } from './subscription-sync-refusals';
 import { OPERATOR_LIMIT_SOURCE } from '../../anti-fraud/detectors/sharing-detectors';
+import { readPlanSecondPart, secondPartColumns } from '../../plans/utils/plan-second-part.util';
 
 /**
  * Longest identity we accept, in characters. A numeric 3.x id needs 20 at the
@@ -367,7 +374,11 @@ function diffSubscriptionLimits(
  * refused here. Same digit, opposite meaning, one line apart. See
  * `remnawave/utils/panel-traffic-limit.util.ts`.
  */
-function readOperatorTrafficLimitGb(raw: unknown): number | null {
+function readOperatorTrafficLimitGb(
+  raw: unknown,
+  /** The body field, for the refusal: the second part's limit is read by the same rule. */
+  field: 'trafficLimit' | 'secondTrafficLimit' = 'trafficLimit',
+): number | null {
   if (raw === null) return null;
   const value = Number(raw);
   // `Number.isInteger` rejects NaN, ±Infinity and fractions in one check —
@@ -375,7 +386,7 @@ function readOperatorTrafficLimitGb(raw: unknown): number | null {
   // is a 500 for what is plainly a bad request.
   if (!Number.isInteger(value) || value < 1) {
     throw new BadRequestException(
-      'trafficLimit must be a whole number of gigabytes, at least 1 — or null for unlimited. ' +
+      `${field} must be a whole number of gigabytes, at least 1 — or null for unlimited. ` +
         'Zero is not a cap Remnawave can express: it spells unlimited traffic as 0 bytes, so a ' +
         'zero-gigabyte cap is pushed to the panel as no cap at all and the subscription then ' +
         'reports drift on every sync forever.',
@@ -577,6 +588,9 @@ export class AdminUserSubscriptionsController {
       const planInternalSquads = Array.isArray(plan.internalSquads) ? [...plan.internalSquads] : [];
       data.internalSquads = planInternalSquads;
       data.externalSquad = plan.externalSquad ?? null;
+      // The second part comes with them in the transaction below, under the
+      // row lock (`carrySecondPartOntoPlan`): the plan's, or none for a plan of
+      // one part, and nothing at all between two plans of one part.
       writtenLimits.internalSquads = planInternalSquads;
       writtenLimits.externalSquad = plan.externalSquad ?? null;
       assignedPlanLimits = { trafficLimit: plan.trafficLimit, deviceLimit: plan.deviceLimit };
@@ -589,6 +603,25 @@ export class AdminUserSubscriptionsController {
       const trafficLimit = readOperatorTrafficLimitGb(body.trafficLimit);
       data.trafficLimit = trafficLimit;
       writtenLimits.trafficLimit = trafficLimit;
+    }
+    // ── THE SECOND PART'S LIMIT, on a subscription of two parts ──────────
+    //
+    // `secondTrafficLimit` is the EFFECTIVE limit of the second part — what
+    // its own Remnawave profile is given — and the operator edits it by the
+    // first part's rule: whole gigabytes from 1, or `null` for unlimited.
+    // `secondPart` (what the plan issued) is not touched, so the edit reads as
+    // the subscription's own from here on: a renewal leaves it alone, as it
+    // leaves an edited `trafficLimit`. Refused on a subscription of one part —
+    // there is no second profile for the number to reach, and stored anyway it
+    // would surface the day a plan gave the subscription a second part.
+    let secondTrafficLimitWrite: { readonly from: number | null; readonly to: number | null } | null = null;
+    if (body.secondTrafficLimit !== undefined && assignedPlanId === null) {
+      if (readPlanSecondPart(sub.secondPart) === null) {
+        throw new BadRequestException('secondTrafficLimit: this subscription has no second part.');
+      }
+      const secondTrafficLimit = readOperatorTrafficLimitGb(body.secondTrafficLimit, 'secondTrafficLimit');
+      data.secondTrafficLimit = secondTrafficLimit;
+      secondTrafficLimitWrite = { from: sub.secondTrafficLimit, to: secondTrafficLimit };
     }
     if (body.deviceLimit !== undefined && assignedPlanId === null) {
       // Validated, not coerced — same missing-DTO hole as traffic above, but to
@@ -637,6 +670,8 @@ export class AdminUserSubscriptionsController {
     const requiresPanelPush =
       assignedPlanId !== null
       || body.trafficLimit !== undefined
+      // The second profile is pushed by the same sync job, after the first.
+      || secondTrafficLimitWrite !== null
       || body.deviceLimit !== undefined
       || body.expireDays !== undefined
       || body.expiresAt !== undefined
@@ -666,6 +701,29 @@ export class AdminUserSubscriptionsController {
         data.deviceLimit = carry.columns.deviceLimit;
         writtenLimits.trafficLimit = carry.columns.trafficLimit;
         writtenLimits.deviceLimit = carry.columns.deviceLimit;
+        // …and the plan's SECOND PART comes with the plan, by the paid
+        // upgrade's own rule (`carrySecondPartOntoPlan`): the assigned plan's
+        // part with what the subscription's second part held above the old
+        // plan's, and its live add-ons, kept; a plan of one part takes the
+        // second part away. Read under the row lock the carry above took.
+        if (rotateOnto !== null) {
+          const held = await tx.subscription.findUnique({
+            where: { id: subscriptionId },
+            select: { secondPart: true, secondTrafficLimit: true },
+          });
+          const planPart = readPlanSecondPart(rotateOnto.secondPart);
+          if (held !== null && (planPart !== null || readPlanSecondPart(held.secondPart) !== null)) {
+            Object.assign(
+              data,
+              carrySecondPartOntoPlan({
+                current: held,
+                plan: planPart,
+                recordedContributionBytes: await resolveRecordedSecondPartContribution(tx, subscriptionId),
+                move: 'PLAN_CHANGE',
+              }),
+            );
+          }
+        }
       }
       if (planSnapshotOnto !== null) {
         // The plan's snapshot replaces the stored one, less the import's own
@@ -819,6 +877,16 @@ export class AdminUserSubscriptionsController {
       source: assignedPlanId === null ? 'operator_edit' : 'plan_assignment',
       assignedPlanId,
     });
+    // The second part's limit has an entry of its own: the one above is read
+    // back by its four plan-inherited keys, and this is not one of them. Only
+    // a limit that moved, like the four.
+    if (secondTrafficLimitWrite !== null && secondTrafficLimitWrite.from !== secondTrafficLimitWrite.to) {
+      await this.auditLog(admin, req, 'user.subscription.second_part_limit_changed', {
+        userId: sub.userId,
+        subscriptionId: sub.id,
+        change: secondTrafficLimitWrite,
+      });
+    }
 
     if (outcome.syncJobId !== null) {
       try {
@@ -1038,11 +1106,16 @@ export class AdminUserSubscriptionsController {
     // equally unnameable to the panel adapter (`panelUserAddress` → `impossible`)
     // — already broken by the same missing fact, not by this guard.
     const profilePanelId = panelProfileNumericId(panelUser.panelId, remnawaveId);
-    const namesSameProfile: Prisma.SubscriptionWhereInput[] = [{ remnawaveId }];
+    // A row that records the profile as its SECOND has it linked as much as one
+    // that records it as its own: a second profile is part of the subscription
+    // of two parts that created it, and linked here it would be PATCHed and
+    // deleted by two subscriptions at once.
+    const namesSameProfile: Prisma.SubscriptionWhereInput[] = [{ remnawaveId }, { secondRemnawaveId: remnawaveId }];
     if (profilePanelId !== null) {
       namesSameProfile.push(
         { remnawaveId: String(profilePanelId) },
         { remnawavePanelId: profilePanelId },
+        { secondRemnawaveId: String(profilePanelId) },
       );
     }
     const alreadyLinked = await this.prismaService.subscription.findFirst({
@@ -1051,6 +1124,15 @@ export class AdminUserSubscriptionsController {
     });
     if (alreadyLinked !== null) {
       throw new BadRequestException(REMNAWAVE_PROFILE_TAKEN_MESSAGE);
+    }
+    // And a profile the sync describes as a second part — the subscription's
+    // own second profile too, which the guard above does not see — is never
+    // anybody's first, confirmed or not.
+    if (readSecondProfileMarker(panelUser.description) !== null) {
+      throw new BadRequestException(
+        'This Remnawave user is the second part of a subscription of two parts; it cannot be linked as a ' +
+          "subscription's own profile, confirmed or not.",
+      );
     }
 
     // ── Whose profile it is, decided in this order ──────────────────────────
@@ -1197,7 +1279,17 @@ export class AdminUserSubscriptionsController {
     @Param('subscriptionId') subscriptionId: string,
     @CurrentAdmin() admin: CurrentAdminInterface,
     @Req() req: Request,
+    /**
+     * `{ part: 'secondary' }` — «Сбросить трафик второй части»: the second
+     * profile of a subscription of two parts, and only it. No body, as the
+     * button has always sent: the subscription's traffic — both profiles.
+     */
+    @Body() body?: Record<string, unknown>,
   ) {
+    const part = body?.part;
+    if (part !== undefined && part !== null && part !== 'secondary') {
+      throw new BadRequestException('part must be "secondary", or left out to reset the whole subscription.');
+    }
     const sub = await this.prismaService.subscription.findUnique({
       where: { id: subscriptionId },
       // The two supplementary identity columns come along wherever the row is
@@ -1209,12 +1301,43 @@ export class AdminUserSubscriptionsController {
         remnawavePanelId: true,
         remnawavePanelUsername: true,
         configUrl: true,
+        // The second part's profile, by the numeric id the sync linked it
+        // under (`SecondProfileSyncService`): the id is its whole address.
+        secondRemnawaveId: true,
         user: { select: { isBlocked: true } },
       },
     });
+    const secondProfileId = sub?.secondRemnawaveId ?? null;
+    if (part === 'secondary') {
+      // The second part alone. Nothing of the first profile is touched or
+      // recorded: the subscription's status is the first profile's, and this
+      // reset says nothing about it.
+      if (secondProfileId === null) return { reset: false, message: 'No second Remnawave profile linked' };
+      await this.remnawaveApiService.resetPanelUserTraffic(secondProfileId);
+      await this.auditLog(admin, req, 'user.subscription.traffic_reset', { subscriptionId, part: 'secondary' });
+      return { reset: true, part: 'secondary' };
+    }
     const identity = storedIdentityOf(sub);
     if (identity === null) return { reset: false, message: 'No Remnawave profile linked' };
     await this.remnawaveApiService.resetPanelUserTraffic(identity);
+    // «Сбросить трафик» is the SUBSCRIPTION's traffic, and on two parts that
+    // is two counters: the second profile is zeroed with the first. After it,
+    // and never instead of it — the first reset has happened, so a second
+    // profile Remnawave would not reset is said in the answer, not thrown.
+    let secondPartReset: boolean | null = null;
+    if (secondProfileId !== null) {
+      try {
+        await this.remnawaveApiService.resetPanelUserTraffic(secondProfileId);
+        secondPartReset = true;
+      } catch (err: unknown) {
+        secondPartReset = false;
+        this.logger.warn(
+          `Traffic reset of ${subscriptionId}: the second part's profile was not reset: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
     // THE RESET IS A PUSH OF OURS (the owner, 24.09.2026). Recorded as one —
     // completed now, after the panel answered — so a `user.limited` Remnawave
     // stamped before the reset and delivered after it no longer puts LIMITED
@@ -1254,7 +1377,8 @@ export class AdminUserSubscriptionsController {
     // threw. The same action name the bulk toolbar writes, so one query
     // answers the question whichever screen performed it.
     await this.auditLog(admin, req, 'user.subscription.traffic_reset', { subscriptionId });
-    return { reset: true };
+    // `secondPartReset` only on a subscription whose second profile is linked.
+    return { reset: true, ...(secondPartReset === null ? {} : { secondPartReset }) };
   }
 
   @Post('subscriptions/:subscriptionId/sync')
@@ -1512,6 +1636,9 @@ export class AdminUserSubscriptionsController {
         remnawavePanelUsername: true,
         planSnapshot: true,
         userId: true,
+        // The second profile of a subscription of two parts: the device is
+        // unbound from it too.
+        secondRemnawaveId: true,
         user: { select: { telegramId: true, username: true, name: true } },
       },
     });
@@ -1544,6 +1671,17 @@ export class AdminUserSubscriptionsController {
     }
 
     const result = await this.remnawaveApiService.deletePanelUserDevice(identity, hwid);
+    // …and from the second profile of a subscription of two parts, where the
+    // merged link bound it as well (`removeDeviceFromSecondPanelProfile`).
+    // Best-effort: the device is gone from the list this screen shows, so a
+    // second profile that did not answer is a log line, not a failed removal.
+    const stillBound = await removeDeviceFromSecondPanelProfile(this.remnawaveApiService, sub, hwid);
+    if (stillBound !== null) {
+      this.logger.warn(
+        `Device ${hwid} was removed from subscription ${subscriptionId} but is still bound to its ` +
+          `second profile ${sub.secondRemnawaveId ?? 'unknown'}: ${stillBound}`,
+      );
+    }
 
     this.systemEvents.info(
       EVENT_TYPES.SUBSCRIPTION_DEVICE_REVOKED,
@@ -1636,6 +1774,7 @@ export class AdminUserSubscriptionsController {
           deviceLimit: plan.deviceLimit,
           internalSquads: plan.internalSquads,
           externalSquad: plan.externalSquad,
+          ...secondPartColumns(readPlanSecondPart(plan.secondPart)),
           startedAt,
           expiresAt,
         },

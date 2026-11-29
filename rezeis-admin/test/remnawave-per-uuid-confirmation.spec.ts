@@ -348,6 +348,8 @@ describe('StealthnetImporterService — the importer that expires unconditionall
           updateMany: async () => ({ count: 0 }),
         },
         subscription: {
+          // `loadSecondProfileIndex`: no subscription here has a second part.
+          findMany: async () => [],
           findFirst: async () => ({ id: 'sub-1', userId: 'user-1' }),
           update: async (input: { data: Record<string, unknown> }) => updates.push(input),
         },
@@ -454,6 +456,8 @@ describe('RemnashopImporterService — the backup status is kept, not overwritte
       {
         user: { findUnique: async () => ({ id: 'user-1' }), update: async () => undefined },
         subscription: {
+          // `loadSecondProfileIndex`: no subscription here has a second part.
+          findMany: async () => [],
           findFirst: async () => ({ id: 'sub-1', userId: 'user-1', planSnapshot: null }),
           update: async (input: { data: Record<string, unknown> }) => updates.push(input),
         },
@@ -534,6 +538,8 @@ describe('AltshopImporterService — the third caller of the same seam', () => {
       {
         user: { findUnique: async () => ({ id: 'user-1' }), update: async () => undefined },
         subscription: {
+          // `loadSecondProfileIndex`: no subscription here has a second part.
+          findMany: async () => [],
           findFirst: async () => ({ id: 'sub-1', userId: 'user-1', planSnapshot: {} }),
           update: async (input: { data: Record<string, unknown> }) => updates.push(input),
         },

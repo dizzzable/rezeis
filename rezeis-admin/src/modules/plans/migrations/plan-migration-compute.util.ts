@@ -94,6 +94,11 @@ export interface MigrationTargetPlan {
   readonly trafficLimitStrategy: TrafficLimitStrategy;
   readonly internalSquads: readonly string[];
   readonly externalSquad: string | null;
+  /**
+   * `Plan.secondPart`. A moved subscription takes Q's second part, or none for
+   * a Q of one part: there is no individual second part for a move to keep.
+   */
+  readonly secondPart?: Prisma.JsonValue;
 }
 
 /** The subscription's fields a move reads. */

@@ -9,9 +9,11 @@ import {
   WebAccount,
 } from '@prisma/client';
 
+import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
 import { readTrialSettings } from '../../plans/utils/trial-settings.util';
 
 import { InternalWebAccountEmailVerificationChallengeInterface } from '../interfaces/internal-web-account-email-verification-challenge.interface';
+import { InternalUserSubscriptionPartInterface } from '../interfaces/internal-user-subscription.interface';
 import { InternalUserSessionInterface } from '../interfaces/internal-user-session.interface';
 import { PlanCatalogPriceInterface } from '../../plans/interfaces/plan-catalog.interface';
 import { InternalUserPlanInterface } from '../interfaces/internal-user-plan.interface';
@@ -198,6 +200,64 @@ export function readSubscriptionTrialFree(
     return false;
   }
   return readTrialSettings(planSnapshot['trialSettings'] as Prisma.JsonValue).free;
+}
+
+/**
+ * What the card read learned about the second Remnawave profile of a
+ * subscription of two parts. `null` in its place means nothing was learned: no
+ * panel client, a second profile not linked yet, or a read that failed.
+ */
+export interface SecondPartUsage {
+  /** GB, `null` = unlimited; absent when Remnawave reported no limit (→ the copied part's). */
+  readonly trafficLimit?: number | null;
+  /** GB (2 decimals); `null` = Remnawave reported no usage. */
+  readonly trafficUsed: number | null;
+  readonly limited: boolean;
+}
+
+/**
+ * `{ parts }` for a subscription of two parts, `{}` for one part: spread into
+ * the payload, so a payload of one part carries no `parts` key at all.
+ *
+ * The first part is the payload's own top-level traffic and status (the panel
+ * overlay already applied). The second is the second profile's read; its limit
+ * falls back to the one copied onto the subscription (`Subscription.secondPart`)
+ * when Remnawave did not say, its usage stays unknown.
+ */
+export function mapSubscriptionParts(input: {
+  readonly secondPart: unknown;
+  readonly primary: {
+    readonly trafficLimit: number | null;
+    readonly trafficUsed: number | null;
+    readonly status: SubscriptionStatus;
+  };
+  readonly secondary: SecondPartUsage | null;
+}): { readonly parts?: readonly InternalUserSubscriptionPartInterface[] } {
+  const part = readPlanSecondPart(input.secondPart);
+  if (part === null) {
+    return {};
+  }
+  const { primary, secondary } = input;
+  return {
+    parts: [
+      {
+        key: 'primary',
+        label: part.primaryLabel,
+        trafficLimit: primary.trafficLimit,
+        trafficUsed: primary.trafficUsed,
+        limited: primary.status === SubscriptionStatus.LIMITED,
+        shownInApp: part.shownInApp === 'primary',
+      },
+      {
+        key: 'secondary',
+        label: part.serverLabel,
+        trafficLimit: secondary?.trafficLimit !== undefined ? secondary.trafficLimit : part.trafficLimit,
+        trafficUsed: secondary?.trafficUsed ?? null,
+        limited: secondary?.limited === true,
+        shownInApp: part.shownInApp === 'secondary',
+      },
+    ],
+  };
 }
 
 export function collapseLegacyCatalogPrices(

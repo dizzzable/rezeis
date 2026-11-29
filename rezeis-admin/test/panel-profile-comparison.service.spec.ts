@@ -752,3 +752,99 @@ describe('PanelProfileComparisonService — the facts of every profile it read',
     assert.equal(prisma.subscriptions[0]['remnawaveId'], '4711');
   });
 });
+
+describe('PanelProfileComparisonService — the second profile of a subscription of two parts', () => {
+  const PART = { internalSquads: ['squad-bypass'], trafficLimit: 100, primaryLabel: 'Обычные', serverLabel: 'Обход', shownInApp: 'secondary' };
+  /** The subscription of two parts: profile 41 is its own, profile 77 its second. */
+  const twoParts = (extra: Row = {}): Row =>
+    subscription('sub-two-parts', {
+      remnawaveId: '41',
+      remnawavePanelId: 41,
+      remnawavePanelUsername: 'rz_user_41',
+      secondPart: PART,
+      secondRemnawaveId: '77',
+      ...extra,
+    });
+  const second = (description: string | null): Row => profile(77, description, { username: 'rz_user_41-2' });
+
+  it('is not a profile without an owner, and is listed nowhere', async () => {
+    const prisma = harness({ subscriptions: [twoParts()] });
+
+    const result = await compareOk(prisma, [
+      profile(41, 'name: Ann\nreiwa_id: user-1'),
+      second('Rezeis: вторая часть rz_user_41'),
+    ]);
+
+    assert.equal(result.profilesRead, 2);
+    assert.equal(result.profilesWithoutOwner, 0, 'the second profile was counted as nobody\'s');
+    assert.deepEqual(result.customers, []);
+    assert.deepEqual(result.unknownOwners, []);
+    assert.deepEqual(prisma.writes, []);
+  });
+
+  it('is never linked to another subscription of its customer, even with their reiwa_id line on it', async () => {
+    // The one automatic link's own conditions, all met: the customer has one
+    // subscription with an empty link and "one extra profile" naming them.
+    const prisma = harness({ subscriptions: [twoParts(), subscription('sub-unlinked')] });
+
+    const result = await compareOk(prisma, [
+      profile(41, 'name: Ann\nreiwa_id: user-1'),
+      second('Rezeis: вторая часть rz_user_41\nreiwa_id: user-1'),
+    ]);
+
+    assert.equal(result.autoLinked, 0);
+    assert.deepEqual(result.customers, [], 'the second profile was listed as an extra profile');
+    assert.deepEqual(prisma.writes, []);
+    assert.equal(prisma.subscriptions[1]['remnawaveId'], null);
+  });
+
+  it('ANTI-VACUITY: the same profile that is nobody\'s second profile is linked', async () => {
+    const prisma = harness({
+      subscriptions: [twoParts({ secondPart: null, secondRemnawaveId: null }), subscription('sub-unlinked')],
+    });
+
+    const result = await compareOk(prisma, [
+      profile(41, 'name: Ann\nreiwa_id: user-1'),
+      profile(77, 'name: Ann\nreiwa_id: user-1'),
+    ]);
+
+    assert.equal(result.autoLinked, 1);
+    assert.equal(prisma.subscriptions[1]['remnawaveId'], '77');
+  });
+
+  it('is skipped on the row\'s record alone, whatever its description says', async () => {
+    const prisma = harness({ subscriptions: [twoParts(), subscription('sub-unlinked')] });
+
+    const result = await compareOk(prisma, [profile(41, 'reiwa_id: user-1'), second('reiwa_id: user-1')]);
+
+    assert.equal(result.autoLinked, 0);
+    assert.deepEqual(result.customers, []);
+    assert.deepEqual(prisma.writes, []);
+  });
+
+  it('is skipped on its description alone, when its link was never written', async () => {
+    const prisma = harness({ subscriptions: [twoParts({ secondRemnawaveId: null }), subscription('sub-unlinked')] });
+
+    const result = await compareOk(prisma, [
+      profile(41, 'reiwa_id: user-1'),
+      second('Rezeis: вторая часть rz_user_41\nreiwa_id: user-1'),
+    ]);
+
+    assert.equal(result.autoLinked, 0);
+    assert.equal(result.profilesWithoutOwner, 0);
+    assert.deepEqual(result.customers, []);
+    assert.deepEqual(prisma.writes, []);
+  });
+
+  it('is skipped when only a DELETED subscription still records it', async () => {
+    const prisma = harness({
+      subscriptions: [twoParts({ status: SubscriptionStatus.DELETED }), subscription('sub-unlinked')],
+    });
+
+    const result = await compareOk(prisma, [second('reiwa_id: user-1')]);
+
+    assert.equal(result.autoLinked, 0);
+    assert.deepEqual(result.customers, []);
+    assert.deepEqual(prisma.writes, []);
+  });
+});

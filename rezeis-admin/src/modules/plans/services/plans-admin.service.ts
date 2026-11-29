@@ -39,6 +39,7 @@ import {
 import {
   buildPlanDurationCreateInput,
   buildPlanWriteData,
+  assertSecondPartSquadsApart,
   normalizeCreatePlanInput,
   normalizeUpdatePlanInput,
 } from './plans-admin.normalizers';
@@ -212,6 +213,7 @@ export class PlansAdminService implements OnModuleDestroy {
     context: AdminMutationContext,
   ): Promise<AdminPlanInterface> {
     const normalizedInput = normalizeCreatePlanInput(input);
+    assertSecondPartSquadsApart(normalizedInput);
     await this.plansAdminValidators.assertPlanWriteIsValid({ planId: null, input: normalizedInput });
     const nameHolder = await this.plansAdminValidators.findDeletedPlanHoldingName(
       null,
@@ -264,6 +266,7 @@ export class PlansAdminService implements OnModuleDestroy {
   ): Promise<AdminPlanUpdateResultInterface> {
     const currentPlan = await this.getRequiredPlan(planId);
     const normalizedInput = normalizeUpdatePlanInput(input, currentPlan);
+    assertSecondPartSquadsApart(normalizedInput);
     await this.plansAdminValidators.assertPlanWriteIsValid({
       planId,
       input: normalizedInput,

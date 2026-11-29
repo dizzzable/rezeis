@@ -179,6 +179,8 @@ function buildImporter(input: {
       },
     },
     subscription: {
+      // The importer's one read of the rows with a second part (`loadSecondProfileIndex`): none here.
+      findMany: async () => [],
       findFirst: async ({
         where,
         orderBy,

@@ -591,3 +591,71 @@ describe('SubscriptionUaDetectors — degrades loudly, never silently', () => {
     }
   });
 });
+
+describe('SubscriptionUaDetectors — a subscription of two parts', () => {
+  // The merged link is one fetch by the customer's client and two fetches of
+  // Remnawave, one per profile, both carrying that client's User-Agent.
+  const PART = { internalSquads: ['squad-bypass'], trafficLimit: 100, primaryLabel: 'Обычные', serverLabel: 'Обход', shownInApp: 'secondary' };
+  const twoParts = (over: Record<string, unknown> = {}): SubRow =>
+    ({
+      id: 'sub-1',
+      userId: 'user-1',
+      createdAt: new Date('2026-07-01T00:00:00.000Z'),
+      status: 'ACTIVE',
+      remnawaveId: DEFAULT_IDENTITY,
+      remnawavePanelId: DEFAULT_USER_ID,
+      remnawavePanelUsername: 'ivan',
+      secondPart: PART,
+      secondRemnawaveId: '7700',
+      ...over,
+    }) as unknown as SubRow;
+
+  it('files the fetches of both profiles as one signal, under the first profile and its customer', async () => {
+    const { detectors } = makeHarness({
+      records: [
+        record({ id: 1, userId: DEFAULT_USER_ID, userAgent: CONFIG_UA }),
+        record({ id: 2, userId: 7700, userAgent: CONFIG_UA }),
+      ],
+      subs: [twoParts()],
+    });
+
+    const candidates = await detectors.detectSubscriptionUaTunnel(NOW);
+
+    assert.equal(candidates.length, 1, 'the second profile was filed as a customer of its own');
+    assert.deepEqual(candidates[0].affectedUserIds, ['user-1']);
+    assert.equal(candidates[0].fingerprint, `2026-08-06|${DEFAULT_IDENTITY}`);
+    assert.equal((candidates[0].metadata as { occurrences: number }).occurrences, 2);
+  });
+
+  it('a fetch of the second profile alone is still the customer\'s', async () => {
+    const { detectors } = makeHarness({
+      records: [record({ userId: 7700, userAgent: CONFIG_UA })],
+      subs: [twoParts()],
+    });
+
+    const candidates = await detectors.detectSubscriptionUaTunnel(NOW);
+
+    assert.equal(candidates.length, 1);
+    assert.deepEqual(candidates[0].affectedUserIds, ['user-1']);
+    assert.equal(candidates[0].fingerprint, `2026-08-06|${DEFAULT_IDENTITY}`);
+  });
+
+  it('a second profile of a DELETED subscription is not filed at all', async () => {
+    const { detectors } = makeHarness({
+      records: [record({ userId: 7700, userAgent: CONFIG_UA })],
+      subs: [twoParts({ status: 'DELETED' })],
+    });
+
+    assert.deepEqual(await detectors.detectSubscriptionUaTunnel(NOW), []);
+  });
+
+  it('reads the rows with a second part only when there is something to file', async () => {
+    const { detectors, subscriptionQueries } = makeHarness({
+      records: [record({ userId: 7700 })],
+      subs: [twoParts()],
+    });
+
+    assert.deepEqual(await detectors.detectSubscriptionUaTunnel(NOW), []);
+    assert.deepEqual(subscriptionQueries, []);
+  });
+});

@@ -2,6 +2,11 @@ import { Injectable, Logger } from '@nestjs/common';
 import { FraudSignalSeverity } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import {
+  firstProfilePanelId,
+  loadSecondProfileIndex,
+  type SecondProfileIndex,
+} from '../../profile-sync/second-profile-ownership.util';
 import { panelIdentityLookup } from '../../remnawave/services/panel-user-address';
 import {
   PanelInfraClient,
@@ -214,12 +219,22 @@ export class SubscriptionUaDetectors {
       }
       if (hits.length === 0) return [];
 
+      // A FETCH OF A SECOND PROFILE IS ITS SUBSCRIPTION'S (`filedIdentity`).
+      // The merged link of a subscription of two parts is one fetch by the
+      // customer's client and two fetches of Remnawave, one per profile, both
+      // carrying that client's User-Agent. Filed as they come, one pass-through
+      // was two signals — the second against a profile no subscription row
+      // links, opening onto nobody. Read only when there is a hit to file.
+      const secondProfiles = await loadSecondProfileIndex(this.prismaService);
       const attributed = new Map<string, UaHit[]>();
       for (const hit of hits) {
-        const group = attributed.get(hit.identity);
-        if (group === undefined) attributed.set(hit.identity, [hit]);
+        const identity = filedIdentity(hit.identity, secondProfiles);
+        if (identity === null) continue;
+        const group = attributed.get(identity);
+        if (group === undefined) attributed.set(identity, [hit]);
         else group.push(hit);
       }
+      if (attributed.size === 0) return [];
 
       const subscriptionUserIdByUuid = await this.resolveRezeisUserIds([...attributed.keys()]);
       const day = utcDay(now);
@@ -348,6 +363,23 @@ export class SubscriptionUaDetectors {
     }
     return map;
   }
+}
+
+/**
+ * The identity a hit is filed under: its own, or — for the second profile of a
+ * subscription of two parts — its subscription's FIRST profile
+ * (`profile-sync/second-profile-ownership.util.ts`), where the customer is.
+ * `null` for a second profile no single live subscription records: it is not
+ * a customer of its own, and is not filed.
+ *
+ * By the recorded id alone: a request-log row carries nothing else of the
+ * profile.
+ */
+function filedIdentity(identity: string, secondProfiles: SecondProfileIndex): string | null {
+  if (!secondProfiles.linksIdentity(identity)) return identity;
+  const owner = secondProfiles.ownerOf({ identity, username: null, description: null, hasContact: false });
+  const first = owner === null ? null : firstProfilePanelId(owner);
+  return first === null ? null : String(first);
 }
 
 /** One row of the panel's subscription-request log, as the contract declares it. */

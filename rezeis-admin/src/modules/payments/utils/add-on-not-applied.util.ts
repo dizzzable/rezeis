@@ -36,7 +36,11 @@ export type AddOnAddedNothingReason =
   | 'NO_END'
   | 'ENDED_BEFORE_CAPTURE'
   | 'RESET_NOT_PERFORMED'
-  | 'UNLIMITED_BASELINE';
+  | 'UNLIMITED_BASELINE'
+  /** Bought for the second part of a subscription that has since lost it (`add-on-target-part.ts`). */
+  | 'TARGET_PART_GONE'
+  /** «До сброса» for a second part whose profile no longer resets on the first one's day. */
+  | 'SECOND_PART_RESET_DIFFERS';
 
 /**
  * `cause` and `payload.source` of the TRAFFIC_RESET job a paid «Обнулить

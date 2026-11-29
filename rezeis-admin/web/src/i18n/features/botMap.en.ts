@@ -232,6 +232,11 @@ export const en = {
         welcomeMessage: 'The greeting — when the start screen has no text (otherwise the bot shows the start screen’s text)',
         chooseAction: 'Instead of the greeting when it is empty (hidden), and the answer to the old «Back to menu» button',
         subscriptionLine: 'The subscription lines under the greeting — for subscribers (except in the minimal format)',
+        // `profile.traffic`: for a subscription from a plan of two parts the bot
+        // writes two traffic lines and captions them from the plan (reiwa
+        // `buildPartTrafficLine`).
+        trafficLine:
+          'The traffic line under the greeting — for subscribers (except in the minimal format). A plan of two parts gets two such lines, and they carry the parts’ labels from the plan instead of this text',
         menuUpdated:
           'An old button pressed — the pop-up over the main menu the bot draws in place of that message',
       },
@@ -303,6 +308,11 @@ export const en = {
       title: 'What the bot adds to the menu itself',
       hint: 'These buttons and texts are not in the button list above — the bot builds them itself, but their captions and texts can be changed here. The trial button’s icon is the TRIAL slot (or GIFT, PROMO) on the «Emoji packs» page, «Emoji slots» tab.',
       textsTitle: 'Texts around the greeting',
+      // The emoji slots of the subscription lines (`MAIN_MENU_EMOJI_SLOTS`):
+      // only named here, changed on the slots page.
+      emojiSlotsTitle: 'Icons of the subscription lines',
+      emojiSlotsHint:
+        'The icon that opens each subscription line and the dot in a traffic line come from emoji slots. The glyph and its premium emoji are changed on the «Emoji packs» page, «Emoji slots» tab.',
     },
     // Screens the bot builds itself that have no block on the canvas
     // (`SYSTEM_SCREENS` in `features/bot-flow/system-screens.ts`).

@@ -89,7 +89,7 @@ import { readPlatformBranding } from '../../settings/utils/platform-branding.uti
 import { UserBlockService } from '../services/user-block.service';
 import { UserDeletionService } from '../services/user-deletion.service';
 import { resolveIdentityKind } from '../utils/identity-kind.util';
-import { readTrafficAddOnShares } from '../utils/subscription-traffic-add-ons.util';
+import { describeAdminSecondPart, readTrafficAddOnShares } from '../utils/subscription-traffic-add-ons.util';
 
 @Controller('admin/users')
 @UseGuards(AdminJwtAuthGuard, RbacGuard)
@@ -473,13 +473,19 @@ export class AdminUserManagementController {
       telegramId: user.telegramId?.toString() ?? null,
       identityKind,
       subscriptions: await this.enrichSubscriptionsWithRemnawave(subscriptions).then((enriched) =>
-        enriched.map((s) => ({
-          ...s,
-          expireAt: s.expiresAt?.toISOString(),
-          plan: s.planSnapshot,
-          /** The ACTIVE traffic add-ons inside `trafficLimit`; `null` when there are none. */
-          trafficAddOns: trafficAddOns.get(s.id) ?? null,
-        })),
+        enriched.map((s) => {
+          // A subscription of two parts: its second part, with the add-ons
+          // bought for it. Absent for one part — that card says nothing new.
+          const secondPartInfo = describeAdminSecondPart(s, trafficAddOns.secondary);
+          return {
+            ...s,
+            expireAt: s.expiresAt?.toISOString(),
+            plan: s.planSnapshot,
+            /** The ACTIVE traffic add-ons inside `trafficLimit` — the first part's; `null` when there are none. */
+            trafficAddOns: trafficAddOns.primary.get(s.id) ?? null,
+            ...(secondPartInfo === null ? {} : { secondPartInfo }),
+          };
+        }),
       ),
       /** The panel's «Часовой пояс» (Settings → «Платформа»), IANA; `null` = not set, UTC. */
       displayTimeZone: readPlatformBranding(settingsRow?.platformPolicy ?? null).timezone,

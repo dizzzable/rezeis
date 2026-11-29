@@ -126,6 +126,24 @@ export async function resolveRecordedAddOnContribution(
 }
 
 /**
+ * The live traffic add-ons of the SECOND part of a subscription of two parts,
+ * as the last projection recompute recorded them — what
+ * `carrySecondPartOntoPlan` (`../domain/second-part-limit.ts`) keeps on top of
+ * the limit a renewal or a plan change writes. `0n` without a row, and on a
+ * subscription of one part.
+ */
+export async function resolveRecordedSecondPartContribution(
+  db: ProjectionReader,
+  subscriptionId: string,
+): Promise<bigint> {
+  const recorded = await db.subscriptionEffectiveProjection.findUnique({
+    where: { subscriptionId },
+    select: { activeSecondTrafficContributionBytes: true },
+  });
+  return recorded?.activeSecondTrafficContributionBytes ?? 0n;
+}
+
+/**
  * The same number from a projection row a caller already selected — the
  * upgrade quote reads it beside the subscription instead of in a query of its
  * own. The `?? 0` lives here once, for both.

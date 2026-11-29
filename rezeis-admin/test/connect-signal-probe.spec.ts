@@ -469,3 +469,87 @@ describe('recheck — the sender’s last look', () => {
     assert.deepStrictEqual(h.reads, []);
   });
 });
+
+describe('the probe and a subscription of two parts', () => {
+  // The merged link puts both parts in one app. A customer who only ever uses
+  // the second part's servers never appears on the first profile, so "not
+  // connected" there is half an answer — and help offered on it goes to
+  // somebody whose VPN works.
+  const twoParts = (id: string): ProbeCandidateRow =>
+    candidate(id, { secondRemnawaveId: '777' } as Partial<ProbeCandidateRow>);
+  const CONNECTED = { ...NEVER, lifetimeUsedTrafficBytes: 10, firstConnectedAt: '2026-09-01T00:00:00.000Z' };
+
+  it('counts the subscription connected when only its second profile has connected', async () => {
+    const h = harness({
+      candidates: [twoParts('s1')],
+      read: async (id) => ({ kind: 'ok', user: { userTraffic: id === '777' ? CONNECTED : NEVER } }),
+    });
+
+    const result = await h.service.runCycle();
+
+    assert.deepStrictEqual(h.reads, ['101', '777']);
+    assert.deepStrictEqual(
+      { connected: result.connected, notConnected: result.notConnected, failed: result.failed },
+      { connected: 1, notConnected: 0, failed: 0 },
+    );
+    const evidence = h.upserts.filter(isEvidence);
+    assert.equal(evidence.length, 1);
+    assert.ok(evidence[0]!.values.includes('probe'));
+    assert.ok(evidence[0]!.values.includes('s1'));
+    assert.equal(h.upserts.filter(isCheck).length, 0, '"not connected" was recorded for a connected customer');
+    assert.equal(h.claims.length, 1, "the person's first traffic was not claimed");
+  });
+
+  it('records "not connected" only when neither profile has connected', async () => {
+    const h = harness({
+      candidates: [twoParts('s1')],
+      read: async () => ({ kind: 'ok', user: { userTraffic: NEVER } }),
+    });
+
+    const result = await h.service.runCycle();
+
+    assert.deepStrictEqual(h.reads, ['101', '777']);
+    assert.equal(result.notConnected, 1);
+    assert.equal(h.upserts.filter(isCheck).length, 1);
+  });
+
+  it('a second profile that could not be read leaves the answer unknown, never "not connected"', async () => {
+    const h = harness({
+      candidates: [twoParts('s1')],
+      read: async (id) => (id === '777' ? { kind: 'unavailable' } : { kind: 'ok', user: { userTraffic: NEVER } }),
+    });
+
+    const result = await h.service.runCycle();
+
+    assert.deepStrictEqual(
+      { connected: result.connected, notConnected: result.notConnected, failed: result.failed },
+      { connected: 0, notConnected: 0, failed: 1 },
+    );
+    assert.equal(h.upserts.filter(isCheck).length, 0);
+    assert.equal(h.executes.filter(isFailure).length, 1);
+  });
+
+  it('a second profile Remnawave no longer has does not stand in the way of the first profile’s answer', async () => {
+    const h = harness({
+      candidates: [twoParts('s1')],
+      read: async (id) => (id === '777' ? { kind: 'missing' } : { kind: 'ok', user: { userTraffic: NEVER } }),
+    });
+
+    const result = await h.service.runCycle();
+
+    assert.equal(result.notConnected, 1);
+    assert.equal(h.upserts.filter(isCheck).length, 1);
+    assert.equal(h.executes.filter(isMissing).length, 0, 'the SUBSCRIPTION was marked as having no profile');
+  });
+
+  it('does not read a second profile once the first has connected', async () => {
+    const h = harness({
+      candidates: [twoParts('s1')],
+      read: async () => ({ kind: 'ok', user: { userTraffic: CONNECTED } }),
+    });
+
+    await h.service.runCycle();
+
+    assert.deepStrictEqual(h.reads, ['101']);
+  });
+});

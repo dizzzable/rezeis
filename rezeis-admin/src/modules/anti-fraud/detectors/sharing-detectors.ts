@@ -3,7 +3,13 @@ import { FraudSignalSeverity } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { describeStrictOutcome } from '../../remnawave/interfaces/remnawave-strict-outcome.interface';
-import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.service';
+import {
+  couldBeSecondProfile,
+  firstProfilePanelId,
+  loadSecondProfileIndex,
+  secondProfileCandidateOf,
+} from '../../profile-sync/second-profile-ownership.util';
+import { RemnawaveApiService, type RemnawavePanelUser } from '../../remnawave/services/remnawave-api.service';
 import { panelIdentityLookup } from '../../remnawave/services/panel-user-address';
 import {
   PanelDevicesClient,
@@ -246,7 +252,7 @@ export class SharingDetectors {
         this.logger.warn('HWID overage detection skipped: the panel user list is not trustworthy');
         return [];
       }
-      const { byPanelId, coverage } = panelLimits;
+      const { byPanelId, coverage, secondProfiles } = panelLimits;
       // "WE LOOKED AND FOUND NOBODY" AND "WE COULD NOT LOOK" NO LONGER ARRIVE
       // AS THE SAME VALUE, and this branch is the whole reason the migration
       // was worth doing. The old adapter wrapped the walk in
@@ -280,8 +286,16 @@ export class SharingDetectors {
       // uuid column from the users table, so a top-users row is
       // `{ id, username, devicesCount }` and `id` is the only identity it
       // carries. The old join read `u.userUuid`, a field 3.3.x does not send.
+      //
+      // A SECOND PROFILE'S ROW IS LEFT OUT (`readSecondProfiles`). The merged
+      // link registers each of the customer's devices on both profiles of a
+      // subscription of two parts, under the same limit, so its row repeats
+      // the first profile's: judged too, one overage was filed twice — the
+      // second time against a profile no subscription row names, with no
+      // customer and no downgrade grace.
       let unjoinableRows = 0;
       const offenders = topUsers.data.users
+        .filter((u) => !secondProfiles.has(u.id))
         .map((u) => {
           const meta = byPanelId.get(u.id) ?? null;
           if (meta === null) unjoinableRows += 1;
@@ -674,7 +688,7 @@ export class SharingDetectors {
         return [];
       }
       this.clearSharedHwidBlind();
-      const { byPanelId, coverage: userCoverage } = panelFacts;
+      const { byPanelId, coverage: userCoverage, secondProfiles } = panelFacts;
       if (!inventory.data.complete) {
         // REPORTS NOTHING, rather than reporting what it happened to see.
         //
@@ -707,6 +721,7 @@ export class SharingDetectors {
       // `undefined`s keyed on `''`.
       const byHwid = new Map<string, DeviceBinding[]>();
       let unusableRows = 0;
+      let unattributedSecondProfileRows = 0;
       for (const row of inventory.data.devices) {
         const record = row as unknown as Record<string, unknown>;
         const rawHwid = record['hwid'];
@@ -727,8 +742,21 @@ export class SharingDetectors {
           unusableRows += 1;
           continue;
         }
+        // A DEVICE ON A SECOND PROFILE IS ON ITS SUBSCRIPTION
+        // (`readSecondProfiles`): the merged link registers one hwid on both
+        // profiles of a subscription of two parts, so the row is counted under
+        // the first profile. The customer's own pair then collapses to one
+        // profile before anything is compared, and a device that is ALSO on
+        // somebody else's profile is still a finding — which it was not while
+        // the second profile, naming no subscription row, fell out of its
+        // group. One that cannot be given to a subscription is left out.
+        const owner = secondProfiles.has(rawOwner) ? secondProfiles.get(rawOwner) ?? null : rawOwner;
+        if (owner === null) {
+          unattributedSecondProfileRows += 1;
+          continue;
+        }
         const binding: DeviceBinding = {
-          panelUserId: rawOwner,
+          panelUserId: owner,
           descriptor: deviceDescriptor(record),
           platform: readOptionalString(record['platform']),
           deviceModel: readOptionalString(record['deviceModel']),
@@ -744,6 +772,13 @@ export class SharingDetectors {
             'usable hwid/owner pair. They were not judged and not cleared — if this is every ' +
             'row, the panel has renamed a column and the detector is reading a shape it ' +
             'no longer understands.',
+        );
+      }
+      if (unattributedSecondProfileRows > 0) {
+        this.logger.log(
+          `Cross-account device detection left out ${unattributedSecondProfileRows} device row(s) of second ` +
+            'profiles that no single live subscription records: they are not a customer of their own, ' +
+            'and counting them for anybody would be a guess.',
         );
       }
 
@@ -1032,6 +1067,10 @@ export class SharingDetectors {
         }
       }
 
+      // The second profiles of subscriptions of two parts in that list, each
+      // under its subscription's first profile — see where the rows are read.
+      const secondProfiles = await this.readSecondProfiles(panelUsers);
+
       // `?? []` IS GONE, and that was a real conflation: a node list we could
       // not read produced zero connected nodes, the run returned `[]` two lines
       // later, and a panel that never answered was indistinguishable from one
@@ -1104,11 +1143,20 @@ export class SharingDetectors {
           continue;
         }
         for (const row of rows) {
-          const panelId = parsePanelId(row.userId);
-          if (panelId === null) {
+          const onlineId = parsePanelId(row.userId);
+          if (onlineId === null) {
             unreadablePanelIds += 1;
             continue;
           }
+          // A CONNECTION ON A SECOND PROFILE IS ITS SUBSCRIPTION'S
+          // (`readSecondProfiles`). Both profiles of a subscription of two
+          // parts share one device limit, and a phone on the first part's
+          // servers with a laptop on the second's is one customer on two
+          // networks: the samples go under the first profile, so the networks
+          // are counted once, together, against that one limit. One that
+          // cannot be given to a subscription is left out.
+          const panelId = secondProfiles.has(onlineId) ? secondProfiles.get(onlineId) ?? null : onlineId;
+          if (panelId === null) continue;
           for (const sample of row.ips) {
             const lastSeen = readInstant(sample.lastSeen);
             // An unparseable timestamp used to be KEPT — `Number.isFinite(seen)
@@ -1458,6 +1506,8 @@ export class SharingDetectors {
   private async buildPanelUserFacts(): Promise<{
     readonly byPanelId: Map<number, PanelUserFacts>;
     readonly coverage: number;
+    /** See {@link readSecondProfiles}. */
+    readonly secondProfiles: ReadonlyMap<number, number | null>;
   } | null> {
     const bulk = await this.remnawaveApiService.strictGetAllPanelUsers();
     if (bulk.kind !== 'ok') {
@@ -1480,7 +1530,58 @@ export class SharingDetectors {
         population: bulk.value.total,
         complete: bulk.value.complete,
       }),
+      secondProfiles: await this.readSecondProfiles(bulk.value.users),
     };
+  }
+
+  /**
+   * The second profiles of subscriptions of two parts among `users`: the
+   * numeric id of each → the numeric id of its subscription's FIRST profile,
+   * or `null` when it cannot be given to one
+   * (`profile-sync/second-profile-ownership.util.ts`).
+   *
+   * ONE CUSTOMER, ONE SUBSCRIPTION, TWO PROFILES. Every list these detectors
+   * read keys a person by a panel profile, and the second profile of such a
+   * subscription is a profile no subscription row links: taken as it comes it
+   * is a stranger — an "unknown panel user" with the customer's devices and
+   * addresses on it. So each detector reads its rows THROUGH this map: what
+   * the second profile holds is counted under the first, where the customer,
+   * the limit and the downgrade grace are.
+   *
+   * `null` — a profile that MAY be a second one but has no single live
+   * subscription to go to (its subscription is DELETED, two rows record it,
+   * it carries somebody's contact), or whose first profile is not in this
+   * list (a truncated read, an unlinked row). Its rows are left out: it is
+   * never judged as a customer of its own, and never counted for a customer
+   * the rule could not prove.
+   *
+   * Costs no query on a panel where no profile could be one: the rows are
+   * read only when some name or description in the list says so.
+   */
+  private async readSecondProfiles(
+    users: readonly RemnawavePanelUser[],
+  ): Promise<ReadonlyMap<number, number | null>> {
+    const secondProfiles = new Map<number, number | null>();
+    const suspects = users.filter(
+      (user) => user.panelId !== null && couldBeSecondProfile(secondProfileCandidateOf(user)),
+    );
+    if (suspects.length === 0) return secondProfiles;
+    const present = new Set<number>();
+    for (const user of users) {
+      if (user.panelId !== null) present.add(user.panelId);
+    }
+    const index = await loadSecondProfileIndex(this.prismaService);
+    for (const user of suspects) {
+      const candidate = secondProfileCandidateOf(user);
+      if (user.panelId === null || !index.isSecondProfile(candidate)) continue;
+      const owner = index.ownerOf(candidate);
+      const first = owner === null ? null : firstProfilePanelId(owner);
+      secondProfiles.set(
+        user.panelId,
+        first !== null && first !== user.panelId && present.has(first) ? first : null,
+      );
+    }
+    return secondProfiles;
   }
 
   /**

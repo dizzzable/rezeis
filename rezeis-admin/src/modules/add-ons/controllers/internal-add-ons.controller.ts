@@ -13,6 +13,12 @@ import {
 } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 
+import {
+  ADD_ON_TARGET_PART_REFUSALS,
+  describeTargetPartRefusal,
+  readAddOnTargetPart,
+  resolveAddOnTargetPart,
+} from '../../add-on-entitlements/domain/add-on-target-part';
 import { InternalAdminAuthGuard } from '../../auth/guards/internal-admin-auth.guard';
 import type { HeaderBag } from '../../reiwa-peers/reiwa-client-headers';
 import { ReiwaPeerRegistry } from '../../reiwa-peers/reiwa-peer-registry.service';
@@ -99,6 +105,17 @@ export class InternalAddOnsController {
    * stale offer and spend an allowance of one twice over. The check and the
    * reset are one call into the service, and the history row it writes is the
    * same row the count reads.
+   *
+   * ── On two parts, the part ────────────────────────────────────────────────
+   *
+   * `targetPart` says whose counter is zeroed, by the checkout's own rule
+   * (`resolveAddOnTargetPart`, over the `targetParts` this very listing gives
+   * the add-on): inferred from one choice, `ADDON_TARGET_PART_REQUIRED` between
+   * two, `ADDON_TARGET_PART_UNAVAILABLE` for a part the reset cannot take — or
+   * for `secondary` on a subscription of one part. Refused as the checkout
+   * refuses, 400 with the code, before the allowance is touched. The
+   * allowance itself stays one per subscription term, whichever part it is
+   * spent on.
    */
   @Post('subscriptions/:subscriptionId/reset-traffic')
   @HttpCode(HttpStatus.OK)
@@ -109,6 +126,7 @@ export class InternalAddOnsController {
       readonly addOnId?: unknown;
       readonly userId?: unknown;
       readonly telegramId?: unknown;
+      readonly targetPart?: unknown;
     },
     @Headers() headers?: HeaderBag,
   ): Promise<{ readonly ok: boolean; readonly reason: string | null }> {
@@ -147,6 +165,24 @@ export class InternalAddOnsController {
       return { ok: false, reason: 'this option is not available' };
     }
 
-    return this.trafficResetService.claimFree({ subscriptionId, addOnId, owner });
+    // A `targetPart` that is neither part is not one this reset can take.
+    const requested = readAddOnTargetPart(body.targetPart);
+    const resolution =
+      body.targetPart !== undefined && body.targetPart !== null && requested === null
+        ? ({ kind: 'REFUSED', code: ADD_ON_TARGET_PART_REFUSALS.unavailable } as const)
+        : resolveAddOnTargetPart({ targetParts: offered.targetParts, requested });
+    if (resolution.kind === 'REFUSED') {
+      throw new BadRequestException({
+        code: resolution.code,
+        message: describeTargetPartRefusal(resolution.code),
+      });
+    }
+
+    return this.trafficResetService.claimFree({
+      subscriptionId,
+      addOnId,
+      owner,
+      ...(resolution.kind === 'PART' ? { part: resolution.part } : {}),
+    });
   }
 }

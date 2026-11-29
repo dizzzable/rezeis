@@ -12,6 +12,7 @@ import { Job } from 'bullmq';
 import { createHash } from 'node:crypto';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { SecondProfileSyncService } from './second-profile-sync.service';
 import { SystemEventsService, EVENT_TYPES } from '../../common/services/system-events.service';
 import {
   PAID_TRAFFIC_RESET_CAUSE,
@@ -124,6 +125,7 @@ export class ProfileSyncProcessor extends WorkerHost {
      * positionally; absent, the status is still written and nobody is told.
      */
     @Optional() private readonly trafficLimitNotices?: RemnawaveWebhookService,
+    @Optional() private readonly secondProfiles?: SecondProfileSyncService,
   ) {
     super();
   }
@@ -168,16 +170,41 @@ export class ProfileSyncProcessor extends WorkerHost {
           if ((await this.handleCreate(syncJob)) === 'adopted') {
             await this.handleUpdate(syncJob);
           }
+          await this.runSecondProfile(syncJob.subscriptionId, 'sync');
           break;
         case SyncAction.UPDATE:
           await this.handleUpdate(syncJob);
+          await this.runSecondProfile(syncJob.subscriptionId, 'sync');
+          // A paid renewal starts the period's traffic over (`resetTraffic`,
+          // which `handleUpdate` has just obeyed for the first profile): the
+          // second part's allowance is of the same period, and its counter
+          // starts over with it — after its limit is right, as for the first.
+          if (readBoolean(readRecord(syncJob.payload), 'resetTraffic')) {
+            await this.runSecondProfile(syncJob.subscriptionId, 'resetTraffic');
+          }
           break;
         case SyncAction.DELETE:
           await this.handleDelete(syncJob);
+          // `sync`, not `remove`: a DELETE the first step declined (the row is
+          // live again — the job predates a renewal) keeps the second part, and
+          // `sync` removes the second profile only for a row that is DELETED.
+          await this.runSecondProfile(syncJob.subscriptionId, 'sync');
           break;
-        case SyncAction.TRAFFIC_RESET:
-          await this.handleTrafficReset(syncJob);
+        case SyncAction.TRAFFIC_RESET: {
+          // WHICH PROFILE(S) THE JOB IS ABOUT (`readTrafficResetPart`): a
+          // customer's reset on a subscription of two parts is of the part
+          // they chose and no other; a job that names none — every job made
+          // before the parts, and a subscription of one part — is both, as it
+          // always was.
+          const part = readTrafficResetPart(syncJob.payload);
+          if (part === 'secondary') {
+            await this.handleSecondPartTrafficReset(syncJob);
+          } else {
+            await this.handleTrafficReset(syncJob);
+            if (part === 'both') await this.runSecondProfile(syncJob.subscriptionId, 'resetTraffic');
+          }
           break;
+        }
         default:
           this.logger.warn(`Unknown sync action: ${syncJob.action}`);
       }
@@ -615,6 +642,22 @@ export class ProfileSyncProcessor extends WorkerHost {
     } catch (err: unknown) {
       this.logger.warn(
         `Sync job ${job.id}: the status it sent (${sent}) was not recorded: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  private async runSecondProfile(
+    subscriptionId: string | null,
+    step: 'sync' | 'remove' | 'resetTraffic',
+  ): Promise<void> {
+    if (this.secondProfiles === undefined || subscriptionId === null) return;
+    try {
+      await this.secondProfiles[step](subscriptionId);
+    } catch (error: unknown) {
+      this.logger.warn(
+        `The second Remnawave profile of subscription ${subscriptionId} (${step}) failed: ${
+          error instanceof Error ? error.message : String(error)
+        }. The next sync of the subscription asks again.`,
       );
     }
   }
@@ -2633,6 +2676,44 @@ export class ProfileSyncProcessor extends WorkerHost {
       `Reset traffic for Remnawave profile '${subscription.remnawaveId}'`,
     );
   }
+
+  /**
+   * A reset of the SECOND part's profile and nothing else — a paid «Обнулить
+   * трафик» bought for the second part, taken over from the capture when
+   * Remnawave could not be reached (`part: 'secondary'`).
+   *
+   * Unlike {@link runSecondProfile}, a failure here FAILS THE JOB. There the
+   * second profile rides along with a job that is about the first, and a
+   * failure is the next sync's to repair; here the second profile IS the job,
+   * and one completed without the reset would be told to the customer as
+   * performed (`PaymentSubscriptionMutationService.settlePaidTrafficResets`).
+   * No second profile is terminal for the same reason: there is nothing this
+   * job could ever zero. The refund check is the first profile's own.
+   */
+  private async handleSecondPartTrafficReset(syncJob: SyncJobRecord): Promise<void> {
+    const context = `Resetting traffic of the second part of subscription ${syncJob.subscription.id}`;
+    const row = await this.prismaService.subscription.findUnique({
+      where: { id: syncJob.subscription.id },
+      select: { secondRemnawaveId: true },
+    });
+    const userId =
+      row === null || row.secondRemnawaveId === null ? Number.NaN : Number(row.secondRemnawaveId);
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+      throw this.panelFailure(
+        { kind: 'terminal', detail: 'the subscription has no second Remnawave profile' },
+        context,
+      );
+    }
+    if (syncJob.cause === PAID_TRAFFIC_RESET_CAUSE && (await this.closePaidResetOfRefundedPayment(syncJob.id))) {
+      this.logger.log(`Paid traffic reset job ${syncJob.id}: its payment was refunded — closed, not performed`);
+      return;
+    }
+    const reset = await this.panelUsers.resetTraffic(userId);
+    if (reset.kind !== 'ok') {
+      throw this.panelFailure(readPanelFailure(reset), context);
+    }
+    this.logger.log(`Reset traffic for the second Remnawave profile ${userId} of subscription ${syncJob.subscription.id}`);
+  }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -3302,6 +3383,17 @@ function readOptionalString(record: Record<string, unknown>, key: string): strin
 
 function readBoolean(record: Record<string, unknown>, key: string): boolean {
   return record[key] === true;
+}
+
+/**
+ * Which profile(s) of a subscription a TRAFFIC_RESET job zeroes — its
+ * `payload.part`: `primary` the subscription's own, `secondary` the second
+ * part's, anything else `both`. A job names a part only when a customer chose
+ * one (`add-on-target-part.ts`); every other job says nothing and means both.
+ */
+export function readTrafficResetPart(payload: unknown): 'primary' | 'secondary' | 'both' {
+  const part = readRecord(payload)['part'];
+  return part === 'primary' || part === 'secondary' ? part : 'both';
 }
 
 function readTargetRemnawaveId(value: unknown): string | null {

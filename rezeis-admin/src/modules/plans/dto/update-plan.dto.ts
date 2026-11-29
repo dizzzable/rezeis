@@ -17,6 +17,7 @@ import {
 } from 'class-validator';
 
 import { AdminPlanDurationDto } from './admin-plan-duration.dto';
+import { PlanSecondPartDto } from './plan-second-part.dto';
 import { isTagValueProvided, trimString, TrialSettingsDto } from './create-plan.dto';
 import { ArchivedPlanRenewModeValue } from '../utils/archived-plan-renew-mode.util';
 import {
@@ -105,6 +106,11 @@ export class UpdatePlanDto {
   @IsString()
   @MaxLength(128)
   public externalSquad?: string | null;
+  @IsOptional()
+  @ValidateIf((_object: object, value: unknown): boolean => value !== null)
+  @ValidateNested()
+  @Type(() => PlanSecondPartDto)
+  public secondPart?: PlanSecondPartDto | null;
 
   @IsOptional()
   @IsArray()

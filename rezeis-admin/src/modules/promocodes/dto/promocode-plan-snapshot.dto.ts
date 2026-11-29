@@ -1,4 +1,7 @@
-import { IsArray, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsArray, IsInt, IsOptional, IsString, MaxLength, Min, ValidateNested } from 'class-validator';
+
+import { PlanSecondPartDto } from '../../plans/dto/plan-second-part.dto';
 
 export class PromocodePlanSnapshotDto {
   @IsString()
@@ -83,4 +86,15 @@ export class PromocodePlanSnapshotDto {
   @IsString()
   @MaxLength(120)
   public icon?: string | null;
+
+  /**
+   * The plan's second part (`Plan.secondPart`), copied with its squads when the
+   * snapshot is taken; a subscription minted from it gets both. Absent or `null`
+   * is a plan of one part. Declared for the same reason as `icon`: a form that
+   * sends it would otherwise be refused by `forbidNonWhitelisted`.
+   */
+  @IsOptional()
+  @ValidateNested()
+  @Type((): typeof PlanSecondPartDto => PlanSecondPartDto)
+  public secondPart?: PlanSecondPartDto | null;
 }

@@ -199,6 +199,8 @@ function harness(
       updateMany: () => Promise.resolve({ count: 0 }),
     },
     subscription: {
+      // `loadSecondProfileIndex`: no subscription here has a second part.
+      findMany: async () => [],
       // The importer asks two different questions depending on the verdict: by
       // panel identity on the same panel, and by its own import stamp on a
       // foreign one. Only the second is answered here, because a foreign panel

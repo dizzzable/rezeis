@@ -21,6 +21,13 @@ import {
   resolveEffectiveAddOnLifetime,
 } from '../../add-on-entitlements/domain/add-on-lifetime';
 import { isAddOnPurchaseDated } from '../../add-on-entitlements/domain/add-on-purchase-dating';
+import {
+  addressableParts,
+  addressesPart,
+  describeSubscriptionParts,
+  type AddOnTargetPart,
+  type SubscriptionPartsView,
+} from '../../add-on-entitlements/domain/add-on-target-part';
 import { deriveCutoverBaseline } from '../../add-on-entitlements/domain/cutover-baseline';
 import {
   getResetCapability,
@@ -122,6 +129,15 @@ export interface EligibleAddOn {
     readonly freeRemaining: number;
     readonly isFree: boolean;
   } | null;
+  /**
+   * Only on a subscription of TWO parts, and only on extra traffic and a
+   * traffic reset: the parts this add-on can address, first part first
+   * (`add-on-target-part.ts`). One entry — the purchase is for that part and
+   * the customer is asked nothing; two — the cabinet asks, and the checkout
+   * refuses a purchase that names neither. Absent on a subscription of one
+   * part and on a device add-on, which is for the whole subscription.
+   */
+  readonly targetParts?: readonly AddOnTargetPart[];
 }
 
 export interface AddOnEligibilityResult {
@@ -135,6 +151,12 @@ export interface AddOnEligibilityResult {
    * the dates are then UTC. The partner hold carries the same value.
    */
   readonly displayTimeZone: string | null;
+  /**
+   * The two parts of a subscription of a plan of two parts — the label of
+   * each, and whether it has a traffic limit an add-on can address. Absent for
+   * a subscription of one part: nothing on its wire changes.
+   */
+  readonly parts?: SubscriptionPartsView;
 }
 
 const EMPTY_RESULT = (): AddOnEligibilityResult => ({
@@ -258,6 +280,12 @@ export class AddOnEligibilityService {
         createdAt: true,
         planSnapshot: true,
         remnawaveProfileCreatedAt: true,
+        // The second part of a subscription of two parts: what a traffic
+        // add-on may be addressed to (`add-on-target-part.ts`).
+        secondPart: true,
+        secondTrafficLimit: true,
+        secondRemnawaveId: true,
+        secondRemnawaveProfileCreatedAt: true,
       },
     });
     if (subscription === null) {
@@ -360,10 +388,22 @@ export class AddOnEligibilityService {
       if (createdAt !== null) baseline = { ...baseline, resetAnchorAt: createdAt };
     }
 
+    // The two parts of a subscription of two parts, `null` for one part. The
+    // first part is finite by the very verdict the traffic offer has always
+    // used; the second by its own effective limit.
+    const parts = describeSubscriptionParts({
+      secondPart: subscription.secondPart,
+      secondTrafficLimit: subscription.secondTrafficLimit,
+      primaryFinite: isBaselineExtendable(AddOnType.EXTRA_TRAFFIC, baseline),
+    });
+
     const addOns: EligibleAddOn[] = [];
     for (const addOn of catalog) {
       if (!appliesToPlan(addOn, resolved.planId)) continue;
 
+      // On two parts, traffic is on sale while EITHER part has a limit: an
+      // unlimited first part no longer withholds a top-up of the second.
+      const partAddressed = parts !== null && addressesPart(addOn.type);
       const evaluated = this.evaluate(
         addOn.type,
         addOn.lifetime,
@@ -371,9 +411,23 @@ export class AddOnEligibilityService {
         capabilities,
         now,
         flags.remnawaveTimeZone,
+        partAddressed ? parts.primary.finite || parts.secondary.finite : undefined,
       );
       if (evaluated === null) continue;
       const { lifetime, ...offered } = evaluated;
+      // Which of the parts THIS add-on can be bought for; none — it is not
+      // offered, the same as an add-on with nothing finite to extend.
+      const targetParts = partAddressed
+        ? addressableParts({
+            parts,
+            type: addOn.type,
+            lifetime,
+            trafficResetStrategy: baseline.trafficResetStrategy,
+            resetAnchorAt: baseline.resetAnchorAt,
+            second: subscription,
+          })
+        : undefined;
+      if (targetParts !== undefined && targetParts.length === 0) continue;
       // «ДО СБРОСА» ONLY TO A CABINET THAT CAN SHOW IT (pair reliability,
       // 26.09.2026). Reiwa 0.9.7.52 and older print such an add-on as
       // «Действует до 01.10.26» — no word of the reset, by the phone's clock,
@@ -412,6 +466,7 @@ export class AddOnEligibilityService {
               })
             : null,
         prices: addOn.prices.map((p) => ({ currency: p.currency, price: p.price.toString() })),
+        ...(targetParts === undefined ? {} : { targetParts }),
       });
     }
 
@@ -421,6 +476,7 @@ export class AddOnEligibilityService {
       target: { subscriptionId, termId: resolved.termId, planId: resolved.planId },
       addOns,
       displayTimeZone: await this.readDisplayTimeZone(),
+      ...(parts === null ? {} : { parts }),
     };
   }
 
@@ -609,6 +665,13 @@ export class AddOnEligibilityService {
     capabilities: ResetCapabilityMap,
     now: Date,
     remnawaveTimeZone: string | undefined,
+    /**
+     * Whether there is a finite limit for this add-on to act on. Passed only
+     * for a traffic add-on on a subscription of two parts, where either
+     * part's limit will do (`add-on-target-part.ts`); otherwise the shared
+     * predicate over `baseline`, as it has always been.
+     */
+    extendable: boolean = isBaselineExtendable(type, baseline),
   ): (Omit<AddOnEligibilityInfo, 'dated'> & { readonly lifetime: AddOnLifetime }) | null {
     // Resource-baseline eligibility: an add-on can only extend a FINITE limit.
     // The predicate is shared with the direct-purchase checkout and both
@@ -616,7 +679,7 @@ export class AddOnEligibilityService {
     // differently — an offer nobody can buy was exactly the defect that put
     // this call here. The two encodings, and why they are not "harmonised",
     // are documented on {@link isBaselineExtendable}.
-    if (!isBaselineExtendable(type, baseline)) {
+    if (!extendable) {
       return null;
     }
 

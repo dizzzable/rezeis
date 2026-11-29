@@ -38,6 +38,12 @@ const DEFAULT_PROFILE_SNAPSHOT: readonly ProfileSnapshotRow[] = [
 interface SubscriptionTableRow extends ProfileSnapshotRow {
   readonly userId: string;
   readonly configUrl: string | null;
+  /**
+   * The second profile of a subscription of two parts. Spelled out, as a real
+   * row has the column: the snapshot's `where` reads it, and a missing key is
+   * not a null to a filter that runs for real.
+   */
+  readonly secondRemnawaveId: string | null;
 }
 
 type WhereNode = Record<string, unknown>;
@@ -418,6 +424,7 @@ describe('UserDeletionService', () => {
           remnawavePanelId: 4471,
           remnawavePanelUsername: 'rz_bob_1',
           configUrl: 'https://sub.example.test/api/sub/aaa',
+          secondRemnawaveId: null,
         },
         {
           userId: 'user-1',
@@ -426,6 +433,7 @@ describe('UserDeletionService', () => {
           remnawavePanelId: null,
           remnawavePanelUsername: 'rz_bob_2',
           configUrl: 'https://sub.example.test/api/sub/bbb',
+          secondRemnawaveId: null,
         },
         // Never provisioned: the ordinary unlinked row. It must stay OUT, or
         // every user deletion emits a warning nobody can act on and operators
@@ -437,6 +445,7 @@ describe('UserDeletionService', () => {
           remnawavePanelId: null,
           remnawavePanelUsername: null,
           configUrl: null,
+          secondRemnawaveId: null,
         },
         // Another user's live profile: the `userId` predicate still holds.
         {
@@ -446,6 +455,7 @@ describe('UserDeletionService', () => {
           remnawavePanelId: 5150,
           remnawavePanelUsername: 'rz_carol_1',
           configUrl: 'https://sub.example.test/api/sub/ccc',
+          secondRemnawaveId: null,
         },
       ],
     });

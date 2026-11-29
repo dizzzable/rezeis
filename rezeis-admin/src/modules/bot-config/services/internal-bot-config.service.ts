@@ -879,7 +879,7 @@ interface DefaultEmojiSeed {
  * Canonical reiwa-side emoji slots surfaced to the admin "Эмодзи" editor.
  *
  * This is now the SINGLE source of truth for the bot's semantic premium
- * emoji (mini-profile icons 👤 📱 📈 📅) and status / traffic unicode glyphs —
+ * emoji (mini-profile icons 👤 📱 📈 🛡 📅) and status / traffic unicode glyphs —
  * reiwa no longer carries any baked-in ids. The seed is additive (each row is
  * inserted only when its key is missing), so operator edits win forever and a
  * cleared `tgEmojiId` correctly degrades the bot to the unicode glyph.
@@ -889,6 +889,11 @@ const DEFAULT_EMOJIS: readonly DefaultEmojiSeed[] = [
   { key: 'SUB_PROFILE', unicode: '👤', tgEmojiId: '5275979556308674886' },
   { key: 'SUB_DEVICES', unicode: '📱', tgEmojiId: '5278647306525108244' },
   { key: 'SUB_TRAFFIC', unicode: '📈', tgEmojiId: '5278778882848220741' },
+  // The second traffic line of a subscription from a plan of two parts (reiwa
+  // `buildPartTrafficLine`), so its icon is set apart from the first line's.
+  // No premium id is baked in — none of the shipped ones is this glyph — so
+  // the line shows the unicode until the operator binds one in «Слоты эмодзи».
+  { key: 'SUB_TRAFFIC_2', unicode: '🛡', tgEmojiId: null },
   { key: 'SUB_EXPIRY',  unicode: '📅', tgEmojiId: '5206222720416643915' },
   // Status indicators (subscription card / mini-profile)
   { key: 'STATUS_ACTIVE',   unicode: '🟢', tgEmojiId: null },

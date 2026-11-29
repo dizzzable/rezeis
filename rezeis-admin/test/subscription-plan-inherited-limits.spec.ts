@@ -3,6 +3,8 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { Prisma } from '@prisma/client';
+
 import { PaymentSubscriptionMutationService } from '../src/modules/payments/services/payment-subscription-mutation.service';
 import {
   PLAN_INHERITED_LIMIT_KEYS,
@@ -226,6 +228,10 @@ interface SubState {
   deviceLimit: number;
   internalSquads: string[];
   externalSquad: string | null;
+  /** `Subscription.secondPart`; absent on a row of one part. */
+  secondPart?: unknown;
+  /** `Subscription.secondTrafficLimit`: the part's effective limit, written with it. */
+  secondTrafficLimit?: number | null;
 }
 
 interface PlanRow {
@@ -241,6 +247,8 @@ interface PlanRow {
   trafficLimitStrategy: string;
   internalSquads: string[];
   externalSquad: string | null;
+  /** `Plan.secondPart`; absent on a plan of one part. */
+  secondPart?: unknown;
 }
 
 function makeSubscription(overrides: Partial<SubState> = {}): SubState {
@@ -255,8 +263,17 @@ function makeSubscription(overrides: Partial<SubState> = {}): SubState {
     deviceLimit: ASSIGNED_LIMITS.deviceLimit,
     internalSquads: [...ASSIGNED_LIMITS.internalSquads],
     externalSquad: ASSIGNED_LIMITS.externalSquad,
+    // Written together everywhere (`secondPartColumns`): a row given a part
+    // has the limit the part issued unless a case says otherwise.
+    secondTrafficLimit: issuedSecondLimit(overrides.secondPart),
     ...overrides,
   };
+}
+
+function issuedSecondLimit(part: unknown): number | null {
+  if (typeof part !== 'object' || part === null) return null;
+  const limit = (part as { readonly trafficLimit?: unknown }).trafficLimit;
+  return typeof limit === 'number' ? limit : null;
 }
 
 function makePlan(overrides: Partial<PlanRow> = {}): PlanRow {
@@ -477,6 +494,8 @@ async function runCombinedRenewal(input: {
   durableTerm: boolean;
   durationDays?: number;
   recorded?: RecordedContribution;
+  /** The plan row is gone: the line is paid from its draft's snapshot alone. */
+  planRowGone?: boolean;
 }): Promise<RenewalOutcome> {
   const durationDays = input.durationDays ?? 30;
   const state = { ...input.subscription, internalSquads: [...input.subscription.internalSquads] };
@@ -500,6 +519,7 @@ async function runCombinedRenewal(input: {
   };
   const txWithItems = {
     ...tx,
+    ...(input.planRowGone === true ? { plan: { findUnique: async () => null } } : {}),
     transactionItem: {
       updateMany: async () => ({ count: 1 }),
       findUnique: async () => item,
@@ -1183,4 +1203,107 @@ describe('a plan edit still reaches a subscriber holding a paid add-on', () => {
       });
     }
   }
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Part E — the second part of a plan of two parts rides with the squads
+// ───────────────────────────────────────────────────────────────────────────
+
+const SECOND_PART_AT_ISSUE = {
+  internalSquads: ['squad-bypass'],
+  trafficLimit: 50,
+  primaryLabel: 'Обычные',
+  serverLabel: 'Обход',
+  shownInApp: 'secondary',
+} as const;
+
+const SECOND_PART_EDITED = {
+  ...SECOND_PART_AT_ISSUE,
+  internalSquads: ['squad-bypass', 'squad-bypass-eu'],
+  trafficLimit: 80,
+} as const;
+
+describe('a renewal refreshes the second part with the squads', () => {
+  for (const path of RENEWAL_PATHS) {
+    for (const durableTerm of [false, true]) {
+      const label = `${path.name} (durable term ${durableTerm ? 'ON' : 'OFF'})`;
+
+      it(`${label}: an edited second part reaches a never-adjusted subscriber`, async () => {
+        const outcome = await path.run({
+          subscription: makeSubscription({ secondPart: SECOND_PART_AT_ISSUE }),
+          plan: makePlan({ secondPart: SECOND_PART_EDITED }),
+          durableTerm,
+        });
+
+        assert.deepStrictEqual(outcome.updateData.secondPart, SECOND_PART_EDITED);
+        // And its effective limit: a never-adjusted part takes the plan's new one.
+        assert.equal(outcome.updateData.secondTrafficLimit, SECOND_PART_EDITED.trafficLimit);
+        // Written before the sync job, which is what creates, follows or
+        // removes the second profile.
+        assert.deepStrictEqual(outcome.syncJobView.secondPart, SECOND_PART_EDITED);
+      });
+
+      it(`${label}: a plan that gained a second part gives it at renewal`, async () => {
+        const outcome = await path.run({
+          subscription: makeSubscription(),
+          plan: makePlan({ secondPart: SECOND_PART_AT_ISSUE }),
+          durableTerm,
+        });
+
+        assert.deepStrictEqual(outcome.updateData.secondPart, SECOND_PART_AT_ISSUE);
+      });
+
+      it(`${label}: a plan that lost its second part takes it away at renewal`, async () => {
+        const outcome = await path.run({
+          subscription: makeSubscription({ secondPart: SECOND_PART_AT_ISSUE }),
+          plan: makePlan({ secondPart: null }),
+          durableTerm,
+        });
+
+        assert.equal('secondPart' in outcome.updateData, true);
+        assert.equal(outcome.updateData.secondPart, Prisma.DbNull);
+      });
+
+      it(`${label}: hand-set squads keep the second part the subscription has`, async () => {
+        const outcome = await path.run({
+          subscription: makeSubscription({
+            internalSquads: ['squad-custom'],
+            secondPart: SECOND_PART_AT_ISSUE,
+          }),
+          plan: makePlan({ secondPart: SECOND_PART_EDITED }),
+          durableTerm,
+        });
+
+        assert.deepStrictEqual(outcome.row.internalSquads, ['squad-custom']);
+        assert.equal('secondPart' in outcome.updateData, false);
+        assert.deepStrictEqual(outcome.row.secondPart, SECOND_PART_AT_ISSUE);
+      });
+
+      it(`${label}: a snapshot that cannot say whose the squads are keeps it too`, async () => {
+        const outcome = await path.run({
+          subscription: makeSubscription({ planSnapshot: null, secondPart: SECOND_PART_AT_ISSUE }),
+          plan: makePlan({ secondPart: SECOND_PART_EDITED }),
+          durableTerm,
+        });
+
+        assert.equal('secondPart' in outcome.updateData, false);
+      });
+    }
+  }
+
+  it('combined renewal: a plan row that is gone takes no second part away', async () => {
+    const outcome = await runCombinedRenewal({
+      subscription: makeSubscription({ secondPart: SECOND_PART_AT_ISSUE }),
+      // The draft's snapshot carries the squads and no second part.
+      plan: makePlan(),
+      durableTerm: false,
+      planRowGone: true,
+    });
+
+    // The squads still follow the paid draft...
+    assert.deepStrictEqual(outcome.row.internalSquads, [...PLAN_LIMITS.internalSquads]);
+    // ...and the second part is left as it was.
+    assert.equal('secondPart' in outcome.updateData, false);
+    assert.deepStrictEqual(outcome.row.secondPart, SECOND_PART_AT_ISSUE);
+  });
 });

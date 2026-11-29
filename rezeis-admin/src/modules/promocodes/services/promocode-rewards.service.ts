@@ -11,6 +11,7 @@ import {
 import { clampDiscountPercent } from '../../../common/utils/discount.util';
 import type { AddOnRolloutFlags } from '../../add-on-entitlements/add-on-rollout.config';
 import { SubscriptionTermHooksService } from '../../add-on-entitlements/services/subscription-term-hooks.service';
+import { readPlanSecondPart, secondPartColumns } from '../../plans/utils/plan-second-part.util';
 import { patchSnapshotNumeric } from '../../subscriptions/services/plan-inherited-limits.util';
 import {
   PromocodeActionInput,
@@ -665,6 +666,8 @@ export class PromocodeRewardsService {
         deviceLimit: plan.deviceLimit,
         internalSquads: [...plan.internalSquads],
         externalSquad: plan.externalSquad,
+        // From the same snapshot as the squads: what the code was minted with.
+        ...secondPartColumns(readPlanSecondPart(plan.secondPart ?? null)),
         startedAt,
         expiresAt,
       },

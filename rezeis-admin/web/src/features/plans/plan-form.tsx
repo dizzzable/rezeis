@@ -44,7 +44,7 @@ import {
   strandedTransitionTargets,
   type StrandedTransitionTarget,
 } from './plan-transition-targets'
-import {
+import { type PlanSecondPartDraft,
   PLAN_AVAILABILITIES,
   PLAN_CASHBACK_MODES,
   PLAN_CURRENCIES,
@@ -125,6 +125,7 @@ export function PlanForm({ plan, onSubmit, isLoading }: Props) {
     [...initialDraft.internalSquads],
   )
   const [externalSquad, setExternalSquad] = useState(initialDraft.externalSquad)
+  const [secondPart, setSecondPart] = useState<PlanSecondPartDraft | null>(initialDraft.secondPart)
 
   // Archive & transition state
   const [isArchived, setIsArchived] = useState(initialDraft.isArchived)
@@ -350,6 +351,7 @@ export function PlanForm({ plan, onSubmit, isLoading }: Props) {
       archivedRenewMode,
       internalSquads: selectedInternalSquads,
       externalSquad,
+      secondPart,
       upgradeToPlanIds,
       replacementPlanIds,
       allowedUserIds,
@@ -688,6 +690,14 @@ export function PlanForm({ plan, onSubmit, isLoading }: Props) {
             )}
           </div>
         </div>
+        <PlanSecondPartSection
+          value={secondPart}
+          onChange={setSecondPart}
+          squads={internalSquads ?? []}
+          firstPartSquads={selectedInternalSquads}
+          squadsUnavailable={internalSquadsUnavailable}
+          onRetrySquads={() => void internalSquadsQuery.refetch()}
+        />
       </div>
 
       <Separator />
@@ -1226,6 +1236,15 @@ function createInitialPlanDraft(plan?: PlanInput): PlanFormDraft {
     archivedRenewMode: plan?.archivedRenewMode ?? 'SELF_RENEW',
     internalSquads: plan?.internalSquads ? [...plan.internalSquads] : [],
     externalSquad: plan?.externalSquad ?? '__none__',
+    secondPart: plan?.secondPart
+      ? {
+          internalSquads: [...plan.secondPart.internalSquads],
+          trafficLimitGB: plan.secondPart.trafficLimit === null ? '' : String(plan.secondPart.trafficLimit),
+          primaryLabel: plan.secondPart.primaryLabel,
+          serverLabel: plan.secondPart.serverLabel,
+          shownInApp: plan.secondPart.shownInApp,
+        }
+      : null,
     upgradeToPlanIds: plan?.upgradeToPlanIds ? [...plan.upgradeToPlanIds] : [],
     replacementPlanIds: plan?.replacementPlanIds ? [...plan.replacementPlanIds] : [],
     allowedUserIds: plan?.allowedUserIds ? [...plan.allowedUserIds] : [],
@@ -1294,6 +1313,117 @@ interface InternalSquadOption {
  * into the trigger label so the form stays scannable when the
  * dropdown is closed.
  */
+function PlanSecondPartSection({
+  value,
+  onChange,
+  squads,
+  firstPartSquads,
+  squadsUnavailable,
+  onRetrySquads,
+}: {
+  readonly value: PlanSecondPartDraft | null
+  readonly onChange: (next: PlanSecondPartDraft | null) => void
+  readonly squads: ReadonlyArray<InternalSquadOption>
+  readonly firstPartSquads: ReadonlyArray<string>
+  readonly squadsUnavailable: boolean
+  readonly onRetrySquads: () => void
+}) {
+  const { t } = useTranslation()
+  const shared = value === null ? [] : value.internalSquads.filter((uuid) => firstPartSquads.includes(uuid))
+  const patch = (next: Partial<PlanSecondPartDraft>): void => {
+    if (value !== null) onChange({ ...value, ...next })
+  }
+  return (
+    <div className="space-y-4 rounded-lg border p-4" data-plan-second-part={value === null ? 'off' : 'on'}>
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-1">
+          <Label className="text-sm font-medium">
+            {t('planForm.secondPart.title', { defaultValue: 'Вторая часть с отдельным лимитом' })}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t('planForm.secondPart.hint', {
+              defaultValue:
+                'Свои группы серверов и свой лимит трафика: у каждой подписки тарифа будет второй профиль в Remnawave. Клиент получает одну ссылку, где серверы обеих частей идут одним списком.',
+            })}
+          </p>
+        </div>
+        <Switch
+          checked={value !== null}
+          onCheckedChange={(checked) =>
+            onChange(
+              checked
+                ? {
+                    internalSquads: [],
+                    trafficLimitGB: '100',
+                    primaryLabel: t('planForm.secondPart.defaultPrimaryLabel', { defaultValue: 'Обычные' }),
+                    serverLabel: t('planForm.secondPart.defaultServerLabel', { defaultValue: 'Обход' }),
+                    shownInApp: 'secondary',
+                  }
+                : null,
+            )
+          }
+          aria-label={t('planForm.secondPart.title', { defaultValue: 'Вторая часть с отдельным лимитом' })}
+        />
+      </div>
+      {value !== null ? (
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-2 md:col-span-2">
+            <Label className="text-sm">{t('planForm.secondPart.squads', { defaultValue: 'Группы серверов второй части' })}</Label>
+            <InternalSquadsPicker
+              squads={squads}
+              unavailable={squadsUnavailable}
+              onRetry={onRetrySquads}
+              value={value.internalSquads}
+              onChange={(internalSquads) => patch({ internalSquads })}
+            />
+            {shared.length > 0 ? (
+              <p className="text-xs text-destructive">
+                {t('planForm.secondPart.sharedSquads', { defaultValue: 'Эта группа уже в первой части: у частей должны быть разные серверы.' })}
+              </p>
+            ) : null}
+          </div>
+          <div className="space-y-2">
+            <Label className="text-sm">{t('planForm.secondPart.trafficLimit', { defaultValue: 'Лимит трафика второй части, ГБ' })}</Label>
+            <Input
+              inputMode="numeric"
+              value={value.trafficLimitGB}
+              onChange={(event) => patch({ trafficLimitGB: event.target.value })}
+              placeholder={t('planForm.secondPart.unlimited', { defaultValue: 'Пусто — безлимит' })}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label className="text-sm">{t('planForm.secondPart.shownInApp', { defaultValue: 'Что видно в приложении' })}</Label>
+            <Select value={value.shownInApp} onValueChange={(shownInApp) => patch({ shownInApp: shownInApp as PlanSecondPartDraft['shownInApp'] })}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="secondary">
+                  {t('planForm.secondPart.shownSecondary', { defaultValue: 'Остаток второй части' })}
+                </SelectItem>
+                <SelectItem value="primary">
+                  {t('planForm.secondPart.shownPrimary', { defaultValue: 'Трафик первой части' })}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-2">
+            <Label className="text-sm">{t('planForm.secondPart.primaryLabel', { defaultValue: 'Подпись первой части' })}</Label>
+            <Input maxLength={24} value={value.primaryLabel} onChange={(event) => patch({ primaryLabel: event.target.value })} />
+          </div>
+          <div className="space-y-2">
+            <Label className="text-sm">{t('planForm.secondPart.serverLabel', { defaultValue: 'Подпись серверов второй части' })}</Label>
+            <Input maxLength={24} value={value.serverLabel} onChange={(event) => patch({ serverLabel: event.target.value })} />
+            <p className="text-xs text-muted-foreground">
+              {t('planForm.secondPart.serverLabelHint', { defaultValue: 'Стоит перед именем каждого сервера второй части в приложении: «Обход · Москва».' })}
+            </p>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function InternalSquadsPicker({
   squads,
   unavailable = false,

@@ -1,6 +1,7 @@
 import { PaymentGatewayType, PurchaseChannel } from '@prisma/client';
 import {
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -9,6 +10,8 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+
+import { ADD_ON_TARGET_PARTS, type AddOnTargetPart } from '../../add-on-entitlements/domain/add-on-target-part';
 
 /**
  * Add-on purchase checkout request (reiwa user edge → rezeis).
@@ -66,6 +69,18 @@ export class InternalAddOnPurchaseDto {
   @IsInt()
   @Min(1)
   public expectedAddOnRevision?: number;
+
+  /**
+   * The part of a subscription of two parts the add-on is for — extra traffic
+   * and a traffic reset only: `primary` is the subscription's own servers,
+   * `secondary` its second part. Left out, it is inferred when the listing
+   * gave the add-on one `targetParts` entry and refused
+   * (`ADDON_TARGET_PART_REQUIRED`) when it gave two. On a subscription of one
+   * part it is not sent at all.
+   */
+  @IsOptional()
+  @IsIn(ADD_ON_TARGET_PARTS)
+  public targetPart?: AddOnTargetPart;
 
   @IsOptional()
   @IsEnum(PurchaseChannel)

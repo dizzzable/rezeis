@@ -35,6 +35,12 @@ import { InternalAdminAuthGuard } from '../../auth/guards/internal-admin-auth.gu
 import { storedIdentityOf } from '../../remnawave/services/panel-user-address';
 import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.service';
 import {
+  mintMergedLinkToken,
+  removeDeviceFromSecondPanelProfile,
+  secondPanelProfileRef,
+  type SecondPanelProfileColumns,
+} from '../../remnawave/services/second-panel-profile';
+import {
   isStalePanelIdentity,
   staleDeviceDeleteRefusalBody,
   staleRegenerateRefusalBody,
@@ -42,6 +48,16 @@ import {
 } from '../../remnawave/services/stale-panel-link';
 import { requirePanelDeviceList } from '../../remnawave/utils/panel-device-read.util';
 import { buildUserReferenceWhere } from '../utils/user-reference.util';
+
+/**
+ * How rotating the SECOND profile's link of a subscription of two parts went.
+ * Never a throw: by then the first link is rotated and stored, so a failure is
+ * reported beside the regeneration, not instead of it. `note` is the operator's
+ * Russian line for the event card.
+ */
+type SecondPartLinkRotation =
+  | { readonly rotated: true; readonly configUrl: string }
+  | { readonly rotated: false; readonly note: string };
 
 @Controller('internal/user')
 @UseGuards(InternalAdminAuthGuard)
@@ -143,6 +159,7 @@ export class InternalUserDevicesController {
     }
 
     const result = await this.remnawaveApiService.deletePanelUserDevice(identity, hwid);
+    await this.revokeSecondPartDevice(subscription, hwid);
 
     // Resolve user info for rich Telegram notification
     const user = await this.prismaService.user.findUnique({
@@ -234,6 +251,7 @@ export class InternalUserDevicesController {
       throw new ConflictException(staleDeviceDeleteRefusalBody('subscriber'));
     }
     const result = await this.remnawaveApiService.deletePanelUserDevice(identity, hwid);
+    await this.revokeSecondPartDevice(subscription, hwid);
     await this.emitDeviceRevoked(subscription, hwid, result.total);
     return { revoked: true, remainingDevices: result.total };
   }
@@ -286,6 +304,18 @@ export class InternalUserDevicesController {
    * and the reply that carried its replacement never arrived. No ordering
    * fixes that (the panel offers no idempotency key on this action); the
    * customer's retry rotates again and stores the URL it gets back.
+   *
+   * A SUBSCRIPTION OF TWO PARTS HAS THREE THINGS TO ROTATE, and the customer
+   * holds only one of them: the merged link `/sub/m/<token>`. Its token is
+   * ours, so the panel's rotation does not touch it — it is replaced in the
+   * SAME write that stores the first profile's new URL (step 2), and the old
+   * address stops answering whatever happens next. The second profile's own
+   * link is rotated after that (step 2b) and its devices are wiped with the
+   * first's (step 3), both as secondary steps: a failure there is reported in
+   * the answer (`secondPartLinkRotated`, `devicesCleared`) and on the event,
+   * and never as a failed regeneration — the first link already works and the
+   * old address is already dead. The answer carries the new `mergedLinkToken`
+   * on the same condition the subscription payload does.
    */
   @Post(':userRef/subscriptions/:subscriptionId/regenerate')
   @HttpCode(HttpStatus.OK)
@@ -349,6 +379,18 @@ export class InternalUserDevicesController {
     const { subscriptionUrl } =
       await this.remnawaveApiService.regeneratePanelUserSubscription(identity);
 
+    // The merged link's token is replaced with the first link, in the SAME
+    // statement (step 2). The address a customer of two parts was handed is
+    // `/sub/m/<token>`, and nothing the panel rotates changes that token: left
+    // alone, the link they just revoked would go on answering, now with the new
+    // servers in it. One write, so there is no moment at which the new first
+    // link is stored and the old address still resolves to it — and nothing
+    // about the second profile, rotated below and allowed to fail, can keep the
+    // old address alive. A row that never had a token gets none here: the sync
+    // that links a second profile mints the first one.
+    const mergedLinkToken =
+      typeof subscription.mergedLinkToken === 'string' ? mintMergedLinkToken() : null;
+
     // 2. Persist the new URL — FIRST, before anything else that can fail.
     if (subscriptionUrl === null) {
       // The panel rotated the link and did not tell us the replacement. Both
@@ -356,6 +398,20 @@ export class InternalUserDevicesController {
       // so this is a contract break, not a normal branch — and it leaves our
       // stored link dead with nothing to put in its place. The old code
       // treated it as "nothing to persist" and returned success.
+      //
+      // The token still goes: the repair of this state is a panel sync that
+      // writes the new link down, and with the old token standing that sync
+      // would bring the revoked address back to life.
+      if (mergedLinkToken !== null) {
+        await this.prismaService.subscription
+          .update({ where: { id: subscription.id }, data: { mergedLinkToken } })
+          .catch((err: unknown) => {
+            this.logger.error(
+              `Regenerate: the merged link's token of ${subscription.id} could not be replaced: ` +
+                `${err instanceof Error ? err.message : 'Unknown error'}`,
+            );
+          });
+      }
       this.reportRegenerateLinkLost(subscription, 'panel omitted the new subscription URL');
       throw new BadGatewayException(
         'The Remnawave panel rotated the subscription link but did not return the new one',
@@ -364,7 +420,10 @@ export class InternalUserDevicesController {
     try {
       await this.prismaService.subscription.update({
         where: { id: subscription.id },
-        data: { configUrl: subscriptionUrl },
+        data: {
+          configUrl: subscriptionUrl,
+          ...(mergedLinkToken === null ? {} : { mergedLinkToken }),
+        },
       });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Unknown error';
@@ -379,6 +438,14 @@ export class InternalUserDevicesController {
       this.reportRegenerateLinkLost(subscription, `persisting the new URL failed: ${message}`);
       throw err;
     }
+
+    // 2b. The second profile's own link, for a subscription of two parts. The
+    //     first link is rotated and stored and the merged address is already
+    //     new, so this is a secondary step like the wipe below: a failure is
+    //     reported, never thrown.
+    const secondRef = secondPanelProfileRef(subscription);
+    const secondPartLink =
+      secondRef === null ? null : await this.rotateSecondPartLink(subscription.id, secondRef);
 
     // 3. Wipe every device bound to this profile so freed slots are reusable.
     //    Secondary cleanup: the link is already rotated AND stored, so a
@@ -396,26 +463,154 @@ export class InternalUserDevicesController {
         `Regenerate: new link persisted for ${subscription.id} but clearing bound devices failed: ${message}`,
       );
     }
+    // The merged link bound every device to the second profile as well, and
+    // that list is shown nowhere: a slot left there is one nobody can free. So
+    // an uncleared second profile is reported as uncleared devices too.
+    if (secondRef !== null) {
+      try {
+        await this.remnawaveApiService.deleteAllPanelUserDevices(secondRef);
+      } catch (err: unknown) {
+        devicesCleared = false;
+        const message = err instanceof Error ? err.message : 'Unknown error';
+        this.logger.warn(
+          `Regenerate: new link persisted for ${subscription.id} but clearing the devices bound to ` +
+            `its second profile ${secondRef} failed: ${message}`,
+        );
+      }
+    }
 
+    const devicesNote = devicesCleared
+      ? 'all devices revoked'
+      : 'devices NOT cleared — panel refused';
     this.events.info(
       EVENT_TYPES.SUBSCRIPTION_DEVICE_REVOKED,
       'DEVICE',
-      devicesCleared
-        ? `Subscription link regenerated by user (all devices revoked)`
-        : `Subscription link regenerated by user (devices NOT cleared — panel refused)`,
+      `Subscription link regenerated by user (${devicesNote})` +
+        (secondPartLink?.rotated === false ? ` — the second part's link was NOT rotated` : ''),
       {
         userId: subscription.userId,
         subscriptionId: subscription.id,
         ...planNamesMetadata([subscription.planSnapshot]),
         remnawaveId: subscription.remnawaveId,
         devicesCleared,
+        ...(secondPartLink === null ? {} : { secondPartLinkRotated: secondPartLink.rotated }),
+        // The card prints no message; what went wrong with the second part,
+        // and what to do about it, is its note.
+        ...(secondPartLink?.rotated === false ? { note: secondPartLink.note } : {}),
       },
     );
 
-    return { regenerated: true, url: subscriptionUrl, devicesCleared };
+    // On the payload's own condition: the token is the customer's link only
+    // while the second profile has a link of its own to merge.
+    const secondConfigUrl =
+      secondPartLink?.rotated === true ? secondPartLink.configUrl : subscription.secondConfigUrl;
+    return {
+      regenerated: true,
+      url: subscriptionUrl,
+      devicesCleared,
+      ...(secondPartLink === null ? {} : { secondPartLinkRotated: secondPartLink.rotated }),
+      ...(mergedLinkToken !== null && secondConfigUrl ? { mergedLinkToken } : {}),
+    };
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────
+
+  /**
+   * Rotates the link of the SECOND profile of a subscription of two parts and
+   * stores the new one.
+   *
+   * WHY IT IS ROTATED AT ALL, when no customer ever holds this URL: the panel's
+   * revoke is what cuts off the configs already imported from the old link, and
+   * the second part's servers were in that list. Rotating the first profile
+   * alone would leave half of a leaked link working.
+   *
+   * NEVER THROWS. Everything the regeneration promised is already true when
+   * this runs, so each way of failing is an answer:
+   *
+   *  • The revoke call failed. The second link is as it was (or rotated with
+   *    the reply lost, which nothing here can tell apart): its old servers may
+   *    still connect, and the customer's next reset rotates it.
+   *  • The panel rotated it and returned no URL, or the URL could not be
+   *    stored. The saved `secondConfigUrl` is dead, so the merged link answers
+   *    with the first part alone until a sync of the subscription writes the
+   *    panel's URL back (`SecondProfileSyncService` does on every run).
+   *
+   * As with the first link, a new URL goes to the server log only: it is a
+   * bearer link, and the event card is delivered to an operator chat.
+   */
+  private async rotateSecondPartLink(
+    subscriptionId: string,
+    secondRef: string,
+  ): Promise<SecondPartLinkRotation> {
+    let configUrl: string | null;
+    try {
+      ({ subscriptionUrl: configUrl } =
+        await this.remnawaveApiService.regeneratePanelUserSubscription(secondRef));
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Unknown error';
+      this.logger.warn(
+        `Regenerate: the first link of ${subscriptionId} is rotated and stored, but rotating the ` +
+          `link of its second profile ${secondRef} failed: ${message}`,
+      );
+      return {
+        rotated: false,
+        note:
+          'Ссылка второй части тарифа не сброшена: Remnawave не выполнил запрос. Серверы второй ' +
+          'части, уже добавленные по старой ссылке, могут продолжать работать — попросите ' +
+          'подписчика сбросить ссылку ещё раз.',
+      };
+    }
+    const lostNote =
+      'Remnawave сбросил ссылку второй части тарифа, но новая в панели не сохранилась: серверов ' +
+      'второй части не будет в списке подписчика до следующей синхронизации подписки. Откройте ' +
+      '«Пользователи» → этого пользователя → вкладку «Подписки» и нажмите «Синхронизировать все» ' +
+      '(не значок ↻ у подписки: он читает из Remnawave только первый профиль).';
+    if (configUrl === null) {
+      this.logger.error(
+        `Regenerate: the panel rotated the link of the second profile ${secondRef} of ` +
+          `${subscriptionId} but did not return the new one; the saved one is dead until a sync`,
+      );
+      return { rotated: false, note: lostNote };
+    }
+    try {
+      await this.prismaService.subscription.update({
+        where: { id: subscriptionId },
+        data: { secondConfigUrl: configUrl },
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Unknown error';
+      this.logger.error(
+        `Regenerate: the panel rotated the link of the second profile ${secondRef} of ` +
+          `${subscriptionId} but persisting the new URL failed (${message}); new URL: ${configUrl}`,
+      );
+      return { rotated: false, note: lostNote };
+    }
+    return { rotated: true, configUrl };
+  }
+
+  /**
+   * Frees the device's slot on the second profile of a subscription of two
+   * parts, after it was removed from the first
+   * (`removeDeviceFromSecondPanelProfile` has the why). Best-effort: the device
+   * is gone from the list the customer sees, which is what they asked for, so a
+   * second profile that did not answer is a log line and not a failed removal.
+   */
+  private async revokeSecondPartDevice(
+    subscription: SecondPanelProfileColumns & { readonly id: string },
+    hwid: string,
+  ): Promise<void> {
+    const failure = await removeDeviceFromSecondPanelProfile(
+      this.remnawaveApiService,
+      subscription,
+      hwid,
+    );
+    if (failure !== null) {
+      this.logger.warn(
+        `Device ${hwid} was removed from subscription ${subscription.id} but is still bound to ` +
+          `its second profile ${subscription.secondRemnawaveId ?? 'unknown'}: ${failure}`,
+      );
+    }
+  }
 
   /**
    * Announces the one state this endpoint cannot repair by itself: the panel
@@ -509,6 +704,12 @@ export class InternalUserDevicesController {
         remnawavePanelId: true,
         remnawavePanelUsername: true,
         planSnapshot: true,
+        // A subscription of two parts: its second profile, that profile's own
+        // link and the token of the merged one — a device is removed from both
+        // profiles and a regeneration rotates all three.
+        secondRemnawaveId: true,
+        secondConfigUrl: true,
+        mergedLinkToken: true,
       },
     });
     return subscription;
@@ -539,6 +740,9 @@ export class InternalUserDevicesController {
         remnawavePanelId: true,
         remnawavePanelUsername: true,
         planSnapshot: true,
+        // The second profile of a subscription of two parts: a removed device
+        // is unbound from it too.
+        secondRemnawaveId: true,
       },
     });
     return subscription;

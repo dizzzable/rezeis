@@ -19,6 +19,7 @@ import {
 import { SubscriptionTermService } from '../../add-on-entitlements/services/subscription-term.service';
 import { storedIdentityOf } from '../../remnawave/services/panel-user-address';
 import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.service';
+import { secondPanelProfileRef } from '../../remnawave/services/second-panel-profile';
 import {
   isStalePanelIdentity,
   SUBSCRIPTION_DELETE_STALE_PANEL_LINK_CODE,
@@ -115,6 +116,11 @@ interface RemnawaveProfileSnapshot {
    */
   readonly remnawavePanelId: number | null;
   readonly remnawavePanelUsername: string | null;
+  /**
+   * The second profile of a subscription of two parts, snapshotted with the
+   * first for the same reason: it is deleted after the rows are gone.
+   */
+  readonly secondRemnawaveId: string | null;
 }
 
 /**
@@ -153,6 +159,10 @@ export class UserDeletionService {
     const { profileSnapshots, summary } = await this.deleteDatabaseUser(userId, mode);
 
     for (const subscription of profileSnapshots) {
+      // The second profile of a subscription of two parts first, and whatever
+      // the first one's fate below: it is named by its own numeric id, so none
+      // of the refusals that can stop the first applies to it.
+      await this.deleteSecondPanelProfile(subscription);
       const identity = storedIdentityOf(subscription);
       if (identity === null) {
         // Genuinely nothing to delete — but no longer silently. The local rows
@@ -208,6 +218,33 @@ export class UserDeletionService {
       }
     }
     return summary;
+  }
+
+  /**
+   * Deletes the second Remnawave profile of a subscription of two parts.
+   *
+   * Nothing else would: the rows are already gone (or moved to the holder,
+   * DELETED, with their panel link cleared), so no sync job of theirs will ever
+   * run `SecondProfileSyncService.remove`. Left alone, the profile would keep
+   * serving the second part's servers for a customer who no longer exists.
+   *
+   * Best-effort like the first profile's deletion beside it, and for the same
+   * reason: the customer is deleted, and there is nothing left to refuse. A
+   * failure names the profile to remove by hand.
+   */
+  private async deleteSecondPanelProfile(subscription: RemnawaveProfileSnapshot): Promise<void> {
+    const secondRef = secondPanelProfileRef(subscription);
+    if (secondRef === null) return;
+    try {
+      await this.remnawaveApiService.deletePanelUser(secondRef);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.warn(
+        `deleteUser: failed to delete the second panel profile ${secondRef} of subscription ` +
+          `${subscription.id}: ${message}. It is probably still live in Remnawave and must be ` +
+          'removed there by hand.',
+      );
+    }
   }
 
   private async deleteDatabaseUser(
@@ -498,6 +535,12 @@ async function moveProtectedHistoryToHolder(
       remnawaveId: null,
       remnawavePanelId: null,
       remnawavePanelUsername: null,
+      // …and what a subscription of two parts holds beside them: the second
+      // profile is deleted with the first (`deleteSecondPanelProfile`), and the
+      // token of the merged link must name no row once the customer is gone.
+      secondRemnawaveId: null,
+      secondConfigUrl: null,
+      mergedLinkToken: null,
     },
   });
 
@@ -586,6 +629,9 @@ async function snapshotPanelProfiles(
         { remnawaveId: { not: null } },
         { remnawavePanelId: { not: null } },
         { remnawavePanelUsername: { not: null } },
+        // A second profile whose first one is no longer linked is still a
+        // profile to delete.
+        { secondRemnawaveId: { not: null } },
       ],
     },
     select: {
@@ -594,6 +640,7 @@ async function snapshotPanelProfiles(
       remnawavePanelId: true,
       remnawavePanelUsername: true,
       configUrl: true,
+      secondRemnawaveId: true,
     },
   });
 }

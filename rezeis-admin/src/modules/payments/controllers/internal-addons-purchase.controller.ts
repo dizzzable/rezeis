@@ -57,6 +57,7 @@ export class InternalAddOnsPurchaseController {
       contractVersion: input.contractVersion,
       idempotencyKey: input.idempotencyKey,
       expectedAddOnRevision: input.expectedAddOnRevision,
+      targetPart: input.targetPart,
       audience: await this.peers.viewOfRequest(headers, 'api'),
     });
   }

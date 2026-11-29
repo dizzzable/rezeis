@@ -13,6 +13,7 @@ import { AddOnEntitlementService } from '../../add-on-entitlements/services/add-
 import { retireDurableRowsInTransaction } from '../../add-on-entitlements/services/durable-retirement.util';
 import { SubscriptionTermService } from '../../add-on-entitlements/services/subscription-term.service';
 import { ProfileSyncQueueService } from '../../profile-sync/profile-sync-queue.service';
+import { secondPanelProfileRef } from '../../remnawave/services/second-panel-profile';
 import {
   isStalePanelIdentity,
   SUBSCRIPTION_DELETE_STALE_PANEL_LINK_CODE,
@@ -67,6 +68,12 @@ type LockedSubscription = DeletableSubscription & {
    * the snapshot is no longer anybody's to fetch.
    */
   readonly planSnapshot: unknown;
+  /**
+   * The second profile of a subscription of two parts. Read for the one row a
+   * test of `remnawaveId` alone would leave behind: a second profile whose
+   * first one is no longer linked — see the job's condition below.
+   */
+  readonly secondRemnawaveId?: string | null;
 };
 
 /**
@@ -352,6 +359,7 @@ export class SubscriptionDeletionService {
           "remnawave_panel_username" AS "remnawavePanelUsername",
           "config_url" AS "configUrl",
           "plan_snapshot" AS "planSnapshot",
+          "second_remnawave_id" AS "secondRemnawaveId",
           "expires_at" AS "expiresAt"
         FROM "subscriptions"
         WHERE "id" = ${subscription.id}
@@ -411,7 +419,17 @@ export class SubscriptionDeletionService {
       // profile, and warning about those would bury the ones that did — so the
       // question asked is the narrow one {@link orphanRiskOf} defines.
       const orphanedPanelUsername = orphanRiskOf(current) ? current.remnawavePanelUsername : null;
-      if (current.remnawaveId !== null) {
+      // THE SECOND PROFILE OF A SUBSCRIPTION OF TWO PARTS GOES BY THE SAME JOB:
+      // its worker removes the second profile right after the first
+      // (`SecondProfileSyncService.remove`). So a row whose first profile is no
+      // longer linked but whose second one is still gets a job — this service
+      // never calls the panel, a DELETED row is never synced again, and without
+      // the job that profile would keep serving for a subscription nobody is
+      // billed for. The job then names no first profile, which the worker
+      // reports and survives before it reaches the second.
+      const secondProfileOnly =
+        current.remnawaveId === null && secondPanelProfileRef(current) !== null;
+      if (current.remnawaveId !== null || secondProfileOnly) {
         const job = await tx.profileSyncJob.create({
           data: {
             subscriptionId: subscription.id,

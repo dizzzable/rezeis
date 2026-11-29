@@ -121,6 +121,7 @@ export function planRow(overrides: Row = {}): Row {
     trialSettings: {},
     internalSquads: [],
     externalSquad: null,
+    secondPart: null,
     cashbackMode: 'INHERIT',
     cashbackPercent: null,
     deletedAt: null,

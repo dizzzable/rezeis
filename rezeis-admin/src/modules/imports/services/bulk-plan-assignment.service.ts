@@ -8,11 +8,16 @@ import {
 import { AddOnEntitlementActorType, Prisma, SubscriptionStatus, SyncAction } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import { resolvePlanChangeLimitCarryInTransaction } from '../../add-on-entitlements/services/configured-baseline.util';
+import { carrySecondPartOntoPlan } from '../../add-on-entitlements/domain/second-part-limit';
+import {
+  resolvePlanChangeLimitCarryInTransaction,
+  resolveRecordedSecondPartContribution,
+} from '../../add-on-entitlements/services/configured-baseline.util';
 import type { RecomputeProjectionResult } from '../../add-on-entitlements/services/effective-projection.service';
 import { SubscriptionTermHooksService } from '../../add-on-entitlements/services/subscription-term-hooks.service';
 import type { PlanChangeTarget } from '../../add-on-entitlements/services/subscription-term.service';
 import { numericColumnsFromProjection } from '../../plans/migrations/plan-migration-compute.util';
+import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
 import { ProfileSyncQueueService } from '../../profile-sync/profile-sync-queue.service';
 import { carryImportDomainKeys } from '../utils/import-domain-snapshot.util';
 
@@ -90,7 +95,11 @@ class BulkAssignmentSkip {
 }
 
 /** The plan as {@link BulkPlanAssignmentService.assignPlan} loads it: the row and its active durations. */
-type AssignedPlan = PlanChangeTarget & { readonly durations: ReadonlyArray<{ readonly days: number }> };
+type AssignedPlan = PlanChangeTarget & {
+  readonly durations: ReadonlyArray<{ readonly days: number }>;
+  /** `Plan.secondPart`; copied with the squads (`readPlanSecondPart`). */
+  readonly secondPart?: Prisma.JsonValue;
+};
 
 export interface BulkPlanAssignmentInput {
   /** Plan ID to assign */
@@ -406,7 +415,7 @@ export class BulkPlanAssignmentService {
         await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "subscriptions" WHERE "id" = ${subscription.id} FOR UPDATE`);
         const current = await tx.subscription.findUnique({
           where: { id: subscription.id },
-          select: { planSnapshot: true },
+          select: { planSnapshot: true, secondPart: true, secondTrafficLimit: true },
         });
         const locked = await bulkAssignmentVerdict(tx, subscription.id, current?.planSnapshot ?? null);
         if (locked !== 'ASSIGN') return new BulkAssignmentSkip(locked);
@@ -424,6 +433,17 @@ export class BulkPlanAssignmentService {
           trafficLimit: plan.trafficLimit,
           deviceLimit: plan.deviceLimit,
         });
+        // The second part comes with the plan by the same rule
+        // (`carrySecondPartOntoPlan`, «Назначить план»'s): the plan's part, with
+        // what the second part held above the old plan's and its live add-ons
+        // kept; a plan of one part takes it away (the next sync removes the
+        // second profile).
+        const secondPartWrite = carrySecondPartOntoPlan({
+          current: { secondPart: current?.secondPart ?? null, secondTrafficLimit: current?.secondTrafficLimit ?? null },
+          plan: readPlanSecondPart(plan.secondPart),
+          recordedContributionBytes: await resolveRecordedSecondPartContribution(tx, subscription.id),
+          move: 'PLAN_CHANGE',
+        });
         await tx.subscription.update({
           where: { id: subscription.id },
           data: {
@@ -431,6 +451,7 @@ export class BulkPlanAssignmentService {
             deviceLimit: carry.columns.deviceLimit,
             internalSquads: [...plan.internalSquads],
             externalSquad: plan.externalSquad,
+            ...secondPartWrite,
             // The plan's snapshot, with the import's own keys of the one read
             // under the lock carried across (`carryImportDomainKeys`): replaced
             // wholesale it lost `sourceSubscriptionId`, and on an installation

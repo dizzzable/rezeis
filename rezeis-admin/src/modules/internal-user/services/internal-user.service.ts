@@ -30,10 +30,15 @@ import {
 } from '../../connect-signal/connect-evidence.util';
 import { EmailService } from '../../email/services/email.service';
 import { PlanCatalogService } from '../../plans/services/plan-catalog.service';
+import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
 import {
   storedIdentityOf,
   type PanelIdentityColumns,
 } from '../../remnawave/services/panel-user-address';
+import {
+  secondPanelProfileRef,
+  type SecondPanelProfileColumns,
+} from '../../remnawave/services/second-panel-profile';
 import {
   RemnawaveApiService,
   type PanelUserTraffic,
@@ -86,9 +91,11 @@ import {
   mapDateValue,
   mapInternalEmailVerificationChallenge,
   mapInternalUserSession,
+  mapSubscriptionParts,
   mapSubscriptionPlanSnapshot,
   readSubscriptionTrialFree,
   selectCurrentSubscription,
+  type SecondPartUsage,
 } from './internal-user.mappers';
 
 interface IssuedEmailVerificationChallenge {
@@ -126,6 +133,19 @@ const PANEL_SUBSCRIPTION_STATUS_MAP: Readonly<Record<string, SubscriptionStatus>
 function mapPanelSubscriptionStatus(raw: string | null): SubscriptionStatus | undefined {
   if (raw === null) return undefined;
   return PANEL_SUBSCRIPTION_STATUS_MAP[raw.trim().toUpperCase()];
+}
+
+/** Used bytes as the card shows them: GB with two decimals; `null` stays unknown. */
+function usedTrafficGb(bytes: number | null): number | null {
+  return bytes === null ? null : Math.round((bytes / 1024 ** 3) * 100) / 100;
+}
+
+/**
+ * The columns of a subscription of two parts the card read needs. Optional, as
+ * in `PanelIdentityColumns`: a row read without them is a row of one part.
+ */
+interface SecondProfileColumns extends SecondPanelProfileColumns {
+  readonly secondPart?: unknown;
 }
 
 /**
@@ -706,19 +726,27 @@ export class InternalUserService {
       subscriptions: subscriptions.map((sub, i) => {
         const u = usages[i];
         const o = u.overlay;
+        const status = o?.status ?? sub.status;
+        const trafficLimit = o?.trafficLimit !== undefined ? o.trafficLimit : sub.trafficLimit;
         return {
           id: sub.id,
-          status: o?.status ?? sub.status,
+          status,
           isTrial: sub.isTrial,
           trialFree: readSubscriptionTrialFree(sub.isTrial, sub.planSnapshot),
           plan: mapSubscriptionPlanSnapshot(sub.planSnapshot),
-          trafficLimit: o?.trafficLimit !== undefined ? o.trafficLimit : sub.trafficLimit,
+          trafficLimit,
           trafficUsed: u.trafficUsedGb,
+          ...mapSubscriptionParts({
+            secondPart: sub.secondPart,
+            primary: { trafficLimit, trafficUsed: u.trafficUsedGb, status },
+            secondary: u.secondary,
+          }),
           deviceLimit: o?.deviceLimit ?? sub.deviceLimit,
           userRemnaId: sub.remnawaveId,
           profileName: u.profileName,
           url: sub.configUrl,
           configUrl: sub.configUrl,
+          ...(sub.secondConfigUrl && sub.mergedLinkToken ? { mergedLinkToken: sub.mergedLinkToken } : {}),
           startedAt: mapDateValue(sub.startedAt),
           expiresAt: mapDateValue(o?.expiresAt !== undefined ? o.expiresAt : sub.expiresAt),
           createdAt: sub.createdAt.toISOString(),
@@ -773,19 +801,27 @@ export class InternalUserService {
       ],
       [usage.userTraffic],
     );
+    const status = o?.status ?? subscription.status;
+    const trafficLimit = o?.trafficLimit !== undefined ? o.trafficLimit : subscription.trafficLimit;
     return {
       id: subscription.id,
-      status: o?.status ?? subscription.status,
+      status,
       isTrial: subscription.isTrial,
       trialFree: readSubscriptionTrialFree(subscription.isTrial, subscription.planSnapshot),
       plan: mapSubscriptionPlanSnapshot(subscription.planSnapshot),
-      trafficLimit: o?.trafficLimit !== undefined ? o.trafficLimit : subscription.trafficLimit,
+      trafficLimit,
       trafficUsed: usage.trafficUsedGb,
+      ...mapSubscriptionParts({
+        secondPart: subscription.secondPart,
+        primary: { trafficLimit, trafficUsed: usage.trafficUsedGb, status },
+        secondary: usage.secondary,
+      }),
       deviceLimit: o?.deviceLimit ?? subscription.deviceLimit,
       userRemnaId: subscription.remnawaveId,
       profileName: usage.profileName,
       url: subscription.configUrl,
       configUrl: subscription.configUrl,
+      ...(subscription.secondConfigUrl && subscription.mergedLinkToken ? { mergedLinkToken: subscription.mergedLinkToken } : {}),
       startedAt: mapDateValue(subscription.startedAt),
       expiresAt: mapDateValue(
         o?.expiresAt !== undefined ? o.expiresAt : subscription.expiresAt,
@@ -976,7 +1012,9 @@ export class InternalUserService {
    * and hides the bar instead of rendering a misleading 0%.
    */
   private async resolvePanelUsage(
-    subscription: (PanelIdentityColumns & { readonly expiresAt?: Date | null }) | null,
+    subscription:
+      | (PanelIdentityColumns & SecondProfileColumns & { readonly expiresAt?: Date | null })
+      | null,
   ): Promise<{
     profileName: string | null;
     trafficUsedGb: number | null;
@@ -986,6 +1024,8 @@ export class InternalUserService {
      * absent = unknown (no read, a failed read, a row without a block).
      */
     userTraffic: PanelUserTraffic | null | undefined;
+    /** The second profile's read, for `parts`; `null` = one part, or nothing learned. */
+    secondary: SecondPartUsage | null;
   }> {
     // Takes the ROW, not the bare id: the numeric panel id and the panel
     // username travel with it, and on a 3.x panel they are the only way to name
@@ -993,17 +1033,26 @@ export class InternalUserService {
     // column still holds. `null` is the same "no panel profile" condition the
     // bare `remnawaveId === null` check tested.
     const identity = storedIdentityOf(subscription);
+    // Started before the first read is awaited: the two profiles of a
+    // subscription of two parts are read side by side, not one after the other.
+    const secondaryRead = this.readSecondPartUsage(subscription);
     if (this.remnawaveApiService === undefined || identity === null) {
-      return { profileName: null, trafficUsedGb: null, overlay: null, userTraffic: null };
+      return {
+        profileName: null,
+        trafficUsedGb: null,
+        overlay: null,
+        userTraffic: null,
+        secondary: await secondaryRead,
+      };
     }
-    const usage = await this.remnawaveApiService.getPanelUserUsage(identity);
+    const [usage, secondary] = await Promise.all([
+      this.remnawaveApiService.getPanelUserUsage(identity),
+      secondaryRead,
+    ]);
     if (usage === null) {
-      return { profileName: null, trafficUsedGb: null, overlay: null, userTraffic: null };
+      return { profileName: null, trafficUsedGb: null, overlay: null, userTraffic: null, secondary };
     }
-    const trafficUsedGb =
-      usage.usedTrafficBytes === null
-        ? null
-        : Math.round((usage.usedTrafficBytes / 1024 ** 3) * 100) / 100;
+    const trafficUsedGb = usedTrafficGb(usage.usedTrafficBytes);
 
     // Overlay only the fields the panel actually reported (`undefined` = keep
     // the local snapshot). Defensive typeof guards so a partial payload (or a
@@ -1036,7 +1085,49 @@ export class InternalUserService {
       trafficUsedGb,
       overlay: withLocalOpenEndKept(overlay, subscription?.expiresAt),
       userTraffic: usage.userTraffic,
+      secondary,
     };
+  }
+
+  /**
+   * Best-effort read of the second Remnawave profile of a subscription of two
+   * parts, for its row in `parts`. `null`, never a throw, for one part, no
+   * panel client (worker context), a second profile not linked yet, or a read
+   * that failed: the row then shows the copied limit and no usage, and the
+   * payload never fails over the second part.
+   *
+   * The profile is named by its bare numeric id (`secondPanelProfileRef`).
+   */
+  private async readSecondPartUsage(
+    subscription: SecondProfileColumns | null,
+  ): Promise<SecondPartUsage | null> {
+    const panelId = secondPanelProfileRef(subscription);
+    if (
+      this.remnawaveApiService === undefined ||
+      panelId === null ||
+      readPlanSecondPart(subscription?.secondPart) === null
+    ) {
+      return null;
+    }
+    try {
+      const usage = await this.remnawaveApiService.getPanelUserUsage(panelId);
+      if (usage === null) {
+        return null;
+      }
+      return {
+        // Converted exactly like the first part's overlay above.
+        ...(typeof usage.trafficLimitBytes === 'number' && Number.isFinite(usage.trafficLimitBytes)
+          ? { trafficLimit: panelTrafficLimitToGb(usage.trafficLimitBytes) }
+          : {}),
+        trafficUsed: usedTrafficGb(usage.usedTrafficBytes),
+        limited:
+          mapPanelSubscriptionStatus(typeof usage.status === 'string' ? usage.status : null) ===
+          SubscriptionStatus.LIMITED,
+      };
+    } catch (error) {
+      this.logger.warn(`Second profile usage read failed (${panelId}): ${(error as Error).message}`);
+      return null;
+    }
   }
 
   private async getRequiredUser(

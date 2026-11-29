@@ -33,6 +33,10 @@ import {
   type RemnawaveProfileFactsClient,
   stampRemnawaveProfileFacts,
 } from '../../remnawave/utils/remnawave-profile-facts.util';
+import {
+  secondProfileCandidateOf,
+  SecondProfileIndex,
+} from '../../profile-sync/second-profile-ownership.util';
 
 /** Fresh subscription fields projected from a live Remnawave panel profile. */
 export interface PanelSubscriptionState {
@@ -187,6 +191,39 @@ export interface PanelLookup {
    * (`term-model-readback.ts`).
    */
   readonly readAt: Date;
+  /**
+   * The second profiles of this install's subscriptions of two parts, for
+   * {@link namesSecondProfile}. Optional in the TYPE only, for the lookups
+   * specs build by hand; absent reads as "no row records one".
+   */
+  readonly secondProfiles?: SecondProfileIndex;
+}
+
+/** What a lookup built without the rows says: no row records a second profile. */
+const NO_SECOND_PROFILES = new SecondProfileIndex([]);
+
+/**
+ * Whether the identity a backup row names is the SECOND profile of a
+ * subscription of two parts here (`second-profile-ownership.util.ts`).
+ *
+ * A backup names its profiles by the donor's identifiers, and a number from
+ * another panel can be the number of anything on this one. Every importer
+ * already refuses a profile whose Telegram id is somebody else's — and a
+ * second profile has no Telegram id, so that check lets it through: the backup
+ * row would be written with the second profile's id as its own link, take its
+ * limits and status, and the next sync of that row would PATCH and later
+ * DELETE half of another customer's subscription. So it is refused by the
+ * recorded id (whatever the panel answered, a foreign-looking run included)
+ * and by the description the panel returned. The importer says how.
+ */
+export function namesSecondProfile(
+  lookup: PanelLookup,
+  anchor: string | null,
+  panel: RemnawavePanelUser | null,
+): boolean {
+  const secondProfiles = lookup.secondProfiles ?? NO_SECOND_PROFILES;
+  if (anchor !== null && secondProfiles.linksIdentity(anchor)) return true;
+  return panel !== null && secondProfiles.isSecondProfile(secondProfileCandidateOf(panel));
 }
 
 /** Whole-string digits — the shape a 3.x identity decodes to. */
@@ -217,19 +254,28 @@ function looksNumeric(key: string): boolean {
  * every row it was served decoded, not that the list is a consistent snapshot
  * of an offset-paginated, mutating panel. A miss is strong evidence a profile
  * is gone, not proof — see {@link RemnawavePanelUserList}.
+ *
+ * `readSecondProfiles` is this install's own rows, not the panel's, and is
+ * read whatever the panel answers: an unreachable panel still must not have a
+ * backup row linked to a second profile ({@link namesSecondProfile}). It is
+ * NOT fail-soft — a read of our own database that fails ends the run, where
+ * carrying on without it would import as though no subscription had two parts.
  */
 export async function buildPanelLookup(
   fetchAll: () => Promise<RemnawaveStrictOutcome<RemnawavePanelUserList>>,
+  readSecondProfiles?: () => Promise<SecondProfileIndex>,
 ): Promise<PanelLookup> {
+  const secondProfiles = readSecondProfiles === undefined ? undefined : await readSecondProfiles();
+  const known = secondProfiles === undefined ? {} : { secondProfiles };
   const readAt = new Date();
   let outcome: RemnawaveStrictOutcome<RemnawavePanelUserList>;
   try {
     outcome = await fetchAll();
   } catch {
-    return { map: new Map(), reachable: false, complete: false, keyKind: 'unknown', readAt };
+    return { map: new Map(), reachable: false, complete: false, keyKind: 'unknown', readAt, ...known };
   }
   if (outcome.kind !== 'ok') {
-    return { map: new Map(), reachable: false, complete: false, keyKind: 'unknown', readAt };
+    return { map: new Map(), reachable: false, complete: false, keyKind: 'unknown', readAt, ...known };
   }
 
   const map = new Map<string, RemnawavePanelUser>();
@@ -246,7 +292,7 @@ export async function buildPanelLookup(
   // producer written before the flag existed) carries no `complete`, and the
   // adapter — the only real producer — always sets it, so absence means "not
   // truncated" and never silently switches the whole overlay into per-UUID mode.
-  return { map, reachable: true, complete: outcome.value.complete !== false, keyKind, readAt };
+  return { map, reachable: true, complete: outcome.value.complete !== false, keyKind, readAt, ...known };
 }
 
 /**

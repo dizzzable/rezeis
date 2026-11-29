@@ -3,6 +3,10 @@ import { ContestKind, ContestMetric, ContestStatus, Prisma } from '@prisma/clien
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { describeStrictOutcome } from '../../remnawave/interfaces/remnawave-strict-outcome.interface';
+import {
+  loadSecondProfileIndex,
+  secondProfileCandidateOf,
+} from '../../profile-sync/second-profile-ownership.util';
 import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.service';
 
 /** How often a running traffic leaderboard is read. */
@@ -35,6 +39,16 @@ const READ_EVERY_MS = 60 * 60 * 1000;
  *
  * A panel that cannot be read leaves every counter as it was; the board just
  * does not move until the next hour.
+ *
+ * ── A subscription of two parts ───────────────────────────────────────────
+ *
+ * It has two panel users, and the customer's traffic is on both: the second
+ * part's servers count on the second one. That one is linked by no row as its
+ * own profile, so it is asked about apart
+ * (`profile-sync/second-profile-ownership.util.ts`) and counted for the
+ * customer of the subscription it is part of — a counter of its own, which
+ * the standings sum per person like any other. One that cannot be given to a
+ * single live subscription is counted for nobody.
  */
 @Injectable()
 export class ContestTrafficService {
@@ -78,12 +92,19 @@ export class ContestTrafficService {
       return 0;
     }
     const owners = await this.owners();
+    const secondProfiles = await loadSecondProfileIndex(this.prismaService);
 
     const readings: { readonly remnawaveId: string; readonly bytes: bigint; readonly owner: Owner }[] = [];
     for (const user of bulk.value.users) {
       const bytes = user.userTraffic?.lifetimeUsedTrafficBytes;
       if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) continue;
-      const owner = owners.byRemnawaveId.get(user.uuid) ?? (user.panelId === null ? undefined : owners.byPanelId.get(user.panelId));
+      // A row that links the panel user as its own profile comes first: that
+      // is whose it was before subscriptions had a second part.
+      const owner =
+        owners.byRemnawaveId.get(user.uuid) ??
+        (user.panelId === null ? undefined : owners.byPanelId.get(user.panelId)) ??
+        secondProfiles.ownerOf(secondProfileCandidateOf(user)) ??
+        undefined;
       if (owner === undefined) continue;
       readings.push({ remnawaveId: user.uuid, bytes: BigInt(Math.trunc(bytes)), owner });
     }

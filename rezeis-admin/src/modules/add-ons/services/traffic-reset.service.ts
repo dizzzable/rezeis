@@ -2,6 +2,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { AddOnType, Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import type { AddOnTargetPart } from '../../add-on-entitlements/domain/add-on-target-part';
 import { readPanelFailure, resolvePanelUserId } from '../../profile-sync/profile-sync.processor';
 import { storedIdentityOf } from '../../remnawave/services/panel-user-address';
 import { PanelUsersClient } from '../../remnawave/services/panel-users.client';
@@ -78,6 +79,15 @@ export type TrafficResetOutcome =
  * in ("one free reset a month"). Counting per calendar month would drift away
  * from what they paid for, and counting for all time would make the allowance a
  * one-off gift rather than part of the offer.
+ *
+ * ── A subscription of two parts ───────────────────────────────────────────
+ *
+ * It has two Remnawave profiles and two counters, and a customer's reset —
+ * free or paid — zeroes the ONE the customer chose (`part`,
+ * `add-on-target-part.ts`): the first part's profile, or the second's. The
+ * history row says which. The free allowance does not double: it is still
+ * counted per subscription term over both parts, so «один сброс в месяц» is one
+ * reset, of either part.
  */
 /**
  * The empty string is a SENTINEL, not a term id.
@@ -202,6 +212,12 @@ export class TrafficResetService {
     readonly subscriptionId: string;
     readonly addOnId: string;
     readonly owner: { readonly userId?: string; readonly telegramId?: string };
+    /**
+     * The part of a subscription of two parts whose counter is zeroed — the
+     * caller resolved it against the offer (`resolveAddOnTargetPart`). Absent
+     * on a subscription of one part: its one profile.
+     */
+    readonly part?: AddOnTargetPart;
   }): Promise<{ readonly ok: boolean; readonly reason: string | null }> {
     const addOn = await this.prismaService.addOn.findUnique({
       where: { id: input.addOnId },
@@ -224,12 +240,13 @@ export class TrafficResetService {
       ownerUserId,
       addOnId: addOn.id,
       freeUsesPerTerm: addOn.freeUsesPerTerm,
+      part: input.part ?? null,
     });
     if (reservation.kind !== 'reserved') {
       return { ok: false, reason: reservation.reason };
     }
 
-    const performed = await this.resetOnPanel(input.subscriptionId);
+    const performed = await this.resetOnPanel(input.subscriptionId, input.part);
     if (!performed.ok) {
       // Hand the free use back. The reservation exists to stop two claims from
       // racing, not to charge for a reset that never happened.
@@ -241,7 +258,9 @@ export class TrafficResetService {
       return { ok: false, reason: performed.reason };
     }
     this.logger.log(
-      `Traffic reset performed for subscription ${input.subscriptionId} (free allowance)`,
+      `Traffic reset performed for subscription ${input.subscriptionId} (free allowance${
+        input.part === undefined ? '' : `, ${input.part} part`
+      })`,
     );
     return { ok: true, reason: null };
   }
@@ -260,6 +279,8 @@ export class TrafficResetService {
     readonly ownerUserId: string;
     readonly addOnId: string;
     readonly freeUsesPerTerm: number;
+    /** Recorded on the row; the count above it is over BOTH parts. */
+    readonly part: AddOnTargetPart | null;
   }): Promise<{ readonly kind: 'reserved'; readonly id: string } | { readonly kind: 'refused'; readonly reason: string }> {
     const free = Math.max(0, input.freeUsesPerTerm);
     if (free === 0) {
@@ -294,6 +315,7 @@ export class TrafficResetService {
           termId,
           addOnId: input.addOnId,
           transactionId: null,
+          part: input.part,
         },
         select: { id: true },
       });
@@ -354,8 +376,10 @@ export class TrafficResetService {
     readonly termId: string | null;
     readonly addOnId: string | null;
     readonly transactionId: string | null;
+    /** See {@link claimFree}: the part of two whose counter is zeroed. */
+    readonly part?: AddOnTargetPart;
   }): Promise<TrafficResetOutcome> {
-    const performed = await this.resetOnPanel(input.subscriptionId);
+    const performed = await this.resetOnPanel(input.subscriptionId, input.part);
     if (!performed.ok) return performed;
 
     await this.prismaService.subscriptionTrafficReset.create({
@@ -364,9 +388,14 @@ export class TrafficResetService {
         termId: normalizeTermId(input.termId),
         addOnId: input.addOnId,
         transactionId: input.transactionId,
+        part: input.part ?? null,
       },
     });
-    this.logger.log(`Traffic reset performed for subscription ${input.subscriptionId}`);
+    this.logger.log(
+      `Traffic reset performed for subscription ${input.subscriptionId}${
+        input.part === undefined ? '' : ` (${input.part} part)`
+      }`,
+    );
     return { ok: true, reason: null };
   }
 
@@ -381,8 +410,13 @@ export class TrafficResetService {
    * one. A profile provisioned on 2.x and now served by a 3.x panel is
    * addressable only by the numeric id — the admin endpoint for this same action
    * selects all four and says so.
+   *
+   * `part` is the part of a subscription of two parts the customer chose:
+   * `secondary` zeroes the SECOND profile and leaves the first alone;
+   * `primary`, and no part at all (a subscription of one part), zero the
+   * subscription's own profile — never both.
    */
-  private async resetOnPanel(subscriptionId: string): Promise<TrafficResetOutcome> {
+  private async resetOnPanel(subscriptionId: string, part?: AddOnTargetPart): Promise<TrafficResetOutcome> {
     const subscription = await this.prismaService.subscription.findUnique({
       where: { id: subscriptionId },
       select: {
@@ -391,6 +425,7 @@ export class TrafficResetService {
         remnawavePanelId: true,
         remnawavePanelUsername: true,
         configUrl: true,
+        secondRemnawaveId: true,
       },
     });
     if (subscription === null) {
@@ -398,6 +433,16 @@ export class TrafficResetService {
     }
     if (this.panelUsers === undefined) {
       return failed('the Remnawave integration is not configured', 'PANEL_NOT_CONFIGURED');
+    }
+    if (part === 'secondary') {
+      // The second profile is one this panel created and linked by its numeric
+      // id (`SecondProfileSyncService`), so there is nothing to resolve: the
+      // stored id is the address, or there is no profile yet.
+      const userId = subscription.secondRemnawaveId === null ? Number.NaN : Number(subscription.secondRemnawaveId);
+      if (!Number.isSafeInteger(userId) || userId <= 0) {
+        return failed('the second part of this subscription has no panel profile yet', 'NO_PANEL_PROFILE');
+      }
+      return this.readResetAnswer(subscriptionId, await this.panelUsers.resetTraffic(userId));
     }
 
     // THE SHARED RESOLVER, not a local read of `remnawaveId`. A profile created
@@ -419,7 +464,14 @@ export class TrafficResetService {
       return failed('the panel profile could not be addressed', failure, address.detail);
     }
 
-    const outcome = await this.panelUsers.resetTraffic(address.userId);
+    return this.readResetAnswer(subscriptionId, await this.panelUsers.resetTraffic(address.userId));
+  }
+
+  /** Remnawave's answer to a reset, read the same way for either profile. */
+  private readResetAnswer(
+    subscriptionId: string,
+    outcome: Awaited<ReturnType<PanelUsersClient['resetTraffic']>>,
+  ): TrafficResetOutcome {
     if (outcome.kind !== 'ok') {
       this.logger.warn(`Traffic reset refused by the panel for subscription ${subscriptionId}`);
       // No address or token set is a setting nobody is about to fill in for

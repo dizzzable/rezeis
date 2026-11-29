@@ -7,7 +7,11 @@ import {
   SubscriptionStatus,
 } from '@prisma/client';
 
+import { readJsonObject } from '../../../common/utils/read-json-object.util';
+import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
+import { readAddOnTargetPart } from '../domain/add-on-target-part';
 import { resolveEntitlementBaseline } from '../domain/entitlement-baseline';
+import { NO_SECOND_PART_LIMIT, resolveSecondPartLimit } from '../domain/second-part-limit';
 import { addDeviceLimit, addTrafficLimit } from '../domain/subscription-limit';
 import { sumTermLimitBonuses } from '../domain/term-limit-bonus';
 
@@ -24,6 +28,15 @@ import { sumTermLimitBonuses } from '../domain/term-limit-bonus';
  * columns mirror `desired`, so the recorded contribution is exactly what
  * separates the two. Unlimited is the canonical `null` and is absorbing:
  * an unlimited baseline stays unlimited regardless of contributions.
+ *
+ * A SUBSCRIPTION OF TWO PARTS has a second limit, and the traffic add-ons
+ * addressed to its second part are summed apart, into that
+ * (`../domain/second-part-limit.ts`): they never enter the first part's
+ * contribution. That limit is mirrored into `Subscription.secondTrafficLimit`
+ * HERE, in ACTIVE mode, rather than by each caller as the first part's two
+ * columns are: there are a dozen callers, and one that forgot would leave the
+ * second profile with an add-on that had ended. A change of it advances the
+ * revision like any other, so the caller's sync job pushes it.
  */
 export interface RecomputeProjectionInput {
   readonly subscriptionId: string;
@@ -48,6 +61,10 @@ export interface RecomputeProjectionResult {
   readonly activeDeviceContribution: number;
   readonly desiredTrafficLimitBytes: bigint | null;
   readonly desiredDeviceLimit: number | null;
+  /** The ACTIVE traffic add-ons of the SECOND part; `0n` on a subscription of one part. */
+  readonly activeSecondTrafficContributionBytes: bigint;
+  /** The second part's limit; `null` = unlimited, or a subscription of one part. */
+  readonly desiredSecondTrafficLimitBytes: bigint | null;
   readonly state: EffectiveProjectionState;
   /** True when the desired state (or baseline) changed and the revision advanced. */
   readonly changed: boolean;
@@ -71,6 +88,8 @@ type ExistingProjection = {
   readonly activeDeviceContribution: number;
   readonly desiredTrafficLimitBytes: bigint | null;
   readonly desiredDeviceLimit: number | null;
+  readonly activeSecondTrafficContributionBytes: bigint;
+  readonly desiredSecondTrafficLimitBytes: bigint | null;
   readonly state: EffectiveProjectionState;
 };
 
@@ -117,14 +136,20 @@ export class EffectiveProjectionService {
 
     const contributions = await tx.addOnEntitlement.findMany({
       where: { subscriptionId: input.subscriptionId, state: AddOnEntitlementState.ACTIVE },
-      select: { type: true, totalValue: true },
+      select: { type: true, totalValue: true, applicabilitySnapshot: true },
     });
 
     const trafficContribs: bigint[] = [];
+    // Traffic bought for the SECOND part of a subscription of two parts
+    // (`applicabilitySnapshot.targetPart`, written by the capture): its own
+    // sum, its own limit. Everything else — every entitlement made before the
+    // parts, and one for the first part — is the first part's, as it was.
+    const secondTrafficContribs: bigint[] = [];
     const deviceContribs: number[] = [];
     for (const row of contributions) {
       if (row.type === AddOnType.EXTRA_TRAFFIC) {
-        trafficContribs.push(row.totalValue);
+        const part = readAddOnTargetPart(readJsonObject(row.applicabilitySnapshot)['targetPart']);
+        (part === 'secondary' ? secondTrafficContribs : trafficContribs).push(row.totalValue);
       } else if (row.type === AddOnType.EXTRA_DEVICES) {
         deviceContribs.push(Number(row.totalValue));
       }
@@ -156,6 +181,8 @@ export class EffectiveProjectionService {
         activeDeviceContribution: true,
         desiredTrafficLimitBytes: true,
         desiredDeviceLimit: true,
+        activeSecondTrafficContributionBytes: true,
+        desiredSecondTrafficLimitBytes: true,
         state: true,
       },
     });
@@ -180,8 +207,33 @@ export class EffectiveProjectionService {
     // baseline stands if it ever is.
     const configured = await tx.subscription.findUnique({
       where: { id: input.subscriptionId },
-      select: { trafficLimit: true, deviceLimit: true, planSnapshot: true },
+      select: {
+        trafficLimit: true,
+        deviceLimit: true,
+        planSnapshot: true,
+        secondPart: true,
+        secondTrafficLimit: true,
+      },
     });
+    // The second part, by the same rule over its own column. A subscription
+    // of one part has none: a traffic add-on once bought for a second part it
+    // has since lost counts for nothing, and never for the first part.
+    const second =
+      configured === null
+        ? NO_SECOND_PART_LIMIT
+        : resolveSecondPartLimit({
+            part: readPlanSecondPart(configured.secondPart),
+            secondTrafficLimit: configured.secondTrafficLimit,
+            // `?? 0n`: no row yet, or a row read before the columns existed.
+            recordedContributionBytes: existing?.activeSecondTrafficContributionBytes ?? 0n,
+            contributions: secondTrafficContribs,
+          });
+    // Mirrored below, in ACTIVE mode, when the column holds something else.
+    const secondMirrorDue =
+      mode === 'ACTIVE' &&
+      configured !== null &&
+      readPlanSecondPart(configured.secondPart) !== null &&
+      configured.secondTrafficLimit !== second.desiredLimitGb;
     const baseline =
       configured === null
         ? {
@@ -212,8 +264,22 @@ export class EffectiveProjectionService {
     const desiredState =
       mode === 'SHADOW' ? EffectiveProjectionState.SHADOW : EffectiveProjectionState.PENDING;
 
+    // The second part's column follows its limit — in ACTIVE mode only: a
+    // SHADOW recompute observes and writes no limit, the first part's or this.
+    // Under the row lock taken above, so no writer of the column is lost.
+    if (secondMirrorDue) {
+      await tx.subscription.update({
+        where: { id: input.subscriptionId },
+        data: { secondTrafficLimit: second.desiredLimitGb },
+      });
+    }
+
     if (existing !== null) {
       const unchanged =
+        // A second part's column that had to be written is a change to push.
+        !secondMirrorDue &&
+        (existing.activeSecondTrafficContributionBytes ?? 0n) === second.activeContributionBytes &&
+        (existing.desiredSecondTrafficLimitBytes ?? null) === second.desiredLimitBytes &&
         existing.baselineTermId === term.id &&
         existing.baseTrafficLimitBytes === baseTraffic &&
         existing.baseDeviceLimit === baseDevice &&
@@ -243,6 +309,8 @@ export class EffectiveProjectionService {
           activeDeviceContribution,
           desiredTrafficLimitBytes: desiredTrafficLimitBytes,
           desiredDeviceLimit: desiredDeviceLimit,
+          activeSecondTrafficContributionBytes: second.activeContributionBytes,
+          desiredSecondTrafficLimitBytes: second.desiredLimitBytes,
           // SHADOW mode stays SHADOW; any desired change in ACTIVE mode
           // re-enters PENDING so the sync worker reconverges upstream.
           state: desiredState,
@@ -264,6 +332,8 @@ export class EffectiveProjectionService {
         activeDeviceContribution,
         desiredTrafficLimitBytes: desiredTrafficLimitBytes,
         desiredDeviceLimit: desiredDeviceLimit,
+        activeSecondTrafficContributionBytes: second.activeContributionBytes,
+        desiredSecondTrafficLimitBytes: second.desiredLimitBytes,
         state: desiredState,
       },
       select: this.projectionSelect(),
@@ -281,6 +351,8 @@ export class EffectiveProjectionService {
       activeDeviceContribution: true,
       desiredTrafficLimitBytes: true,
       desiredDeviceLimit: true,
+      activeSecondTrafficContributionBytes: true,
+      desiredSecondTrafficLimitBytes: true,
       state: true,
     } as const;
   }
@@ -299,6 +371,8 @@ export class EffectiveProjectionService {
       activeDeviceContribution: row.activeDeviceContribution,
       desiredTrafficLimitBytes: row.desiredTrafficLimitBytes,
       desiredDeviceLimit: row.desiredDeviceLimit,
+      activeSecondTrafficContributionBytes: row.activeSecondTrafficContributionBytes ?? 0n,
+      desiredSecondTrafficLimitBytes: row.desiredSecondTrafficLimitBytes ?? null,
       state: row.state,
       changed: row.changed ?? false,
     };

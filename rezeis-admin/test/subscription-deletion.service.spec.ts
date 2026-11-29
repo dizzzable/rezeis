@@ -23,6 +23,8 @@ interface LockedRow {
   remnawavePanelUsername: string | null;
   configUrl?: string | null;
   expiresAt?: Date | null;
+  /** The second profile of a subscription of two parts; absent on a row of one part. */
+  secondRemnawaveId?: string | null;
 }
 
 type LockedRowSeed = Partial<LockedRow> &
@@ -429,6 +431,42 @@ describe('SubscriptionDeletionService', () => {
     // the ordinary case is an alert operators stop reading.
     assert.deepStrictEqual(state.warnedEvents, []);
     assert.deepStrictEqual(state.loggedWarnings, []);
+  });
+
+  it('still queues the revocation for a second profile whose first one is no longer linked', async () => {
+    // A subscription of two parts between a lost first profile and its
+    // re-creation: nothing names the first, the second is live. The DELETE job
+    // is what removes a second profile (the worker's last step), and a DELETED
+    // row is never synced again — so without a job that profile would be left
+    // serving for a subscription nobody pays for.
+    const state = freshState({
+      id: 'sub-second-only',
+      userId: 'user-1',
+      status: SubscriptionStatus.ACTIVE,
+      remnawaveId: null,
+      remnawavePanelId: null,
+      remnawavePanelUsername: null,
+      configUrl: null,
+      secondRemnawaveId: '4472',
+    });
+    const service = buildService(state);
+
+    const result = await service.delete({ userId: 'user-1', subscriptionId: 'sub-second-only' });
+
+    assert.deepStrictEqual(result, { deleted: true });
+    assert.equal(state.updatedStatus, SubscriptionStatus.DELETED);
+    assert.equal(state.createdJobs.length, 1);
+    assert.equal(state.createdJobs[0]?.action, SyncAction.DELETE);
+    // It names no first profile: the worker reports that and goes on to the second.
+    assert.deepStrictEqual(state.createdJobs[0]?.payload, {
+      source: 'SELF_SERVICE_DELETE',
+      targetRemnawaveId: null,
+      targetRemnawavePanelId: null,
+      targetRemnawavePanelUsername: null,
+    });
+    assert.equal(state.enqueued.length, 1);
+    // Not the lost-link alert: that one is about a FIRST profile left behind.
+    assert.deepStrictEqual(state.warnedEvents, []);
   });
 
   it('reports the orphaned panel profile when a row with a lost link is retired', async () => {

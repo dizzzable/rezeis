@@ -87,6 +87,35 @@ export function matchesSubscriptionWhere<TRow extends PanelIdentityRow>(
   });
 }
 
+/** The columns the read of the rows with a second part names, and nothing else. */
+const SECOND_PART_FIELDS: readonly string[] = ['secondRemnawaveId', 'secondPart'];
+
+/** `{ OR: [{ secondRemnawaveId: … }, { secondPart: … }] }` — exactly that shape. */
+function isSecondPartRead(where: unknown): boolean {
+  if (where === null || typeof where !== 'object') return false;
+  const arms = (where as { OR?: unknown }).OR;
+  return (
+    Object.keys(where).length === 1 &&
+    Array.isArray(arms) &&
+    arms.length > 0 &&
+    arms.every(
+      (arm) =>
+        arm !== null &&
+        typeof arm === 'object' &&
+        Object.keys(arm as object).every((key) => SECOND_PART_FIELDS.includes(key)),
+    )
+  );
+}
+
+/** A row that records a second profile or carries a second part. */
+function hasSecondPart(row: unknown): boolean {
+  const columns = row as { secondRemnawaveId?: unknown; secondPart?: unknown };
+  return (
+    (columns.secondRemnawaveId !== null && columns.secondRemnawaveId !== undefined) ||
+    (columns.secondPart !== null && columns.secondPart !== undefined)
+  );
+}
+
 /**
  * Builds the `findMany` stub plus the log of what it was asked and what it
  * answered. The log is the assertion surface: "which subscriptions did this
@@ -98,16 +127,29 @@ export function subscriptionFindManyDouble<TRow extends PanelIdentityRow>(
 ): {
   readonly findMany: (args?: { where?: unknown }) => Promise<TRow[]>;
   readonly queries: readonly SubscriptionQuery<TRow>[];
+  /** The reads of the rows with a second part — a different question, kept apart. */
+  readonly secondPartReads: readonly SubscriptionQuery<TRow>[];
 } {
   const queries: SubscriptionQuery<TRow>[] = [];
+  const secondPartReads: SubscriptionQuery<TRow>[] = [];
   return {
     queries,
+    secondPartReads,
     findMany: (args?: { where?: unknown }): Promise<TRow[]> => {
       const where = args?.where;
       // A call with no `where` at all is a full-table read; it is never what
       // these detectors mean, so it fails rather than returning everything.
       if (where === undefined) {
         throw new Error('subscription-where: findMany called without a `where`');
+      }
+      // THE ROWS WITH A SECOND PART (`loadSecondProfileIndex`) are asked for by
+      // what they hold, not by a panel identity, so the read is answered here
+      // and logged apart: `queries` stays the record of which subscriptions a
+      // batch of identities selected, which is what the widening guard reads.
+      if (isSecondPartRead(where)) {
+        const matched = rows.filter(hasSecondPart);
+        secondPartReads.push({ where, matched });
+        return Promise.resolve(matched);
       }
       const matched = rows.filter((row) => matchesSubscriptionWhere(row, where));
       queries.push({ where, matched });

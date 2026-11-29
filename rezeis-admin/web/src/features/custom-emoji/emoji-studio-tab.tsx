@@ -34,6 +34,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { botConfigApi, BOT_CONFIG_KEYS, type EmojiStudioSlot } from '@/features/bot-config/bot-config-api'
 
+import { botEmojiSlotName } from './bot-emoji-slots'
 import { EmojiPreview } from './emoji-preview'
 
 interface PackEmojiLite {
@@ -180,9 +181,20 @@ function SlotRow({ slot }: { readonly slot: EmojiStudioSlot }): JSX.Element {
     saveFallback.mutate(value)
   }
 
+  // What the slot draws, for the slots the bot reads by itself: the key and
+  // «used in» are the same for SUB_TRAFFIC and SUB_TRAFFIC_2 up to a digit.
+  const name = botEmojiSlotName(slot.key)
+
   return (
     <TableRow>
-      <TableCell className="font-mono text-xs">{slot.key}</TableCell>
+      <TableCell>
+        <span className="font-mono text-xs">{slot.key}</span>
+        {name !== null && (
+          <p className="text-xs text-muted-foreground">
+            {t(name.nameKey, { defaultValue: name.defaultName })}
+          </p>
+        )}
+      </TableCell>
       <TableCell>
         {slot.usedIn.length === 0 ? (
           <span className="text-xs text-muted-foreground">{t('emojiPacksPage.studio.notUsed')}</span>

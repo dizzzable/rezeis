@@ -110,6 +110,8 @@ function importerOver(profile: ReturnType<typeof panelProfile>) {
       },
     },
     subscription: {
+      // The importer's one read of the rows with a second part (`loadSecondProfileIndex`): none here.
+      findMany: async () => [],
       findFirst: async ({ where }: { where: Record<string, unknown> }) =>
         subscriptions.find((row) => matches(row, where)) ?? null,
       update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {

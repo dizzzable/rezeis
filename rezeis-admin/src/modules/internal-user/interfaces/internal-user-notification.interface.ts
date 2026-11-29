@@ -71,4 +71,10 @@ export interface InternalUserAddOnEntitlementInterface {
    * when the panel takes it off. `null` otherwise.
    */
   readonly resetAt: string | null;
+  /**
+   * The part of a subscription of two parts a traffic add-on was bought for
+   * (`entitlementTargetPart`). Absent on a subscription of one part and on
+   * devices: the key is not sent at all.
+   */
+  readonly targetPart?: 'primary' | 'secondary';
 }

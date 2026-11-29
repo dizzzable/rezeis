@@ -170,7 +170,7 @@ function buildPrisma(opts: {
         return { id: `wa-${opts.created.length}` };
       },
     },
-    subscription: { findFirst: async () => null, create: async () => ({ id: 'sub' }), update: async () => ({ id: 'sub' }) },
+    subscription: { findMany: async () => [], findFirst: async () => null, create: async () => ({ id: 'sub' }), update: async () => ({ id: 'sub' }) },
     transaction: { findUnique: async () => null, create: async () => ({ id: 'tx' }) },
     profileSyncJob: { create: async () => ({ id: 'job' }) },
     importRecord: {

@@ -1989,6 +1989,25 @@ model Subscription {
   remnawaveLastTrafficResetAt DateTime?         @map("remnawave_last_traffic_reset_at") @db.Timestamptz(3)
   /// User-facing connect URL.
   configUrl                  String?            @map("config_url")
+  /// The plan's `secondPart` as it was issued; null for a subscription of one part.
+  secondPart                 Json?              @map("second_part")
+  /// The second part's EFFECTIVE traffic limit in GB — what its Remnawave
+  /// profile is given; `null` = unlimited (and on a subscription of one part).
+  /// `secondPart.trafficLimit` stays what the plan issued; this is that plus
+  /// whatever a traffic add-on addressed to the second part added, or what an
+  /// operator typed. Written with `secondPart` through `secondPartColumns`
+  /// (`plans/utils/plan-second-part.util.ts`).
+  secondTrafficLimit         Int?               @map("second_traffic_limit")
+  secondRemnawaveId          String?            @map("second_remnawave_id")
+  /// The SECOND Remnawave profile's own `createdAt`, stamped when the profile
+  /// is created or linked and cleared with the link. A MONTH_ROLLING profile
+  /// is reset on the day of month it was created, so a «до сброса» add-on —
+  /// whose cycle is counted from the first profile — is sold for the second
+  /// part only when both were created on the same UTC date
+  /// (`add-on-entitlements/domain/add-on-target-part.ts`). `null` = not known.
+  secondRemnawaveProfileCreatedAt DateTime?     @map("second_remnawave_profile_created_at") @db.Timestamptz(3)
+  secondConfigUrl            String?            @map("second_config_url")
+  mergedLinkToken            String?            @unique @map("merged_link_token")
   startedAt                  DateTime?          @map("started_at") @db.Timestamptz(3)
   expiresAt                  DateTime?          @map("expires_at") @db.Timestamptz(3)
   deviceType                 DeviceType?        @map("device_type")
@@ -2047,6 +2066,7 @@ model Subscription {
   /// belong to a LIVE subscription since the DELETE was enqueued?" — and
   /// deletions arrive in batches from the expired-profile sweep.
   @@index([remnawavePanelUsername])
+  @@index([secondRemnawaveId])
   @@map("subscriptions")
 }
 
@@ -2279,6 +2299,13 @@ model SubscriptionEffectiveProjection {
   activeDeviceContribution       Int                      @default(0) @map("active_device_contribution")
   desiredTrafficLimitBytes       BigInt?                  @map("desired_traffic_limit_bytes")
   desiredDeviceLimit             Int?                     @map("desired_device_limit")
+  /// The same pair for the SECOND part of a subscription of two parts: the
+  /// ACTIVE traffic add-ons addressed to it (`applicabilitySnapshot.targetPart
+  /// = 'secondary'`), kept apart from the first part's, and the limit they
+  /// make — mirrored into `Subscription.secondTrafficLimit`. `0` and `null`
+  /// (unlimited, or no second part) on every other subscription.
+  activeSecondTrafficContributionBytes BigInt             @default(0) @map("active_second_traffic_contribution_bytes")
+  desiredSecondTrafficLimitBytes       BigInt?            @map("desired_second_traffic_limit_bytes")
   state                          EffectiveProjectionState @default(SHADOW) @map("state")
   lastAppliedRevision            BigInt?                  @map("last_applied_revision")
   lastAppliedAt                  DateTime?                @map("last_applied_at") @db.Timestamptz(3)
@@ -2385,6 +2412,10 @@ model Plan {
   trialSettings        Json                  @default("{}") @map("trial_settings")
   internalSquads       String[]              @default([]) @map("internal_squads")
   externalSquad        String?               @map("external_squad")
+  /// A second part of the plan: its own squads and traffic limit, a second Remnawave
+  /// profile on every subscription of it. `{ internalSquads, trafficLimit, primaryLabel,
+  /// serverLabel, shownInApp }`; null for a plan of one part.
+  secondPart           Json?                 @map("second_part")
   /// Points cashback for a purchase of this plan. INHERIT follows the global
   /// rule; PERCENT reads `cashbackPercent`; FIXED reads the purchased
   /// duration's `PlanDuration.cashbackPoints` (a year and a month differ).
@@ -4322,6 +4353,11 @@ model SubscriptionTrafficReset {
   termId         String?  @map("term_id")
   addOnId        String?  @map("add_on_id")
   transactionId  String?  @map("transaction_id")
+  /// Which part's counter was zeroed on a subscription of two parts:
+  /// `primary` or `secondary`. `null` on a subscription of one part, and on
+  /// every row written before the parts were told apart. The free allowance
+  /// is counted over all of them — it is per subscription term, not per part.
+  part           String?  @map("part")
   performedAt    DateTime @default(now()) @map("performed_at") @db.Timestamptz(3)
 
   subscription Subscription @relation("SubscriptionTrafficResets", fields: [subscriptionId], references: [id], onDelete: Cascade)

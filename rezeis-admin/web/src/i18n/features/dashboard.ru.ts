@@ -405,6 +405,7 @@ export const ru = {
         user_subscription_extended: 'Продлена подписка',
         user_subscription_plan_migrated: 'Подписка перенесена на другой тариф',
         user_subscription_limits_changed: 'Изменены лимиты подписки',
+        user_subscription_second_part_limit_changed: 'Изменён лимит второй части подписки',
         user_subscription_lifetime_restored: 'Бессрочность подписки восстановлена',
         users_export: 'Выгрузка пользователей',
         users_registration_export: 'Выгрузка регистраций',

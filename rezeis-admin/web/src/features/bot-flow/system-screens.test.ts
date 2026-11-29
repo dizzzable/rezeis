@@ -14,11 +14,13 @@
  */
 import { describe, expect, it } from 'vitest'
 
+import { botEmojiSlotName } from '@/features/custom-emoji/bot-emoji-slots'
 import { valueAt } from '@/test/i18n-key-paths'
 
-import { BOT_MAP_DICTIONARIES } from './page-dictionaries.fixtures'
+import { BOT_MAP_DICTIONARIES, BOT_MAP_EN, BOT_MAP_RU } from './page-dictionaries.fixtures'
 
 import {
+  MAIN_MENU_EMOJI_SLOTS,
   MAIN_MENU_SYSTEM_BUTTONS,
   MAIN_MENU_TEXT_KEYS,
   SYSTEM_SCREENS,
@@ -165,6 +167,45 @@ describe('the bot’s screens without a block', () => {
     expect(MAIN_MENU_TEXT_KEYS).toContain('menu.choose_action')
     // «Меню обновилось» is edited with the main menu's texts too: it shows over the menu.
     expect(MAIN_MENU_TEXT_KEYS).toContain('menu.updated')
+  })
+
+  it('lists the emoji slots of the subscription lines: each line’s icon, then the dots', () => {
+    // reiwa `bot-message/message-builder.ts`, read on 29.11.2026: `buildProfileSummary`
+    // opens the lines with SUB_PROFILE, SUB_DEVICES, SUB_TRAFFIC and SUB_EXPIRY,
+    // `buildPartTrafficLine` opens the second traffic line of a plan of two
+    // parts with SUB_TRAFFIC_2, and a traffic line's dot is one of TRAFFIC_*.
+    expect(MAIN_MENU_EMOJI_SLOTS).toEqual([
+      'SUB_PROFILE',
+      'SUB_DEVICES',
+      'SUB_TRAFFIC',
+      'SUB_TRAFFIC_2',
+      'SUB_EXPIRY',
+      'TRAFFIC_OK',
+      'TRAFFIC_WARN',
+      'TRAFFIC_FULL',
+    ])
+  })
+
+  it('names each of those slots in both languages, and says where they are changed', () => {
+    for (const key of MAIN_MENU_EMOJI_SLOTS) {
+      const name = botEmojiSlotName(key)
+      expect(name, key).not.toBeNull()
+      if (name === null) continue
+      for (const [lng, dictionary] of BOT_MAP_DICTIONARIES) {
+        expect(typeof valueAt(dictionary, name.nameKey), `${lng}: ${key}`).toBe('string')
+      }
+      // The default a render ahead of the dictionary shows is the English name itself.
+      expect(valueAt(BOT_MAP_EN, name.nameKey), key).toBe(name.defaultName)
+    }
+    expect(valueAt(BOT_MAP_RU, 'emojiPacksPage.studio.slotNames.SUB_TRAFFIC_2')).toBe('Трафик второй части тарифа')
+    expect(valueAt(BOT_MAP_EN, 'emojiPacksPage.studio.slotNames.SUB_TRAFFIC_2')).toBe(
+      'Traffic of the plan’s second part',
+    )
+    for (const [lng, dictionary] of BOT_MAP_DICTIONARIES) {
+      for (const key of ['botFlow.mainMenu.emojiSlotsTitle', 'botFlow.mainMenu.emojiSlotsHint']) {
+        expect(typeof valueAt(dictionary, key), `${lng}: ${key}`).toBe('string')
+      }
+    }
   })
 })
 

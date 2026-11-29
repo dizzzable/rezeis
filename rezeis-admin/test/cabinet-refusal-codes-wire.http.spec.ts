@@ -155,6 +155,8 @@ interface CheckoutWorld {
   readonly provider?: () => Promise<unknown>;
   /** What the calling cabinet can show; a silent caller with no evidence gets the floor. */
   readonly audience?: CabinetView;
+  /** A subscription of a plan of two parts, both with a traffic limit, the second profile linked. */
+  readonly twoParts?: boolean;
 }
 
 /**
@@ -196,6 +198,12 @@ function addOnCheckout(world: CheckoutWorld): {
         createdAt: startedAt,
         expiresAt: endsAt,
         remnawaveProfileCreatedAt: null,
+        secondPart:
+          world.twoParts === true
+            ? { internalSquads: ['squad-bypass'], trafficLimit: 50, primaryLabel: 'Обычные', serverLabel: 'Обход', shownInApp: 'secondary' }
+            : null,
+        secondTrafficLimit: world.twoParts === true ? 50 : null,
+        secondRemnawaveId: world.twoParts === true ? '77' : null,
       }),
     },
     // Ends where the subscription does, so the checkout aligns nothing.
@@ -234,6 +242,8 @@ function addOnCheckout(world: CheckoutWorld): {
         id: 'tx-1',
         paymentId: 'pay-1',
         createdAt: new Date(now),
+        // The draft it updates, when one was made.
+        ...drafts[0],
         ...args.data,
       }),
     },
@@ -307,6 +317,37 @@ describe('POST /api/internal/add-ons/purchase: the add-on checkout refusals on t
       status: 400,
       code: 'ADDON_LIFETIME_UNAVAILABLE',
       message: 'This add-on ends at the next traffic reset, which the calling cabinet cannot show; update Reiwa',
+    });
+    assert.deepEqual(drafts, [], 'refused before any draft');
+  });
+
+  it('carries ADDON_TARGET_PART_REQUIRED at 400: traffic for a subscription of two parts, and the page named neither', async () => {
+    const { app, drafts } = await checkoutRoute({ addOn: 'EXTRA_TRAFFIC', twoParts: true });
+
+    const response = await request(app.getHttpServer()).post(PURCHASE_ROUTE).send(PURCHASE);
+
+    assertForwarded(response, {
+      status: 400,
+      code: 'ADDON_TARGET_PART_REQUIRED',
+      message: 'This subscription has two parts and both can take this add-on: say which one it is for (targetPart)',
+    });
+    assert.deepEqual(drafts, [], 'refused before any draft');
+
+    // The same page, the part named: the pipe lets `targetPart` through and the draft is made for it.
+    const named = await request(app.getHttpServer()).post(PURCHASE_ROUTE).send({ ...PURCHASE, targetPart: 'secondary' });
+    assert.equal(named.status, 201, named.text);
+    assert.equal((drafts[0]?.['planSnapshot'] as Record<string, unknown>)['targetPart'], 'secondary');
+  });
+
+  it('carries ADDON_TARGET_PART_UNAVAILABLE at 400: the second part named on a subscription of one part', async () => {
+    const { app, drafts } = await checkoutRoute({ addOn: 'EXTRA_TRAFFIC' });
+
+    const response = await request(app.getHttpServer()).post(PURCHASE_ROUTE).send({ ...PURCHASE, targetPart: 'secondary' });
+
+    assertForwarded(response, {
+      status: 400,
+      code: 'ADDON_TARGET_PART_UNAVAILABLE',
+      message: 'This add-on cannot be applied to the requested part of this subscription',
     });
     assert.deepEqual(drafts, [], 'refused before any draft');
   });

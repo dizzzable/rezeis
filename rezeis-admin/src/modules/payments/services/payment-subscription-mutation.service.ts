@@ -36,6 +36,7 @@ import { planNameMetadata, planNamesMetadata } from '../../../common/utils/plan-
 import { type AddOnRolloutFlags, readAddOnRolloutFlags } from '../../add-on-entitlements/add-on-rollout.config';
 import { type AddOnQuote, readAddOnQuote } from '../../add-on-entitlements/domain/add-on-quote';
 import { GIB_BYTES } from '../../add-on-entitlements/domain/cutover-baseline';
+import { carrySecondPartOntoPlan } from '../../add-on-entitlements/domain/second-part-limit';
 import {
   nextRemnawaveReset,
   planResetEpoch,
@@ -50,6 +51,7 @@ import {
   resolveConfiguredEntitlementBaseline,
   resolvePlanChangeLimitCarryInTransaction,
   resolveRecordedAddOnContribution,
+  resolveRecordedSecondPartContribution,
 } from '../../add-on-entitlements/services/configured-baseline.util';
 import {
   bindResetEpochWindow,
@@ -73,8 +75,15 @@ import {
   ADD_ON_NOT_APPLIED_OTHER_NOTICE_TYPE,
 } from '../../notifications/catalog/default-templates.catalog';
 import { UserNotificationsService } from '../../notifications/services/user-notifications.service';
+import {
+  isSecondPartFinite,
+  readAddOnTargetPart,
+  secondPartSharesResetCycle,
+  type AddOnTargetPart,
+} from '../../add-on-entitlements/domain/add-on-target-part';
 import { displayPlanName } from '../../plans/utils/plan-deletion.util';
 import { readTrialSettings } from '../../plans/utils/trial-settings.util';
+import { readPlanSecondPart, secondPartColumns } from '../../plans/utils/plan-second-part.util';
 import {
   patchSnapshotNumeric,
   resolveInheritedPlanLimitRefresh,
@@ -1411,6 +1420,18 @@ export class PaymentSubscriptionMutationService {
         // lifted a LIMITED one with no traffic reset. The operator is asked to
         // refund it (the completion's note and card line).
         const boughtNothing = pricedBeforeUpgrade !== null && renewedDays === 0;
+        // The second part follows the plan wherever the squads above do
+        // (`resolveSecondPartRenewalInTransaction`), and from the LIVE plan: the
+        // paid draft's snapshot (`plan`) froze the limits and squads the
+        // customer was quoted, and no second part. A plan row that is gone
+        // refreshes nothing — not knowing the plan's second part is no reason
+        // to take the customer's away.
+        const secondPartRefresh =
+          inheritedLimitRefresh === null ||
+          inheritedLimitRefresh.columns.internalSquads === undefined ||
+          livePlan === null
+            ? null
+            : await this.resolveSecondPartRenewalInTransaction(transactionClient, lockedSubscription, livePlan);
         const renewedSubscription = await transactionClient.subscription.update({
           where: { id: currentSubscription.id },
           data: {
@@ -1421,6 +1442,7 @@ export class PaymentSubscriptionMutationService {
               ? {}
               : { planSnapshot: planSnapshotWrite as Prisma.InputJsonValue }),
             ...(inheritedLimitRefresh === null ? {} : inheritedLimitRefresh.columns),
+            ...(secondPartRefresh === null ? {} : secondPartRefresh),
           },
         });
         // «Подписка продлена» only for a line that renewed something.
@@ -1707,6 +1729,13 @@ export class PaymentSubscriptionMutationService {
         // right after the commit (`performPaidTrafficReset`). A run that dies
         // before it answers leaves the job for `settlePaidTrafficResets`: a
         // paid reset is never a log line, nor nothing at all.
+        //
+        // ON TWO PARTS THE RESET IS OF THE PART THAT WAS BOUGHT. The marker's
+        // `targetPart` goes onto the job (`part`), and both performers obey
+        // it: this run's own attempt, and the profile-sync worker that takes
+        // the job over when Remnawave could not be reached
+        // (`ProfileSyncProcessor`, `readTrafficResetPart`). No part — a
+        // subscription of one part — is the job as it always was.
         const resetJob = await tx.profileSyncJob.create({
           data: {
             subscriptionId: subscription.id,
@@ -1720,11 +1749,17 @@ export class PaymentSubscriptionMutationService {
               transactionId: transaction.id,
               addOnId: marker.addOnId,
               held: true,
+              ...(marker.targetPart === undefined ? {} : { part: marker.targetPart }),
             } as Prisma.InputJsonObject,
           },
           select: { id: true },
         });
-        resetTarget = { subscriptionId: subscription.id, addOnId: marker.addOnId, jobId: resetJob.id };
+        resetTarget = {
+          subscriptionId: subscription.id,
+          addOnId: marker.addOnId,
+          jobId: resetJob.id,
+          ...(marker.targetPart === undefined ? {} : { part: marker.targetPart }),
+        };
         // No limit changed, so nothing to push — but a sync job is still queued
         // so the profile is re-read afterwards and the panel's own counter and
         // ours cannot silently disagree about what just happened.
@@ -1835,6 +1870,40 @@ export class PaymentSubscriptionMutationService {
         // path — the operator's card, the customer's notice, no sale announced.
         addedNothing = 'INCOHERENT_VALUE';
         quoteNote = { kind: 'NOT_APPLIED', reason: 'INCOHERENT_VALUE' };
+      } else if (marker.addOnType === AddOnType.EXTRA_TRAFFIC && marker.targetPart === 'secondary') {
+        // ── FOR THE SECOND PART: ITS OWN COLUMN, AND NEVER THE FIRST PART'S ──
+        //
+        // The customer chose the second part's servers, so the gigabytes go to
+        // `secondTrafficLimit` — what the second Remnawave profile is given
+        // (`SecondProfileSyncService`, run by the sync job below) — under the
+        // same guards as the first part's column: unlimited is left unlimited,
+        // and a column that is already an anomaly is not written.
+        //
+        // A subscription that LOST its second part between the checkout and
+        // this capture (a plan change to a plan of one part) has nowhere to
+        // put them. They are not given to the first part instead — that is not
+        // what was sold, and on an unlimited first part it would be nothing at
+        // all: the payment is recorded as not applied, and the operator's card
+        // and the customer's notice say so.
+        if (readPlanSecondPart(subscription.secondPart) === null) {
+          updatedSubscription = subscription;
+          addedNothing = 'TARGET_PART_GONE';
+          quoteNote = { kind: 'NOT_APPLIED', reason: 'TARGET_PART_GONE' };
+        } else {
+          const next =
+            subscription.secondTrafficLimit === null ? null : subscription.secondTrafficLimit + marker.addOnValue;
+          if (next === null || next < 1) {
+            updatedSubscription = subscription;
+            addedNothing = 'UNLIMITED_BASELINE';
+          } else {
+            updatedSubscription = await tx.subscription.update({
+              where: { id: subscription.id },
+              // A relational `increment`, for the first part's reason: the row
+              // was read without `FOR UPDATE`.
+              data: { secondTrafficLimit: { increment: marker.addOnValue } },
+            });
+          }
+        }
       } else if (marker.addOnType === AddOnType.EXTRA_TRAFFIC) {
         // A whole positive increment onto a non-negative column can never
         // produce `0`. The extra `< 1` test covers the one way it still could:
@@ -1882,6 +1951,7 @@ export class PaymentSubscriptionMutationService {
             paymentId: transaction.paymentId,
             addOnType: marker.addOnType,
             addOnValue: marker.addOnValue,
+            ...(marker.targetPart === undefined ? {} : { targetPart: marker.targetPart }),
           } as Prisma.InputJsonObject,
         },
       });
@@ -2100,6 +2170,7 @@ export class PaymentSubscriptionMutationService {
         termId,
         addOnId: target.addOnId,
         transactionId: transaction.id,
+        ...(target.part === undefined ? {} : { part: target.part }),
       });
     } catch (error: unknown) {
       // Whether Remnawave reset it is not known: the worker tries again, and a
@@ -2438,6 +2509,8 @@ export class PaymentSubscriptionMutationService {
           termId: term?.id ?? null,
           addOnId: typeof payload['addOnId'] === 'string' ? payload['addOnId'] : null,
           transactionId: typeof payload['transactionId'] === 'string' ? payload['transactionId'] : null,
+          // The part the worker zeroed (`readTrafficResetPart`): the job's own.
+          part: readAddOnTargetPart(payload['part']),
           performedAt: job.completedAt ?? now,
         },
       });
@@ -2769,17 +2842,60 @@ export class PaymentSubscriptionMutationService {
     // fulfillment IS stamped, no ledger row is created, and the whole
     // transaction is the add-on, so the transaction row itself remains the
     // durable record a refund is made against.
-    const baseline = await resolveConfiguredEntitlementBaseline(tx, {
-      subscriptionId: subscription.id,
-      term,
-      subscription,
-    });
-    if (!isBaselineExtendable(marker.addOnType, baseline)) {
-      this.logger.warn(
-        `Add-on ${marker.addOnId} captured against an unlimited baseline for subscription ` +
-          `${subscription.id} (payment ${transaction.paymentId}); fulfillment recorded as a no-op`,
-      );
-      return { ...(await this.recordAddOnLedgerNoOp(tx, transaction, subscription)), quoteNote: null };
+    //
+    // ── FOR THE SECOND PART, THE SAME QUESTION ABOUT THE SECOND PART ──────
+    //
+    // Traffic bought for the second part of a subscription of two parts
+    // (`marker.targetPart`) is judged against the second part's own limit, as
+    // the offer and the checkout judged it (`add-on-target-part.ts`), and
+    // never against the first part's baseline: the first may be unlimited
+    // while the second is what the customer is topping up. Three verdicts,
+    // each the one the first part's has:
+    //  - the subscription has LOST its second part since the checkout: not
+    //    applied, the operator's card — never given to the first part;
+    //  - the second part is unlimited now: the recorded no-op;
+    //  - «до сброса» on a rolling plan whose second profile no longer resets
+    //    on the first one's day (made again since the checkout): not applied —
+    //    it would come off on a day the second counter was not zeroed.
+    const forSecondPart = isTraffic && marker.targetPart === 'secondary';
+    if (forSecondPart) {
+      if (readPlanSecondPart(subscription.secondPart) === null) {
+        return notApplied('TARGET_PART_GONE', subscription);
+      }
+      if (!isSecondPartFinite(subscription.secondTrafficLimit)) {
+        this.logger.warn(
+          `Add-on ${marker.addOnId} captured against an unlimited second part of subscription ` +
+            `${subscription.id} (payment ${transaction.paymentId}); fulfillment recorded as a no-op`,
+        );
+        return { ...(await this.recordAddOnLedgerNoOp(tx, transaction, subscription)), quoteNote: null };
+      }
+      if (
+        resetQuoted &&
+        !secondPartSharesResetCycle({
+          trafficResetStrategy: term.trafficResetStrategy,
+          resetAnchorAt: saleResetAnchor(
+            term.trafficResetStrategy,
+            term.resetAnchorAt,
+            subscription.remnawaveProfileCreatedAt ?? null,
+          ),
+          second: subscription,
+        })
+      ) {
+        return notApplied('SECOND_PART_RESET_DIFFERS', subscription);
+      }
+    } else {
+      const baseline = await resolveConfiguredEntitlementBaseline(tx, {
+        subscriptionId: subscription.id,
+        term,
+        subscription,
+      });
+      if (!isBaselineExtendable(marker.addOnType, baseline)) {
+        this.logger.warn(
+          `Add-on ${marker.addOnId} captured against an unlimited baseline for subscription ` +
+            `${subscription.id} (payment ${transaction.paymentId}); fulfillment recorded as a no-op`,
+        );
+        return { ...(await this.recordAddOnLedgerNoOp(tx, transaction, subscription)), quoteNote: null };
+      }
     }
 
     const now = new Date();
@@ -2857,7 +2973,11 @@ export class PaymentSubscriptionMutationService {
       valuePerUnit: marker.addOnValue,
       totalValue,
       lifetime: marker.lifetime,
-      applicabilitySnapshot: {},
+      // The part of a subscription of two parts the entitlement counts for:
+      // what the projection reads to keep the second part's add-ons out of
+      // the first part's sum (`EffectiveProjectionService`). Empty on a
+      // subscription of one part and on devices, as it always was.
+      applicabilitySnapshot: marker.targetPart === undefined ? {} : { targetPart: marker.targetPart },
       unitAmount: transaction.amount,
       totalAmount: transaction.amount,
       currency: transaction.currency,
@@ -2886,7 +3006,8 @@ export class PaymentSubscriptionMutationService {
     });
 
     // Mirror the desired effective limits into the limit columns: they are what
-    // the profile sync pushes to Remnawave.
+    // the profile sync pushes to Remnawave. (The second part's column is
+    // mirrored by the recompute itself; the row read back below carries it.)
     const mirroredTraffic =
       projection.desiredTrafficLimitBytes === null
         ? null
@@ -2911,6 +3032,7 @@ export class PaymentSubscriptionMutationService {
           entitlementId: created.entitlementId,
           addOnType: marker.addOnType,
           addOnValue: marker.addOnValue,
+          ...(marker.targetPart === undefined ? {} : { targetPart: marker.targetPart }),
         } as Prisma.InputJsonObject,
       },
     });
@@ -3076,6 +3198,7 @@ export class PaymentSubscriptionMutationService {
           deviceLimit: input.purchasedPlan.deviceLimit,
           internalSquads: input.purchasedPlan.internalSquads,
           externalSquad: input.purchasedPlan.externalSquad,
+          ...secondPartColumns(readPlanSecondPart(input.purchasedPlan.secondPart)),
           deviceType: resolveDeviceType(input.transaction.deviceTypes),
           startedAt: now,
           expiresAt: calculateExpiry(now, input.selectedDurationDays),
@@ -3410,6 +3533,26 @@ export class PaymentSubscriptionMutationService {
       // now and lifted a LIMITED one with no traffic reset. The operator is
       // asked to refund it (the completion's note and card line).
       const boughtNothing = pricedBeforeUpgrade !== null && renewedDays === 0;
+      // ── THE SECOND PART FOLLOWS THE PLAN WHERE THE COLUMNS ABOVE DO ───────
+      //
+      // A renewal that refreshes the subscription from its plan refreshes the
+      // second part too (`carrySecondPartOntoPlan`): the part's squads, labels
+      // and issued limit become the plan's — a plan that gained a second part
+      // gives it, one that lost it takes it away — and the effective limit is
+      // reset to the plan's, plus the still-live add-ons of the second part,
+      // unless it is the subscription's own (an operator's number, a legacy
+      // add-on's permanent increment), which a renewal leaves alone exactly as
+      // it leaves an overridden `trafficLimit`. Skipped where the limit refresh
+      // is: a renewal that keeps the plan the subscription is on — and where
+      // the squads are the operator's own, since the second part goes with them.
+      const secondPartRefresh =
+        inheritedLimitRefresh === null || inheritedLimitRefresh.columns.internalSquads === undefined
+          ? null
+          : await this.resolveSecondPartRenewalInTransaction(
+              transactionClient,
+              lockedSubscription,
+              input.purchasedPlan,
+            );
       const renewedSubscription = await transactionClient.subscription.update({
         where: { id: currentSubscription.id },
         data: {
@@ -3420,6 +3563,7 @@ export class PaymentSubscriptionMutationService {
             ? {}
             : { planSnapshot: planSnapshotWrite as Prisma.InputJsonValue }),
           ...(inheritedLimitRefresh === null ? {} : inheritedLimitRefresh.columns),
+          ...(secondPartRefresh === null ? {} : secondPartRefresh),
         },
       });
       const syncJob = await transactionClient.profileSyncJob.create({
@@ -3467,6 +3611,37 @@ export class PaymentSubscriptionMutationService {
     });
 
     return result;
+  }
+
+  /**
+   * The second part's two columns as a move onto `plan` writes them
+   * (`carrySecondPartOntoPlan`) — `null` when neither the subscription nor the
+   * plan has a second part, which is nearly every renewal and costs no query.
+   * Under the subscription's row lock, which the caller holds.
+   */
+  private async resolveSecondPartMoveInTransaction(
+    tx: Prisma.TransactionClient,
+    subscription: Pick<Subscription, 'id' | 'secondPart' | 'secondTrafficLimit'>,
+    plan: Pick<Plan, 'secondPart'>,
+    move: 'RENEWAL' | 'PLAN_CHANGE',
+  ): Promise<ReturnType<typeof secondPartColumns> | null> {
+    const planPart = readPlanSecondPart(plan.secondPart);
+    if (planPart === null && readPlanSecondPart(subscription.secondPart) === null) return null;
+    return carrySecondPartOntoPlan({
+      current: subscription,
+      plan: planPart,
+      recordedContributionBytes: await resolveRecordedSecondPartContribution(tx, subscription.id),
+      move,
+    });
+  }
+
+  /** {@link resolveSecondPartMoveInTransaction} for a renewal on `plan`. */
+  private resolveSecondPartRenewalInTransaction(
+    tx: Prisma.TransactionClient,
+    subscription: Pick<Subscription, 'id' | 'secondPart' | 'secondTrafficLimit'>,
+    plan: Pick<Plan, 'secondPart'>,
+  ): Promise<ReturnType<typeof secondPartColumns> | null> {
+    return this.resolveSecondPartMoveInTransaction(tx, subscription, plan, 'RENEWAL');
   }
 
   /**
@@ -3738,9 +3913,21 @@ export class PaymentSubscriptionMutationService {
         trafficLimitStrategy: input.plan.trafficLimitStrategy,
         internalSquads: input.plan.internalSquads,
         externalSquad: input.plan.externalSquad,
+        // The plan's second part as this renewal bought it: what the term
+        // gives the subscription when it starts
+        // (`EntitlementBoundaryService.activateDueScheduledTerm`). `null` is a
+        // plan of one part — said, so that a term which says nothing (minted
+        // before the key) can be told apart and read from its plan instead.
+        // A plan read from a paid draft's snapshot (a combined renewal) does
+        // not know its second part at all and says nothing for the same
+        // reason: written as `null`, the term would take the customer's second
+        // part away when it starts.
+        ...(input.plan.secondPart === undefined
+          ? {}
+          : { secondPart: readPlanSecondPart(input.plan.secondPart) }),
         selectedDurationDays: input.durationDays,
         snapshotSource: 'RENEWAL_TERM',
-      } as Prisma.InputJsonValue,
+      } as unknown as Prisma.InputJsonValue,
       startsAt,
       endsAt,
       baseTrafficLimitBytes,
@@ -4220,6 +4407,18 @@ export class PaymentSubscriptionMutationService {
         currentSubscription.id,
         input.purchasedPlan,
       );
+      // The same for the second part's own limit: what it held above what the
+      // old plan issued — a legacy add-on, an operator's raise — carries onto
+      // the new plan's part, and the live add-ons of the second part stay on
+      // top (`carrySecondPartOntoPlan`). A plan of one part takes the second
+      // part away, and a subscription that had none gets the plan's as issued.
+      const secondPartCarry =
+        (await this.resolveSecondPartMoveInTransaction(
+          transactionClient,
+          currentSubscription,
+          input.purchasedPlan,
+          'PLAN_CHANGE',
+        )) ?? secondPartColumns(null);
       let upgradedSubscription = await transactionClient.subscription.update({
         where: { id: currentSubscription.id },
         data: {
@@ -4245,6 +4444,7 @@ export class PaymentSubscriptionMutationService {
           deviceLimit: carry.columns.deviceLimit,
           internalSquads: input.purchasedPlan.internalSquads,
           externalSquad: input.purchasedPlan.externalSquad,
+          ...secondPartCarry,
           startedAt: now,
           expiresAt,
         },
@@ -4554,6 +4754,13 @@ interface AddOnMarker {
   readonly sourceLineKey?: string;
   /** What the checkout quoted (`add-on-quote.ts`); absent on a draft made before quotes were written. */
   readonly quote?: AddOnQuote;
+  /**
+   * The part of a subscription of two parts the purchase is for
+   * (`add-on-target-part.ts`): extra traffic and a traffic reset only. Absent
+   * on a subscription of one part, on devices and on every earlier draft —
+   * which is the first part, the subscription's own columns.
+   */
+  readonly targetPart?: AddOnTargetPart;
 }
 
 export function isAddOnTransaction(transaction: Transaction): boolean {
@@ -4597,6 +4804,7 @@ function readAddOnMarker(transaction: Transaction): AddOnMarker | null {
   const sourceLineKey = snapshot['sourceLineKey'];
   const name = snapshot['name'];
   const quote = readAddOnQuote(snapshot);
+  const targetPart = readAddOnTargetPart(snapshot['targetPart']);
   return {
     addOnId,
     addOnType: addOnTypeRaw,
@@ -4607,6 +4815,7 @@ function readAddOnMarker(transaction: Transaction): AddOnMarker | null {
     lifetime,
     sourceLineKey: typeof sourceLineKey === 'string' && sourceLineKey.length > 0 ? sourceLineKey : undefined,
     ...(quote === null ? {} : { quote }),
+    ...(targetPart === null ? {} : { targetPart }),
   };
 }
 
@@ -4655,7 +4864,11 @@ type AddOnNotAppliedReason =
   | 'INCOHERENT_VALUE'
   | 'NO_END'
   | 'ENDED_BEFORE_CAPTURE'
-  | 'RESET_NOT_PERFORMED';
+  | 'RESET_NOT_PERFORMED'
+  /** Bought for the second part of a subscription that has since lost it (a plan of one part). */
+  | 'TARGET_PART_GONE'
+  /** «До сброса» for a second part whose profile no longer resets on the first one's day. */
+  | 'SECOND_PART_RESET_DIFFERS';
 
 /** Something about an add-on's capture the operator must hear about. */
 type AddOnQuoteNote =
@@ -4675,6 +4888,8 @@ const ADD_ON_NOT_APPLIED_WHY: Readonly<Record<AddOnNotAppliedReason, string>> = 
   NO_END: 'у неё нет даты окончания: ни сброса трафика, ни конца подписки',
   ENDED_BEFORE_CAPTURE: 'оплата пришла уже после окончания её срока',
   RESET_NOT_PERFORMED: 'сбросить трафик не удалось',
+  TARGET_PART_GONE: 'у подписки больше нет второй части, для которой она куплена',
+  SECOND_PART_RESET_DIFFERS: 'профиль второй части теперь сбрасывает трафик в другой день, чем первая',
 };
 
 /** Why Remnawave did not reset a paid «Обнулить трафик», in the words the operator reads. */
@@ -4698,6 +4913,8 @@ interface PaidResetTarget {
   readonly subscriptionId: string;
   readonly addOnId: string;
   readonly jobId: string;
+  /** The part of a subscription of two parts the reset was bought for; absent on one part. */
+  readonly part?: AddOnTargetPart;
 }
 
 /**

@@ -15,6 +15,7 @@ import {
   SystemEventsService,
 } from '../../../common/services/system-events.service';
 import { entitlementEndBound } from '../../add-on-entitlements/domain/add-on-lifetime';
+import { entitlementTargetPart } from '../../add-on-entitlements/domain/add-on-target-part';
 import { AccessModeGuard } from '../../settings/services/access-mode-guard.service';
 import { SettingsService } from '../../settings/services/settings.service';
 import { UserIpObservationService } from '../../device-intelligence/services/user-ip-observation.service';
@@ -636,8 +637,11 @@ export class InternalUserEdgeService {
     const userId = await this.resolveUserId(telegramId);
     const subscriptions = await this.prismaService.subscription.findMany({
       where: { userId },
-      select: { id: true },
+      // `secondPart`: on a subscription of two parts a traffic add-on is shown
+      // with the part it was bought for (`entitlementTargetPart`).
+      select: { id: true, secondPart: true },
     });
+    const secondPartOf = new Map(subscriptions.map((subscription) => [subscription.id, subscription.secondPart]));
     const displayTimeZone = await this.readDisplayTimeZone();
     if (subscriptions.length === 0) {
       return { entitlements: [], displayTimeZone };
@@ -695,6 +699,10 @@ export class InternalUserEdgeService {
           expiresAt: entitlement.expiresAt === null ? null : entitlement.expiresAt.toISOString(),
           endsBound,
           resetAt: endsBound === 'reset' && epochPlannedEndsAt !== null ? epochPlannedEndsAt.toISOString() : null,
+          ...(() => {
+            const targetPart = entitlementTargetPart(entitlement, secondPartOf.get(entitlement.subscriptionId));
+            return targetPart === undefined ? {} : { targetPart };
+          })(),
         };
       }),
       displayTimeZone,

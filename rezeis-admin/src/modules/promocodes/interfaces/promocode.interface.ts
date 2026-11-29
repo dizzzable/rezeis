@@ -3,6 +3,8 @@ import {
   PromocodeRewardType,
 } from '@prisma/client';
 
+import type { PlanSecondPart } from '../../plans/utils/plan-second-part.util';
+
 /**
  * Plan snapshot stored inside `Promocode.plan` for SUBSCRIPTION rewards.
  *
@@ -29,6 +31,13 @@ export interface PromocodePlanSnapshotInterface {
    * promocodes stored before the field existed simply have no icon.
    */
   readonly icon?: string | null;
+  /**
+   * The plan's second part, frozen with `internalSquads` when the snapshot was
+   * taken; the subscription a SUBSCRIPTION reward mints gets it the way it gets
+   * the squads. Absent — so on every snapshot taken before plans had one — for
+   * a plan of one part.
+   */
+  readonly secondPart?: PlanSecondPart;
 }
 
 export interface PromocodeInterface {

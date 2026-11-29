@@ -27,6 +27,10 @@ import {
   readProfileOwnerMarker,
   readProfileOwnerMarkers,
 } from '../../profile-sync/panel-owner-marker';
+import {
+  loadSecondProfileIndex,
+  secondProfileCandidateOf,
+} from '../../profile-sync/second-profile-ownership.util';
 
 export interface RemnawaveImportSummary {
   readonly importRecordId: string;
@@ -251,8 +255,23 @@ export class RemnawaveImporterService {
     // deleting exactly these users (and their cascaded subs/web-accounts).
     const createdUserIds: string[] = [];
 
+    // THE SECOND PROFILE OF A SUBSCRIPTION OF TWO PARTS IS NOT A CUSTOMER
+    // (`second-profile-ownership.util.ts`). It carries no contact and no
+    // `reiwa_id` line, so this loop would make an account for it and a
+    // subscription beside the one it is half of. Skipped on either proof — a
+    // row records its id, or its description is the sync's — so one whose link
+    // was never written is not imported either. Read once for the run: the
+    // column has no index, and a question per profile was a table scan each.
+    // Before the loop and outside its `try`: a read that fails refuses the
+    // import whole, where a failure per row would have imported them all.
+    const secondProfiles = await loadSecondProfileIndex(this.prismaService);
+
     for (const panelUser of panelUsers) {
       try {
+        if (secondProfiles.isSecondProfile(secondProfileCandidateOf(panelUser))) {
+          skipped += 1;
+          continue;
+        }
         // A profile an interrupted CREATE is still linking is that CREATE's —
         // see `pendingCreateClaim`. Asked before anything is matched, so not
         // even an account is made for it.

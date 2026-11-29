@@ -190,7 +190,7 @@ describe('the Stealthnet balance import writes through the wallet', () => {
     const recorded: Array<{ op: string; args: unknown }> = [];
     const model = {
       ...walletFakes(row, recorded),
-      subscription: { findFirst: async () => null, update: async () => undefined },
+      subscription: { findMany: async () => [], findFirst: async () => null, update: async () => undefined },
       importRecord: { create: async () => ({ id: 'import-1' }) },
     };
     const client = {

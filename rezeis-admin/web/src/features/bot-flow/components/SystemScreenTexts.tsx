@@ -78,7 +78,8 @@ const KEY_CAPTIONS: Readonly<Record<string, string>> = {
   'profile.subscription': 'botFlow.screenTexts.captions.subscriptionLine',
   'profile.devices': 'botFlow.screenTexts.captions.subscriptionLine',
   'profile.devices_unlimited': 'botFlow.screenTexts.captions.subscriptionLine',
-  'profile.traffic': 'botFlow.screenTexts.captions.subscriptionLine',
+  // Not in the two traffic lines of a plan of two parts: the plan captions those.
+  'profile.traffic': 'botFlow.screenTexts.captions.trafficLine',
   'profile.unlimited': 'botFlow.screenTexts.captions.subscriptionLine',
   'profile.until': 'botFlow.screenTexts.captions.subscriptionLine',
   'common.not_available': 'botFlow.screenTexts.captions.subscriptionLine',

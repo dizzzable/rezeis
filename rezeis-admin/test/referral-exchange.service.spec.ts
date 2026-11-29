@@ -226,7 +226,8 @@ describe('ReferralPointsExchangeService', () => {
     assert.deepStrictEqual(txCalls, []);
   });
 
-  it('mints a single-use gift promo code with a complete plan snapshot and charges exactly the points cost', async () => {
+  /** Exchanges points for a gift code of `plan-x`; `planExtras` are further columns of that plan's row. */
+  async function mintGiftCode(planExtras: Record<string, unknown> = {}) {
     const giftSettings = {
       points_exchange: {
         exchange_enabled: true,
@@ -264,6 +265,7 @@ describe('ReferralPointsExchangeService', () => {
             trafficLimitStrategy: 'NO_RESET',
             internalSquads: ['squad-1'],
             externalSquad: null,
+            ...planExtras,
           }),
         },
         promocode: {
@@ -280,6 +282,11 @@ describe('ReferralPointsExchangeService', () => {
     // User typed 1000 points, but a gift is a fixed-price item: charge exactly
     // points_cost (500) and mint one code.
     const result = await service.executeExchange({ userId: 'user-1', type: 'GIFT_SUBSCRIPTION', points: 1000 });
+    return { result, txCalls };
+  }
+
+  it('mints a single-use gift promo code with a complete plan snapshot and charges exactly the points cost', async () => {
+    const { result, txCalls } = await mintGiftCode();
 
     assert.equal(result.success, true);
     assert.equal(result.value, 1);
@@ -306,6 +313,23 @@ describe('ReferralPointsExchangeService', () => {
       externalSquad: null,
       duration: 30,
     });
+  });
+
+  it('freezes the second part of a gift plan of two parts into the code, beside its squads', async () => {
+    const secondPart = {
+      internalSquads: ['squad-bypass'],
+      trafficLimit: null,
+      primaryLabel: 'Обычные',
+      serverLabel: 'Обход',
+      shownInApp: 'primary',
+    };
+
+    const { txCalls } = await mintGiftCode({ secondPart });
+
+    const created = txCalls.find((c) => Array.isArray(c) && c[0] === 'promocode.create') as [string, { data: { plan: Record<string, unknown> } }];
+    assert.deepStrictEqual(created[1].data.plan['secondPart'], secondPart);
+    assert.deepStrictEqual(created[1].data.plan['internalSquads'], ['squad-1']);
+    assert.equal(created[1].data.plan['duration'], 30);
   });
 
   it('clamps the cumulative personal discount to the configured cap', async () => {
