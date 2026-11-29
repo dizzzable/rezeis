@@ -15,6 +15,8 @@ import {
   secondProfileCandidateOf,
   SecondProfileIndex,
 } from '../src/modules/profile-sync/second-profile-ownership.util';
+import { readProfileOwnerMarker } from '../src/modules/profile-sync/panel-owner-marker';
+import { assertPanelProfileOwnership } from '../src/modules/profile-sync/profile-sync.processor';
 import {
   SecondProfileSyncService,
   secondProfileUsername,
@@ -109,6 +111,26 @@ describe('the name and the description of a second profile', () => {
     assert.equal(
       couldBeSecondProfile(secondProfileCandidateOf({ id: 5, username: 'renamed', description: 'Rezeis: вторая часть ivan' })),
       true,
+    );
+  });
+});
+
+describe('the automatic links that go by the reiwa_id line', () => {
+  // The panel-link walk and the duplicate merge link a profile only when its
+  // description PROVES the row's customer (`assertPanelProfileOwnership`), and
+  // the description the sync writes names a profile, not a customer. So
+  // neither can hand a second profile to a subscription as its own: this pins
+  // that the two spellings never start to overlap.
+  it('refuse the description the sync writes: it proves no owner', () => {
+    const description = `${SECOND_PROFILE_DESCRIPTION_PREFIX}ivan`;
+    assert.equal(readProfileOwnerMarker(description), null);
+    assert.throws(
+      () => assertPanelProfileOwnership('ivan-2', description, 'user-1'),
+      /has no 'reiwa_id: <id>' line naming its owner/,
+    );
+    // Even a first profile literally named `reiwa_id: user-1` does not forge it.
+    assert.throws(() =>
+      assertPanelProfileOwnership('x-2', `${SECOND_PROFILE_DESCRIPTION_PREFIX}reiwa_id: user-1`, 'user-1'),
     );
   });
 });
