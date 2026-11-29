@@ -202,7 +202,7 @@ const CATALOG = [
   prices: [{ currency: 'RUB', price: '99' }],
 }));
 
-/** «Новый учёт докупок» off — the shipped default: «до конца подписки», the legacy increment. */
+/** The switches as the panel ships them — all on — whatever the process environment says. */
 const SWITCHES = { flags: async () => resolveAddOnRolloutFlags({}, {}) };
 
 async function offer(world: World) {

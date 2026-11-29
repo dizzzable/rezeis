@@ -1840,6 +1840,40 @@ export class PaymentSubscriptionMutationService {
         // path — the operator's card, the customer's notice, no sale announced.
         addedNothing = 'INCOHERENT_VALUE';
         quoteNote = { kind: 'NOT_APPLIED', reason: 'INCOHERENT_VALUE' };
+      } else if (marker.addOnType === AddOnType.EXTRA_TRAFFIC && marker.targetPart === 'secondary') {
+        // ── FOR THE SECOND PART: ITS OWN COLUMN, AND NEVER THE FIRST PART'S ──
+        //
+        // The customer chose the second part's servers, so the gigabytes go to
+        // `secondTrafficLimit` — what the second Remnawave profile is given
+        // (`SecondProfileSyncService`, run by the sync job below) — under the
+        // same guards as the first part's column: unlimited is left unlimited,
+        // and a column that is already an anomaly is not written.
+        //
+        // A subscription that LOST its second part between the checkout and
+        // this capture (a plan change to a plan of one part) has nowhere to
+        // put them. They are not given to the first part instead — that is not
+        // what was sold, and on an unlimited first part it would be nothing at
+        // all: the payment is recorded as not applied, and the operator's card
+        // and the customer's notice say so.
+        if (readPlanSecondPart(subscription.secondPart) === null) {
+          updatedSubscription = subscription;
+          addedNothing = 'TARGET_PART_GONE';
+          quoteNote = { kind: 'NOT_APPLIED', reason: 'TARGET_PART_GONE' };
+        } else {
+          const next =
+            subscription.secondTrafficLimit === null ? null : subscription.secondTrafficLimit + marker.addOnValue;
+          if (next === null || next < 1) {
+            updatedSubscription = subscription;
+            addedNothing = 'UNLIMITED_BASELINE';
+          } else {
+            updatedSubscription = await tx.subscription.update({
+              where: { id: subscription.id },
+              // A relational `increment`, for the first part's reason: the row
+              // was read without `FOR UPDATE`.
+              data: { secondTrafficLimit: { increment: marker.addOnValue } },
+            });
+          }
+        }
       } else if (marker.addOnType === AddOnType.EXTRA_TRAFFIC) {
         // A whole positive increment onto a non-negative column can never
         // produce `0`. The extra `< 1` test covers the one way it still could:
@@ -1887,6 +1921,7 @@ export class PaymentSubscriptionMutationService {
             paymentId: transaction.paymentId,
             addOnType: marker.addOnType,
             addOnValue: marker.addOnValue,
+            ...(marker.targetPart === undefined ? {} : { targetPart: marker.targetPart }),
           } as Prisma.InputJsonObject,
         },
       });
@@ -4696,7 +4731,9 @@ type AddOnNotAppliedReason =
   | 'INCOHERENT_VALUE'
   | 'NO_END'
   | 'ENDED_BEFORE_CAPTURE'
-  | 'RESET_NOT_PERFORMED';
+  | 'RESET_NOT_PERFORMED'
+  /** Bought for the second part of a subscription that has since lost it (a plan of one part). */
+  | 'TARGET_PART_GONE';
 
 /** Something about an add-on's capture the operator must hear about. */
 type AddOnQuoteNote =
@@ -4716,6 +4753,7 @@ const ADD_ON_NOT_APPLIED_WHY: Readonly<Record<AddOnNotAppliedReason, string>> = 
   NO_END: 'у неё нет даты окончания: ни сброса трафика, ни конца подписки',
   ENDED_BEFORE_CAPTURE: 'оплата пришла уже после окончания её срока',
   RESET_NOT_PERFORMED: 'сбросить трафик не удалось',
+  TARGET_PART_GONE: 'у подписки больше нет второй части, для которой она куплена',
 };
 
 /** Why Remnawave did not reset a paid «Обнулить трафик», in the words the operator reads. */

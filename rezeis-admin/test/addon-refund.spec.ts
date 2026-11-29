@@ -8,6 +8,7 @@ import {
   AddOnRefundService,
   describeAddOn,
   lowerByAddOn,
+  lowerSecondPartByAddOn,
   predictedDevicesLine,
   readRefundedAddOnMarker,
 } from '../src/modules/payments/services/addon-refund.service';
@@ -94,6 +95,52 @@ describe('how far a legacy add-on takes the column down', () => {
   });
 });
 
+describe('how far a legacy add-on takes the SECOND part\'s limit down', () => {
+  const none = 0n;
+  const GIB = 1024n * 1024n * 1024n;
+
+  it('by its value, never below what the plan issued for the part, and never up', () => {
+    assert.deepEqual(
+      lowerSecondPartByAddOn(20, { secondTrafficLimit: 70, issuedTrafficLimit: 50, recordedContributionBytes: none }),
+      { kind: 'LOWER', from: 70, to: 50 },
+    );
+    assert.deepEqual(
+      lowerSecondPartByAddOn(20, { secondTrafficLimit: 60, issuedTrafficLimit: 50, recordedContributionBytes: none }),
+      { kind: 'LOWER', from: 60, to: 50 },
+    );
+    // An operator's limit below the issued one stays where it is.
+    assert.deepEqual(
+      lowerSecondPartByAddOn(20, { secondTrafficLimit: 30, issuedTrafficLimit: 50, recordedContributionBytes: none }),
+      { kind: 'LOWER', from: 30, to: 30 },
+    );
+  });
+
+  it('leaves on top what the ledger recorded as live add-ons of the second part: that share is not this add-on\'s', () => {
+    // 50 issued + 20 legacy + 10 ledgered = 80: the refund of the legacy 20 leaves 60.
+    assert.deepEqual(
+      lowerSecondPartByAddOn(20, { secondTrafficLimit: 80, issuedTrafficLimit: 50, recordedContributionBytes: 10n * GIB }),
+      { kind: 'LOWER', from: 80, to: 60 },
+    );
+    // Nothing legacy in it: 50 issued + 10 ledgered stays 60.
+    assert.deepEqual(
+      lowerSecondPartByAddOn(20, { secondTrafficLimit: 60, issuedTrafficLimit: 50, recordedContributionBytes: 10n * GIB }),
+      { kind: 'LOWER', from: 60, to: 60 },
+    );
+  });
+
+  it('nothing on an unlimited second part, and nothing against a part the plan issued unlimited', () => {
+    assert.deepEqual(
+      lowerSecondPartByAddOn(20, { secondTrafficLimit: null, issuedTrafficLimit: 50, recordedContributionBytes: none }),
+      { kind: 'UNLIMITED' },
+    );
+    // No floor exists: the limit there is an operator's own number.
+    assert.deepEqual(
+      lowerSecondPartByAddOn(20, { secondTrafficLimit: 70, issuedTrafficLimit: null, recordedContributionBytes: none }),
+      { kind: 'PLAN_UNKNOWN' },
+    );
+  });
+});
+
 describe('which payment bought an add-on', () => {
   it('reads the add-on checkout’s marker', () => {
     assert.deepEqual(
@@ -103,8 +150,16 @@ describe('which payment bought an add-on', () => {
         addOnValue: 50,
         targetSubscriptionId: 'sub-1',
       }),
-      { addOnType: AddOnType.EXTRA_TRAFFIC, addOnValue: 50, targetSubscriptionId: 'sub-1' },
+      { addOnType: AddOnType.EXTRA_TRAFFIC, addOnValue: 50, targetSubscriptionId: 'sub-1', targetPart: null },
     );
+  });
+
+  it('and the part of a subscription of two parts it was bought for', () => {
+    const marker = { snapshotSource: 'ADDON_PURCHASE', addOnType: 'EXTRA_TRAFFIC', addOnValue: 50, targetSubscriptionId: 'sub-1' };
+    assert.equal(readRefundedAddOnMarker({ ...marker, targetPart: 'secondary' })?.targetPart, 'secondary');
+    assert.equal(readRefundedAddOnMarker({ ...marker, targetPart: 'primary' })?.targetPart, 'primary');
+    // Anything else is no part: the first part's columns, as before the parts.
+    assert.equal(readRefundedAddOnMarker({ ...marker, targetPart: 'both' })?.targetPart, null);
   });
 
   it('and nothing else', () => {
