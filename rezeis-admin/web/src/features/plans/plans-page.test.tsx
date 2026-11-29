@@ -44,6 +44,7 @@ vi.mock('sonner', () => ({
     error: vi.fn(),
     success: vi.fn(),
     info: vi.fn(),
+    warning: vi.fn(),
   },
 }))
 
@@ -200,6 +201,68 @@ describe('PlansPage: the plan save waits as long as the server does', () => {
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/admin/plans/plan-1/unarchive', undefined, WAIT)
     })
+  })
+})
+
+// A plan save moves its subscribers' SECOND PART too (owner, 29.11). A save
+// that moved only the part is not called a squad change, and the subscriptions
+// that kept a part of their own are named — they get the plan's at renewal.
+describe('PlansPage: a save that moved the second part says so', () => {
+  beforeEach(() => {
+    vi.mocked(api.get).mockImplementation((async (path: string) => {
+      if (path === '/admin/plans') return { data: [savablePlan()] }
+      if (path.endsWith('/squad-propagation')) {
+        return {
+          data: {
+            planId: 'plan-1',
+            propagationId: 'prop-1',
+            queuedAt: null,
+            total: 0,
+            pending: 0,
+            running: 0,
+            failed: 0,
+            completed: 0,
+            isComplete: true,
+          },
+        }
+      }
+      return { data: [] }
+    }) as never)
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('names the second part\'s pushes as its own and warns about the subscriptions that kept theirs', async () => {
+    vi.mocked(api.patch).mockResolvedValue({
+      data: {
+        ...savablePlan(),
+        squadPropagation: {
+          propagationId: 'prop-1',
+          subscriptionsUpdated: 0,
+          subscriptionsSkippedDiverged: 0,
+          secondPartUpdated: 3,
+          secondPartSkippedDiverged: 2,
+          syncJobsCreated: 3,
+        },
+      },
+    } as never)
+    const user = userEvent.setup()
+    renderWithProviders(<PlansPage />)
+
+    await user.click(await screen.findByRole('button', { name: 'Edit plan' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Update plan' }))
+
+    await waitFor(() => {
+      expect(toast.info).toHaveBeenCalledWith('Second part change queued for 3 existing subscriptions')
+    })
+    expect(toast.warning).toHaveBeenCalledWith(
+      expect.stringContaining('2 subscriptions kept their own second part'),
+      { duration: 12_000 },
+    )
   })
 })
 

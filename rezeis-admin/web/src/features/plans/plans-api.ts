@@ -193,6 +193,14 @@ export interface PlanSquadPropagationSummary {
    * nothing to move.
    */
   readonly subscriptionsSkippedDiverged: number
+  /**
+   * The same pair for the plan's SECOND PART: subscriptions whose part moved
+   * with the save, and those that kept their own because it already differed
+   * from the plan's previous part. Their pushes are in `syncJobsCreated`.
+   * Absent from a server that predates the second part's propagation.
+   */
+  readonly secondPartUpdated?: number
+  readonly secondPartSkippedDiverged?: number
   readonly syncJobsCreated: number
 }
 

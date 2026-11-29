@@ -559,6 +559,12 @@ export const en = {
     squadPropagation: {
       queued_one: 'Squad change queued for {{count}} existing subscription',
       queued_other: 'Squad change queued for {{count}} existing subscriptions',
+      secondPartQueued_one: 'Second part change queued for {{count}} existing subscription',
+      secondPartQueued_other: 'Second part change queued for {{count}} existing subscriptions',
+      secondPartSkippedDiverged_one:
+        "{{count}} subscription kept its own second part: it already differed from the plan's, and a plan edit does not overwrite it. It gets the plan's part at its next renewal.",
+      secondPartSkippedDiverged_other:
+        "{{count}} subscriptions kept their own second part: it already differed from the plan's, and a plan edit does not overwrite it. They get the plan's part at their next renewal.",
       skippedDiverged_one:
         '{{count}} subscription was left on its old squads: its set already differed from the plan, and a plan edit does not overwrite that. Check it separately — if the old squads were deleted in Remnawave, its renewal will fail.',
       skippedDiverged_other:

@@ -3,10 +3,15 @@ import { Prisma, SubscriptionStatus, SyncJobStatus } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { carrySecondPartOntoPlan } from '../../add-on-entitlements/domain/second-part-limit';
 import { ProfileSyncQueueService } from '../../profile-sync/profile-sync-queue.service';
-import { sameSquadSelection } from '../utils/plan-squads.util';
+import { type PlanSecondPart, readPlanSecondPart, serializePlanSecondPart } from '../utils/plan-second-part.util';
+import { sameSquadSelection, sameSquadSet } from '../utils/plan-squads.util';
 
-/** Marks a `ProfileSyncJob` row as belonging to a plan-squad propagation. */
+/**
+ * Marks a `ProfileSyncJob` row as belonging to a plan-squad propagation — the
+ * squads' and the second part's alike: one push per subscriber carries both.
+ */
 export const PLAN_SQUAD_PROPAGATION_CAUSE = 'PLAN_SQUAD_UPDATE';
 
 /**
@@ -31,7 +36,7 @@ const PUSHABLE_STATUSES: ReadonlySet<string> = new Set<string>([
 ]);
 
 export interface PlanSquadPropagationSummary {
-  /** `null` when the write did not change the plan's squads (nothing queued). */
+  /** `null` when the write changed neither the plan's squads nor its second part (nothing queued). */
   readonly propagationId: string | null;
   readonly subscriptionsUpdated: number;
   /**
@@ -51,6 +56,19 @@ export interface PlanSquadPropagationSummary {
    * edit that reported success.
    */
   readonly subscriptionsSkippedDiverged: number;
+  /**
+   * Subscriptions whose SECOND PART the save moved
+   * ({@link decideSecondPartPropagation}): the plan's part, and the part's
+   * effective limit by the renewal's rule. Their push, when what the second
+   * profile is given changed, is counted in `syncJobsCreated` with the rest.
+   */
+  readonly secondPartUpdated: number;
+  /**
+   * Subscriptions of this plan whose second part was LEFT ALONE because it no
+   * longer matched the plan's previous one — the second part's own
+   * `subscriptionsSkippedDiverged`, told to the operator for the same reason.
+   */
+  readonly secondPartSkippedDiverged: number;
   readonly syncJobsCreated: number;
   /**
    * Subscriptions whose columns WERE rewritten but which got no push, because
@@ -96,6 +114,14 @@ interface PropagationRow {
   readonly moved: boolean;
 }
 
+/** One subscriber of the plan, as the second part's move leaves it. */
+interface SecondPartPropagationRow extends PropagationRow {
+  /** Its second part was not the plan's previous one: left alone. */
+  readonly diverged: boolean;
+  /** The move changed what the second profile is given: it needs a push. */
+  readonly pushNeeded: boolean;
+}
+
 /**
  * Carries a plan's squad change to the subscriptions already sold on that plan.
  *
@@ -136,6 +162,28 @@ interface PropagationRow {
  * (add-on grant, manual panel fix, an import that read live panel membership)
  * has diverged on purpose and is left alone. That also makes the operation
  * idempotent: replaying the same edit propagates nothing the second time.
+ *
+ * ── The second part (owner, 29.11: the plan's edit reaches it at once) ────
+ *
+ * A plan of two parts gives every subscriber a second Remnawave profile on the
+ * part's own squads (`SecondProfileSyncService`), from the row's
+ * `secondPart` / `secondTrafficLimit` — columns a plan edit never wrote
+ * either, so a change of the part reached nobody before their next renewal.
+ * The same save now moves it, by the same rule: a subscriber whose second part
+ * is still the plan's PREVIOUS one (its squads — or no part at all, when the
+ * plan had none) takes the plan's part; one whose part diverged keeps it, and
+ * is counted. A plan that gains a part gives it to its subscribers, one that
+ * drops it takes it away — the push creates or removes the profile.
+ *
+ * Unlike the first part's limit, the second part's effective limit moves with
+ * it, by the renewal's rule (`carrySecondPartOntoPlan`, {@link decideSecondPartPropagation}):
+ * a limit that is still what the plan issued becomes the plan's limit now; an
+ * operator's number stays; the live add-ons of the part stay on top. The rule
+ * keeps a mistyped limit recoverable: a subscriber it reached holds exactly
+ * what the plan issued, so the corrected save reaches them again.
+ *
+ * The push is the squads' push — one UPDATE per subscriber, whatever moved:
+ * the processor syncs the first profile and then the second from the columns.
  */
 @Injectable()
 export class PlanSquadPropagationService {
@@ -171,6 +219,13 @@ export class PlanSquadPropagationService {
        * Remnawave the new rule before the follow had moved their add-ons.
        */
       readonly pushedWithResetRule?: readonly string[];
+      /**
+       * The plan's `secondPart` before and after the save, as stored
+       * (`readPlanSecondPart` reads them). Both absent: the second part is
+       * not this caller's to move.
+       */
+      readonly previousSecondPart?: unknown;
+      readonly nextSecondPart?: unknown;
       readonly now?: Date;
     },
   ): Promise<{
@@ -185,12 +240,134 @@ export class PlanSquadPropagationService {
       internalSquads: input.nextInternalSquads,
       externalSquad: input.nextExternalSquad,
     };
+    const previousPart = readPlanSecondPart(input.previousSecondPart ?? null);
+    const nextPart = readPlanSecondPart(input.nextSecondPart ?? null);
+    const squadsChanged = !sameSquadSelection(previous, next);
+    const secondPartChanged = !sameSecondPart(previousPart, nextPart);
     // The overwhelmingly common plan edit — a price, a name, an archive toggle —
-    // leaves squads alone. Cost it nothing: no query, no rows, no queue traffic.
-    if (sameSquadSelection(previous, next)) {
+    // leaves squads and the second part alone. Cost it nothing: no query, no
+    // rows, no queue traffic.
+    if (!squadsChanged && !secondPartChanged) {
       return { summary: EMPTY_SUMMARY, syncJobIds: [] };
     }
+    const now = input.now ?? new Date();
+    const rows = squadsChanged ? await this.moveSquadsInTransaction(transactionClient, input, now) : [];
 
+    const moved = rows.filter((row) => row.moved);
+    // The second part, by the same rule (see the class note), after the
+    // squads and under the same row locks.
+    const secondParts = secondPartChanged
+      ? await moveSecondPartsInTransaction(transactionClient, {
+          planId: input.planId,
+          previous: previousPart,
+          next: nextPart,
+          now,
+        })
+      : [];
+    const secondMoved = secondParts.filter((row) => row.moved);
+    const secondDiverged = secondParts.filter((row) => row.diverged).length;
+    if (moved.length === 0 && secondMoved.length === 0) {
+      // NOT `EMPTY_SUMMARY`. Every subscription on this plan diverged, so none
+      // moved — which is a different fact from "the squads did not change", and
+      // the two used to be reported identically. This is the case an operator
+      // most needs to hear about: they reworked the squads, nothing was
+      // propagated, and every one of these customers is still on the old set.
+      return {
+        summary: {
+          ...EMPTY_SUMMARY,
+          subscriptionsSkippedDiverged: rows.length,
+          secondPartSkippedDiverged: secondDiverged,
+        },
+        syncJobIds: [],
+      };
+    }
+
+    const propagationId = randomUUID();
+    // Only a live profile can be pushed to. An EXPIRED / DISABLED subscription
+    // still gets its columns corrected above, so whatever syncs it next (a
+    // renewal, a re-enable) already carries the new squads.
+    //
+    // THE TWO REASONS FOR SKIPPING ARE NOT THE SAME REASON, which is why they
+    // are counted apart. A non-pushable status is a deferral with a definite
+    // end: the row is not live, and the next thing that makes it live syncs it.
+    // A missing `remnawaveId` on a LIVE row is not a deferral at all — nothing
+    // is scheduled, nothing will notice, and the panel profile keeps serving the
+    // squads the plan used to have. Collapsed into one number, that second
+    // population was invisible: `syncJobsCreated` simply came out lower than
+    // `subscriptionsUpdated` and so did the ordinary case.
+    //
+    // ONE PUSH PER SUBSCRIBER, whatever the save moved of it — its squads, its
+    // second part or both: the UPDATE reads the row whole, and the processor
+    // brings the second profile in step after the first (created, updated or
+    // removed by the columns written above). A second part whose move changed
+    // nothing that profile is given — a label, `shownInApp` — needs no push.
+    const carriedByResetRule = new Set(input.pushedWithResetRule ?? []);
+    const due = new Map<string, PropagationRow>();
+    for (const row of moved) due.set(row.id, row);
+    for (const row of secondMoved) if (row.pushNeeded && !due.has(row.id)) due.set(row.id, row);
+    const pushable: string[] = [];
+    let skippedUnlinked = 0;
+    let pushedWithResetRule = 0;
+    for (const row of due.values()) {
+      if (!PUSHABLE_STATUSES.has(row.status)) continue;
+      if (!row.linked) {
+        skippedUnlinked += 1;
+        continue;
+      }
+      if (carriedByResetRule.has(row.id)) {
+        pushedWithResetRule += 1;
+        continue;
+      }
+      pushable.push(row.id);
+    }
+    const syncJobIds = await writeSquadPushesInTransaction(transactionClient, pushable, {
+      planId: input.planId,
+      propagationId,
+      now,
+    });
+
+    if (skippedUnlinked > 0) {
+      // Inside the transaction on purpose: if the propagation rolls back, this
+      // line is a lie about work that never happened — but a Nest logger cannot
+      // be rolled back, so it is written where the number is known and kept
+      // deliberately factual ("were not pushed"), never a claim about state.
+      this.logger.warn(
+        `Plan ${input.planId} squad propagation: ${skippedUnlinked} live subscription(s) had ` +
+          'their squads or second part rewritten locally but carry no Remnawave id, so nothing was ' +
+          'queued for them — their panel profiles still hold the previous ones.',
+      );
+    }
+    return {
+      summary: {
+        propagationId,
+        subscriptionsUpdated: moved.length,
+        subscriptionsSkippedDiverged: rows.length - moved.length,
+        secondPartUpdated: secondMoved.length,
+        secondPartSkippedDiverged: secondDiverged,
+        syncJobsCreated: syncJobIds.length,
+        syncJobsSkippedUnlinked: skippedUnlinked,
+        pushedWithResetRule,
+      },
+      syncJobIds,
+    };
+  }
+
+  /**
+   * The squads of every subscriber still on the plan's previous selection,
+   * moved to the new one; every non-DELETED subscriber of the plan answered,
+   * with whether it moved.
+   */
+  private async moveSquadsInTransaction(
+    transactionClient: Prisma.TransactionClient,
+    input: {
+      readonly planId: string;
+      readonly previousInternalSquads: readonly string[];
+      readonly previousExternalSquad: string | null;
+      readonly nextInternalSquads: readonly string[];
+      readonly nextExternalSquad: string | null;
+    },
+    now: Date,
+  ): Promise<PropagationRow[]> {
     // ONE STATEMENT, WHATEVER THE PLAN'S SIZE: the columns AND the snapshot's
     // squads of every tracking subscriber, under each row's lock.
     //
@@ -215,7 +392,6 @@ export class PlanSquadPropagationService {
     // rewritten unless they already record the new selection (`squadsRecordedSql`).
     // A row deleted between the plan's read and this statement is simply not
     // there to match.
-    const now = input.now ?? new Date();
     const previousInternal = [...input.previousInternalSquads];
     const nextInternal = [...input.nextInternalSquads];
     const rows = await transactionClient.$queryRaw<PropagationRow[]>(Prisma.sql`
@@ -245,76 +421,7 @@ export class PlanSquadPropagationService {
         FROM "candidates" c
     `);
 
-    const moved = rows.filter((row) => row.moved);
-    if (moved.length === 0) {
-      // NOT `EMPTY_SUMMARY`. Every subscription on this plan diverged, so none
-      // moved — which is a different fact from "the squads did not change", and
-      // the two used to be reported identically. This is the case an operator
-      // most needs to hear about: they reworked the squads, nothing was
-      // propagated, and every one of these customers is still on the old set.
-      return {
-        summary: { ...EMPTY_SUMMARY, subscriptionsSkippedDiverged: rows.length },
-        syncJobIds: [],
-      };
-    }
-
-    const propagationId = randomUUID();
-    // Only a live profile can be pushed to. An EXPIRED / DISABLED subscription
-    // still gets its columns corrected above, so whatever syncs it next (a
-    // renewal, a re-enable) already carries the new squads.
-    //
-    // THE TWO REASONS FOR SKIPPING ARE NOT THE SAME REASON, which is why they
-    // are counted apart. A non-pushable status is a deferral with a definite
-    // end: the row is not live, and the next thing that makes it live syncs it.
-    // A missing `remnawaveId` on a LIVE row is not a deferral at all — nothing
-    // is scheduled, nothing will notice, and the panel profile keeps serving the
-    // squads the plan used to have. Collapsed into one number, that second
-    // population was invisible: `syncJobsCreated` simply came out lower than
-    // `subscriptionsUpdated` and so did the ordinary case.
-    const carriedByResetRule = new Set(input.pushedWithResetRule ?? []);
-    const pushable: string[] = [];
-    let skippedUnlinked = 0;
-    let pushedWithResetRule = 0;
-    for (const row of moved) {
-      if (!PUSHABLE_STATUSES.has(row.status)) continue;
-      if (!row.linked) {
-        skippedUnlinked += 1;
-        continue;
-      }
-      if (carriedByResetRule.has(row.id)) {
-        pushedWithResetRule += 1;
-        continue;
-      }
-      pushable.push(row.id);
-    }
-    const syncJobIds = await writeSquadPushesInTransaction(transactionClient, pushable, {
-      planId: input.planId,
-      propagationId,
-      now,
-    });
-
-    if (skippedUnlinked > 0) {
-      // Inside the transaction on purpose: if the propagation rolls back, this
-      // line is a lie about work that never happened — but a Nest logger cannot
-      // be rolled back, so it is written where the number is known and kept
-      // deliberately factual ("were not pushed"), never a claim about state.
-      this.logger.warn(
-        `Plan ${input.planId} squad propagation: ${skippedUnlinked} live subscription(s) had ` +
-          'their squads rewritten locally but carry no Remnawave id, so nothing was queued for ' +
-          'them — their panel profiles still hold the previous squads.',
-      );
-    }
-    return {
-      summary: {
-        propagationId,
-        subscriptionsUpdated: moved.length,
-        subscriptionsSkippedDiverged: rows.length - moved.length,
-        syncJobsCreated: syncJobIds.length,
-        syncJobsSkippedUnlinked: skippedUnlinked,
-        pushedWithResetRule,
-      },
-      syncJobIds,
-    };
+    return rows;
   }
 
   /**
@@ -418,6 +525,8 @@ const EMPTY_SUMMARY: PlanSquadPropagationSummary = {
   propagationId: null,
   subscriptionsUpdated: 0,
   subscriptionsSkippedDiverged: 0,
+  secondPartUpdated: 0,
+  secondPartSkippedDiverged: 0,
   syncJobsCreated: 0,
   syncJobsSkippedUnlinked: 0,
   pushedWithResetRule: 0,
@@ -563,6 +672,170 @@ async function writeSquadPushesInTransaction(
     SELECT "id" FROM "kept"
   `);
   return rows.map((row) => row.id);
+}
+
+/**
+ * Whether two second parts are the same part: the same squads (as a set, as
+ * the squads are compared everywhere — `sameSquadSet`), the same issued limit,
+ * labels and `shownInApp`. Two plans of one part (`null`) are the same.
+ */
+export function sameSecondPart(left: PlanSecondPart | null, right: PlanSecondPart | null): boolean {
+  if (left === null || right === null) return left === right;
+  return (
+    sameSquadSet(left.internalSquads, right.internalSquads) &&
+    left.trafficLimit === right.trafficLimit &&
+    left.primaryLabel === right.primaryLabel &&
+    left.serverLabel === right.serverLabel &&
+    left.shownInApp === right.shownInApp
+  );
+}
+
+/** What the propagation does with one subscriber's second part. */
+export interface SecondPartPropagationVerdict {
+  /** Its part was not the plan's previous one: left alone, and counted. */
+  readonly diverged: boolean;
+  /** The two columns to write — `secondPart` as JSON, `null` for none; `null`: nothing to write. */
+  readonly write: { readonly secondPart: Prisma.InputJsonValue | null; readonly secondTrafficLimit: number | null } | null;
+  /** The write changes what the second profile is given — whether it exists, its squads, its limit. */
+  readonly pushNeeded: boolean;
+}
+
+/**
+ * ONE SUBSCRIBER'S SECOND PART, MOVED BY THE PLAN'S EDIT — the squads' rule,
+ * read for the part (see the class note):
+ *
+ *  - TRACKING: its part is the plan's PREVIOUS part — the same squads, as a
+ *    set; or it has none, when the plan had none. Anything else diverged, and
+ *    is left as it is: a part the plan issued in another version, or one
+ *    written by anything but the plan, is not this edit's to overwrite.
+ *  - A tracking subscriber takes the plan's part, and its effective limit
+ *    follows the renewal's rule (`carrySecondPartOntoPlan`, `RENEWAL`): still
+ *    what its part issued → the plan's limit now, with the part's live add-ons
+ *    the ledger recorded on top; an operator's number → kept; a plan that
+ *    issues the part unlimited → unlimited; a plan of one part → none.
+ *  - Nothing is written when the part and the limit are already that.
+ *
+ * Pure: the caller reads the row and the projection's
+ * `activeSecondTrafficContributionBytes` under the row lock.
+ */
+export function decideSecondPartPropagation(input: {
+  readonly current: { readonly secondPart: unknown; readonly secondTrafficLimit: number | null };
+  /** The projection's `activeSecondTrafficContributionBytes`; `0n` without a row. */
+  readonly recordedContributionBytes: bigint;
+  readonly previous: PlanSecondPart | null;
+  readonly next: PlanSecondPart | null;
+}): SecondPartPropagationVerdict {
+  const held = readPlanSecondPart(input.current.secondPart);
+  const tracking =
+    input.previous === null
+      ? held === null
+      : held !== null && sameSquadSet(held.internalSquads, input.previous.internalSquads);
+  if (!tracking) return { diverged: true, write: null, pushNeeded: false };
+
+  const { secondTrafficLimit } = carrySecondPartOntoPlan({
+    current: input.current,
+    plan: input.next,
+    recordedContributionBytes: input.recordedContributionBytes,
+    move: 'RENEWAL',
+  });
+  const limitMoves = secondTrafficLimit !== input.current.secondTrafficLimit;
+  if (!limitMoves && sameSecondPart(held, input.next)) return { diverged: false, write: null, pushNeeded: false };
+  const routeMoves =
+    held === null || input.next === null
+      ? held !== input.next
+      : !sameSquadSet(held.internalSquads, input.next.internalSquads);
+  return {
+    diverged: false,
+    write: {
+      secondPart: input.next === null ? null : (serializePlanSecondPart(input.next) as Prisma.InputJsonValue),
+      secondTrafficLimit,
+    },
+    pushNeeded: routeMoves || limitMoves,
+  };
+}
+
+/** A subscriber of the plan as the second part's move reads it. */
+interface SecondPartCandidate {
+  readonly id: string;
+  readonly status: string;
+  readonly linked: boolean;
+  readonly secondPart: Prisma.JsonValue | null;
+  readonly secondTrafficLimit: number | null;
+  readonly recordedSecondBytes: bigint | number | null;
+}
+
+/**
+ * The second part of every non-DELETED subscriber of the plan, moved by
+ * {@link decideSecondPartPropagation} — in two statements whatever the plan's
+ * size, as the squads are moved in one: the rows (and the second part's
+ * recorded add-on share) read under their locks, and the writes in one UPDATE
+ * from a JSON list. The rule is decided here rather than in SQL because it is
+ * `carrySecondPartOntoPlan` — the one every renewal, plan change and
+ * migration applies — and a second spelling of it would drift.
+ */
+async function moveSecondPartsInTransaction(
+  tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  input: {
+    readonly planId: string;
+    readonly previous: PlanSecondPart | null;
+    readonly next: PlanSecondPart | null;
+    readonly now: Date;
+  },
+): Promise<SecondPartPropagationRow[]> {
+  const candidates = await tx.$queryRaw<SecondPartCandidate[]>(Prisma.sql`
+    SELECT s."id", s."status"::text AS "status", s."remnawave_id" IS NOT NULL AS "linked",
+           s."second_part" AS "secondPart", s."second_traffic_limit" AS "secondTrafficLimit",
+           p."active_second_traffic_contribution_bytes" AS "recordedSecondBytes"
+      FROM "subscriptions" s
+      LEFT JOIN "subscription_effective_projections" p ON p."subscription_id" = s."id"
+     WHERE s."plan_snapshot"->>'id' = ${input.planId}
+       AND s."status" <> 'DELETED'
+       FOR UPDATE OF s
+  `);
+  const decided = candidates.map((row) => ({
+    row,
+    verdict: decideSecondPartPropagation({
+      current: { secondPart: row.secondPart, secondTrafficLimit: row.secondTrafficLimit },
+      recordedContributionBytes: readRecordedBytes(row.recordedSecondBytes),
+      previous: input.previous,
+      next: input.next,
+    }),
+  }));
+  const writes = decided.flatMap(({ row, verdict }) =>
+    verdict.write === null
+      ? []
+      : [{ id: row.id, second_part: verdict.write.secondPart, second_traffic_limit: verdict.write.secondTrafficLimit }],
+  );
+  // A JSON `null` in the list is SQL NULL in the column (`jsonb_to_recordset`),
+  // which is how a plan of one part is stored (`Prisma.DbNull`).
+  const written =
+    writes.length === 0
+      ? []
+      : await tx.$queryRaw<Array<{ readonly id: string }>>(Prisma.sql`
+          UPDATE "subscriptions" AS s
+             SET "second_part" = v."second_part",
+                 "second_traffic_limit" = v."second_traffic_limit",
+                 "updated_at" = ${input.now}
+            FROM jsonb_to_recordset(${JSON.stringify(writes)}::jsonb)
+                 AS v("id" text, "second_part" jsonb, "second_traffic_limit" integer)
+           WHERE s."id" = v."id"
+          RETURNING s."id"
+        `);
+  const movedIds = new Set(written.map((row) => row.id));
+  return decided.map(({ row, verdict }) => ({
+    id: row.id,
+    status: row.status,
+    linked: row.linked,
+    moved: movedIds.has(row.id),
+    diverged: verdict.diverged,
+    pushNeeded: movedIds.has(row.id) && verdict.pushNeeded,
+  }));
+}
+
+/** The projection's recorded share: a bigint from PostgreSQL, `0n` without a projection. */
+function readRecordedBytes(value: bigint | number | null): bigint {
+  if (typeof value === 'bigint') return value;
+  return typeof value === 'number' && Number.isSafeInteger(value) ? BigInt(value) : 0n;
 }
 
 function readPropagationId(payload: unknown): string | null {
