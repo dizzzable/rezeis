@@ -8,6 +8,11 @@ import { Prisma, SubscriptionStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { remnawaveConfig } from '../../../common/config/remnawave.config';
 import { ProfileSyncQueueService } from '../../profile-sync/profile-sync-queue.service';
+import {
+  findSecondProfile,
+  secondProfileCandidateOf,
+  type SecondProfileOwner,
+} from '../../profile-sync/second-profile-ownership.util';
 import { patchSnapshotNumeric } from '../../subscriptions/services/plan-inherited-limits.util';
 import { isNumericPanelIdentity } from './panel-user-address';
 import {
@@ -700,6 +705,22 @@ export class RemnawaveWebhookService {
             '(no usable numeric id) — reconcile and the local user lookup are skipped',
         );
       }
+      // THE SECOND PROFILE OF A SUBSCRIPTION OF TWO PARTS IS ASKED FIRST, and
+      // an event about one ends here (`handleSecondProfileEvent`): it is not an
+      // event about a subscription. Nothing below may run for it — the
+      // reconcile, the facts and the forwarding all read the profile as the
+      // subscription's own, and its LIMITED is only its part's traffic.
+      const second = await this.readSecondProfile(eventType, payload);
+      if (second !== null) {
+        await this.handleSecondProfileEvent({
+          normalizedEvent: normalized,
+          eventType,
+          payload,
+          owner: second.owner,
+          connect,
+        });
+        return;
+      }
       try {
         reconciled = await this.reconcileSubscriptionFromEvent(normalized, payload);
       } catch (err: unknown) {
@@ -814,6 +835,176 @@ export class RemnawaveWebhookService {
         message: `Remnawave: ${eventType}`,
         metadata,
       });
+    }
+  }
+
+  /**
+   * Whether this user event is about the SECOND profile of a subscription of
+   * two parts, and whose (`second-profile-ownership.util.ts`). `null` for
+   * every other profile, and for a profile under an ordinary name without a
+   * query: this is asked on every user webhook.
+   *
+   * A profile some live subscription links as its OWN first profile is never
+   * read as a second one, whatever another row records. That subscription's
+   * status and expiry come from these events, and an event taken away from it
+   * is a paying customer's row that stops following Remnawave.
+   *
+   * Best-effort like the reconcile: a lookup that fails leaves the event to
+   * the ordinary path, where a second profile's identity names no row.
+   */
+  private async readSecondProfile(
+    eventType: string,
+    payload: Record<string, unknown>,
+  ): Promise<{ readonly owner: SecondProfileOwner | null } | null> {
+    const data =
+      payload['data'] !== null && typeof payload['data'] === 'object'
+        ? (payload['data'] as Record<string, unknown>)
+        : payload;
+    // The identity is the one every other consumer here reads, so the profile
+    // asked about is the profile the reconcile would have matched.
+    const identity = readWebhookPanelIdentity(payload);
+    try {
+      const second = await findSecondProfile(this.prismaService, { ...secondProfileCandidateOf(data), identity });
+      if (second === null) return null;
+      const ownFirst =
+        identity === null
+          ? null
+          : await this.prismaService.subscription.findFirst({
+              where: { ...panelIdentityWhere(identity), status: { not: SubscriptionStatus.DELETED } },
+              select: { id: true },
+            });
+      if (ownFirst !== null) {
+        this.logger.warn(
+          `Remnawave webhook ${eventType}: profile ${identity} is recorded as a second profile and is also ` +
+            `the first profile of subscription ${ownFirst.id}; the event is handled as that subscription's own`,
+        );
+        return null;
+      }
+      return second;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Second-profile lookup failed for ${eventType}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * AN EVENT ABOUT THE SECOND PROFILE of a subscription of two parts.
+   *
+   * The customer holds ONE subscription. Its state is the first profile's, and
+   * the second follows it by profile sync. So nothing a second profile reports
+   * about ITSELF is the subscription's:
+   *
+   *  - its status and limits are never written. `user.limited` there means the
+   *    second part's traffic is spent — the first part goes on working and the
+   *    subscription stays as it is. `user.expired`, `user.disabled`,
+   *    `user.enabled` and every other state arrive from the first profile too,
+   *    and that one is the authority;
+   *  - nothing is forwarded. «Подписка ограничена», «Трафик на исходе» and
+   *    «Подписка закончилась» — the customer's notice, the operator's card, an
+   *    automation's pop-up, an outbound webhook — all speak of the whole
+   *    subscription, and the first profile's own event says them when they are
+   *    true. No notice is worded for one part yet, so this one is withheld:
+   *    the event stays in the Activity Feed and is logged here;
+   *  - `createdAt` and the last traffic reset are the first profile's facts
+   *    (MONTH_ROLLING counts from them), so the second's are not stamped.
+   *
+   * Two things it does say about the subscription:
+   *
+   *  - CONNECTED. The merged link puts both parts in one app, and a customer
+   *    who only ever uses the second part's servers has connected. The
+   *    evidence goes onto the owning subscription and the person's first
+   *    traffic is claimed, as for the first profile — but with no verification
+   *    time, which records a read of the FIRST profile. "Not connected" about
+   *    the second profile says nothing about the first and is not recorded;
+   *  - DELETED. An operator removed it in Remnawave: the link is cleared, so
+   *    the next sync of the subscription creates the profile again. Only where
+   *    a row still records THIS id — a late event about a profile already
+   *    replaced clears nothing — and the subscription itself is left alone.
+   *
+   * A second profile no single live subscription can be given (`owner` null:
+   * its subscription is DELETED, or two rows record it) takes the same path
+   * and writes nothing but the cleared link.
+   */
+  private async handleSecondProfileEvent(input: {
+    readonly normalizedEvent: string;
+    readonly eventType: string;
+    readonly payload: Record<string, unknown>;
+    readonly owner: SecondProfileOwner | null;
+    readonly connect: WebhookConnectReading | null;
+  }): Promise<void> {
+    const { normalizedEvent, eventType, payload, owner, connect } = input;
+    const identity = readWebhookPanelIdentity(payload);
+    const whose =
+      owner === null
+        ? 'a second profile no single live subscription records'
+        : `the second profile${owner.partLabel === null ? '' : ` («${owner.partLabel}»)`} of subscription ${owner.subscriptionId}`;
+
+    if (normalizedEvent === 'user.deleted' && identity !== null) {
+      try {
+        const cleared = await this.prismaService.subscription.updateMany({
+          where: { secondRemnawaveId: identity },
+          data: { secondRemnawaveId: null, secondConfigUrl: null },
+        });
+        if (cleared.count > 0) {
+          this.logger.log(
+            `Remnawave profile ${identity} was deleted in Remnawave; it was ${whose}. Its link is cleared ` +
+              'and the next sync of the subscription creates the profile again',
+          );
+        }
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Clearing the second-profile link failed for ${eventType}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    if (owner !== null && connect !== null && connect.evidence.kind === 'connected') {
+      try {
+        await recordConnectEvidence(this.prismaService, {
+          subscriptions: { id: owner.subscriptionId },
+          at: connect.evidence.at,
+          source: 'webhook',
+          checkedAt: null,
+        });
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Connection state write failed for ${eventType}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      try {
+        const subscription = await this.prismaService.subscription.findUnique({
+          where: { id: owner.subscriptionId },
+          select: {
+            id: true,
+            status: true,
+            trafficLimit: true,
+            deviceLimit: true,
+            expiresAt: true,
+            planSnapshot: true,
+            user: { select: { id: true, telegramId: true, name: true, username: true } },
+          },
+        });
+        if (subscription !== null) {
+          await this.emitFirstTrafficUsage(
+            eventType,
+            payload,
+            { user: subscription.user, subscription },
+            connect.evidence.at,
+          );
+        }
+      } catch (err: unknown) {
+        this.logger.warn(
+          `First traffic usage handling failed for ${eventType}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    if (REMNAWAVE_WEBHOOK_EVENT_MAP[normalizedEvent] !== undefined) {
+      this.logger.log(
+        `Remnawave webhook ${eventType} not forwarded: it is about ${whose}, and the subscription's state is its first profile's`,
+      );
     }
   }
 
