@@ -9,6 +9,11 @@
  * was anywhere on the map, and neither were the texts the bot writes around the
  * greeting: its fallback when the greeting is empty and the subscription lines
  * under it.
+ *
+ * Nor were the emoji slots those lines are drawn with. A subscription from a
+ * plan of two parts has two traffic lines (reiwa `buildPartTrafficLine`), the
+ * second under an icon of its own — SUB_TRAFFIC_2 — and the map is where an
+ * operator looks for what a line of the greeting is made of.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
@@ -20,8 +25,18 @@ import { renderWithProviders } from '@/test/test-utils'
 
 import { MainMenuSystemPanel } from './MainMenuSystemPanel'
 
-function mockTextsApi(texts: Readonly<Record<string, string>> = {}): void {
+/** A row of `GET /admin/bot-config/emojis` — a slot as the operator has it. */
+interface SlotRow {
+  readonly key: string
+  readonly unicode: string
+  readonly tgEmojiId: string | null
+}
+
+function mockTextsApi(texts: Readonly<Record<string, string>> = {}, slots: readonly SlotRow[] = []): void {
   vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+    if (path === '/admin/bot-config/emojis') {
+      return { data: slots.map((slot, index) => ({ id: `emoji-${index}`, ...slot })) }
+    }
     if (path === '/admin/bot-config/texts') {
       return {
         data: Object.entries(texts).map(([key, value], index) => ({
@@ -93,11 +108,72 @@ describe('the texts the bot writes around the greeting', () => {
 
     expect(await screen.findByText(i18n.t('botFlow.screenTexts.captions.welcomeMessage'))).toBeInTheDocument()
     expect(screen.getByText(i18n.t('botFlow.screenTexts.captions.chooseAction'))).toBeInTheDocument()
-    // One caption for the whole block of subscription lines, above each of them.
-    expect(screen.getAllByText(i18n.t('botFlow.screenTexts.captions.subscriptionLine'))).toHaveLength(7)
+    // One caption for the whole block of subscription lines, above each of them
+    // but the traffic line's: a plan of two parts captions its two itself.
+    expect(screen.getAllByText(i18n.t('botFlow.screenTexts.captions.subscriptionLine'))).toHaveLength(6)
+    const trafficCaption = i18n.t('botFlow.screenTexts.captions.trafficLine')
+    expect(trafficCaption).not.toBe('botFlow.screenTexts.captions.trafficLine')
+    expect(screen.getByText(trafficCaption)).toBeInTheDocument()
     // The pop-up an old button gets says when it is shown: its key says nothing.
     const staleCaption = i18n.t('botFlow.screenTexts.captions.menuUpdated')
     expect(staleCaption).not.toBe('botFlow.screenTexts.captions.menuUpdated')
     expect(screen.getByText(staleCaption)).toBeInTheDocument()
+  })
+})
+
+describe('the emoji slots of the subscription lines', () => {
+  function slotList(): HTMLElement {
+    const title = i18n.t('botFlow.mainMenu.emojiSlotsTitle')
+    expect(title).not.toBe('botFlow.mainMenu.emojiSlotsTitle')
+    return screen.getByRole('list', { name: title })
+  }
+
+  it('names every slot the lines are drawn with, the second traffic line’s after the first', () => {
+    mockTextsApi()
+    renderWithProviders(<MainMenuSystemPanel />)
+
+    const rows = within(slotList()).getAllByRole('listitem')
+    expect(rows.map((row) => row.querySelector('code')?.textContent)).toEqual([
+      'SUB_PROFILE',
+      'SUB_DEVICES',
+      'SUB_TRAFFIC',
+      'SUB_TRAFFIC_2',
+      'SUB_EXPIRY',
+      'TRAFFIC_OK',
+      'TRAFFIC_WARN',
+      'TRAFFIC_FULL',
+    ])
+    // What each one draws, in words: the keys of the two traffic lines differ by a digit.
+    expect(within(rows[2]).getByText(i18n.t('emojiPacksPage.studio.slotNames.SUB_TRAFFIC'))).toBeInTheDocument()
+    expect(within(rows[3]).getByText('Traffic of the plan’s second part')).toBeInTheDocument()
+    for (const row of rows) {
+      expect(row.querySelector('p')?.textContent, row.textContent ?? '').not.toMatch(/^emojiPacksPage|^$/)
+    }
+  })
+
+  it('shows beside a slot the glyph the operator has in it', async () => {
+    mockTextsApi({}, [
+      { key: 'SUB_TRAFFIC', unicode: '📈', tgEmojiId: '5278778882848220741' },
+      { key: 'SUB_TRAFFIC_2', unicode: '🚀', tgEmojiId: null },
+    ])
+    renderWithProviders(<MainMenuSystemPanel />)
+
+    const list = slotList()
+    expect(await within(list).findByText('🚀')).toBeInTheDocument()
+    const rows = within(list).getAllByRole('listitem')
+    expect(within(rows[2]).getByText('📈')).toBeInTheDocument()
+    expect(within(rows[3]).getByText('🚀')).toBeInTheDocument()
+    // A slot with no row yet is still listed, by its key and name alone.
+    expect(rows[4].querySelector('code')?.textContent).toBe('SUB_EXPIRY')
+    expect(rows[4].querySelector('[aria-hidden]')).toBeNull()
+  })
+
+  it('says where a slot is changed', () => {
+    mockTextsApi()
+    renderWithProviders(<MainMenuSystemPanel />)
+
+    const hint = i18n.t('botFlow.mainMenu.emojiSlotsHint')
+    expect(hint).not.toBe('botFlow.mainMenu.emojiSlotsHint')
+    expect(screen.getByText(hint)).toBeInTheDocument()
   })
 })

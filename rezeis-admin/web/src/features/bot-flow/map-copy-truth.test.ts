@@ -25,6 +25,12 @@
  * откроет …»; for a «Внешняя ссылка» that undersold it (the whole menu was
  * refused) and now oversells it — reiwa leaves such a button out, as it does
  * a Mini App's — so it says what the customer sees: no button.
+ *
+ * From 29.11.2026 the main menu also lists the emoji slots of the subscription
+ * lines, and its hint sends the reader to the same page and tab to change one.
+ * And the caption over `profile.traffic` says what that text no longer covers:
+ * a subscription from a plan of two parts gets two traffic lines, captioned by
+ * the plan (reiwa `buildPartTrafficLine`), so editing the text changes neither.
  */
 import { describe, expect, it } from 'vitest'
 
@@ -53,6 +59,9 @@ const WITHOUT_BUTTONS = { ru: 'без кнопок', en: 'without buttons' } as 
 /** How each language says «a page of the cabinet website». */
 const CABINET_PAGE = { ru: 'страница сайта кабинета', en: 'a page of the cabinet website' } as const
 
+/** How each language says «a plan of two parts». */
+const TWO_PARTS = { ru: 'из двух частей', en: 'of two parts' } as const
+
 /** How each language says «the bot does not show this button». */
 const LEFT_OUT = { ru: 'бот не покажет эту кнопку', en: 'the bot leaves this button out' } as const
 
@@ -65,6 +74,18 @@ describe('the map’s hints', () => {
     const hint = text(dictionary, 'botFlow.mainMenu.hint')
     expect(hint).toContain(`«${text(dictionary, 'adminNav.items.emojiPacks')}»`)
     expect(hint).toContain(`«${text(dictionary, 'emojiPacksPage.tabs.slots')}»`)
+  })
+
+  it.each(DICTIONARIES)('%s: find the subscription lines’ icons on the page and the tab that edit them', (_lng, dictionary) => {
+    const hint = text(dictionary, 'botFlow.mainMenu.emojiSlotsHint')
+    expect(hint).toContain(`«${text(dictionary, 'adminNav.items.emojiPacks')}»`)
+    expect(hint).toContain(`«${text(dictionary, 'emojiPacksPage.tabs.slots')}»`)
+  })
+
+  it.each(DICTIONARIES)('%s: say over the traffic text that a plan of two parts captions its lines itself', (lng, dictionary) => {
+    expect(text(dictionary, 'botFlow.screenTexts.captions.trafficLine')).toContain(TWO_PARTS[lng])
+    // The slot of the first line says the same of itself, where the two are told apart.
+    expect(text(dictionary, 'emojiPacksPage.studio.slotNames.SUB_TRAFFIC')).toContain(TWO_PARTS[lng])
   })
 
   it.each(DICTIONARIES)('%s: say the /help command sends the system buttons only', (lng, dictionary) => {

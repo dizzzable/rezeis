@@ -1160,6 +1160,19 @@ export const en = {
       ownerPremiumFailed: 'Failed to save the Premium setting',
       saved: 'Slot saved',
       saveFailed: 'Failed to save the slot',
+      // What a slot the bot reads by itself draws: the subscription lines
+      // under the greeting (`features/custom-emoji/bot-emoji-slots.ts`).
+      // «Карта бота» shows the same names under the main menu.
+      slotNames: {
+        SUB_PROFILE: 'Subscription name',
+        SUB_DEVICES: 'Devices',
+        SUB_TRAFFIC: 'Traffic; for a plan of two parts, the first part’s traffic',
+        SUB_TRAFFIC_2: 'Traffic of the plan’s second part',
+        SUB_EXPIRY: 'Expiry date',
+        TRAFFIC_OK: 'Dot in a traffic line: under 80% used, or unlimited',
+        TRAFFIC_WARN: 'Dot in a traffic line: 80% used or more',
+        TRAFFIC_FULL: 'Dot in a traffic line: the limit is spent',
+      },
     },
   },
   emojiPicker: {

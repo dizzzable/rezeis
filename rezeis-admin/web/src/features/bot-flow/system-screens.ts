@@ -76,6 +76,29 @@ export const MAIN_MENU_TEXT_KEYS: readonly string[] = [
 ]
 
 /**
+ * The emoji slots the bot draws those subscription lines with
+ * (`buildProfileSummary`, reiwa `bot-message/message-builder.ts`), in the
+ * order it prints them: the icon that opens each line — SUB_TRAFFIC_2 opens
+ * the second traffic line, which a subscription from a plan of two parts has
+ * — then the dot of a traffic line, by how much of the limit is used.
+ *
+ * They are not edited on the map: a slot's glyph and premium emoji are set on
+ * «Эмодзи-паки» → «Слоты эмодзи». The map names them
+ * (`features/custom-emoji/bot-emoji-slots.ts`), so an operator who sees an
+ * icon in the greeting can tell which slot it is.
+ */
+export const MAIN_MENU_EMOJI_SLOTS: readonly string[] = [
+  'SUB_PROFILE',
+  'SUB_DEVICES',
+  'SUB_TRAFFIC',
+  'SUB_TRAFFIC_2',
+  'SUB_EXPIRY',
+  'TRAFFIC_OK',
+  'TRAFFIC_WARN',
+  'TRAFFIC_FULL',
+]
+
+/**
  * The reiwa i18n keys each built-in screen of the flow renders from, shown in
  * its inspector (`SystemScreenTexts`). Keyed by the lowercase screen name (the
  * `name` operators give the built-in screens, reiwa's `SCREEN_OVERRIDE_NAME`
