@@ -2065,6 +2065,7 @@ model Subscription {
   /// belong to a LIVE subscription since the DELETE was enqueued?" — and
   /// deletions arrive in batches from the expired-profile sweep.
   @@index([remnawavePanelUsername])
+  @@index([secondRemnawaveId])
   @@map("subscriptions")
 }
 

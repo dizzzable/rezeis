@@ -53,6 +53,7 @@ import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.inter
 import { extractRequestMetadata } from '../../auth/utils/request-metadata.util';
 import { readProfileOwnerMarkers } from '../../profile-sync/panel-owner-marker';
 import { ProfileSyncQueueService } from '../../profile-sync/profile-sync-queue.service';
+import { readSecondProfileMarker } from '../../profile-sync/second-profile-ownership.util';
 import { sameSquadSet } from '../../plans/utils/plan-squads.util';
 import { withLocalOpenEndKept } from '../../remnawave/services/panel-expiry';
 import {
@@ -587,9 +588,9 @@ export class AdminUserSubscriptionsController {
       const planInternalSquads = Array.isArray(plan.internalSquads) ? [...plan.internalSquads] : [];
       data.internalSquads = planInternalSquads;
       data.externalSquad = plan.externalSquad ?? null;
-      // The second part with them: the plan's, or none for a plan of one part
-      // (the next sync then removes a second profile the old plan gave).
-      data.secondPart = serializePlanSecondPart(readPlanSecondPart(plan.secondPart));
+      // The second part comes with them in the transaction below, under the
+      // row lock (`carrySecondPartOntoPlan`): the plan's, or none for a plan of
+      // one part, and nothing at all between two plans of one part.
       writtenLimits.internalSquads = planInternalSquads;
       writtenLimits.externalSquad = plan.externalSquad ?? null;
       assignedPlanLimits = { trafficLimit: plan.trafficLimit, deviceLimit: plan.deviceLimit };
@@ -1105,11 +1106,16 @@ export class AdminUserSubscriptionsController {
     // equally unnameable to the panel adapter (`panelUserAddress` → `impossible`)
     // — already broken by the same missing fact, not by this guard.
     const profilePanelId = panelProfileNumericId(panelUser.panelId, remnawaveId);
-    const namesSameProfile: Prisma.SubscriptionWhereInput[] = [{ remnawaveId }];
+    // A row that records the profile as its SECOND has it linked as much as one
+    // that records it as its own: a second profile is part of the subscription
+    // of two parts that created it, and linked here it would be PATCHed and
+    // deleted by two subscriptions at once.
+    const namesSameProfile: Prisma.SubscriptionWhereInput[] = [{ remnawaveId }, { secondRemnawaveId: remnawaveId }];
     if (profilePanelId !== null) {
       namesSameProfile.push(
         { remnawaveId: String(profilePanelId) },
         { remnawavePanelId: profilePanelId },
+        { secondRemnawaveId: String(profilePanelId) },
       );
     }
     const alreadyLinked = await this.prismaService.subscription.findFirst({
@@ -1118,6 +1124,15 @@ export class AdminUserSubscriptionsController {
     });
     if (alreadyLinked !== null) {
       throw new BadRequestException(REMNAWAVE_PROFILE_TAKEN_MESSAGE);
+    }
+    // And a profile the sync describes as a second part — the subscription's
+    // own second profile too, which the guard above does not see — is never
+    // anybody's first, confirmed or not.
+    if (readSecondProfileMarker(panelUser.description) !== null) {
+      throw new BadRequestException(
+        'This Remnawave user is the second part of a subscription of two parts; it cannot be linked as a ' +
+          "subscription's own profile, confirmed or not.",
+      );
     }
 
     // ── Whose profile it is, decided in this order ──────────────────────────

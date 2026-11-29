@@ -10,7 +10,7 @@ import { readPlanSecondPart } from '../plans/utils/plan-second-part.util';
  * A subscription of a plan of two parts is one `Subscription` row with two
  * Remnawave profiles. The first is the row's own (`remnawaveId`,
  * `remnawavePanelId`, `remnawavePanelUsername`). The second is created and
- * kept in step by `SecondProfileSyncService`: named `<first>-2`, described
+ * kept in step by `SecondProfileSyncService`: named `<first>-part2`, described
  * `Rezeis: вторая часть <first>`, with no Telegram id and no e-mail, and
  * recorded on the row as `secondRemnawaveId` — its numeric id in decimal, the
  * same spelling `RemnawavePanelUser.uuid` and a webhook's `data.id` carry.
@@ -44,16 +44,27 @@ import { readPlanSecondPart } from '../plans/utils/plan-second-part.util';
  * `test/second-profile-ownership.spec.ts` holds the two spellings together.
  */
 
-/** What `SecondProfileSyncService` appends to the first profile's name. */
-export const SECOND_PROFILE_USERNAME_SUFFIX = '-2';
+/**
+ * What `SecondProfileSyncService` appends to the first profile's name.
+ *
+ * Not `-2`: that is exactly the name `RemnawaveProfileNamingService` gives a
+ * customer's third subscription when the operator's separator is `-`
+ * (`rz-ivan-sub` → `rz-ivan-sub-2`), so the two would claim one Remnawave
+ * username. A name the service builds ends in its suffix base or in an
+ * ordinal, never in `part2`.
+ */
+export const SECOND_PROFILE_USERNAME_SUFFIX = '-part2';
+
+/** Remnawave's `CreateUserCommand`: a username is 3–36 characters. */
+const PANEL_USERNAME_MAX_LENGTH = 36;
 
 /** What `SecondProfileSyncService` writes before the first profile's name. */
 export const SECOND_PROFILE_DESCRIPTION_PREFIX = 'Rezeis: вторая часть ';
 
 /** The name the sync gives the second profile of the one named `primary`. */
 export function expectedSecondProfileUsername(primary: string): string {
-  const base = primary.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
-  return `${base.length >= 3 ? base : `sub${base}`}${SECOND_PROFILE_USERNAME_SUFFIX}`;
+  const base = primary.replace(/[^A-Za-z0-9_-]/g, '').slice(0, PANEL_USERNAME_MAX_LENGTH - SECOND_PROFILE_USERNAME_SUFFIX.length);
+  return `${base.length >= 3 ? base : `sub${base}`.slice(0, PANEL_USERNAME_MAX_LENGTH - SECOND_PROFILE_USERNAME_SUFFIX.length)}${SECOND_PROFILE_USERNAME_SUFFIX}`;
 }
 
 /**

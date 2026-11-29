@@ -185,7 +185,10 @@ export class ProfileSyncProcessor extends WorkerHost {
           break;
         case SyncAction.DELETE:
           await this.handleDelete(syncJob);
-          await this.runSecondProfile(syncJob.subscriptionId, 'remove');
+          // `sync`, not `remove`: a DELETE the first step declined (the row is
+          // live again — the job predates a renewal) keeps the second part, and
+          // `sync` removes the second profile only for a row that is DELETED.
+          await this.runSecondProfile(syncJob.subscriptionId, 'sync');
           break;
         case SyncAction.TRAFFIC_RESET: {
           // WHICH PROFILE(S) THE JOB IS ABOUT (`readTrafficResetPart`): a

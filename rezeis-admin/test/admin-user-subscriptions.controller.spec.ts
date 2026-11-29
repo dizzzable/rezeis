@@ -2257,8 +2257,9 @@ describe('subscription limit edits are recorded', () => {
       (harness.txUpdates[0]?.planSnapshot as { readonly deviceLimit: number }).deviceLimit,
       10,
     );
-    // A plan of one part: whatever second part the old plan gave goes with it.
-    assert.equal(harness.txUpdates[0]?.secondPart, Prisma.DbNull);
+    // A plan of one part onto a row of one part writes nothing about a second
+    // part; one the old plan gave goes with it (`admin-second-part.spec.ts`).
+    assert.equal('secondPart' in (harness.txUpdates[0] ?? {}), false);
   });
 
   it('gives the assigned plan\'s second part with its squads, and an individual edit none', async () => {

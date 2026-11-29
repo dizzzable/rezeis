@@ -41,3 +41,8 @@ ALTER TABLE "subscription_effective_projections"
   ADD COLUMN IF NOT EXISTS "active_second_traffic_contribution_bytes" BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE "subscription_effective_projections"
   ADD COLUMN IF NOT EXISTS "desired_second_traffic_limit_bytes" BIGINT;
+
+-- Every Remnawave user event, the importers and the second-profile sweep ask
+-- which subscription records a profile as its second; without an index each
+-- of them scans the table.
+CREATE INDEX IF NOT EXISTS "subscriptions_second_remnawave_id_idx" ON "subscriptions"("second_remnawave_id");

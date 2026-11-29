@@ -199,7 +199,7 @@ describe('the server list of a subscription of two parts', () => {
 
     const answer = await serviceOver(subscription(), panel).getForSubscription('user-1', 'sub-1');
 
-    assert.equal(answer.servers[1].name, 'Обход · Moscow ivan-2');
+    assert.equal(answer.servers[1].name, 'Обход · Moscow ivan-part2');
   });
 });
 

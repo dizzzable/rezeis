@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto';
 
 import { Injectable, Logger } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { Prisma, SubscriptionStatus } from '@prisma/client';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { shouldRunSchedules } from '../../common/runtime/process-role.util';
 import { readPlanSecondPart } from '../plans/utils/plan-second-part.util';
 import type { PanelCommandOutcome } from '../remnawave/services/panel-command.executor';
 import { toPanelExpireAt } from '../remnawave/services/panel-expiry';
@@ -14,10 +16,18 @@ import {
 } from '../remnawave/services/panel-users.client';
 import { toPanelDeviceLimit, toPanelTrafficLimitBytes } from '../remnawave/utils/panel-limit-wire.util';
 import { readRemnawaveProfileFacts } from '../remnawave/utils/remnawave-profile-facts.util';
+import {
+  expectedSecondProfileUsername,
+  readSecondProfileMarker,
+  SECOND_PROFILE_DESCRIPTION_PREFIX,
+} from './second-profile-ownership.util';
 
 type PanelResetPeriod = NonNullable<UpdatePanelUserBody['trafficLimitStrategy']>;
 
 const PANEL_RESET_PERIODS: ReadonlySet<string> = new Set(['NO_RESET', 'DAY', 'WEEK', 'MONTH', 'MONTH_ROLLING']);
+
+/** Rows one sweep asks again, per question: a stuck panel costs a bounded number of calls. */
+const SWEEP_BATCH = 25;
 
 const SECOND_PROFILE_SELECT = {
   id: true,
@@ -38,9 +48,9 @@ const SECOND_PROFILE_SELECT = {
 
 type SecondProfileRow = Prisma.SubscriptionGetPayload<{ select: typeof SECOND_PROFILE_SELECT }>;
 
+/** The second profile's name: one spelling, `second-profile-ownership.util.ts`'s. */
 export function secondProfileUsername(primary: string): string {
-  const base = primary.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
-  return `${base.length >= 3 ? base : `sub${base}`}-2`;
+  return expectedSecondProfileUsername(primary);
 }
 
 @Injectable()
@@ -81,7 +91,7 @@ export class SecondProfileSyncService {
       const username = secondProfileUsername(primary);
       const created = await this.panelUsers.createUser({
         username,
-        description: `Rezeis: вторая часть ${primary}`,
+        description: `${SECOND_PROFILE_DESCRIPTION_PREFIX}${primary}`,
         ...(disabled ? { status: 'DISABLED' as const } : {}),
         ...limits,
       });
@@ -94,6 +104,16 @@ export class SecondProfileSyncService {
       if (existing.kind !== 'ok') {
         throw new Error(
           `Creating the second Remnawave profile '${username}' for subscription ${row.id} failed: ${describe(created)}`,
+        );
+      }
+      // Taken: adopted only when it is THIS first profile's second part by the
+      // sync's own description — an earlier create that answered too late. A
+      // profile anybody else holds under the name (an import, a hand-made
+      // user) is never linked and PATCHed into this subscription.
+      if (readSecondProfileMarker(existing.data.response.description) !== primary) {
+        throw new Error(
+          `The Remnawave username '${username}' for the second profile of subscription ${row.id} is taken by a ` +
+            'profile that is not its second part; it was not adopted. Rename or remove that profile in Remnawave.',
         );
       }
       await this.link(row, existing.data);
@@ -131,7 +151,26 @@ export class SecondProfileSyncService {
     const row = await this.read(subscriptionId);
     if (row === null) return;
     const panelId = readSecondPanelId(row);
-    if (panelId !== null) {
+    // Never a profile another live row still records: a duplicate merge
+    // retires a row that names the survivor's second profile, and its late
+    // job would delete the survivor's servers. This row only lets go of it.
+    const sharedWith =
+      panelId === null
+        ? null
+        : await this.prismaService.subscription.findFirst({
+            where: {
+              id: { not: row.id },
+              status: { not: SubscriptionStatus.DELETED },
+              secondRemnawaveId: row.secondRemnawaveId,
+            },
+            select: { id: true },
+          });
+    if (sharedWith !== null && sharedWith !== undefined) {
+      this.logger.warn(
+        `The second Remnawave profile ${panelId} of subscription ${row.id} is also subscription ` +
+          `${sharedWith.id}'s; it is kept, and only this row lets go of it.`,
+      );
+    } else if (panelId !== null) {
       const outcome = await this.panelUsers.deleteUser(panelId);
       const gone = outcome.kind === 'ok' || (outcome.kind === 'rejected' && outcome.status === 404);
       if (!gone) {
@@ -151,6 +190,70 @@ export class SecondProfileSyncService {
     const outcome = await this.panelUsers.resetTraffic(panelId);
     if (outcome.kind !== 'ok') {
       throw new Error(`Resetting the traffic of the second Remnawave profile ${panelId} failed: ${describe(outcome)}`);
+    }
+  }
+
+  /**
+   * What a failed second step leaves behind, asked again — nothing else
+   * would: the job that failed it completed (the first profile is
+   * authoritative), and a DELETED row is never synced again.
+   *
+   *  - a DELETED row that still records a second profile: `remove`, so the
+   *    servers of a subscription nobody has any more stop answering;
+   *  - a live row of two parts whose first profile is linked and whose
+   *    second is not (its creation failed, or Remnawave lost it): `sync`.
+   *
+   * Worker process only, like the profile-sync sweep; each row on its own,
+   * so one profile Remnawave refuses does not hold up the rest.
+   */
+  @Cron(CronExpression.EVERY_10_MINUTES, { name: 'second-profile-sweep' })
+  public async sweep(): Promise<void> {
+    if (!shouldRunSchedules()) return;
+    try {
+      const orphaned = await this.prismaService.subscription.findMany({
+        where: { status: SubscriptionStatus.DELETED, secondRemnawaveId: { not: null } },
+        select: { id: true },
+        orderBy: { updatedAt: 'asc' },
+        take: SWEEP_BATCH,
+      });
+      const unlinked = await this.prismaService.subscription.findMany({
+        where: {
+          status: { not: SubscriptionStatus.DELETED },
+          secondPart: { not: Prisma.DbNull },
+          secondRemnawaveId: null,
+          remnawaveId: { not: null },
+          remnawavePanelUsername: { not: null },
+        },
+        select: { id: true, secondPart: true },
+        orderBy: { updatedAt: 'asc' },
+        take: SWEEP_BATCH,
+      });
+      let settled = 0;
+      for (const { id } of orphaned) {
+        if (await this.sweepOne(id, 'remove')) settled += 1;
+      }
+      for (const row of unlinked) {
+        if (readPlanSecondPart(row.secondPart) !== null && (await this.sweepOne(row.id, 'sync'))) settled += 1;
+      }
+      if (orphaned.length + unlinked.length > 0) {
+        this.logger.log(
+          `Second-profile sweep: ${orphaned.length} left on a deleted subscription, ${unlinked.length} not linked; ${settled} settled`,
+        );
+      }
+    } catch (err: unknown) {
+      this.logger.error(`Second-profile sweep failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private async sweepOne(subscriptionId: string, step: 'remove' | 'sync'): Promise<boolean> {
+    try {
+      await this[step](subscriptionId);
+      return true;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Second-profile sweep (${step}) of subscription ${subscriptionId} failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return false;
     }
   }
 

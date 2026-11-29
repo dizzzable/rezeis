@@ -62,7 +62,7 @@ function index(rows: readonly Row[]): SecondProfileIndex {
 }
 
 /** The second profile as Remnawave's list carries it. */
-const SECOND = { uuid: '77', panelId: 77, username: 'ivan-2', description: 'Rezeis: вторая часть ivan', telegramId: null, email: null };
+const SECOND = { uuid: '77', panelId: 77, username: 'ivan-part2', description: 'Rezeis: вторая часть ivan', telegramId: null, email: null };
 
 describe('the name and the description of a second profile', () => {
   it('are spelled exactly as the sync spells them', async () => {
@@ -84,7 +84,7 @@ describe('the name and the description of a second profile', () => {
       {
         createUser: async (body: Row) => {
           description = body['description'];
-          return { kind: 'ok', data: { response: { id: 77, username: 'ivan-2', subscriptionUrl: 'https://sub.example.com/77', status: 'ACTIVE' } } };
+          return { kind: 'ok', data: { response: { id: 77, username: 'ivan-part2', subscriptionUrl: 'https://sub.example.com/77', status: 'ACTIVE' } } };
         },
       } as never,
     );
@@ -104,7 +104,7 @@ describe('the name and the description of a second profile', () => {
 
   it('a profile under any other name costs no question', () => {
     assert.equal(couldBeSecondProfile(secondProfileCandidateOf({ id: 5, username: 'rz_ivan_sub' })), false);
-    assert.equal(couldBeSecondProfile(secondProfileCandidateOf({ id: 5, username: 'ivan-2' })), true);
+    assert.equal(couldBeSecondProfile(secondProfileCandidateOf({ id: 5, username: 'ivan-part2' })), true);
     // A damaged payload that names nobody is not ruled out.
     assert.equal(couldBeSecondProfile(secondProfileCandidateOf({ id: 5 })), true);
     // Nor is one whose description says so, whatever it is called.
@@ -125,12 +125,12 @@ describe('the automatic links that go by the reiwa_id line', () => {
     const description = `${SECOND_PROFILE_DESCRIPTION_PREFIX}ivan`;
     assert.equal(readProfileOwnerMarker(description), null);
     assert.throws(
-      () => assertPanelProfileOwnership('ivan-2', description, 'user-1'),
+      () => assertPanelProfileOwnership('ivan-part2', description, 'user-1'),
       /has no 'reiwa_id: <id>' line naming its owner/,
     );
     // Even a first profile literally named `reiwa_id: user-1` does not forge it.
     assert.throws(() =>
-      assertPanelProfileOwnership('x-2', `${SECOND_PROFILE_DESCRIPTION_PREFIX}reiwa_id: user-1`, 'user-1'),
+      assertPanelProfileOwnership('x-part2', `${SECOND_PROFILE_DESCRIPTION_PREFIX}reiwa_id: user-1`, 'user-1'),
     );
   });
 });
@@ -153,7 +153,8 @@ describe('may this be a second profile', () => {
   it('no for a customer\'s own profile, whatever it is called', () => {
     const own = { uuid: '41', panelId: 41, username: 'ivan', description: 'name: Ivan\nreiwa_id: user-1', telegramId: 4242 };
     assert.equal(index([row()]).isSecondProfile(secondProfileCandidateOf(own)), false);
-    // A third subscription under a `-` separator ends in `-2` too.
+    // A third subscription under a `-` separator is named `…-2`: never the
+    // second profile's name (`-part2`), and never taken for one.
     const third = { uuid: '90', username: 'rz-ivan-sub-2', description: 'reiwa_id: user-1\nsubscription_id: sub-3', telegramId: 4242 };
     assert.equal(index([row()]).isSecondProfile(secondProfileCandidateOf(third)), false);
   });
@@ -209,10 +210,10 @@ describe('which subscription a second profile is part of', () => {
     assert.equal(of({ email: 'ivan@example.com' }), null);
     // Not the name the sync derives from the first profile.
     assert.equal(of({ username: 'ivan-3' }), null);
-    assert.equal(of({ username: 'petr-2' }), null);
+    assert.equal(of({ username: 'petr-part2' }), null);
     // No description, or one naming a first profile no subscription holds.
     assert.equal(of({ description: null }), null);
-    assert.equal(of({ description: 'Rezeis: вторая часть petr', username: 'petr-2' }), null);
+    assert.equal(of({ description: 'Rezeis: вторая часть petr', username: 'petr-part2' }), null);
     // Two live subscriptions of two parts under one first name.
     const two = [row({ secondRemnawaveId: null }), row({ id: 'sub-2', secondRemnawaveId: null })];
     assert.equal(index(two).ownerOf(secondProfileCandidateOf(SECOND)), null);
@@ -224,7 +225,7 @@ describe('which subscription a second profile is part of', () => {
   it('a row with neither a part nor a profile is not indexed, and junk does not throw', () => {
     const built = index([row({ secondPart: null, secondRemnawaveId: null }), { id: 5 }, {}]);
     assert.equal(built.size, 0);
-    assert.equal(built.isSecondProfile(secondProfileCandidateOf({ uuid: '77', username: 'ivan-2' })), false);
+    assert.equal(built.isSecondProfile(secondProfileCandidateOf({ uuid: '77', username: 'ivan-part2' })), false);
   });
 
   it('the first profile is named by the decimal link, else by the number kept beside a 2.x uuid', () => {
@@ -272,7 +273,7 @@ describe('the questions asked of the database', () => {
 
   it('one profile that could be a second one is asked by its id, in one bounded query', async () => {
     const { client, queries } = prisma([row()]);
-    const answer = await findSecondProfile(client, secondProfileCandidateOf({ id: 77, username: 'ivan-2' }));
+    const answer = await findSecondProfile(client, secondProfileCandidateOf({ id: 77, username: 'ivan-part2' }));
     assert.equal(answer?.owner?.subscriptionId, 'sub-1');
     assert.equal(queries.length, 1);
     assert.deepEqual((queries[0]['where'] as { OR: unknown[] }).OR, [{ secondRemnawaveId: '77' }]);
@@ -291,7 +292,7 @@ describe('the questions asked of the database', () => {
 
   it('a payload with neither an id nor the description asks nothing', async () => {
     const { client, queries } = prisma([row()]);
-    assert.equal(await findSecondProfile(client, secondProfileCandidateOf({ username: 'ivan-2' })), null);
+    assert.equal(await findSecondProfile(client, secondProfileCandidateOf({ username: 'ivan-part2' })), null);
     assert.deepEqual(queries, []);
   });
 });
