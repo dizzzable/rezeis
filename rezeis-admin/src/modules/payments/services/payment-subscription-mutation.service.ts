@@ -1712,6 +1712,13 @@ export class PaymentSubscriptionMutationService {
         // right after the commit (`performPaidTrafficReset`). A run that dies
         // before it answers leaves the job for `settlePaidTrafficResets`: a
         // paid reset is never a log line, nor nothing at all.
+        //
+        // ON TWO PARTS THE RESET IS OF THE PART THAT WAS BOUGHT. The marker's
+        // `targetPart` goes onto the job (`part`), and both performers obey
+        // it: this run's own attempt, and the profile-sync worker that takes
+        // the job over when Remnawave could not be reached
+        // (`ProfileSyncProcessor`, `readTrafficResetPart`). No part — a
+        // subscription of one part — is the job as it always was.
         const resetJob = await tx.profileSyncJob.create({
           data: {
             subscriptionId: subscription.id,
@@ -1725,11 +1732,17 @@ export class PaymentSubscriptionMutationService {
               transactionId: transaction.id,
               addOnId: marker.addOnId,
               held: true,
+              ...(marker.targetPart === undefined ? {} : { part: marker.targetPart }),
             } as Prisma.InputJsonObject,
           },
           select: { id: true },
         });
-        resetTarget = { subscriptionId: subscription.id, addOnId: marker.addOnId, jobId: resetJob.id };
+        resetTarget = {
+          subscriptionId: subscription.id,
+          addOnId: marker.addOnId,
+          jobId: resetJob.id,
+          ...(marker.targetPart === undefined ? {} : { part: marker.targetPart }),
+        };
         // No limit changed, so nothing to push — but a sync job is still queued
         // so the profile is re-read afterwards and the panel's own counter and
         // ours cannot silently disagree about what just happened.
@@ -2140,6 +2153,7 @@ export class PaymentSubscriptionMutationService {
         termId,
         addOnId: target.addOnId,
         transactionId: transaction.id,
+        ...(target.part === undefined ? {} : { part: target.part }),
       });
     } catch (error: unknown) {
       // Whether Remnawave reset it is not known: the worker tries again, and a
@@ -2478,6 +2492,8 @@ export class PaymentSubscriptionMutationService {
           termId: term?.id ?? null,
           addOnId: typeof payload['addOnId'] === 'string' ? payload['addOnId'] : null,
           transactionId: typeof payload['transactionId'] === 'string' ? payload['transactionId'] : null,
+          // The part the worker zeroed (`readTrafficResetPart`): the job's own.
+          part: readAddOnTargetPart(payload['part']),
           performedAt: job.completedAt ?? now,
         },
       });
@@ -4777,6 +4793,8 @@ interface PaidResetTarget {
   readonly subscriptionId: string;
   readonly addOnId: string;
   readonly jobId: string;
+  /** The part of a subscription of two parts the reset was bought for; absent on one part. */
+  readonly part?: AddOnTargetPart;
 }
 
 /**
