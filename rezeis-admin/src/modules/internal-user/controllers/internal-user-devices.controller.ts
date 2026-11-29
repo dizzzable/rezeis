@@ -379,6 +379,18 @@ export class InternalUserDevicesController {
     const { subscriptionUrl } =
       await this.remnawaveApiService.regeneratePanelUserSubscription(identity);
 
+    // The merged link's token is replaced with the first link, in the SAME
+    // statement (step 2). The address a customer of two parts was handed is
+    // `/sub/m/<token>`, and nothing the panel rotates changes that token: left
+    // alone, the link they just revoked would go on answering, now with the new
+    // servers in it. One write, so there is no moment at which the new first
+    // link is stored and the old address still resolves to it — and nothing
+    // about the second profile, rotated below and allowed to fail, can keep the
+    // old address alive. A row that never had a token gets none here: the sync
+    // that links a second profile mints the first one.
+    const mergedLinkToken =
+      typeof subscription.mergedLinkToken === 'string' ? mintMergedLinkToken() : null;
+
     // 2. Persist the new URL — FIRST, before anything else that can fail.
     if (subscriptionUrl === null) {
       // The panel rotated the link and did not tell us the replacement. Both
@@ -386,22 +398,25 @@ export class InternalUserDevicesController {
       // so this is a contract break, not a normal branch — and it leaves our
       // stored link dead with nothing to put in its place. The old code
       // treated it as "nothing to persist" and returned success.
+      //
+      // The token still goes: the repair of this state is a panel sync that
+      // writes the new link down, and with the old token standing that sync
+      // would bring the revoked address back to life.
+      if (mergedLinkToken !== null) {
+        await this.prismaService.subscription
+          .update({ where: { id: subscription.id }, data: { mergedLinkToken } })
+          .catch((err: unknown) => {
+            this.logger.error(
+              `Regenerate: the merged link's token of ${subscription.id} could not be replaced: ` +
+                `${err instanceof Error ? err.message : 'Unknown error'}`,
+            );
+          });
+      }
       this.reportRegenerateLinkLost(subscription, 'panel omitted the new subscription URL');
       throw new BadGatewayException(
         'The Remnawave panel rotated the subscription link but did not return the new one',
       );
     }
-    // The merged link's token goes in the SAME statement. The address a
-    // customer of two parts was handed is `/sub/m/<token>`, and nothing the
-    // panel rotates changes that token: left alone, the link they just revoked
-    // would go on answering, now with the new servers in it. One write, so there
-    // is no moment at which the new first link is stored and the old address
-    // still resolves to it — and nothing about the second profile, rotated
-    // below and allowed to fail, can keep the old address alive. A row that
-    // never had a token gets none here: the sync that links a second profile
-    // mints the first one.
-    const mergedLinkToken =
-      typeof subscription.mergedLinkToken === 'string' ? mintMergedLinkToken() : null;
     try {
       await this.prismaService.subscription.update({
         where: { id: subscription.id },

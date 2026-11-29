@@ -268,6 +268,22 @@ describe('resetting the link of a subscription of two parts', () => {
     assert.deepStrictEqual(h.events.map((event) => event.severity), ['ERROR']);
   });
 
+  it('replaces the token even when the panel rotated the first link without returning it', async () => {
+    // The reset fails loudly, as for one part. But the repair of that state is a
+    // panel sync that writes the new first link down — and with the old token
+    // standing, the address the customer revoked would answer again.
+    const h = harness({ subscription: row(), panel: { revoke: { [FIRST_ID]: null } } });
+
+    await assert.rejects(() => regenerate(h), /did not return the new one/);
+
+    assert.equal(h.writes.length, 1);
+    assert.deepStrictEqual(Object.keys(h.writes[0] ?? {}), ['mergedLinkToken']);
+    assert.notEqual(h.writes[0]?.['mergedLinkToken'], OLD_TOKEN);
+    // Nothing else is touched once the first link is lost.
+    assert.equal(h.trace.includes(`regenerate:${SECOND_ID}`), false);
+    assert.deepStrictEqual(h.events.map((event) => event.severity), ['ERROR']);
+  });
+
   it('replaces a token whose second profile is not linked now, and answers as for one part', async () => {
     // The token outlives the second profile (a plan that lost its second part,
     // a profile the panel lost): the address still answers with the first part.
