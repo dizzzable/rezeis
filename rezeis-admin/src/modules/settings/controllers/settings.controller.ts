@@ -35,7 +35,9 @@ import { IconUploadService, ICON_MAX_FILE_SIZE, IconUploadedInterface } from '..
 import {
   BrandingAssetUploadService,
   BRANDING_ASSET_MAX_FILE_SIZE,
+  BRANDING_AUTH_BACKGROUND_MAX_FILE_SIZE,
   BrandingAssetUploadedInterface,
+  type BrandingAuthBackgroundUploadedInterface,
 } from '../services/branding-asset-upload.service';
 import {
   SettingsService,
@@ -533,6 +535,28 @@ export class SettingsController {
    * than stored and silently never drawn. Whether codes carrying the logo
    * still read is the QR tab's check, in the browser, before the save.
    */
+  @Post('branding/auth-background-upload')
+  @RequirePermission('settings', 'edit')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: BRANDING_AUTH_BACKGROUND_MAX_FILE_SIZE },
+    }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Upload the cabinet entry-screen background (a still or a clip) and return its public URL' })
+  public async uploadAuthBackground(
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ): Promise<BrandingAuthBackgroundUploadedInterface> {
+    if (!file) {
+      throw new BadRequestException('No file uploaded');
+    }
+    return this.brandingAssetUploadService.persistAuthBackground({
+      buffer: file.buffer,
+      originalName: file.originalname,
+      mimeType: file.mimetype,
+    });
+  }
+
   @Post('branding/qr-logo-upload')
   @RequirePermission('settings', 'edit')
   @UseInterceptors(

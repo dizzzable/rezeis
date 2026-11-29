@@ -16,6 +16,30 @@ import {
 import { CARD_LOGO_PRESETS, type CardLogoPreset } from './branding-options'
 import { CARD_EFFECT_CATALOG, type CardEffectId } from './card-effect-catalog'
 
+export interface BrandingAuthBackgroundDraft {
+  readonly kind: 'none' | 'image' | 'video'
+  readonly url: string | null
+}
+
+export const DEFAULT_AUTH_BACKGROUND: BrandingAuthBackgroundDraft = { kind: 'none', url: null }
+
+const VIDEO_URL = /\.(?:mp4|webm)(?:[?#]|$)/i
+
+export function authBackgroundFromUrl(url: string | null): BrandingAuthBackgroundDraft {
+  const trimmed = url?.trim() ?? ''
+  if (trimmed === '') return { kind: 'none', url: null }
+  return { kind: VIDEO_URL.test(trimmed) ? 'video' : 'image', url: trimmed }
+}
+
+export function resolveAuthBackground(input: unknown): BrandingAuthBackgroundDraft {
+  if (typeof input !== 'object' || input === null) return DEFAULT_AUTH_BACKGROUND
+  const { kind, url } = input as { kind?: unknown; url?: unknown }
+  if ((kind !== 'image' && kind !== 'video') || typeof url !== 'string' || url.trim() === '') {
+    return DEFAULT_AUTH_BACKGROUND
+  }
+  return { kind, url: url.trim() }
+}
+
 export const BRANDING_BG_EFFECTS = ['NONE', 'MESH', 'PARTICLES', 'NOISE', 'AURORA'] as const
 export const BRANDING_ICON_COLOR_MODES = ['default', 'theme', 'custom'] as const
 export const BRANDING_THEME_MODE_POLICIES = ['fixed', 'user-selectable'] as const
@@ -291,6 +315,7 @@ export interface BrandingFormDraft {
    * produce the `BrandingFormData` it promises.
    */
   readonly qrStyle: BrandingQrStyleDraft
+  readonly authBackground: BrandingAuthBackgroundDraft
   readonly borderRadius: string
   readonly cornerRadii: BrandingCornerRadiiDraft
   readonly fontFamily: string
@@ -613,6 +638,7 @@ export const DEFAULT_BRANDING_DRAFT: BrandingFormDraft = {
   iconDecor: {},
   serversGlobe: DEFAULT_SERVERS_GLOBE,
   qrStyle: DEFAULT_QR_STYLE,
+  authBackground: DEFAULT_AUTH_BACKGROUND,
   borderRadius: 'rounded-2xl',
   cornerRadii: DEFAULT_CORNER_RADII_DRAFT,
   fontFamily: 'Geist Variable, system-ui, sans-serif',
@@ -840,6 +866,10 @@ export function createBrandingFormSchema(messages: BrandingFormValidationMessage
             .refine((value) => Object.keys(value).length <= 64),
         })
         .optional(),
+      authBackground: z.object({
+        kind: z.enum(['none', 'image', 'video']),
+        url: z.string().max(2048).nullable(),
+      }),
       // No `.optional()`, deliberately — see `BrandingFormDraft.qrStyle`. The
       // colour is judged by the cabinet renderer's own `isUsableDark`, from the
       // vendored copy, so the page refuses exactly what the cabinet would not
@@ -923,6 +953,7 @@ export function createBrandingFormSchema(messages: BrandingFormValidationMessage
       iconColors: values.iconColors ?? {},
       iconDecor: values.iconDecor ?? {},
       serversGlobe: values.serversGlobe ?? DEFAULT_SERVERS_GLOBE,
+      authBackground: values.authBackground ?? DEFAULT_AUTH_BACKGROUND,
       planCardStyles: values.planCardStyles ?? {},
       navItems: values.navItems ?? DEFAULT_NAV_ITEMS,
       navGap: values.navGap ?? 2,
@@ -1041,6 +1072,7 @@ export function createInitialBrandingDraft(input?: Partial<BrandingFormDraft> | 
     // what subscribers are shown: a stored block the cabinet would not draw as
     // written reads back as what it does draw.
     qrStyle: resolveQrStyle(input?.qrStyle),
+    authBackground: resolveAuthBackground(input?.authBackground),
     cornerRadii: normalizeCornerRadiiDraft(
       input?.cornerRadii,
       input?.borderRadius,
@@ -1595,3 +1627,4 @@ function normalizeIconDecorDraft(input: unknown): Record<string, BrandingIconDec
   }
   return out
 }
+

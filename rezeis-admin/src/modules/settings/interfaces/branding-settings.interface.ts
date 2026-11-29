@@ -820,6 +820,14 @@ export const QR_STYLE_PLAIN: QrStyleSettings = {
   logo: null,
 };
 
+export const AUTH_BACKGROUND_KINDS = ['none', 'image', 'video'] as const;
+export type AuthBackgroundKind = (typeof AUTH_BACKGROUND_KINDS)[number];
+
+export interface AuthBackgroundSettings {
+  readonly kind: AuthBackgroundKind;
+  readonly url: string | null;
+}
+
 export interface BrandingSettingsInterface {
   /**
    * Stable id of the ready-made theme currently applied by WEB Reiwa.
@@ -1076,6 +1084,8 @@ export interface BrandingSettingsInterface {
    */
   readonly qrStyle: QrStyleSettings;
 
+  readonly authBackground: AuthBackgroundSettings;
+
   /** Tailwind-friendly border-radius token (e.g. `rounded-2xl`). */
   readonly borderRadius: string;
   /** Exact, independently editable Reiwa corner radii. */
@@ -1204,6 +1214,7 @@ export const DEFAULT_BRANDING: BrandingSettingsInterface = {
   // Plain black on white: the code every installation drew before this
   // setting existed. Styling appears only where an operator turns it on.
   qrStyle: QR_STYLE_PLAIN,
+  authBackground: { kind: 'none', url: null },
   borderRadius: 'rounded-2xl',
   cornerRadii: {
     cardPx: 24,

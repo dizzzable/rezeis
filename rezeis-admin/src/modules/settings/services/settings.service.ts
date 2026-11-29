@@ -1984,6 +1984,7 @@ export function extractUpdatedBrandingFields(dto: UpdateBrandingSettingsDto): re
     'iconDecor',
     'serversGlobe',
     'qrStyle',
+    'authBackground',
     'borderRadius',
     'cornerRadii',
     'fontFamily',

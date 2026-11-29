@@ -58,7 +58,13 @@ import {
   QrLogoPlate,
   QrLogoSize,
   QrModuleShape,
+  AUTH_BACKGROUND_KINDS,
+  type AuthBackgroundKind,
 } from '../interfaces/branding-settings.interface';
+import {
+  AUTH_BACKGROUND_URL_MAX_LENGTH,
+  AUTH_BACKGROUND_URL_PATTERN,
+} from '../utils/branding-settings.util';
 import {
   isSafeBrandingGradient,
   isSafeBrandingGradientOrNone,
@@ -1109,6 +1115,17 @@ export class BrandingThemeVariantsDto {
   public dark!: BrandingThemeVariantDto;
 }
 
+export class AuthBackgroundDto {
+  @IsIn(AUTH_BACKGROUND_KINDS as readonly string[])
+  public kind!: AuthBackgroundKind;
+
+  @ValidateIf((dto: AuthBackgroundDto) => dto.kind !== 'none')
+  @IsString()
+  @MaxLength(AUTH_BACKGROUND_URL_MAX_LENGTH)
+  @Matches(AUTH_BACKGROUND_URL_PATTERN)
+  public url?: string | null;
+}
+
 export class UpdateBrandingSettingsDto {
   @IsOptional()
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
@@ -1358,6 +1375,12 @@ export class UpdateBrandingSettingsDto {
   @ValidateNested()
   @Type(() => QrStyleDto)
   public qrStyle?: QrStyleDto;
+
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => AuthBackgroundDto)
+  public authBackground?: AuthBackgroundDto;
 
   @IsOptional()
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))

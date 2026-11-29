@@ -54,6 +54,30 @@ const EXT_BY_MIME: Record<string, string> = {
   'image/svg+xml': '.svg',
 };
 
+const AUTH_BACKGROUND_IMAGE_MAX_FILE_SIZE = 8 * 1024 * 1024;
+const AUTH_BACKGROUND_VIDEO_MAX_FILE_SIZE = 64 * 1024 * 1024;
+const AUTH_BACKGROUND_IMAGE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const AUTH_BACKGROUND_IMAGE_EXT: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' };
+const MP4_BRANDS: ReadonlySet<string> = new Set([
+  'isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ', 'M4VP', 'dash', 'mmp4', 'MSNV',
+]);
+
+export const BRANDING_AUTH_BACKGROUND_MAX_FILE_SIZE = AUTH_BACKGROUND_VIDEO_MAX_FILE_SIZE;
+
+export interface BrandingAuthBackgroundUploadedInterface extends BrandingAssetUploadedInterface {
+  readonly kind: 'image' | 'video';
+}
+
+function sniffBackgroundVideo(buffer: Buffer): { readonly mime: string; readonly ext: string } | null {
+  if (buffer.length >= 12 && buffer.toString('latin1', 4, 8) === 'ftyp') {
+    return MP4_BRANDS.has(buffer.toString('latin1', 8, 12)) ? { mime: 'video/mp4', ext: '.mp4' } : null;
+  }
+  if (buffer.length >= 4 && buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) {
+    return { mime: 'video/webm', ext: '.webm' };
+  }
+  return null;
+}
+
 /**
  * BrandingAssetUploadService
  * ──────────────────────────
@@ -115,6 +139,51 @@ export class BrandingAssetUploadService implements OnModuleInit {
       mimeType: verified.mimeType,
       size: verified.buffer.length,
     };
+  }
+
+  public async persistAuthBackground(input: PersistInput): Promise<BrandingAuthBackgroundUploadedInterface> {
+    if (input.buffer.length === 0) {
+      throw new BadRequestException('Uploaded file is empty');
+    }
+    const video = sniffBackgroundVideo(input.buffer);
+    if (video !== null) {
+      if (input.buffer.length > AUTH_BACKGROUND_VIDEO_MAX_FILE_SIZE) {
+        throw new BadRequestException(
+          `Video exceeds ${Math.round(AUTH_BACKGROUND_VIDEO_MAX_FILE_SIZE / 1024 / 1024)} MB limit`,
+        );
+      }
+      return {
+        url: await this.writeUpload(video.ext, input.buffer),
+        kind: 'video',
+        originalName: sanitiseName(input.originalName),
+        mimeType: video.mime,
+        size: input.buffer.length,
+      };
+    }
+    if (!AUTH_BACKGROUND_IMAGE_TYPES.has(input.mimeType)) {
+      throw new BadRequestException(
+        `Unsupported file type: ${input.mimeType}. Allowed: png, jpg, webp, mp4, webm.`,
+      );
+    }
+    if (input.buffer.length > AUTH_BACKGROUND_IMAGE_MAX_FILE_SIZE) {
+      throw new BadRequestException(
+        `Image exceeds ${Math.round(AUTH_BACKGROUND_IMAGE_MAX_FILE_SIZE / 1024 / 1024)} MB limit`,
+      );
+    }
+    const verified = verifyImageContent(input.buffer, input.mimeType, AUTH_BACKGROUND_IMAGE_TYPES);
+    return {
+      url: await this.writeUpload(AUTH_BACKGROUND_IMAGE_EXT[verified.mimeType] ?? '.jpg', verified.buffer),
+      kind: 'image',
+      originalName: sanitiseName(input.originalName),
+      mimeType: verified.mimeType,
+      size: verified.buffer.length,
+    };
+  }
+
+  private async writeUpload(ext: string, buffer: Buffer): Promise<string> {
+    const fileName = `${randomBytes(16).toString('hex')}${ext}`;
+    await fs.writeFile(join(this.uploadsDir, fileName), buffer, { mode: 0o644 });
+    return `/uploads/branding/${fileName}`;
   }
 
   /**
