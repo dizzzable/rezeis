@@ -154,6 +154,17 @@ describe('which subscription a second profile is part of', () => {
     );
   });
 
+  it('nobody for a recorded profile that carries a contact: it is somebody\'s own', () => {
+    // The sync links a profile it finds under the name it wanted. A customer's
+    // own profile under that name has their Telegram id on it, and nothing of
+    // it may be counted for the subscription that recorded it.
+    const recorded = index([row()]);
+    assert.equal(recorded.ownerOf(secondProfileCandidateOf({ ...SECOND, telegramId: 4242 })), null);
+    assert.equal(recorded.ownerOf(secondProfileCandidateOf({ ...SECOND, email: 'ivan@example.com' })), null);
+    // …while it is still not imported, linked or judged as a free profile.
+    assert.equal(recorded.isSecondProfile(secondProfileCandidateOf({ ...SECOND, telegramId: 4242 })), true);
+  });
+
   it('a row that records it wins over what its description says', () => {
     // Recorded by a DELETED row and described as another live row's: the
     // record is the sync's own word, so it is nobody's rather than re-homed.

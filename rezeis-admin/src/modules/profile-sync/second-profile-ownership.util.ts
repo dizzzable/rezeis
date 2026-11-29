@@ -30,12 +30,13 @@ import { readPlanSecondPart } from '../plans/utils/plan-second-part.util';
  *    it as a customer, never offer it for deletion or linking, never judge it
  *    as a customer of its own.
  *  • {@link SecondProfileIndex.ownerOf} — WHICH live subscription is it part
- *    of? Only when exactly one live row records its id; or, for a profile no
- *    row records (its link not written yet, or cleared), when its description
- *    names a first profile exactly one live subscription of two parts holds,
- *    its own name is the one the sync derives from that, and it carries no
- *    contact. Anything else is `null`: its traffic, devices and events are
- *    then counted for nobody rather than for the wrong customer.
+ *    of? Only for a profile with no contact on it, and then when exactly one
+ *    live row records its id; or, for a profile no row records (its link not
+ *    written yet, or cleared), when its description names a first profile
+ *    exactly one live subscription of two parts holds and its own name is the
+ *    one the sync derives from that. Anything else is `null`: its traffic,
+ *    devices and events are then counted for nobody rather than for the wrong
+ *    customer.
  *
  * The name and the description are restated here rather than imported from
  * `second-profile-sync.service.ts` so that this file stays free of services:
@@ -201,11 +202,15 @@ export class SecondProfileIndex {
 
   /** WHICH live subscription it is part of — see the file note. `null` on doubt. */
   public ownerOf(candidate: SecondProfileCandidate): SecondProfileOwner | null {
+    // A contact is a person's: the sync never puts one on a second profile, so
+    // a recorded profile that carries one is somebody's own (a name the sync
+    // found taken and linked), and nothing of it is counted for the recorder.
+    if (candidate.hasContact) return null;
     const linked = candidate.identity === null ? undefined : this.byIdentity.get(candidate.identity);
     if (linked !== undefined) return onlyLive(linked);
 
     const primary = readSecondProfileMarker(candidate.description);
-    if (primary === null || candidate.hasContact) return null;
+    if (primary === null) return null;
     if (candidate.username !== expectedSecondProfileUsername(primary)) return null;
     return onlyLive(this.byPrimaryUsername.get(primary) ?? []);
   }
