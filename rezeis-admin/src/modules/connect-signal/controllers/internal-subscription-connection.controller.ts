@@ -5,7 +5,7 @@ import { SubscriptionStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { InternalAdminAuthGuard } from '../../auth/guards/internal-admin-auth.guard';
 import { buildUserReferenceWhere } from '../../internal-user/utils/user-reference.util';
-import { storedIdentityOf } from '../../remnawave/services/panel-user-address';
+import { asStoredIdentity, storedIdentityOf } from '../../remnawave/services/panel-user-address';
 import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.service';
 
 /**
@@ -19,6 +19,11 @@ import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.serv
  * `checkedAt` is THIS panel's clock at the read. The cabinet compares
  * `onlineAt` against it rather than against the phone's clock, which can be
  * minutes out and would turn a connection into "not yet" or the reverse.
+ *
+ * A SUBSCRIPTION OF TWO PARTS is online when either of its two profiles is:
+ * the merged link puts both parts in one app, and the server the customer
+ * picked may be the second part's. Both are read and the answer is the later
+ * `onlineAt` and the earlier `firstConnectedAt` (see {@link readConnection}).
  */
 export interface SubscriptionConnectionView {
   readonly state: 'known' | 'unknown';
@@ -83,12 +88,18 @@ export class InternalSubscriptionConnectionController {
               remnawavePanelId: true,
               remnawavePanelUsername: true,
               configUrl: true,
+              secondRemnawaveId: true,
             },
           });
     if (subscription === null) {
       throw new NotFoundException('Subscription not found');
     }
-    return readConnection(this.remnawaveApiService, storedIdentityOf(subscription), new Date());
+    return readConnection(
+      this.remnawaveApiService,
+      storedIdentityOf(subscription),
+      new Date(),
+      subscription.secondRemnawaveId ?? null,
+    );
   }
 }
 
@@ -97,6 +108,8 @@ export async function readConnection(
   remnawave: Pick<RemnawaveApiService, 'getPanelUserUsage'>,
   identity: ReturnType<typeof storedIdentityOf>,
   now: Date,
+  /** `Subscription.secondRemnawaveId`: the second profile of a subscription of two parts. */
+  secondRemnawaveId: string | null = null,
 ): Promise<SubscriptionConnectionView> {
   const unknown: SubscriptionConnectionView = {
     state: 'unknown',
@@ -105,13 +118,46 @@ export async function readConnection(
     checkedAt: now.toISOString(),
   };
   if (identity === null) return unknown;
-  const usage = await remnawave.getPanelUserUsage(identity);
+  const [usage, secondUsage] = await Promise.all([
+    remnawave.getPanelUserUsage(identity),
+    secondRemnawaveId === null ? null : remnawave.getPanelUserUsage(asStoredIdentity(secondRemnawaveId)),
+  ]);
   const traffic = usage?.userTraffic ?? null;
-  if (traffic === null) return unknown;
+  if (secondRemnawaveId === null) {
+    if (traffic === null) return unknown;
+    return {
+      state: 'known',
+      onlineAt: traffic.onlineAt,
+      firstConnectedAt: traffic.firstConnectedAt,
+      checkedAt: now.toISOString(),
+    };
+  }
+  // TWO PROFILES. A connection either of them reports is a fact, whatever the
+  // other read came to. "Not online" is only known when BOTH answered: one
+  // profile that could not be read may be the one the customer is on, and
+  // `unknown` is what keeps a working VPN from waiting on "not yet".
+  const secondTraffic = secondUsage?.userTraffic ?? null;
+  const onlineAt = laterInstant(traffic?.onlineAt ?? null, secondTraffic?.onlineAt ?? null);
+  if (onlineAt === null && (traffic === null || secondTraffic === null)) return unknown;
   return {
     state: 'known',
-    onlineAt: traffic.onlineAt,
-    firstConnectedAt: traffic.firstConnectedAt,
+    onlineAt,
+    firstConnectedAt: earlierInstant(
+      traffic?.firstConnectedAt ?? null,
+      secondTraffic?.firstConnectedAt ?? null,
+    ),
     checkedAt: now.toISOString(),
   };
+}
+
+/** The later of two instants as the panel stated them; one it did not state loses. */
+function laterInstant(left: string | null, right: string | null): string | null {
+  if (left === null || right === null) return left ?? right;
+  return Date.parse(right) > Date.parse(left) ? right : left;
+}
+
+/** The earlier of two instants as the panel stated them; one it did not state loses. */
+function earlierInstant(left: string | null, right: string | null): string | null {
+  if (left === null || right === null) return left ?? right;
+  return Date.parse(right) < Date.parse(left) ? right : left;
 }

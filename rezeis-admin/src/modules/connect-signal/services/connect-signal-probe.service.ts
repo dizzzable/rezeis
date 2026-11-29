@@ -7,7 +7,11 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import { shouldRunSchedules } from '../../../common/runtime/process-role.util';
 import { EVENT_TYPES, SystemEventsService } from '../../../common/services/system-events.service';
 import { planNamesMetadata } from '../../../common/utils/plan-snapshot.util';
-import { panelUserAddress, storedIdentityOf } from '../../remnawave/services/panel-user-address';
+import {
+  asStoredIdentity,
+  panelUserAddress,
+  storedIdentityOf,
+} from '../../remnawave/services/panel-user-address';
 import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.service';
 import { panelIdentityWhere } from '../../remnawave/services/remnawave-webhook.service';
 import {
@@ -18,6 +22,8 @@ import {
   recordConnectEvidence,
   recordProbeFailure,
   recordProfileMissing,
+  UNKNOWN_EVIDENCE,
+  type ConnectEvidence,
 } from '../connect-evidence.util';
 import { readConnectHelpSettings } from '../connect-help-settings';
 import { probeBacklogSql, probeCandidatesSql, type ProbeCandidateRow } from '../connect-probe.sql';
@@ -266,6 +272,30 @@ export class ConnectSignalProbeService {
       }
       const subscriptions = panelIdentityWhere(candidate.remnawaveId);
       if (evidence.kind === 'not_connected') {
+        // A SUBSCRIPTION OF TWO PARTS HAS CONNECTED WHEN EITHER PROFILE HAS.
+        // The merged link puts both parts in one app, and a customer who only
+        // uses the second part's servers never appears on the first profile:
+        // "not connected" there is half an answer, and help would be offered
+        // to somebody whose VPN works. So the second profile is read before
+        // the check is recorded.
+        const second = await this.readSecondProfile(candidate.id, readAt);
+        if (second.kind === 'connected') {
+          await recordConnectEvidence(this.prismaService, {
+            subscriptions: { id: candidate.id },
+            at: second.at,
+            source: 'probe',
+            // The first profile WAS read, a moment ago.
+            checkedAt: readAt,
+          });
+          await this.claimFirstTraffic(candidate, second.at, readAt);
+          return 'connected';
+        }
+        if (second.kind === 'unknown') {
+          // Half an answer is not "not connected": unavailable, like any read
+          // that could not be made.
+          await recordProbeFailure(this.prismaService, candidate.id, now);
+          return 'unavailable';
+        }
         await recordCheck(this.prismaService, { subscriptions, checkedAt: readAt });
         return 'not_connected';
       }
@@ -281,6 +311,31 @@ export class ConnectSignalProbeService {
       this.logger.warn(`Connection probe failed for subscription ${candidate.id}: ${(error as Error).message}`);
       return 'unavailable';
     }
+  }
+
+  /**
+   * What the SECOND profile of the subscription says about ever having
+   * connected — asked only after its first profile answered "not connected".
+   *
+   * `not_connected` for a subscription with no second profile (the first
+   * profile's answer stands) and for one whose second profile Remnawave no
+   * longer has (the next sync creates it again; nothing connected through it).
+   * `unknown` when it could not be read.
+   */
+  private async readSecondProfile(subscriptionId: string, readAt: Date): Promise<ConnectEvidence> {
+    const row = await this.prismaService.subscription.findFirst({
+      where: { id: subscriptionId },
+      select: { secondRemnawaveId: true },
+    });
+    const secondRemnawaveId = row?.secondRemnawaveId ?? null;
+    if (secondRemnawaveId === null) return { kind: 'not_connected' };
+    const outcome = await withDeadline(
+      this.remnawaveApiService.getPanelUserOutcome(asStoredIdentity(secondRemnawaveId)),
+      CONNECT_PROBE_READ_DEADLINE_MS,
+    );
+    if (outcome === null || outcome.kind === 'unavailable') return UNKNOWN_EVIDENCE;
+    if (outcome.kind === 'missing') return { kind: 'not_connected' };
+    return connectEvidenceOf(outcome.user.userTraffic, readAt);
   }
 
   /** The person's `firstTrafficAt`, through the shared claim; the winner announces a fresh one. */
