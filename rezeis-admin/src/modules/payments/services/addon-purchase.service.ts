@@ -35,6 +35,15 @@ import {
   type AddOnLifetimeBaseline,
 } from '../../add-on-entitlements/domain/add-on-lifetime';
 import { addOnQuoteMarkerFields } from '../../add-on-entitlements/domain/add-on-quote';
+import {
+  addOnSourceLineKey,
+  addressableParts,
+  addressesPart,
+  describeSubscriptionParts,
+  describeTargetPartRefusal,
+  resolveAddOnTargetPart,
+  type AddOnTargetPart,
+} from '../../add-on-entitlements/domain/add-on-target-part';
 import { deriveCutoverBaseline } from '../../add-on-entitlements/domain/cutover-baseline';
 import { saleResetRule } from '../../add-on-entitlements/domain/reset-cycle-policy';
 import {
@@ -69,6 +78,12 @@ export interface AddOnCheckoutInput {
   readonly contractVersion?: number;
   readonly idempotencyKey?: string;
   readonly expectedAddOnRevision?: number;
+  /**
+   * The part of a subscription of two parts this purchase is for — extra
+   * traffic and a traffic reset only (`add-on-target-part.ts`). Absent, it is
+   * inferred when one part can take the add-on and refused when both can.
+   */
+  readonly targetPart?: AddOnTargetPart;
   /**
    * The cabinet asking — what it can show (`ReiwaPeerRegistry.viewOfRequest`,
    * from the headers of this request). Required, with no default: a checkout
@@ -195,6 +210,11 @@ export class AddOnPurchaseService {
         // MONTH_ROLLING's anchor for a term minted before it was known (P2),
         // as the offer reads it (`saleResetRule`).
         remnawaveProfileCreatedAt: true,
+        // The second part of a subscription of two parts, as the offer reads
+        // it: which part this purchase may be addressed to.
+        secondPart: true,
+        secondTrafficLimit: true,
+        secondRemnawaveId: true,
       },
     });
     if (subscription === null || subscription.userId !== userId) {
@@ -342,7 +362,19 @@ export class AddOnPurchaseService {
         resetAnchorAt: saleRule.anchorAt,
       };
     }
-    if (!isBaselineExtendable(addOn.type, baseline)) {
+    // On a subscription of two parts a traffic add-on has a limit to act on
+    // while EITHER part has one — the offer's own rule (`add-on-target-part.ts`);
+    // which part it is for is settled below, once the lifetime sold is known.
+    const parts = describeSubscriptionParts({
+      secondPart: subscription.secondPart,
+      secondTrafficLimit: subscription.secondTrafficLimit,
+      primaryFinite: isBaselineExtendable(AddOnType.EXTRA_TRAFFIC, baseline),
+    });
+    const partAddressed = parts !== null && addressesPart(addOn.type);
+    const extendable = partAddressed
+      ? parts.primary.finite || parts.secondary.finite
+      : isBaselineExtendable(addOn.type, baseline);
+    if (!extendable) {
       // One message per resource, kept verbatim so an existing client parsing
       // them keeps working. `deviceLimit <= 0` is the product's canonical
       // unlimited (matching the panel) while `trafficLimit === null` is
@@ -433,6 +465,36 @@ export class AddOnPurchaseService {
         message: 'This add-on ends at the next traffic reset, which the calling cabinet cannot show; update Reiwa',
       });
     }
+    // ── Which part it is for: the offer's `targetParts`, re-derived ──────
+    //
+    // The listing told the cabinet which parts this add-on can address; this
+    // asks the same function with the same inputs, so a stale page or a
+    // crafted request cannot buy traffic for a part the listing withheld
+    // (an unlimited part, «до сброса» on a rolling second profile, a reset of
+    // a profile that does not exist yet). Both parts possible and none named
+    // is REFUSED rather than guessed: the customer would pay for gigabytes on
+    // servers they did not mean. Refused before any draft, like the guards
+    // above — no transaction, no provider invoice, no money. A subscription
+    // of one part, and a device add-on, have nothing to address.
+    const targetPartResolution = resolveAddOnTargetPart({
+      targetParts: partAddressed
+        ? addressableParts({
+            parts,
+            type: addOn.type,
+            lifetime: lifetimeGrant === null ? AddOnLifetime.UNTIL_SUBSCRIPTION_END : lifetimeGrant.lifetime,
+            trafficResetStrategy: lifetimeBaseline.trafficResetStrategy,
+            secondProfileLinked: subscription.secondRemnawaveId !== null,
+          })
+        : undefined,
+      requested: input.targetPart ?? null,
+    });
+    if (targetPartResolution.kind === 'REFUSED') {
+      throw new BadRequestException({
+        code: targetPartResolution.code,
+        message: describeTargetPartRefusal(targetPartResolution.code),
+      });
+    }
+    const targetPart = targetPartResolution.kind === 'PART' ? targetPartResolution.part : null;
     // ── Pricing (per gateway currency) ────────────────────────────────────
     const currency = gateway.currency;
     const priceRow = addOn.prices.find((p) => p.currency === currency);
@@ -478,6 +540,9 @@ export class AddOnPurchaseService {
       channel,
       currency,
       amount: snapshot.price,
+      // Named only on two parts, so a one-part checkout hashes as it always
+      // did; the same key asked again for the OTHER part is a conflict.
+      ...(targetPart === null ? {} : { targetPart }),
     });
     const idempotencyKey =
       typeof input.idempotencyKey === 'string' && input.idempotencyKey.length > 0
@@ -515,7 +580,12 @@ export class AddOnPurchaseService {
         : addOnQuoteMarkerFields(lifetimeGrant)),
       // One add-on line per transaction → a stable per-line dedup key backing
       // the unique (sourceTransactionId, sourceLineKey) entitlement constraint.
-      sourceLineKey: addOn.id,
+      // The second part's line carries the part (`addOnSourceLineKey`).
+      sourceLineKey: addOnSourceLineKey(addOn.id, targetPart),
+      // The part of a subscription of two parts the purchase is for; absent on
+      // a subscription of one part and on a device add-on. The fulfilment
+      // raises — or resets — that part and no other.
+      ...(targetPart === null ? {} : { targetPart }),
     };
 
     const transaction = await this.createDraftTransaction(

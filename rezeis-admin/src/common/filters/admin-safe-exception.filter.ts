@@ -422,6 +422,11 @@ export const SAFE_PRODUCT_CODES: ReadonlySet<string> = new Set<string>([
   'ADDON_LIFETIME_UNAVAILABLE',
   // The add-on purchase page of Reiwa 0.9.7.54 re-reads the changed add-on on it; a fixed label naming no add-on.
   'ADDON_REVISION_CONFLICT',
+  // A traffic add-on or a traffic reset on a subscription of two parts (`add-on-target-part.ts`): both parts can
+  // take it and the request named neither, or it named one that cannot. The cabinet asks which part, or re-reads
+  // its listing; two fixed labels that carry no data.
+  'ADDON_TARGET_PART_REQUIRED',
+  'ADDON_TARGET_PART_UNAVAILABLE',
   // The add-on purchase page of Reiwa 0.9.7.54 says the provider did not answer (503); a fixed label, no provider text.
   'PROVIDER_OUTCOME_UNKNOWN',
   // Reiwa ends the session of a blocked customer on it (stale-user-session.ts, since 0.9.7.19); only about the calling account.

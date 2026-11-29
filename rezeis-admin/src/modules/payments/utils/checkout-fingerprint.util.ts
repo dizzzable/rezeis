@@ -48,6 +48,12 @@ export interface AddOnCheckoutFingerprintInput {
   readonly currency: string;
   /** Server-resolved amount as a canonical decimal string. */
   readonly amount: string;
+  /**
+   * The part of a subscription of two parts the purchase is for. Left out for
+   * a subscription of one part (`canonicalJson` drops an undefined key), so
+   * every fingerprint made before the parts existed still matches.
+   */
+  readonly targetPart?: string;
 }
 
 /**
@@ -72,6 +78,7 @@ export function buildAddOnCheckoutFingerprint(input: AddOnCheckoutFingerprintInp
     channel: input.channel,
     currency: input.currency,
     amount: input.amount,
+    targetPart: input.targetPart,
   });
 }
 

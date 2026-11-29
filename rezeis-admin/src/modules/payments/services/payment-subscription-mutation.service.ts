@@ -73,6 +73,7 @@ import {
   ADD_ON_NOT_APPLIED_OTHER_NOTICE_TYPE,
 } from '../../notifications/catalog/default-templates.catalog';
 import { UserNotificationsService } from '../../notifications/services/user-notifications.service';
+import { readAddOnTargetPart, type AddOnTargetPart } from '../../add-on-entitlements/domain/add-on-target-part';
 import { displayPlanName } from '../../plans/utils/plan-deletion.util';
 import { readTrialSettings } from '../../plans/utils/trial-settings.util';
 import { readPlanSecondPart, secondPartColumns } from '../../plans/utils/plan-second-part.util';
@@ -4585,6 +4586,13 @@ interface AddOnMarker {
   readonly sourceLineKey?: string;
   /** What the checkout quoted (`add-on-quote.ts`); absent on a draft made before quotes were written. */
   readonly quote?: AddOnQuote;
+  /**
+   * The part of a subscription of two parts the purchase is for
+   * (`add-on-target-part.ts`): extra traffic and a traffic reset only. Absent
+   * on a subscription of one part, on devices and on every earlier draft —
+   * which is the first part, the subscription's own columns.
+   */
+  readonly targetPart?: AddOnTargetPart;
 }
 
 export function isAddOnTransaction(transaction: Transaction): boolean {
@@ -4628,6 +4636,7 @@ function readAddOnMarker(transaction: Transaction): AddOnMarker | null {
   const sourceLineKey = snapshot['sourceLineKey'];
   const name = snapshot['name'];
   const quote = readAddOnQuote(snapshot);
+  const targetPart = readAddOnTargetPart(snapshot['targetPart']);
   return {
     addOnId,
     addOnType: addOnTypeRaw,
@@ -4638,6 +4647,7 @@ function readAddOnMarker(transaction: Transaction): AddOnMarker | null {
     lifetime,
     sourceLineKey: typeof sourceLineKey === 'string' && sourceLineKey.length > 0 ? sourceLineKey : undefined,
     ...(quote === null ? {} : { quote }),
+    ...(targetPart === null ? {} : { targetPart }),
   };
 }
 
