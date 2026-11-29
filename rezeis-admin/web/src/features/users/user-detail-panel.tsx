@@ -132,6 +132,7 @@ import {
 import { readPlanAssignmentRefusal } from './plan-assignment-refusals'
 import { panelTrafficLimitToGb } from './panel-traffic-limit'
 import { trafficAddOnLine } from './traffic-add-on-line'
+import { SubscriptionSecondPart } from './subscription-second-part'
 import {
   useCreateReferralInviteMutation,
   useIssueReferralRewardMutation,
@@ -2057,6 +2058,24 @@ function SubscriptionsTab({ user, telegramId, queryKey }: { user: UserDetail; te
     onError: () => toast.error(t('userDetailPanel.toasts.trafficResetFailed')),
   })
 
+  // «Сбросить трафик второй части»: the second profile of a subscription of
+  // two parts, and only it — `part: 'secondary'`. The button above stays the
+  // whole subscription's. The server answers `reset: false` when there is no
+  // second profile to reset, which is not a success to announce.
+  const resetSecondPartTrafficMutation = useMutation({
+    mutationFn: (id: string) => api.post(`/admin/users/subscriptions/${id}/reset-traffic`, { part: 'secondary' }),
+    onSuccess: (response) => {
+      if ((response.data as { reset?: boolean } | undefined)?.reset === true) {
+        toast.success(
+          t('userDetailPanel.toasts.secondPartTrafficReset', { defaultValue: 'Трафик второй части сброшен' }),
+        )
+        return
+      }
+      toast.error(t('userDetailPanel.toasts.trafficResetFailed'))
+    },
+    onError: () => toast.error(t('userDetailPanel.toasts.trafficResetFailed')),
+  })
+
   // Keyed by subscription id, exactly like `syncOutcomes` above: the operator
   // deletes one card at a time and a refusal belongs on THAT card. A toast is
   // gone in four seconds; the three-step remedy this particular refusal names
@@ -2285,6 +2304,7 @@ function SubscriptionsTab({ user, telegramId, queryKey }: { user: UserDetail; te
               isSyncing={syncMutation.isPending && syncMutation.variables === sub.id}
               syncOutcome={syncOutcomes[sub.id] ?? null}
               onResetTraffic={() => resetTrafficMutation.mutate(sub.id)}
+              onResetSecondPartTraffic={() => resetSecondPartTrafficMutation.mutate(sub.id)}
               onDelete={() => deleteSubMutation.mutate(sub.id)}
               deleteRefusal={deleteRefusals[sub.id] ?? null}
               customer={customerLabel}
@@ -2679,6 +2699,7 @@ function SubscriptionCard({
   isSyncing,
   syncOutcome,
   onResetTraffic,
+  onResetSecondPartTraffic,
   onDelete,
   deleteRefusal,
   customer,
@@ -2707,6 +2728,8 @@ function SubscriptionCard({
   /** What the LAST press of this card's sync button actually did. */
   syncOutcome: SubscriptionSyncOutcome | null
   onResetTraffic: () => void
+  /** Resets the second part's profile alone; the card shows it only for a subscription of two parts. */
+  onResetSecondPartTraffic: () => void
   onDelete: () => void
   /** Why the LAST press of this card’s delete button was refused, if it was. */
   deleteRefusal: SubscriptionDeleteRefusal | null
@@ -2723,6 +2746,13 @@ function SubscriptionCard({
   // traffic limit that is add-ons with ends of their own, beside the limit
   // and beside the field that edits it, so a total is never typed around it.
   const addOnLine = trafficAddOnLine(sub.trafficAddOns, displayTimeZone, i18n.language ?? 'en', t)
+  // The same line for the SECOND part's limit: the add-ons bought for it are
+  // inside `secondPartInfo.trafficLimit`, never inside the limit above.
+  const secondPartInfo = sub.secondPartInfo ?? null
+  const secondPartAddOnLine =
+    secondPartInfo === null
+      ? null
+      : trafficAddOnLine(secondPartInfo.trafficAddOns, displayTimeZone, i18n.language ?? 'en', t)
 
   const statusKey = String(sub.status ?? 'UNKNOWN')
   const statusDot =
@@ -2986,6 +3016,21 @@ function SubscriptionCard({
             {addOnLine}
           </p>
         )}
+        {secondPartInfo === null ? null : (
+          <InfoRow
+            icon={<Wifi className="h-3 w-3" />}
+            label={t('userDetailPanel.subscriptions.secondPart.traffic', {
+              defaultValue: 'Трафик второй части ({{label}})',
+              label: secondPartInfo.serverLabel,
+            })}
+            value={secondPartInfo.trafficLimit === null ? '∞' : `${secondPartInfo.trafficLimit} GB`}
+          />
+        )}
+        {secondPartAddOnLine === null ? null : (
+          <p className="pb-0.5 text-right text-[10px] text-muted-foreground" data-testid="second-part-add-ons-row">
+            {secondPartAddOnLine}
+          </p>
+        )}
         <InfoRow icon={<Monitor className="h-3 w-3" />} label={t('userDetailPanel.subscriptions.devices')} value={String(sub.deviceLimit || '∞')} />
         {/* ABSENT is a state, and the state is UNLIMITED.
 
@@ -3122,6 +3167,23 @@ function SubscriptionCard({
                 </span>
                 <Button size="sm" variant="outline" className="h-6 px-2 text-[10px]" onClick={onResetTraffic}>{t('userDetailPanel.subscriptions.resetBtn')}</Button>
               </div>
+              {/*
+                «ВТОРАЯ ЧАСТЬ», under the traffic controls, for a subscription
+                of two parts only. Its own save: `secondTrafficLimit` is the
+                second profile's limit, and it is sent alone, never with the
+                first part's fields above. Keyed by the stored limit, so the
+                inputs take the server's number after a save or a refetch —
+                the block holds nothing else an operator could be typing.
+              */}
+              {secondPartInfo === null ? null : (
+                <SubscriptionSecondPart
+                  key={String(secondPartInfo.trafficLimit)}
+                  info={secondPartInfo}
+                  addOnLine={secondPartAddOnLine}
+                  onSaveLimit={(limit) => onUpdate({ secondTrafficLimit: limit })}
+                  onResetTraffic={onResetSecondPartTraffic}
+                />
+              )}
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                   <Calendar className="h-3 w-3 text-muted-foreground/60" />

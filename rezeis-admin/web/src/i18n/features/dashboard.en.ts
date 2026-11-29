@@ -392,6 +392,7 @@ export const en = {
         user_subscription_extended: 'Subscription extended',
         user_subscription_plan_migrated: 'Subscription migrated to another plan',
         user_subscription_limits_changed: 'Subscription limits changed',
+        user_subscription_second_part_limit_changed: 'Second part limit of a subscription changed',
         user_subscription_lifetime_restored: 'Subscription made lifetime again',
         users_export: 'Users exported',
         users_registration_export: 'Registrations exported',

@@ -150,6 +150,7 @@ export const ru = {
       syncFailed: 'Синхронизация не удалась',
       trafficReset: 'Трафик сброшен',
       trafficResetFailed: 'Ошибка сброса',
+      secondPartTrafficReset: 'Трафик второй части сброшен',
       subDeleted: 'Подписка удалена',
       subDeleteFailed: 'Подписка не удалена',
       subDeleteRefusedStaleLink:
@@ -223,6 +224,20 @@ export const ru = {
       trafficAddOns: 'из них докупки: {{items}}',
       trafficAddOnUntil: '+{{gb}} ГБ до {{when}}',
       trafficAddOnNoEnd: '+{{gb}} ГБ без срока',
+      // Вторая часть подписки из двух частей: свой профиль Remnawave и свой лимит трафика.
+      secondPart: {
+        title: 'Вторая часть',
+        traffic: 'Трафик второй части ({{label}})',
+        profile: 'профиль Remnawave #{{id}}',
+        noProfile: 'профиль ещё не создан',
+        issued: 'По тарифу: {{gb}} GB',
+        issuedUnlimited: 'По тарифу: без лимита',
+        limitLabel: 'Лимит трафика второй части (GB)',
+        unlimitedLabel: 'Вторая часть без лимита',
+        needsValue: 'Укажите лимит второй части в GB (от 1) или включите «Вторая часть без лимита»',
+        resetTraffic: 'Сбросить трафик второй части',
+        saveBtn: 'Сохранить лимит второй части',
+      },
       devicesLabel: 'Лимит устройств',
       resetBtn: 'Сбросить',
       linkCopied: 'Ссылка подписки скопирована',

@@ -146,6 +146,7 @@ export const en = {
       syncFailed: 'Sync failed',
       trafficReset: 'Traffic reset',
       trafficResetFailed: 'Reset error',
+      secondPartTrafficReset: 'Second part traffic reset',
       subDeleted: 'Subscription deleted',
       subDeleteFailed: 'The subscription was not deleted',
       subDeleteRefusedStaleLink:
@@ -219,6 +220,20 @@ export const en = {
       trafficAddOns: 'of which add-ons: {{items}}',
       trafficAddOnUntil: '+{{gb}} GB until {{when}}',
       trafficAddOnNoEnd: '+{{gb}} GB with no end',
+      // The second part of a subscription of two parts: its own Remnawave profile and its own traffic limit.
+      secondPart: {
+        title: 'Second part',
+        traffic: 'Second part traffic ({{label}})',
+        profile: 'Remnawave profile #{{id}}',
+        noProfile: 'profile not created yet',
+        issued: 'Plan gives: {{gb}} GB',
+        issuedUnlimited: 'Plan gives: no limit',
+        limitLabel: 'Second part traffic limit (GB)',
+        unlimitedLabel: 'Second part without a limit',
+        needsValue: 'Enter the second part\'s limit in GB (1 or more), or turn "Second part without a limit" on',
+        resetTraffic: 'Reset the second part\'s traffic',
+        saveBtn: 'Save the second part\'s limit',
+      },
       devicesLabel: 'Device limit',
       resetBtn: 'Reset',
       linkCopied: 'Subscription link copied',

@@ -2,6 +2,8 @@ import { AddOnEntitlementState, AddOnLifetime, AddOnType } from '@prisma/client'
 
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { entitlementEndBound } from '../../add-on-entitlements/domain/add-on-lifetime';
+import { readAddOnTargetPart, type AddOnTargetPart } from '../../add-on-entitlements/domain/add-on-target-part';
+import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
 
 /**
  * THE ADD-ON SHARE OF A SUBSCRIPTION'S TRAFFIC LIMIT, FOR THE OPERATOR.
@@ -18,6 +20,12 @@ import { entitlementEndBound } from '../../add-on-entitlements/domain/add-on-lif
  * Read from the ACTIVE entitlements, as the projection counts them. Add-ons
  * bought before the durable model have no row: they are part of the base,
  * permanently (decided 24.09.2026), and are not an add-on share any more.
+ *
+ * ON A SUBSCRIPTION OF TWO PARTS there are two limits and two shares. An add-on
+ * bought for the second part (`applicabilitySnapshot.targetPart`) is inside
+ * `secondTrafficLimit`, not `trafficLimit`, and is said beside the second
+ * part's limit — counted under the first it would name gigabytes the first
+ * limit does not hold.
  */
 
 const GIB = 1024 ** 3;
@@ -48,6 +56,18 @@ export interface TrafficAddOnRow {
   readonly lifetime: AddOnLifetime;
   readonly expiresAt: Date | null;
   readonly expiryEpoch: { readonly plannedEndsAt: Date } | null;
+  /** Where the capture wrote the part it was bought for; absent or empty = the first part. */
+  readonly applicabilitySnapshot?: unknown;
+}
+
+/** The part an entitlement counts for, as `EffectiveProjectionService` reads it. */
+function partOf(row: TrafficAddOnRow): AddOnTargetPart {
+  const snapshot = row.applicabilitySnapshot;
+  const stored =
+    typeof snapshot === 'object' && snapshot !== null && !Array.isArray(snapshot)
+      ? readAddOnTargetPart((snapshot as Record<string, unknown>)['targetPart'])
+      : null;
+  return stored === 'secondary' ? 'secondary' : 'primary';
 }
 
 /**
@@ -66,10 +86,19 @@ function resetOf(row: TrafficAddOnRow): Date | null {
 
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 
-/** Each subscription's share, from its ACTIVE traffic entitlements; a subscription with none is absent. */
-export function summariseTrafficAddOns(rows: readonly TrafficAddOnRow[]): Map<string, TrafficAddOnShare> {
+/**
+ * Each subscription's share, from its ACTIVE traffic entitlements; a
+ * subscription with none is absent. `part` is whose limit the share is of: the
+ * first part's `trafficLimit` — every add-on not bought for the second — or the
+ * second part's `secondTrafficLimit`.
+ */
+export function summariseTrafficAddOns(
+  rows: readonly TrafficAddOnRow[],
+  part: AddOnTargetPart = 'primary',
+): Map<string, TrafficAddOnShare> {
   const bySubscription = new Map<string, Map<string, { bytes: bigint; endsAt: Date | null; resetAt: Date | null }>>();
   for (const row of rows) {
+    if (partOf(row) !== part) continue;
     const resetAt = resetOf(row);
     const key = `${row.expiresAt?.toISOString() ?? 'none'}|${resetAt?.toISOString() ?? ''}`;
     const groups = bySubscription.get(row.subscriptionId) ?? new Map();
@@ -93,12 +122,18 @@ export function summariseTrafficAddOns(rows: readonly TrafficAddOnRow[]): Map<st
   return out;
 }
 
-/** Reads the ACTIVE traffic entitlements of these subscriptions and summarises them. One query. */
+/** The two parts' shares of each subscription; the second is empty for a subscription of one part. */
+export interface TrafficAddOnSharesByPart {
+  readonly primary: Map<string, TrafficAddOnShare>;
+  readonly secondary: Map<string, TrafficAddOnShare>;
+}
+
+/** Reads the ACTIVE traffic entitlements of these subscriptions and summarises them, per part. One query. */
 export async function readTrafficAddOnShares(
   prisma: Pick<PrismaService, 'addOnEntitlement'>,
   subscriptionIds: readonly string[],
-): Promise<Map<string, TrafficAddOnShare>> {
-  if (subscriptionIds.length === 0) return new Map();
+): Promise<TrafficAddOnSharesByPart> {
+  if (subscriptionIds.length === 0) return { primary: new Map(), secondary: new Map() };
   const rows = await prisma.addOnEntitlement.findMany({
     where: {
       subscriptionId: { in: [...subscriptionIds] },
@@ -111,7 +146,49 @@ export async function readTrafficAddOnShares(
       lifetime: true,
       expiresAt: true,
       expiryEpoch: { select: { plannedEndsAt: true } },
+      applicabilitySnapshot: true,
     },
   });
-  return summariseTrafficAddOns(rows);
+  return { primary: summariseTrafficAddOns(rows, 'primary'), secondary: summariseTrafficAddOns(rows, 'secondary') };
+}
+
+/**
+ * The second part of a subscription of two parts, as the operator's card shows
+ * it — or `null` for a subscription of one part, whose card says nothing new.
+ */
+export interface AdminSubscriptionSecondPart {
+  /** The two labels of the plan's parts: the first part's, and the second's. */
+  readonly primaryLabel: string;
+  readonly serverLabel: string;
+  readonly internalSquads: readonly string[];
+  /** What the plan issued for the part, GB; `null` = unlimited. */
+  readonly issuedTrafficLimit: number | null;
+  /** The EFFECTIVE limit the second profile is given, GB; `null` = unlimited. What the operator edits. */
+  readonly trafficLimit: number | null;
+  /** The second Remnawave profile; `null` until the sync has created it. */
+  readonly remnawaveId: string | null;
+  /** The ACTIVE traffic add-ons inside `trafficLimit`; `null` when there are none. */
+  readonly trafficAddOns: TrafficAddOnShare | null;
+}
+
+export function describeAdminSecondPart(
+  subscription: {
+    readonly id: string;
+    readonly secondPart: unknown;
+    readonly secondTrafficLimit: number | null;
+    readonly secondRemnawaveId: string | null;
+  },
+  secondPartAddOns: ReadonlyMap<string, TrafficAddOnShare>,
+): AdminSubscriptionSecondPart | null {
+  const part = readPlanSecondPart(subscription.secondPart);
+  if (part === null) return null;
+  return {
+    primaryLabel: part.primaryLabel,
+    serverLabel: part.serverLabel,
+    internalSquads: [...part.internalSquads],
+    issuedTrafficLimit: part.trafficLimit,
+    trafficLimit: subscription.secondTrafficLimit,
+    remnawaveId: subscription.secondRemnawaveId,
+    trafficAddOns: secondPartAddOns.get(subscription.id) ?? null,
+  };
 }

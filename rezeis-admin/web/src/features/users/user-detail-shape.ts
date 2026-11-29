@@ -12,6 +12,22 @@
  * point you at every consumer.
  */
 
+/** `describeAdminSecondPart` on the server (`subscription-traffic-add-ons.util.ts`). */
+export interface UserSubscriptionSecondPart {
+  /** The two labels of the plan's parts: the first part's, and the second's. */
+  readonly primaryLabel: string
+  readonly serverLabel: string
+  readonly internalSquads: ReadonlyArray<string>
+  /** What the plan issued for the part, GB; `null` = unlimited. */
+  readonly issuedTrafficLimit: number | null
+  /** The EFFECTIVE limit the second profile is given, GB; `null` = unlimited. What the operator edits. */
+  readonly trafficLimit: number | null
+  /** The second Remnawave profile; `null` until the sync has created it. */
+  readonly remnawaveId: string | null
+  /** The ACTIVE traffic add-ons inside `trafficLimit` — bought for the second part; `null` when there are none. */
+  readonly trafficAddOns: import('./traffic-add-on-line').TrafficAddOnShare | null
+}
+
 export interface UserSubscription {
   readonly id: string
   readonly status: string
@@ -22,6 +38,12 @@ export interface UserSubscription {
    * or `null` when there are none. Absent from an older panel.
    */
   readonly trafficAddOns?: import('./traffic-add-on-line').TrafficAddOnShare | null
+  /**
+   * The second part of a subscription of a plan of two parts — its own
+   * Remnawave profile and its own traffic limit. Absent for a subscription of
+   * one part, and from an older panel.
+   */
+  readonly secondPartInfo?: UserSubscriptionSecondPart
   readonly deviceLimit?: number | null
   /**
    * Expiry, or UNLIMITED — and unlimited is spelled two different ways on the
