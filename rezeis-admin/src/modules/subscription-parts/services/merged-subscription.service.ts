@@ -3,7 +3,8 @@ import { SubscriptionStatus } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
-import { mergeSubscriptionHeaders, mergeSubscriptionLists } from '../utils/merge-subscription-lists.util';
+import { mergeSubscriptionBodies } from '../utils/merge-subscription-bodies.util';
+import { mergeSubscriptionHeaders } from '../utils/merge-subscription-lists.util';
 import { readSubscriptionClientHeaders, type SubscriptionClientHeaders } from '../utils/subscription-client-headers.util';
 
 const RELAYED_HEADERS = [
@@ -52,7 +53,11 @@ export class MergedSubscriptionService {
     if (part === null || row.secondConfigUrl === null) return primary;
     const secondary = await fetchPart(row.secondConfigUrl, clientHeaders).catch(() => null);
     if (secondary === null) return primary;
-    const body = mergeSubscriptionLists({
+    // A list of links, a Clash config, a sing-box config or an Xray JSON
+    // subscription - whichever the app was answered with. `null` is "these two
+    // cannot be one": different formats, an answer that is not a subscription,
+    // a body too large to parse. The first part alone is still a subscription.
+    const body = mergeSubscriptionBodies({
       primary: primary.body,
       secondary: secondary.body,
       secondaryLabel: part.serverLabel,

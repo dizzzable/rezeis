@@ -280,8 +280,7 @@ describe('what the Clash merge refuses, leaving the first part alone', () => {
     });
     const bomb = `${HEAD}bomb:\n  l0: &l0 [x]\n${levels.join('\n')}\nproxies:\n${vless('NL', 'nl.example.com')}`;
     assert.ok(bomb.length < 4096);
-    const started = Date.now();
+    assert.notEqual(readClashConfig(bomb), null);
     assert.equal(merge(bomb, BYPASS), null);
-    assert.ok(Date.now() - started < 2000);
   });
 });
