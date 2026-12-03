@@ -47,6 +47,7 @@ import {
   BAR_RADIUS,
   GRID_DASH,
   GRID_STROKE,
+  GHOST_DASH,
   hoveredRow,
   LINE_CURSOR,
   type RechartsTooltipProps,
@@ -407,6 +408,9 @@ function RevenueCard({
                     stroke={GHOST}
                     strokeOpacity={0.75}
                     strokeWidth={2}
+                    // Dashed, as its key in the legend is: the two periods differ by
+                    // the pattern of the line, not only by its colour.
+                    strokeDasharray={GHOST_DASH}
                     dot={false}
                     activeDot={false}
                     isAnimationActive={entrance.animate}
@@ -521,6 +525,8 @@ function NewSubscriptionsCard({
                     stroke={GHOST}
                     strokeOpacity={0.75}
                     strokeWidth={2}
+                    // Dashed, as its key in the legend is — the current line is solid.
+                    strokeDasharray={GHOST_DASH}
                     dot={false}
                     activeDot={false}
                     isAnimationActive={entrance.animate}
