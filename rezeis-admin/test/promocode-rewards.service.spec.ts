@@ -78,7 +78,10 @@ describe('PromocodeRewardsService', () => {
   it('extends active subscriptions for duration rewards', async () => {
     const updateCalls: unknown[] = [];
     const service = new PromocodeRewardsService(NOT_IN_TERM_MODEL as never);
-    const expiresAt = new Date('2026-12-01T00:00:00.000Z');
+    // Far enough ahead that the subscription is still in term: a duration
+    // reward starts from max(expiresAt, now), so a date that has passed makes
+    // the expected end move with the clock and the test go red on its own.
+    const expiresAt = new Date('2099-01-01T00:00:00.000Z');
 
     const result = await service.applyReward({
       transactionClient: {
@@ -110,7 +113,7 @@ describe('PromocodeRewardsService', () => {
     assert.deepStrictEqual(updateCalls, [
       {
         where: { id: 'sub-1' },
-        data: { expiresAt: new Date('2026-12-11T00:00:00.000Z') },
+        data: { expiresAt: new Date('2099-01-11T00:00:00.000Z') },
       },
     ]);
   });
