@@ -22,6 +22,7 @@ import { CHECKOUT_LIFETIME_MS } from '../constants/checkout-lifetime.constant';
 import { isProviderCreationClaim } from './payments-checkout.service';
 import { AntilopayStatusService } from './antilopay-status.service';
 import { PlategaStatusService } from './platega-status.service';
+import { CasheraStatusService } from './cashera-status.service';
 import { importedPaymentSource, PaymentReconciliationService } from './payment-reconciliation.service';
 import { PaymentSubscriptionMutationService } from './payment-subscription-mutation.service';
 
@@ -80,6 +81,9 @@ export class PaymentPendingExpiryService {
     /** Asks Platega the same, for its one-off payments. Optional for the same reason. */
     @Optional()
     private readonly plategaStatusService?: PlategaStatusService,
+    /** Asks Cashera the same, for its one-off payments, by our payment id. Optional for the same reason. */
+    @Optional()
+    private readonly casheraStatusService?: CasheraStatusService,
   ) {}
 
   /** A sweep is running: see {@link expireStalePending}. */
@@ -243,6 +247,11 @@ export class PaymentPendingExpiryService {
     // left to our clock as before. See `PlategaStatusService`.
     if (tx.gatewayType === PaymentGatewayType.PLATEGA && this.plategaStatusService !== undefined) {
       return this.plategaStatusService.verdictBeforeExpiry(tx);
+    }
+    // Asked by OUR payment id, as Antilopay is; a sign-up is left to our clock.
+    // See `CasheraStatusService`.
+    if (tx.gatewayType === PaymentGatewayType.CASHERA && this.casheraStatusService !== undefined) {
+      return this.casheraStatusService.verdictBeforeExpiry(tx);
     }
     if (tx.gatewayType !== PaymentGatewayType.YOOKASSA || tx.gatewayId === null) {
       return 'local-ttl';
