@@ -18,9 +18,11 @@ import { activeLocale } from '@/lib/utils'
 import { type FirstPaymentLtvReport, getPaidLtv } from './analytics-api'
 import { ChartCard, ChartLegend, DataTable, EmptyState, MoneyNote, QueryBody, TooltipCard } from './analytics-chart-kit'
 import {
+  AXIS_LINE,
   AXIS_TICK,
   BAR_CURSOR,
   type RechartsTooltipProps,
+  GRID_DASH,
   GRID_STROKE,
   hoveredRow,
   MONEY_AXIS_WIDTH,
@@ -150,8 +152,8 @@ function PaidLtvBody({
         {entrance.show && (
           <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
             <BarChart data={rows as Row[]} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barCategoryGap="18%">
-              <CartesianGrid vertical={false} stroke={GRID_STROKE} />
-              <XAxis dataKey="axis" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: GRID_STROKE }} interval={0} minTickGap={4} />
+              <CartesianGrid vertical={false} stroke={GRID_STROKE} strokeDasharray={GRID_DASH} />
+              <XAxis dataKey="axis" tick={AXIS_TICK} tickLine={false} axisLine={AXIS_LINE} interval={0} minTickGap={4} />
               <YAxis
                 tick={AXIS_TICK}
                 tickLine={false}

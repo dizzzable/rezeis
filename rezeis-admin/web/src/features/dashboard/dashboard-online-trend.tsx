@@ -46,9 +46,19 @@ import { Activity, Globe } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { TooltipCard } from '@/features/analytics/analytics-chart-kit'
+import {
+  AXIS_LINE,
+  AXIS_TICK,
+  GRID_DASH,
+  GRID_STROKE,
+  hoveredRow,
+  LINE_CURSOR,
+  type RechartsTooltipProps,
+} from '@/features/analytics/analytics-chart-support'
 import { useCountUp, useSurfaceMotion } from '@/features/analytics/surface-motion'
 import { usePermissionStore } from '@/features/rbac/use-permission-store'
 import { lazyWithChunkRecovery as lazy } from '@/lib/lazy-chunk'
@@ -62,6 +72,7 @@ import {
   formatCount,
   formatPointLabel,
   ONLINE_COLOR,
+  ONLINE_LIVE_COLOR,
   ONLINE_REFETCH_MS,
   readOnlineCardPreference,
   writeOnlineCardPreference,
@@ -86,13 +97,6 @@ function preloadDistribution(): void {
   void loadDistribution().catch(() => undefined)
 }
 
-const TOOLTIP_STYLE = {
-  borderRadius: '8px',
-  border: '1px solid var(--border)',
-  backgroundColor: 'var(--background)',
-  fontSize: '12px',
-} as const
-const TOOLTIP_ITEM_STYLE = { color: 'var(--foreground)' } as const
 const CHART_MARGIN = { top: 8, right: 8, left: 0, bottom: 0 } as const
 const SWEEP_MS = 900
 const EASE_OUT = [0.16, 1, 0.3, 1] as const
@@ -142,11 +146,25 @@ export function DashboardOnlineTrend(): JSX.Element | null {
   return (
     <Card className="flex flex-col" data-online-card="">
       <CardHeader className="gap-4 space-y-0">
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <CardTitle className="flex items-center gap-2">
-            <Activity className="h-4 w-4" aria-hidden="true" />
-            {t('dashboardPage.onlineTrend.title')}
-          </CardTitle>
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+          <div className="flex min-w-0 flex-col gap-1">
+            <CardTitle className="flex items-center gap-2">
+              <Activity className="h-4 w-4" aria-hidden="true" />
+              {t('dashboardPage.onlineTrend.title')}
+            </CardTitle>
+            <CardDescription data-online-subtitle="">
+              {/* What a point of the side on screen is: the window of the answer
+                  on screen, like the figures' labels, not the pressed button. */}
+              {view === 'distribution'
+                ? t('dashboardPage.onlineTrend.subtitle.distribution', { defaultValue: 'По нодам и странам, по последнему замеру' })
+                : (overview.data?.range ?? range) === '7d'
+                  ? t('dashboardPage.onlineTrend.subtitle.7d', { defaultValue: 'Максимум за каждый час, последние 7 дней' })
+                  : t('dashboardPage.onlineTrend.subtitle.24h', {
+                      defaultValue: 'Замер каждые {{minutes}} мин, последние 24 часа',
+                      minutes: overview.data?.range === '24h' ? overview.data.bucketMinutes : 5,
+                    })}
+            </CardDescription>
+          </div>
           <div className="flex items-center gap-1.5">
             <RangeSwitch value={range} busy={overview.isPlaceholderData} animate={animate} onChange={setRange} />
             <ViewToggle view={view} animate={animate} onToggle={toggleView} />
@@ -517,7 +535,14 @@ function ChartSide({
       />
     )
   }
-  return <OnlineChart overview={overview} animate={animate} dimmed={query.isPlaceholderData || stale} />
+  return (
+    <OnlineChart
+      overview={overview}
+      animate={animate}
+      dimmed={query.isPlaceholderData || stale}
+      live={overview.live !== null && !stale && !query.isPlaceholderData}
+    />
+  )
 }
 
 interface ChartRow {
@@ -525,20 +550,33 @@ interface ChartRow {
   readonly online: number | null
 }
 
+/**
+ * The chart, as the charts board draws it (owner, 22.11.2026): one line in the
+ * theme's main colour over a fill that fades to the card, a dotted grid, the
+ * numbers in the mono face, a hairline under the pointer and the popover with
+ * the point's time and count. The peak is a ring with its value beside it, and
+ * the newest point ends the line — green while Remnawave's own figure is
+ * current, as the dot beside «Сейчас» is, and the main colour otherwise. The
+ * last tick reads «сейчас» while the newest point is the present.
+ */
 function OnlineChart({
   overview,
   animate,
   dimmed,
+  live,
 }: {
   readonly overview: OnlineOverview
   readonly animate: boolean
   readonly dimmed: boolean
+  /** Whether the newest point is Remnawave's current figure: its end dot is then the live green. */
+  readonly live: boolean
 }): JSX.Element {
   const { t } = useTranslation()
   const locale = activeLocale()
   // `useId` spells ids with characters a `url(#…)` reference does not take.
   const gradientId = `online-fill-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
   const range = overview.range
+  const seriesName = t(range === '7d' ? 'dashboardPage.onlineTrend.series.hourlyMax' : 'dashboardPage.onlineTrend.series.online')
 
   const rows = useMemo<ChartRow[]>(
     () => overview.points.map((point) => ({ at: Date.parse(point.time), online: point.onlineNow })),
@@ -546,7 +584,16 @@ function OnlineChart({
   )
   const start = rows[0]?.at ?? 0
   const end = rows[rows.length - 1]?.at ?? 0
-  const ticks = useMemo(() => axisTicks(range, start, end), [range, start, end])
+  // «сейчас» under the newest point while it is the present — no more than two
+  // buckets before the server's clock at the answer — in place of the regular
+  // ticks too close to it to share the axis.
+  const nowTick = Date.parse(overview.generatedAt) - end <= 2 * overview.bucketMinutes * 60_000 && end > start ? end : null
+  const ticks = useMemo(() => {
+    const regular = axisTicks(range, start, end)
+    if (nowTick === null) return regular
+    const room = (end - start) * 0.1
+    return [...regular.filter((tick) => nowTick - tick > room), nowTick]
+  }, [range, start, end, nowTick])
 
   // The highest point — the LATEST, if the peak was reached twice.
   const top = useMemo(() => {
@@ -559,6 +606,8 @@ function OnlineChart({
   // it is on no point of this chart — a marker on the highest sample would then
   // point at a number the header does not show.
   const peak = top !== null && overview.peak !== null && top.online === overview.peak.value ? top : null
+  // Its value beside it, on the side with room: a peak near the right edge says so to its left.
+  const peakLabelSide = peak !== null && end > start && peak.at - start > (end - start) * 0.82 ? 'left' : 'right'
 
   // A reading with no reading on either side draws nothing as a line or an
   // area — both need two points — so it gets a dot of its own. Without it a day
@@ -574,12 +623,31 @@ function OnlineChart({
     })
     return found
   }, [rows])
-  const drawLoneReading = ({ index, cx, cy }: DotItemDotProps): ReactNode =>
-    lone.has(index) && typeof cx === 'number' && typeof cy === 'number' ? (
-      <circle cx={cx} cy={cy} r={2.5} fill={ONLINE_COLOR} data-lone-reading="" />
-    ) : null
+  // The newest reading: where the line ends.
+  const newest = useMemo(() => {
+    for (let index = rows.length - 1; index >= 0; index -= 1) if (rows[index]?.online !== null) return index
+    return -1
+  }, [rows])
+  const drawDots = ({ index, cx, cy }: DotItemDotProps): ReactNode => {
+    if (typeof cx !== 'number' || typeof cy !== 'number') return null
+    if (index === newest) {
+      return (
+        <circle
+          cx={cx}
+          cy={cy}
+          r={4}
+          fill={live ? ONLINE_LIVE_COLOR : ONLINE_COLOR}
+          stroke="var(--card)"
+          strokeWidth={2}
+          data-online-end={live ? 'live' : 'sample'}
+          {...(lone.has(index) ? { 'data-lone-reading': '' } : {})}
+        />
+      )
+    }
+    return lone.has(index) ? <circle cx={cx} cy={cy} r={2.5} fill={ONLINE_COLOR} data-lone-reading="" /> : null
+  }
 
-  // Wide enough for the longest label the axis can draw (recharts rounds its top tick up).
+  // Wide enough for the longest label the axis can draw (recharts rounds its top tick up), in the mono face.
   const highest = top?.online ?? 0
   const yAxisWidth = Math.max(24, Math.round(formatCount(Math.ceil(highest * 1.25), locale).length * 6.5 + 10))
 
@@ -589,47 +657,57 @@ function OnlineChart({
         <AreaChart data={rows} margin={CHART_MARGIN}>
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="5%" stopColor={ONLINE_COLOR} stopOpacity={0.32} />
-              <stop offset="95%" stopColor={ONLINE_COLOR} stopOpacity={0} />
+              <stop offset="0%" stopColor={ONLINE_COLOR} stopOpacity={0.22} />
+              <stop offset="100%" stopColor={ONLINE_COLOR} stopOpacity={0} />
             </linearGradient>
           </defs>
-          <CartesianGrid strokeDasharray="3 3" className="stroke-muted" vertical={false} />
+          <CartesianGrid vertical={false} stroke={GRID_STROKE} strokeDasharray={GRID_DASH} />
           <XAxis
             dataKey="at"
             type="number"
             scale="time"
             domain={[start, end]}
             ticks={ticks}
-            tickFormatter={(value: number) => formatAxisTick(value, range, locale)}
-            className="text-xs"
-            tick={{ fontSize: 10 }}
+            tickFormatter={(value: number) =>
+              value === nowTick ? t('dashboardPage.onlineTrend.axisNow', { defaultValue: 'сейчас' }) : formatAxisTick(value, range, locale)
+            }
+            tick={AXIS_TICK}
+            tickLine={false}
+            axisLine={AXIS_LINE}
             minTickGap={12}
           />
           <YAxis
-            className="text-xs"
-            tick={{ fontSize: 10 }}
+            tick={AXIS_TICK}
+            tickLine={false}
+            axisLine={false}
             width={yAxisWidth}
             allowDecimals={false}
             tickFormatter={(value: number) => formatCount(value, locale)}
           />
           <ChartTooltip
-            contentStyle={TOOLTIP_STYLE}
-            separator=": "
-            itemStyle={TOOLTIP_ITEM_STYLE}
+            cursor={LINE_CURSOR}
             isAnimationActive={animate}
-            labelFormatter={(value) => formatPointLabel(Number(value), range, overview.bucketMinutes, locale)}
-            formatter={(value) => formatCount(Number(value ?? 0), locale)}
+            content={(props: RechartsTooltipProps) => {
+              const row = hoveredRow<ChartRow>(props)
+              if (row === null || row.online === null) return null
+              return (
+                <TooltipCard
+                  heading={formatPointLabel(row.at, range, overview.bucketMinutes, locale)}
+                  rows={[{ key: 'online', name: seriesName, value: formatCount(row.online, locale), color: ONLINE_COLOR, shape: 'rect' }]}
+                />
+              )
+            }}
           />
           <Area
             type="monotone"
             dataKey="online"
             // The series says what a point IS: over a week, each is an hour's highest reading.
-            name={t(range === '7d' ? 'dashboardPage.onlineTrend.series.hourlyMax' : 'dashboardPage.onlineTrend.series.online')}
+            name={seriesName}
             stroke={ONLINE_COLOR}
             fill={`url(#${gradientId})`}
-            strokeWidth={2}
-            dot={drawLoneReading}
-            activeDot={{ r: 4 }}
+            strokeWidth={1.75}
+            dot={drawDots}
+            activeDot={{ r: 4, fill: ONLINE_COLOR, stroke: 'var(--card)', strokeWidth: 2 }}
             connectNulls={false}
             isAnimationActive={animate}
             animationDuration={SWEEP_MS}
@@ -640,10 +718,18 @@ function OnlineChart({
               x={peak.at}
               y={peak.online ?? 0}
               r={4}
-              fill={ONLINE_COLOR}
-              stroke="var(--card)"
-              strokeWidth={2}
+              fill="var(--card)"
+              stroke={ONLINE_COLOR}
+              strokeWidth={1.75}
               ifOverflow="extendDomain"
+              label={{
+                value: t('dashboardPage.onlineTrend.peakMark', { defaultValue: 'пик {{value}}', value: formatCount(peak.online ?? 0, locale) }),
+                position: peakLabelSide,
+                offset: 8,
+                fill: 'var(--muted-foreground)',
+                fontFamily: 'var(--font-mono)',
+                fontSize: 10,
+              }}
             />
           ) : null}
         </AreaChart>

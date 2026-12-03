@@ -210,6 +210,11 @@ export const en = {
       eventLoopLagTooltip: 'Event loop delay — indicates process load',
       processUptime: 'Process uptime',
       nodeVersion: 'Node.js',
+      status: {
+        normal: 'All good',
+        warning: 'Attention',
+        critical: 'Critical',
+      },
     },
     onlineTrend: {
       title: 'Users online',
@@ -243,6 +248,13 @@ export const en = {
         online: 'Online',
         hourlyMax: 'Online, hourly maximum',
       },
+      subtitle: {
+        '24h': 'A reading every {{minutes}} min, the last 24 hours',
+        '7d': 'The highest reading of each hour, the last 7 days',
+        distribution: 'By node and by country, from the newest reading',
+      },
+      axisNow: 'now',
+      peakMark: 'peak {{value}}',
       empty: {
         '24h': 'Nothing was measured in the last 24 hours',
         '7d': 'Nothing was measured in the last 7 days',

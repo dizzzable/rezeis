@@ -22,14 +22,12 @@ import { BarChart3 } from 'lucide-react'
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { holdsPermission, usePermissionStore } from '@/features/rbac/use-permission-store'
-import { cn } from '@/lib/utils'
 
 import { ChartSkeleton, EmptyState, PeriodSwitch } from './analytics-chart-kit'
 import type { AnalyticsPeriodDays } from './analytics-chart-support'
 import { ConversionTab } from './analytics-conversion-tab'
 import { LeadersTab } from './analytics-leaders-tab'
 import { OverviewTab } from './analytics-overview-tab'
-import { RAMP_ANCHOR_CLASS } from './analytics-palette'
 import { RetentionTab } from './analytics-retention-tab'
 import { RevenueTab } from './analytics-revenue-tab'
 import { useSurfaceMotion } from './surface-motion'
@@ -92,7 +90,7 @@ function AnalyticsReports() {
   const [played] = useState(() => new Set<string>())
 
   return (
-    <div className={cn('space-y-6', RAMP_ANCHOR_CLASS)}>
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <PageHeading />
         {WINDOWED.has(activeTab) ? (

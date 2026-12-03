@@ -40,26 +40,41 @@ export function useChartEntrance(id: string, played: Set<string>, target: RefObj
 /** Recharts' sweep, when a chart may move. */
 export const SWEEP_MS = 700
 
-/** Axis text in the muted ink, at the size of the page's small print. */
-export const AXIS_TICK = { fontSize: 11, fill: 'var(--muted-foreground)' } as const
-/** One hairline grid, solid, one step off the card. */
-export const GRID_STROKE = 'var(--border)'
-/** The band behind the bar under the pointer: a ghost wash. */
-export const BAR_CURSOR = { fill: 'var(--muted)', opacity: 0.6 } as const
-/** The crosshair of a line chart: a hairline at the hovered bar. */
-export const LINE_CURSOR = { stroke: 'var(--border)', strokeWidth: 1 } as const
+/**
+ * Axis numbers in the mono face, in the muted ink — the board's «числа
+ * моноширинным шрифтом»: digits of one width line up down an axis and read as
+ * figures, not words. 10 px: the mono face is wider than the text face, and at
+ * 11 px a compact sum («16,5 тыс. ₽») outgrew the axis.
+ */
+export const AXIS_TICK = { fontSize: 10, fill: 'var(--muted-foreground)', fontFamily: 'var(--font-mono)' } as const
+/** The grid: a dotted hairline of the theme's text colour — «сетка пунктиром». */
+export const GRID_STROKE = 'color-mix(in oklab, var(--foreground) 14%, transparent)'
+export const GRID_DASH = '2 4'
+/** The baseline axis: one thin solid line — «ось — тонкой линией». */
+export const AXIS_LINE = { stroke: 'color-mix(in oklab, var(--foreground) 24%, transparent)' } as const
+/** The band behind the bar under the pointer: the text colour at a whisper. */
+export const BAR_CURSOR = { fill: 'color-mix(in oklab, var(--foreground) 6%, transparent)' } as const
+/** The dash of the previous period's line, in the chart and in its legend key alike. */
+export const GHOST_DASH = '4 3'
+/** The crosshair of a line chart: a hairline at the hovered point. */
+export const LINE_CURSOR = { stroke: 'color-mix(in oklab, var(--foreground) 40%, transparent)', strokeWidth: 1 } as const
 /** A data end rounded 4 px, square at the baseline. */
 export const BAR_RADIUS: [number, number, number, number] = [4, 4, 0, 0]
 /** Bars never fill their slot: 24 px at most, the rest is air. */
 export const BAR_MAX = 24
+/**
+ * A single series of bars: the accent a step back, so the bar under the pointer
+ * — drawn at full strength — stands out of the row, as on the board.
+ */
+export const BAR_REST_OPACITY = 0.72
 
 /**
- * Room for a y-axis label: compact counts reach «1,4 тыс.» and compact money
- * «16,5 тыс. ₽». Narrower, Recharts clips them from the left («,4 тыс.») —
- * seen in the browser on the LTV histogram.
+ * Room for a y-axis label: compact counts reach «12,3 тыс.» and compact money
+ * «16,5 тыс. ₽», in the mono face at 10 px. Narrower, Recharts clips them from
+ * the left («,4 тыс.») — seen in the browser on the LTV histogram.
  */
-export const COUNT_AXIS_WIDTH = 56
-export const MONEY_AXIS_WIDTH = 68
+export const COUNT_AXIS_WIDTH = 64
+export const MONEY_AXIS_WIDTH = 78
 
 /** What Recharts hands a tooltip's `content`. */
 export interface RechartsTooltipProps {

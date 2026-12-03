@@ -16,9 +16,9 @@ import { getPaymentGatewayIcon } from '@/features/payments/payment-gateway-icons
 import { cn } from '@/lib/utils'
 
 import type { MoneyView } from './analytics-api'
-import { ANALYTICS_PERIODS, type AnalyticsPeriodDays, type AnalyticsRule, SWEEP_MS, withRule } from './analytics-chart-support'
+import { ANALYTICS_PERIODS, type AnalyticsPeriodDays, type AnalyticsRule, GHOST_DASH, SWEEP_MS, withRule } from './analytics-chart-support'
 import { formatMoney, formatShortDate } from './analytics-format'
-import { ACCENT } from './analytics-palette'
+import { ACCENT, TRACK } from './analytics-palette'
 
 // ── Card ─────────────────────────────────────────────────────────────────────
 
@@ -134,18 +134,34 @@ export interface LegendItem {
   readonly key: string
   readonly label: string
   readonly color: string
-  /** The mark it stands for: a filled rect for bars, a stroke for lines. */
+  /**
+   * The mark it stands for: a filled square for bars, a stroke for lines, a
+   * dashed stroke for the previous period (`ghost`).
+   */
   readonly shape: 'rect' | 'line' | 'ghost'
+  /** A line's own dash pattern, when several lines tell themselves apart by it. */
+  readonly dash?: string
 }
 
-function Key({ color, shape }: { readonly color: string; readonly shape: LegendItem['shape'] }): JSX.Element {
-  if (shape === 'rect') return <span aria-hidden="true" className="size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: color }} />
+export function Key({ color, shape, dash }: { readonly color: string; readonly shape: LegendItem['shape']; readonly dash?: string }): JSX.Element {
+  // `inline-block`: in a tooltip row the key sits in an inline wrapper, where a
+  // plain span has no box to size and the square came out 0 × 0 — the tooltips
+  // named their series with no colour beside them.
+  if (shape === 'rect') return <span aria-hidden="true" className="inline-block size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: color }} />
+  // A stroke drawn as a stroke, so a dashed or dotted line keys as itself.
   return (
-    <span
-      aria-hidden="true"
-      className={cn('h-0.5 w-3.5 shrink-0 rounded-full', shape === 'ghost' && 'opacity-70')}
-      style={{ backgroundColor: color }}
-    />
+    <svg aria-hidden="true" width="16" height="4" viewBox="0 0 16 4" className="shrink-0 overflow-visible" data-legend-key={shape}>
+      <line
+        x1="1"
+        y1="2"
+        x2="15"
+        y2="2"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap={shape === 'line' && dash === undefined ? 'round' : 'butt'}
+        strokeDasharray={shape === 'ghost' ? GHOST_DASH : dash}
+      />
+    </svg>
   )
 }
 
@@ -154,7 +170,7 @@ export function ChartLegend({ items, className }: { readonly items: readonly Leg
     <ul className={cn('flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground', className)} data-analytics-legend="">
       {items.map((item) => (
         <li key={item.key} className="flex items-center gap-1.5">
-          <Key color={item.color} shape={item.shape} />
+          <Key color={item.color} shape={item.shape} dash={item.dash} />
           <span>{item.label}</span>
         </li>
       ))}
@@ -173,24 +189,26 @@ export interface TooltipRow {
 }
 
 /**
- * The card the pointer brings up: the bar's name, then every series at that
- * bar — the value strong, the series name beside it in secondary ink, keyed
- * by a short stroke of its colour. Text never wears the series colour.
+ * The card the pointer brings up: the bar's name in the secondary ink, then
+ * every series at that bar — the value strong, in the mono face like the axes,
+ * the series name beside it in secondary ink, keyed by a mark of its colour.
+ * Text never wears the series colour. It is the theme's popover, as every
+ * floating surface of the panel is.
  */
 export function TooltipCard({ heading, rows, footer }: { readonly heading: string; readonly rows: readonly TooltipRow[]; readonly footer?: string }): JSX.Element {
   return (
-    <div className="min-w-40 max-w-72 rounded-lg border bg-background px-3 py-2 text-xs shadow-md" data-analytics-tooltip="">
-      <p className="mb-1.5 font-medium text-foreground">{heading}</p>
+    <div className="min-w-40 max-w-72 rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md" data-analytics-tooltip="">
+      <p className="mb-1.5 text-[11px] text-muted-foreground">{heading}</p>
       <ul className="space-y-1">
         {rows.map((row) => (
           <li key={row.key} className="flex items-start gap-2">
-            <span className="mt-1.5">
+            <span className="mt-1">
               <Key color={row.color} shape={row.shape} />
             </span>
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="flex items-baseline justify-between gap-3">
                 <span className="truncate text-muted-foreground">{row.name}</span>{' '}
-                <span className="font-semibold tabular-nums text-foreground">{row.value}</span>
+                <span className="font-mono font-semibold tabular-nums text-popover-foreground">{row.value}</span>
               </span>
               {row.note !== undefined && <span className="text-[11px] text-muted-foreground">{` ${row.note}`}</span>}
             </span>
@@ -270,7 +288,10 @@ export interface RankedBar {
 /**
  * Horizontal bars, largest first, each with its name above and its value at
  * the tip — the value is always printed, so nothing here needs a tooltip. The
- * bars grow from one baseline, 10 px thick with a 4 px rounded end.
+ * bars grow from one baseline along a track of the text colour at a whisper,
+ * as the board's ranking draws them (and the dashboard's client apps): the
+ * track says where 100 % of the largest row is, so a short bar reads as short
+ * rather than as a stray mark.
  */
 export function RankedBars({
   rows,
@@ -301,21 +322,21 @@ export function RankedBars({
                 {row.detail !== undefined && <span className="shrink-0 text-xs text-muted-foreground">{` ${row.detail}`}</span>}
               </span>{' '}
               <span className="shrink-0 tabular-nums">
-                <span className="font-medium">{row.valueText}</span>
-                {row.shareText !== undefined && <span className="ml-1.5 text-xs text-muted-foreground">{` ${row.shareText}`}</span>}
+                <span className="font-semibold">{row.valueText}</span>
+                {row.shareText !== undefined && <span className="ml-1.5 font-mono text-xs text-muted-foreground">{` ${row.shareText}`}</span>}
               </span>
             </div>
-            <div className="h-2.5" aria-hidden="true">
+            <div className="h-1.5 overflow-hidden rounded-full" style={{ backgroundColor: TRACK }} aria-hidden="true">
               {animate ? (
                 <motion.div
-                  className="h-full rounded-r-[4px]"
+                  className="h-full rounded-full"
                   style={{ backgroundColor: row.color ?? ACCENT }}
                   initial={{ width: 0 }}
                   animate={{ width: `${width}%` }}
                   transition={{ duration: SWEEP_MS / 1000, delay: index * 0.04, ease: [0.16, 1, 0.3, 1] }}
                 />
               ) : (
-                <div className="h-full rounded-r-[4px]" style={{ width: `${width}%`, backgroundColor: row.color ?? ACCENT }} />
+                <div className="h-full rounded-full" style={{ width: `${width}%`, backgroundColor: row.color ?? ACCENT }} />
               )}
             </div>
           </li>

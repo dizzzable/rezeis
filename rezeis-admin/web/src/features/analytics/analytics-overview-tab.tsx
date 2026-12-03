@@ -38,13 +38,16 @@ import {
 } from './analytics-chart-kit'
 import {
   approx,
+  AXIS_LINE,
   AXIS_TICK,
   BAR_CURSOR,
   BAR_MAX,
   COUNT_AXIS_WIDTH,
   MONEY_AXIS_WIDTH,
   BAR_RADIUS,
+  GRID_DASH,
   GRID_STROKE,
+  GHOST_DASH,
   hoveredRow,
   LINE_CURSOR,
   type RechartsTooltipProps,
@@ -352,8 +355,8 @@ function RevenueCard({
             {entrance.show && (
               <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
                 <ComposedChart data={rows} margin={CHART_MARGIN} barCategoryGap="20%">
-                  <CartesianGrid vertical={false} stroke={GRID_STROKE} />
-                  <XAxis dataKey="axis" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: GRID_STROKE }} minTickGap={16} />
+                  <CartesianGrid vertical={false} stroke={GRID_STROKE} strokeDasharray={GRID_DASH} />
+                  <XAxis dataKey="axis" tick={AXIS_TICK} tickLine={false} axisLine={AXIS_LINE} minTickGap={16} />
                   <YAxis
                     tick={AXIS_TICK}
                     tickLine={false}
@@ -405,6 +408,9 @@ function RevenueCard({
                     stroke={GHOST}
                     strokeOpacity={0.75}
                     strokeWidth={2}
+                    // Dashed, as its key in the legend is: the two periods differ by
+                    // the pattern of the line, not only by its colour.
+                    strokeDasharray={GHOST_DASH}
                     dot={false}
                     activeDot={false}
                     isAnimationActive={entrance.animate}
@@ -481,8 +487,8 @@ function NewSubscriptionsCard({
             {entrance.show && (
               <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
                 <LineChart data={rows} margin={CHART_MARGIN}>
-                  <CartesianGrid vertical={false} stroke={GRID_STROKE} />
-                  <XAxis dataKey="axis" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: GRID_STROKE }} minTickGap={16} />
+                  <CartesianGrid vertical={false} stroke={GRID_STROKE} strokeDasharray={GRID_DASH} />
+                  <XAxis dataKey="axis" tick={AXIS_TICK} tickLine={false} axisLine={AXIS_LINE} minTickGap={16} />
                   <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} width={COUNT_AXIS_WIDTH} allowDecimals={false} tickFormatter={(value: number) => formatCount(value, { compact: true })} />
                   <Tooltip
                     cursor={LINE_CURSOR}
@@ -519,6 +525,8 @@ function NewSubscriptionsCard({
                     stroke={GHOST}
                     strokeOpacity={0.75}
                     strokeWidth={2}
+                    // Dashed, as its key in the legend is — the current line is solid.
+                    strokeDasharray={GHOST_DASH}
                     dot={false}
                     activeDot={false}
                     isAnimationActive={entrance.animate}

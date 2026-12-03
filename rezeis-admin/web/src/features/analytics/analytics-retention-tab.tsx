@@ -41,10 +41,12 @@ import {
   ZoneNote,
 } from './analytics-chart-kit'
 import {
+  AXIS_LINE,
   AXIS_TICK,
   BAR_CURSOR,
   BAR_MAX,
   COUNT_AXIS_WIDTH,
+  GRID_DASH,
   GRID_STROKE,
   hoveredRow,
   type RechartsTooltipProps,
@@ -53,7 +55,7 @@ import {
 } from './analytics-chart-support'
 import { FirstPaymentLtvCard } from './analytics-first-payment-ltv-card'
 import { formatCohortMonth, formatCount, formatDay, formatMoney, formatPercent } from './analytics-format'
-import { ACCENT, EXPIRING_COLORS, GHOST, heatColor } from './analytics-palette'
+import { ACCENT, EXPIRING_COLORS, GHOST, heatColor, heatInk } from './analytics-palette'
 
 /** Bottom to top: the subscriptions that need the operator sit on the baseline. */
 const SEGMENTS = ['manual', 'autopay', 'trial'] as const
@@ -178,8 +180,8 @@ function ExpiringChart({
         {entrance.show && (
           <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
             <BarChart data={rows as ExpiringRow[]} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barCategoryGap="20%">
-              <CartesianGrid vertical={false} stroke={GRID_STROKE} />
-              <XAxis dataKey="axis" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: GRID_STROKE }} minTickGap={16} />
+              <CartesianGrid vertical={false} stroke={GRID_STROKE} strokeDasharray={GRID_DASH} />
+              <XAxis dataKey="axis" tick={AXIS_TICK} tickLine={false} axisLine={AXIS_LINE} minTickGap={16} />
               <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} width={COUNT_AXIS_WIDTH} allowDecimals={false} tickFormatter={(value: number) => formatCount(value, { compact: true })} />
               <Tooltip
                 cursor={BAR_CURSOR}
@@ -495,7 +497,7 @@ function CohortHeatmap({
                     <td
                       key={index}
                       className={cn('rounded-[3px] px-1 py-1.5 text-center tabular-nums', value === 0 && 'text-muted-foreground')}
-                      style={{ backgroundColor: heatColor(max === 0 ? 0 : value / max) }}
+                      style={{ backgroundColor: heatColor(max === 0 ? 0 : value / max), color: heatInk(max === 0 ? 0 : value / max) }}
                       data-cohort-cell={firstMonth + index}
                     >
                       {formatPercent(value)}
@@ -607,8 +609,8 @@ function LtvChart({ report, played }: { readonly report: LtvReport; readonly pla
           <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
             {/* A histogram: equal bins that touch, 2 px of card between them. */}
             <BarChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barCategoryGap={2}>
-              <CartesianGrid vertical={false} stroke={GRID_STROKE} />
-              <XAxis dataKey="axis" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: GRID_STROKE }} interval="preserveStartEnd" minTickGap={8} />
+              <CartesianGrid vertical={false} stroke={GRID_STROKE} strokeDasharray={GRID_DASH} />
+              <XAxis dataKey="axis" tick={AXIS_TICK} tickLine={false} axisLine={AXIS_LINE} interval="preserveStartEnd" minTickGap={8} />
               <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} width={COUNT_AXIS_WIDTH} allowDecimals={false} tickFormatter={(value: number) => formatCount(value, { compact: true })} />
               <Tooltip
                 cursor={BAR_CURSOR}

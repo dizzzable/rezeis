@@ -14,8 +14,19 @@ import { activeLocale } from '@/lib/utils'
 
 import { ONLINE_RANGES, type OnlineRange } from './dashboard-api'
 
-/** The green the card has always drawn online in — the subscription ring's «active» too. */
-export const ONLINE_COLOR = 'hsl(142, 71%, 45%)'
+/**
+ * The colour online is drawn in: the theme's main colour, as every single
+ * series on the charts board (owner, 22.11.2026) — it was the subscription
+ * ring's «active» green, which said "a status" about a count. The green stays
+ * where it IS a status: the dot beside «Сейчас» and at the chart's live end.
+ */
+export const ONLINE_COLOR = 'var(--primary)'
+
+/**
+ * The live end of the chart, the green of the «Сейчас» dot (Tailwind's
+ * emerald-500): Remnawave's own figure, current. A status, so not the theme's.
+ */
+export const ONLINE_LIVE_COLOR = 'oklch(0.696 0.17 162.48)'
 
 /** Both sides refetch once a minute while the dashboard is in front, as the card always has. */
 export const ONLINE_REFETCH_MS = 60_000

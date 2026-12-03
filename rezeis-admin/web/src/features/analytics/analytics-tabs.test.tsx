@@ -13,7 +13,8 @@ import { usePermissionStore } from '@/features/rbac/use-permission-store'
 import { useAppearanceStore } from '@/lib/theme/appearance-store'
 import { installIntersectionObserver, renderWithProviders, type IntersectionObserverHarness } from '@/test/test-utils'
 
-import { ACCENT, currencyColor, funnelColor, heatColor, OTHER_COLOR } from './analytics-palette'
+import { GHOST_DASH } from './analytics-chart-support'
+import { ACCENT, currencyColor, funnelColor, GHOST, heatColor, OTHER_COLOR } from './analytics-palette'
 import {
   autopayReport,
   COHORTS,
@@ -129,6 +130,33 @@ describe('the overview', () => {
     const conversions = [...document.querySelectorAll('[data-funnel-conversion]')].map((line) => plain(line.textContent))
     expect(conversions).toEqual(['↓ 70 % от предыдущего шага', '↓ 43 % от предыдущего шага', '↓ 33 % от предыдущего шага'])
     expect(plain(document.querySelector('[data-funnel-step="paid"]')?.textContent)).toContain('Оплатили')
+  })
+
+  it('draws the previous period dashed, as its key in the legend is', async () => {
+    renderWithProviders(<AnalyticsPage />)
+    const revenue = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-chart="overview-revenue"]')
+      if (found === null || found.querySelector('.recharts-line-curve') === null) throw new Error('no revenue line')
+      return found
+    })
+    const previous = revenue.querySelector('.recharts-line-curve')
+    expect(previous).toHaveAttribute('stroke', GHOST)
+    expect(previous).toHaveAttribute('stroke-dasharray', GHOST_DASH)
+    // The key the legend prints for it is the same dash — one rule, both places.
+    const key = document.querySelector('[data-analytics-legend] [data-legend-key="ghost"] line')
+    expect(key).toHaveAttribute('stroke-dasharray', GHOST_DASH)
+
+    const newSubs = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-chart="overview-new-subscriptions"]')
+      if (found === null || found.querySelectorAll('.recharts-line-curve').length < 2) throw new Error('no subscriptions lines')
+      return found
+    })
+    const ghosts = [...newSubs.querySelectorAll<SVGElement>('.recharts-line-curve')].filter((line) => line.getAttribute('stroke') === GHOST)
+    expect(ghosts).toHaveLength(1)
+    expect(ghosts[0]).toHaveAttribute('stroke-dasharray', GHOST_DASH)
+    // The current period stays a solid line.
+    const current = [...newSubs.querySelectorAll<SVGElement>('.recharts-line-curve')].find((line) => line.getAttribute('stroke') === ACCENT)
+    expect(current?.getAttribute('stroke-dasharray')).toBeNull()
   })
 })
 

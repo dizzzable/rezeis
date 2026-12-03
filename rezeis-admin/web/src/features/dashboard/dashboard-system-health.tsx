@@ -16,7 +16,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Tooltip,
@@ -29,7 +28,7 @@ import { RezeisLogo } from '@/components/branding/rezeis-logo'
 import { ReiwaMark } from '@/features/branding/reiwa-mark'
 
 import type { SystemHealthResponse } from './dashboard-api'
-import { formatBytes } from '@/lib/utils'
+import { cn, formatBytes } from '@/lib/utils'
 
 export function DashboardSystemHealth({
   health,
@@ -182,6 +181,7 @@ function VpsMetrics({ health }: { readonly health: SystemHealthResponse }): JSX.
   // as hard as the missing block did.
   const load = vps.loadAverage ?? []
   const network = vps.network ?? []
+  const status = healthStatus(vps)
 
   return (
     <>
@@ -229,6 +229,10 @@ function VpsMetrics({ health }: { readonly health: SystemHealthResponse }): JSX.
           </span>
         </div>
       )}
+      <p className="flex items-center gap-1.5 pt-1 text-xs" data-health-status={status}>
+        <span aria-hidden="true" className={cn('inline-block size-1.5 shrink-0 rounded-full', STATUS_DOT[status])} />
+        <span className={STATUS_INK[status]}>{t(`dashboardPage.systemHealth.status.${status}`)}</span>
+      </p>
     </>
   )
 }
@@ -319,21 +323,13 @@ function MetricRow({
   readonly icon: React.ComponentType<{ className?: string }>
   readonly label: string
   readonly value: string
-  /** Omitted when the share is not derivable — the bar is then left out
-   *  rather than drawn at zero, which would read as "idle" instead of
+  /** Omitted when the share is not derivable — the gauge is then left out
+   *  rather than drawn empty, which would read as "idle" instead of
    *  "unknown". Happens when a partial payload carries this metric but not
    *  the VPS total it is a share of. */
   readonly percent?: number
   readonly sublabel?: string
 }): JSX.Element {
-  const colorClass = percent === undefined
-    ? '[&>div]:bg-emerald-500'
-    : percent > 90
-      ? '[&>div]:bg-red-500'
-      : percent > 75
-        ? '[&>div]:bg-yellow-500'
-        : '[&>div]:bg-emerald-500'
-
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between text-sm">
@@ -343,14 +339,66 @@ function MetricRow({
         </div>
         <span className="font-mono text-xs font-medium">{value}</span>
       </div>
-      {percent !== undefined && (
-        <Progress value={Math.min(percent, 100)} className={`h-2 ${colorClass}`} />
-      )}
+      {percent !== undefined && <Gauge percent={percent} />}
       {sublabel && (
         <p className="text-xs text-muted-foreground">{sublabel}</p>
       )}
     </div>
   )
+}
+
+/**
+ * The board's monitoring scale (owner, 2026-11-22): twelve ticks, as many lit
+ * as the percentage over a track of the text colour at a whisper, in the main
+ * colour as every single series of the charts is. A rough read on purpose —
+ * the figure beside it is exact — and decorative, because that figure is text
+ * already: a screen reader hears «3,17 ГБ / 23,03 ГБ», not «eight of twelve».
+ */
+const GAUGE_TICKS = 12
+
+function Gauge({ percent }: { readonly percent: number }): JSX.Element {
+  const share = Math.min(100, Math.max(0, percent))
+  // Any load at all lights one tick: an empty scale would read as idle.
+  const lit = share <= 0 ? 0 : Math.max(1, Math.round((share / 100) * GAUGE_TICKS))
+  return (
+    <div className="flex items-center gap-[3px]" aria-hidden="true" data-gauge={lit}>
+      {Array.from({ length: GAUGE_TICKS }, (_, index) => (
+        <span
+          key={index}
+          data-gauge-tick={index < lit ? 'on' : 'off'}
+          className={cn('h-2.5 w-[3px] rounded-[1px]', index < lit ? 'bg-primary' : 'bg-foreground/10')}
+        />
+      ))}
+    </div>
+  )
+}
+
+/**
+ * How the server is doing, as the board says it under the scales: the worst of
+ * the three shares that fill and empty. The thresholds are the ones the bars
+ * carried — 75 % is worth watching, 90 % needs the operator — and the verdict
+ * is a word with a dot, never colour alone.
+ */
+function healthStatus(vps: {
+  readonly cpuUsagePercent?: number
+  readonly ramUsagePercent?: number
+  readonly diskUsagePercent?: number
+}): 'normal' | 'warning' | 'critical' {
+  const worst = Math.max(vps.cpuUsagePercent ?? 0, vps.ramUsagePercent ?? 0, vps.diskUsagePercent ?? 0)
+  return worst > 90 ? 'critical' : worst > 75 ? 'warning' : 'normal'
+}
+
+const STATUS_DOT: Readonly<Record<'normal' | 'warning' | 'critical', string>> = {
+  normal: 'bg-emerald-500',
+  warning: 'bg-amber-500',
+  critical: 'bg-destructive',
+}
+
+/** The verdict's ink — the status colours the panel's badges and dots already wear. */
+const STATUS_INK: Readonly<Record<'normal' | 'warning' | 'critical', string>> = {
+  normal: 'text-emerald-600 dark:text-emerald-400',
+  warning: 'text-amber-600 dark:text-amber-400',
+  critical: 'text-destructive',
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
