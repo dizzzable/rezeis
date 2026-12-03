@@ -5,14 +5,18 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import { planNameFromSnapshot } from '../../../common/utils/plan-snapshot.util';
 import { claimFirstTraffic, connectEvidenceOf } from '../../connect-signal/connect-evidence.util';
 import { safeZone } from '../../contests/contest-calendar.util';
+import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
 import { storedIdentityOf, type StoredPanelIdentity } from '../../remnawave/services/panel-user-address';
+import { secondPanelProfileRef } from '../../remnawave/services/second-panel-profile';
 import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.service';
 import { readPlatformBranding } from '../../settings/utils/platform-branding.util';
 import {
   deriveClientAlerts,
   type ClientCard,
   type ClientCardPayment,
+  type ClientCardSecondPart,
   type ClientCardSubscription,
+  type SecondPartRead,
 } from '../support-client-card';
 
 /** Subscriptions on the card; the rest is a different screen's job. */
@@ -88,6 +92,12 @@ export class SupportClientCardService {
           remnawavePanelId: true,
           remnawavePanelUsername: true,
           configUrl: true,
+          // The second part of a subscription of two parts: its own limit and
+          // its own profile, which is the traffic a support ticket about «обход
+          // не работает» is actually about (the owner, 29.11).
+          secondPart: true,
+          secondTrafficLimit: true,
+          secondRemnawaveId: true,
         },
       }),
       this.prisma.transaction.findMany({
@@ -154,6 +164,7 @@ export class SupportClientCardService {
                 firstConnectedAt: profile.userTraffic?.firstConnectedAt ?? null,
                 devices: entry?.devices ?? null,
               },
+        secondPart: secondPartOf(sub, entry?.second ?? null),
         sync: syncs.get(sub.id) ?? null,
       };
     });
@@ -190,6 +201,12 @@ export class SupportClientCardService {
    * The live half, one entry per subscription in order. Only the newest few,
    * and only those that run or ended within the week: a profile that ended a
    * year ago answers no question a ticket asks today.
+   *
+   * A subscription of two parts spends that one slot on BOTH profiles — they
+   * are read together, under the same deadline — because the second part's own
+   * traffic is a question support is asked on its own («обход не работает»)
+   * while the subscription itself is running. The number of subscriptions read
+   * live is unchanged; for one of two parts it is two profiles instead of one.
    */
   private async readLive(
     subscriptions: ReadonlyArray<{
@@ -199,27 +216,63 @@ export class SupportClientCardService {
       readonly remnawavePanelId: number | null;
       readonly remnawavePanelUsername: string | null;
       readonly configUrl: string | null;
+      readonly secondRemnawaveId: string | null;
     }>,
     now: Date,
-  ): Promise<Array<{ read: ClientCardSubscription['read']; profile: LiveProfile | null; devices: number | null }>> {
+  ): Promise<
+    Array<{
+      read: ClientCardSubscription['read'];
+      profile: LiveProfile | null;
+      devices: number | null;
+      second: SecondPartLive | null;
+    }>
+  > {
     let budget = LIVE_READS;
     return Promise.all(
       subscriptions.map(async (sub) => {
         const identity = storedIdentityOf(sub);
-        if (identity === null) return { read: 'unlinked' as const, profile: null, devices: null };
+        const secondRef = secondPanelProfileRef(sub);
+        const secondNotRead: SecondPartLive | null = secondRef === null ? null : { read: 'not_read', profile: null };
+        if (identity === null) {
+          return { read: 'unlinked' as const, profile: null, devices: null, second: secondNotRead };
+        }
         const recent =
           sub.status === 'ACTIVE' ||
           sub.status === 'LIMITED' ||
           (sub.expiresAt !== null && now.getTime() - sub.expiresAt.getTime() <= LIVE_READ_ENDED_WITHIN_MS);
-        if (!recent) return { read: 'skipped' as const, profile: null, devices: null };
-        if (this.remnawave === undefined) return { read: 'unavailable' as const, profile: null, devices: null };
+        if (!recent) return { read: 'skipped' as const, profile: null, devices: null, second: secondNotRead };
+        if (this.remnawave === undefined) {
+          return {
+            read: 'unavailable' as const,
+            profile: null,
+            devices: null,
+            second: secondRef === null ? null : ({ read: 'unavailable', profile: null } as const),
+          };
+        }
         // Not «давно закончилась»: a fourth running subscription is as current
         // as the first, the card just does not spend a fourth read on it.
-        if (budget <= 0) return { read: 'not_read' as const, profile: null, devices: null };
+        if (budget <= 0) return { read: 'not_read' as const, profile: null, devices: null, second: secondNotRead };
         budget -= 1;
-        return this.readOne(identity);
+        const [first, second] = await Promise.all([this.readOne(identity), this.readSecond(secondRef)]);
+        return { ...first, second };
       }),
     );
+  }
+
+  /**
+   * The SECOND profile's own read. `null` when the subscription has no second
+   * profile; best-effort and bounded exactly like the first (`readOne`), so one
+   * slow profile costs the card that line and never the card.
+   */
+  private async readSecond(ref: string | null): Promise<SecondPartLive | null> {
+    if (ref === null) return null;
+    const remnawave = this.remnawave;
+    if (remnawave === undefined) return { read: 'unavailable', profile: null };
+    const outcome = await withTimeout(remnawave.getPanelUserOutcome(ref), LIVE_READ_TIMEOUT_MS);
+    if (outcome === null) return { read: 'unavailable', profile: null };
+    if (outcome.kind === 'missing') return { read: 'missing', profile: null };
+    if (outcome.kind !== 'ok') return { read: 'unavailable', profile: null };
+    return { read: 'live', profile: outcome.user };
   }
 
   private async readOne(
@@ -276,6 +329,45 @@ export class SupportClientCardService {
 }
 
 type LiveProfile = NonNullable<Awaited<ReturnType<RemnawaveApiService['getPanelUser']>>>;
+
+/** The second profile's live read, as the card reports it. */
+interface SecondPartLive {
+  readonly read: SecondPartRead;
+  readonly profile: LiveProfile | null;
+}
+
+/**
+ * The second part as the card carries it, or `null` for a subscription of one
+ * part. The same rule the cabinet and the operator's inspector use
+ * (`readPlanSecondPart` + `secondPanelProfileRef`): a snapshot that reads as no
+ * part, or a link that names no profile, is no second part to report.
+ */
+function secondPartOf(
+  row: {
+    readonly secondPart: unknown;
+    readonly secondTrafficLimit: number | null;
+    readonly secondRemnawaveId: string | null;
+  },
+  live: SecondPartLive | null,
+): ClientCardSecondPart | null {
+  const part = readPlanSecondPart(row.secondPart ?? null);
+  if (part === null || secondPanelProfileRef(row) === null) return null;
+  const profile = live !== null && live.read === 'live' ? live.profile : null;
+  return {
+    label: part.serverLabel,
+    primaryLabel: part.primaryLabel,
+    trafficLimitGb: row.secondTrafficLimit,
+    read: live?.read ?? 'not_read',
+    remnawave:
+      profile === null
+        ? null
+        : {
+            status: profile.status ?? null,
+            expiresAt: profile.expireAt ?? null,
+            usedBytes: profile.userTraffic?.usedTrafficBytes ?? null,
+          },
+  };
+}
 
 /** The read, or `null` when it failed or took longer than `ms`. */
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {

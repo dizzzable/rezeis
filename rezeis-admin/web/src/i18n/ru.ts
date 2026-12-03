@@ -4304,6 +4304,17 @@ export const ru = {
         firstTraffic: 'VPN впервые заработал {{date}}',
         neverConnected: 'VPN ещё ни разу не передавал трафик',
         remnawave: 'Remnawave: {{status}}',
+        // Вторая часть подписки из двух частей: свой лимит и свой профиль (29.11).
+        secondPart: {
+          head: 'Вторая часть «{{label}}» ({{limit}})',
+          limit: 'лимит {{gb}} ГБ',
+          unlimited: 'без лимита',
+          used: 'израсходовано {{used}} ГБ',
+          status: 'профиль: {{status}}',
+          missing: 'профиль не найден',
+          unavailable: 'профиль не ответил — данные из панели',
+          notRead: 'живые данные не читались',
+        },
         traffic: 'трафик {{used}} из {{limit}} ГБ',
         trafficUnlimited: 'трафик {{used}} ГБ',
         devices: 'устройств {{count}} из {{limit}}',

@@ -4178,6 +4178,17 @@ export const en = {
         firstTraffic: 'VPN first worked {{date}}',
         neverConnected: 'VPN has never carried traffic',
         remnawave: 'Remnawave: {{status}}',
+        // The second part of a two-part subscription: its own limit and profile (29.11).
+        secondPart: {
+          head: 'Second part “{{label}}” ({{limit}})',
+          limit: 'limit {{gb}} GB',
+          unlimited: 'unlimited',
+          used: '{{used}} GB used',
+          status: 'profile: {{status}}',
+          missing: 'profile not found',
+          unavailable: 'profile did not answer — panel data',
+          notRead: 'not read live',
+        },
         traffic: 'traffic {{used}} of {{limit}} GB',
         trafficUnlimited: 'traffic {{used}} GB',
         devices: '{{count}} of {{limit}} devices',

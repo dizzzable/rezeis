@@ -189,11 +189,22 @@ describe('the card as the assistant reads it', () => {
   });
 });
 
+/** The plan's second part as it is copied onto a subscription. */
+const SECOND_PART = {
+  internalSquads: ['squad-bypass'],
+  trafficLimit: 100,
+  primaryLabel: 'Обычные',
+  serverLabel: 'Обход',
+  shownInApp: 'secondary',
+};
+
 /** A Prisma and a Remnawave just big enough for the service. */
 function fakes(opts: {
   readonly firstTrafficAt?: Date | null;
   readonly profile?: 'ok' | 'missing' | 'unavailable' | 'throws';
   readonly subscriptions?: number;
+  /** The newest subscription is a subscription of two parts, with this profile answer for the second. */
+  readonly second?: { readonly profile?: 'ok' | 'limited' | 'missing' | 'unavailable' | 'throws' };
 } = {}) {
   const claims: Array<{ id: string; at: Date }> = [];
   const reads: string[] = [];
@@ -210,6 +221,9 @@ function fakes(opts: {
     remnawavePanelId: 100 + i,
     remnawavePanelUsername: null,
     configUrl: null,
+    ...(i === 0 && opts.second !== undefined
+      ? { secondPart: SECOND_PART, secondTrafficLimit: 100, secondRemnawaveId: '777' }
+      : {}),
   }));
   const prisma = {
     user: {
@@ -259,7 +273,28 @@ function fakes(opts: {
     settings: { findUnique: async () => ({ platformPolicy: { branding: { timezone: 'Europe/Moscow' } } }) },
   };
   const remnawave = {
-    getPanelUserOutcome: async (ref: { remnawaveId: string }) => {
+    getPanelUserOutcome: async (ref: { remnawaveId: string } | string) => {
+      // The second profile is addressed by its bare id; the first by the stored identity.
+      if (typeof ref === 'string') {
+        reads.push(`second:${ref}`);
+        const second = opts.second?.profile ?? 'ok';
+        if (second === 'throws') throw new Error('socket hang up');
+        if (second === 'missing') return { kind: 'missing' };
+        if (second === 'unavailable') return { kind: 'unavailable' };
+        return {
+          kind: 'ok',
+          user: {
+            status: second === 'limited' ? 'LIMITED' : 'ACTIVE',
+            expireAt: new Date(NOW.getTime() + 10 * 86_400_000).toISOString(),
+            userTraffic: {
+              usedTrafficBytes: 91.5 * 1024 ** 3,
+              lifetimeUsedTrafficBytes: 91.5 * 1024 ** 3,
+              onlineAt: new Date(NOW.getTime() - 60_000).toISOString(),
+              firstConnectedAt: new Date(NOW.getTime() - 2 * 86_400_000).toISOString(),
+            },
+          },
+        };
+      }
       reads.push(ref.remnawaveId);
       if (opts.profile === 'throws') throw new Error('socket hang up');
       if (opts.profile === 'missing') return { kind: 'missing' };
@@ -337,5 +372,87 @@ describe('reading the card', () => {
     assert.equal(read?.payments[0]?.gateway, 'Telegram Stars', 'no name of its own: the type, readable');
     assert.equal(read?.payments[1]?.gateway, 'Карта или СБП');
     assert.deepEqual(read?.alerts.filter((a) => a.kind === 'payment_pending').map((a) => a.kind === 'payment_pending' && a.payment), ['p-2']);
+  });
+});
+
+/**
+ * THE SECOND PART of a subscription of two parts (the owner, 29.11).
+ *
+ * Support answers «обход не работает» from this: the part's own limit, what it
+ * has used, and its own profile's state — while the subscription's own traffic,
+ * a different number, may be perfectly healthy. It is the line the card was
+ * missing, and the reason a customer's complaint could not be confirmed.
+ */
+describe('the second part of a subscription of two parts', () => {
+  const SECOND_PART_CARD = {
+    label: 'Обход',
+    primaryLabel: 'Обычные',
+    trafficLimitGb: 100,
+    read: 'live' as const,
+    remnawave: { status: 'LIMITED', expiresAt: days(10), usedBytes: 91.5 * 1024 ** 3 },
+  };
+
+  it('the model is told the part’s own limit, usage and profile state', () => {
+    const text = describeClientCardForModel(card({ subscriptions: [sub({ secondPart: SECOND_PART_CARD })] }));
+    assert.match(text, /Вторая часть «Обход» \(лимит 100 ГБ\): израсходовано 91,5 ГБ, профиль: трафик исчерпан\./);
+    // The subscription's own traffic is still stated, apart from it.
+    assert.match(text, /Трафик: 12 ГБ из 100 ГБ\./);
+  });
+
+  it('says why there is no live second part instead of leaving the line out', () => {
+    const said = (read: 'missing' | 'unavailable' | 'not_read') =>
+      describeClientCardForModel(card({ subscriptions: [sub({ secondPart: { ...SECOND_PART_CARD, read, remnawave: null } })] }));
+    assert.match(said('missing'), /Вторая часть «Обход» \(лимит 100 ГБ\): VPN-профиль второй части не найден\./);
+    assert.match(said('unavailable'), /живые данные VPN-профиля второй части сейчас недоступны/);
+    assert.match(said('not_read'), /живые данные VPN-профиля второй части не читались/);
+    // An unlimited part says so rather than «лимит 0 ГБ».
+    const unlimited = describeClientCardForModel(
+      card({ subscriptions: [sub({ secondPart: { ...SECOND_PART_CARD, trafficLimitGb: null } })] }),
+    );
+    assert.match(unlimited, /Вторая часть «Обход» \(без лимита\)/);
+  });
+
+  it('the service reads that profile beside the first and carries it on the card', async () => {
+    const { service, reads } = fakes({ second: { profile: 'limited' } });
+    const read = await service.read('u-1', NOW);
+
+    assert.deepEqual(read?.subscriptions[0]?.secondPart, {
+      label: 'Обход',
+      primaryLabel: 'Обычные',
+      trafficLimitGb: 100,
+      read: 'live',
+      remnawave: { status: 'LIMITED', expiresAt: days(10), usedBytes: 91.5 * 1024 ** 3 },
+    });
+    // Both profiles of that one subscription, and one slot spent.
+    assert.deepEqual(reads, ['100', 'second:777']);
+    assert.equal(read?.subscriptions[0]?.read, 'live');
+    assert.match(describeClientCardForModel(read!), /профиль: трафик исчерпан/);
+  });
+
+  it('a second profile that fails costs only its line, never the card', async () => {
+    for (const profile of ['unavailable', 'throws'] as const) {
+      const { service } = fakes({ second: { profile } });
+      const read = await service.read('u-1', NOW);
+      assert.equal(read?.subscriptions[0]?.read, 'live', profile);
+      assert.equal(read?.subscriptions[0]?.secondPart?.read, 'unavailable', profile);
+      assert.equal(read?.subscriptions[0]?.secondPart?.remnawave, null, profile);
+    }
+  });
+
+  it('a subscription of one part carries no second part at all', async () => {
+    const { service } = fakes();
+    const read = await service.read('u-1', NOW);
+    assert.equal(read?.subscriptions[0]?.secondPart, null);
+  });
+
+  it('spends the live-read budget on subscriptions, not on profiles', async () => {
+    const { service, reads } = fakes({ subscriptions: 5, second: { profile: 'limited' } });
+    const read = await service.read('u-1', NOW);
+
+    // Three subscriptions read live — the first of them with both profiles —
+    // and the two past the budget say so about their own part as well. The two
+    // reads of one subscription run in parallel, so their order is not fixed.
+    assert.deepEqual([...reads].sort(), ['100', '101', '102', 'second:777']);
+    assert.deepEqual(read?.subscriptions.map((s) => s.read), ['live', 'live', 'live', 'not_read', 'not_read']);
   });
 });
