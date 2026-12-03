@@ -211,8 +211,10 @@ function asGatewayRecord(gatewayData: unknown): Record<string, unknown> {
  * revocation) with its own idempotency. Doing it in both places would double
  * the reversal, so the split is intentional.
  *
- * ЮKassa and Platega are wired up (`PANEL_REFUNDED_GATEWAYS`; Platega since
- * 08.11.2026, the owner's request). Other gateways report
+ * ЮKassa, Platega and Cashera are wired up (`PANEL_REFUNDED_GATEWAYS`; Platega
+ * since 08.11.2026, the owner's request, Cashera since its autopay work — a
+ * full refund only, issued as a request its administrator approves, read by
+ * `CasheraRefundStatusService`). Other gateways report
  * `PAYMENT_REFUND_UNSUPPORTED_GATEWAY` so the UI can explain instead of
  * silently doing nothing; their refunds are made at the provider and recorded
  * with «Отметить возврат».
