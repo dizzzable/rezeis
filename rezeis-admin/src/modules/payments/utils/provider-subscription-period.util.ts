@@ -156,6 +156,30 @@ export function aurapayIntervalFor(period: ProviderPeriod): 'day' | 'month' | 'y
 }
 
 /**
+ * Cashera's periods (`interval` daily, weekly, monthly or yearly, times
+ * `interval_count`: 1–31 days, 1–4 weeks, 1–12 months, 1–3 years), for the
+ * terms a VPN is sold for.
+ *
+ * Every term up to 31 days is exact: whole weeks as weeks (the payer reads
+ * «еженедельно»), anything else as days — 30 days are `daily` × 30, never a
+ * calendar month. Cashera's months are calendar ones («не заменяет месяц 30
+ * днями»), and the first term is delivered as the plan's own days, unstretched:
+ * three calendar months run to 92 days, so a 90-day term would end two days
+ * before the second charge and the VPN would be off between them. So 60, 90
+ * and 180 days offer no automatic charging here. A year is 365 days or 366, the
+ * one day AuraPay's calendar year (and month) is accepted with, so 365, 730
+ * and 1095 days are one to three years.
+ */
+export function casheraPeriodForDays(durationDays: number): ProviderPeriod | null {
+  if (!Number.isInteger(durationDays) || durationDays <= 0) return null;
+  if (durationDays <= 31) {
+    return durationDays % 7 === 0 ? { unit: 'week', count: durationDays / 7 } : { unit: 'day', count: durationDays };
+  }
+  if (durationDays % 365 === 0 && durationDays / 365 <= 3) return { unit: 'year', count: durationDays / 365 };
+  return null;
+}
+
+/**
  * Platega takes the amount of one charge as an integer number of roubles, so a
  * price with kopecks cannot be charged as it is. Rounding would charge a price
  * the customer was never shown; such a price offers no automatic charging.

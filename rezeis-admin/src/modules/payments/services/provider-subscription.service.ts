@@ -54,6 +54,20 @@ import {
   parseAurapaySubscription,
 } from '../utils/aurapay-subscription.util';
 import {
+  CASHERA_API,
+  CASHERA_CALL_TIMEOUT_MS,
+  CASHERA_CHARGE_PAGES_MAX,
+  CASHERA_CHARGES_PER_PAGE,
+  CASHERA_FIRST_CHARGE_KEY,
+  CASHERA_REVERSED_CHARGE_STATUSES,
+  type CasheraCharge,
+  casheraChargeMatches,
+  casheraHeaders,
+  orderCasheraCharges,
+  parseCasheraChargesPage,
+  parseCasheraSubscription,
+} from '../utils/cashera-api.util';
+import {
   type AntilopayAutopayMethod,
   type AntilopayCharge,
   type AntilopayDelay,
@@ -270,6 +284,13 @@ export interface ProviderSubscriptionState {
    * callback that names its invoice. Undefined for every other provider.
    */
   readonly activatedAt?: Date | null;
+  /**
+   * Cashera: the subscription's history of charges, every attempt with its own
+   * transaction uuid and status (`GET …/charges`). Each PAID one is delivered
+   * under its uuid ({@link ProviderSubscriptionService.applyCasheraCharges});
+   * undefined for every other provider.
+   */
+  readonly casheraCharges?: readonly CasheraCharge[];
 }
 
 export interface CustomerProviderSubscriptionInterface {
@@ -329,6 +350,8 @@ export class ProviderSubscriptionService {
   private readonly unplacedRecurrentsTold = new Set<string>();
   /** AuraPay charges that seem taken and were never delivered, told once; see {@link tellMissedAurapayCharge}. */
   private readonly missedAurapayChargesTold = new Set<string>();
+  /** Cashera charges for a sum the payer did not agree to, told once; see {@link tellCasheraChargeMismatch}. */
+  private readonly mismatchedCasheraChargesTold = new Set<string>();
 
   public constructor(
     private readonly prismaService: PrismaService,
@@ -736,7 +759,7 @@ export class ProviderSubscriptionService {
       this.logger.warn(`Gateway ${row.gatewayType} is gone; subscription ${row.id} cannot be read`);
       return;
     }
-    const state = await this.fetchState(row, gateway.settings);
+    const state = await this.fetchState(row, gateway.settings, providerChargeId);
 
     let applied = row.appliedChargeCount;
     let subscriptionId = row.subscriptionId;
@@ -746,7 +769,12 @@ export class ProviderSubscriptionService {
     if (state.charges !== undefined && (await this.grantsDelayNow(row, state))) {
       await this.ensureDelayGrant(row, state.nextChargeAt);
     }
-    if (row.gatewayType === PaymentGatewayType.AURAPAY) {
+    if (row.gatewayType === PaymentGatewayType.CASHERA) {
+      await this.reassertCasheraCancel(row, state, gateway.settings);
+      const delivered = await this.applyCasheraCharges(row, state);
+      subscriptionId = delivered.subscriptionId;
+      lastChargeAt = delivered.lastChargeAt;
+    } else if (row.gatewayType === PaymentGatewayType.AURAPAY) {
       const delivered = await this.applyAurapayCharges(row, state, providerChargeId, gateway.settings);
       subscriptionId = delivered.subscriptionId;
       lastChargeAt = delivered.lastChargeAt;
@@ -797,11 +825,12 @@ export class ProviderSubscriptionService {
     }
 
     subscriptionId ??= await this.resolveSubscriptionId(row);
-    // Where charges were delivered one by one (Antilopay), a refunded one may
-    // have cancelled this row during the look (`handleKeyedDispute`): the row is
-    // read again, so that cancel is the state this look decides on, not undone.
+    // Where charges were delivered one by one (Antilopay, Cashera), a refunded
+    // one may have cancelled this row during the look (`handleKeyedDispute`,
+    // `settleCasheraReversedCharge`): the row is read again, so that cancel is
+    // the state this look decides on, not undone.
     const current =
-      state.charges === undefined
+      state.charges === undefined && state.casheraCharges === undefined
         ? row
         : ((await this.prismaService.providerSubscription.findUnique({ where: { id: row.id } })) ?? row);
     // A cancellation the panel made, or a failure the provider reported, is
@@ -1275,6 +1304,221 @@ export class ProviderSubscriptionService {
           'Если оператор сам сокращал подписку, карточку можно не учитывать.',
       },
     );
+  }
+
+  /**
+   * Delivers what Cashera charged for a subscription (`state.casheraCharges`,
+   * its history read with our own key). Only a PAID charge is money —
+   * «Считайте период оплаченным только при status = paid. Сверьте amount,
+   * currency и связь с подпиской» — and never the subscription's `active`:
+   *
+   *  - every paid charge is delivered under its own transaction uuid, never by
+   *    its place in the list: a late `paid` of an earlier attempt, a list read
+   *    in another order, a repeated callback or a crash half-way deliver each
+   *    charge once;
+   *  - the FIRST paid charge completes the checkout the payer started. Which
+   *    one that is, is claimed once on the checkout (`CASHERA_FIRST_CHARGE_KEY`)
+   *    and never decided again; every other paid charge is a RENEW payment
+   *    keyed by its uuid;
+   *  - a paid charge for another sum or currency than the payer agreed to is
+   *    not delivered: the operator is told and decides
+   *    ({@link tellCasheraChargeMismatch});
+   *  - a charge given back since (refunded, chargeback) is reversed like any
+   *    refund, which ends the autopay ({@link settleCasheraReversedCharge}).
+   */
+  private async applyCasheraCharges(
+    row: ProviderSubscription,
+    state: ProviderSubscriptionState,
+  ): Promise<{ readonly subscriptionId: string | null; readonly lastChargeAt: Date | null }> {
+    let applied = row.appliedChargeCount;
+    let subscriptionId = row.subscriptionId;
+    let first = await this.prismaService.transaction.findUnique({ where: { id: row.firstTransactionId } });
+    let firstChargeId = readCasheraFirstChargeId(first);
+    for (const charge of orderCasheraCharges(state.casheraCharges ?? [])) {
+      if (CASHERA_REVERSED_CHARGE_STATUSES.has(charge.status)) {
+        await this.settleCasheraReversedCharge(row, charge, firstChargeId === charge.uuid ? first : null);
+        continue;
+      }
+      if (charge.status !== 'paid') continue;
+      if (!casheraChargeMatches(charge, row)) {
+        this.tellCasheraChargeMismatch(row, charge);
+        continue;
+      }
+      if (row.userId === null) {
+        // Charged after the account was deleted: there is nobody to deliver to,
+        // and only an operator can return the money. The sweep cancels the row.
+        this.logger.error(
+          `Subscription ${row.id} (CASHERA ${row.providerSubscriptionId}) was charged after its account was deleted ` +
+            `(charge ${charge.uuid}); refund at Cashera`,
+        );
+        continue;
+      }
+      if (first === null) {
+        this.logger.warn(`Charge ${charge.uuid} of subscription ${row.id} has no checkout to complete`);
+        continue;
+      }
+      if (firstChargeId === null) {
+        const claimed = await writeTransactionGatewayData(this.prismaService, first.id, {
+          merge: { [CASHERA_FIRST_CHARGE_KEY]: charge.uuid },
+          onlyIfAbsent: CASHERA_FIRST_CHARGE_KEY,
+        });
+        if (claimed === 1) {
+          firstChargeId = charge.uuid;
+        } else {
+          // Another look claimed it a moment ago: its choice stands.
+          first = await this.prismaService.transaction.findUnique({ where: { id: row.firstTransactionId } });
+          firstChargeId = readCasheraFirstChargeId(first);
+          if (first === null) continue;
+        }
+      }
+      if (firstChargeId === charge.uuid) {
+        await this.enqueueSettlement(row, 1, first, charge.uuid);
+        if (applied < 1) {
+          await this.prismaService.providerSubscription.updateMany({
+            where: { id: row.id, appliedChargeCount: { lt: 1 } },
+            data: { appliedChargeCount: 1 },
+          });
+          applied = 1;
+        }
+        continue;
+      }
+      const transaction = await this.findOrCreateChargeTransaction(
+        { ...row, subscriptionId: (subscriptionId ??= await this.resolveSubscriptionId(row)) },
+        applied + 1,
+        state.nextChargeAt,
+        charge.uuid,
+      );
+      if (transaction === null) {
+        if (typeof asRecord(first.gatewayData)['refundReversedAt'] === 'string') {
+          // The checkout was refunded, which ended the autopay: there is no
+          // subscription left to renew, and looking again changes nothing.
+          this.logger.error(
+            `Charge ${charge.uuid} of subscription ${row.id} came after its first payment was refunded; ` +
+              'not delivered, refund it at Cashera',
+          );
+          continue;
+        }
+        // A later charge renews the subscription the first one created; until
+        // that first delivery lands there is nothing to renew, and the next
+        // callback is a period away, so this look books its own.
+        this.logger.warn(`Charge ${charge.uuid} of subscription ${row.id} is waiting for its first delivery`);
+        await this.enqueueSync(row.gatewayType, row.providerSubscriptionId, 60_000);
+        break;
+      }
+      // The number a charge carries is the one its payment was made with: a
+      // second look, after the count moved on, queues its notice under the same body.
+      const chargeNumber = readChargeNumber(transaction.gatewayData) ?? applied + 1;
+      await this.enqueueSettlement(row, chargeNumber, transaction, charge.uuid);
+      if (chargeNumber > applied) {
+        await this.prismaService.providerSubscription.updateMany({
+          where: { id: row.id, appliedChargeCount: { lt: chargeNumber } },
+          data: { appliedChargeCount: chargeNumber },
+        });
+        applied = chargeNumber;
+      }
+    }
+    return { subscriptionId, lastChargeAt: state.lastChargeAt };
+  }
+
+  /**
+   * A Cashera charge given back after it was paid: refunded — at the panel's
+   * request or not — or charged back by the bank. A charge that was delivered
+   * goes through the refund reversal every other refund takes: a notice for
+   * its own payment, reconciled like any, which also ends the autopay
+   * (`refundEndsAutopay`). One never delivered holds nothing to reverse, but its
+   * refund ends the autopay all the same.
+   */
+  private async settleCasheraReversedCharge(
+    row: ProviderSubscription,
+    charge: CasheraCharge,
+    /** The checkout, when this charge is the one that completed it. */
+    first: Transaction | null,
+  ): Promise<void> {
+    const transaction =
+      first ??
+      (row.userId === null
+        ? null
+        : await this.prismaService.transaction.findUnique({
+            where: { userId_idempotencyKey: { userId: row.userId, idempotencyKey: keyedChargeKey(row.id, charge.uuid) } },
+          }));
+    if (transaction !== null && typeof asRecord(transaction.gatewayData)['refundReversedAt'] === 'string') return;
+    if (transaction !== null && transaction.status === TransactionStatus.COMPLETED && transaction.fulfilledAt !== null) {
+      await this.enqueueRefundNotice(row, transaction, { providerPaymentId: charge.uuid, providerStatus: charge.status });
+      return;
+    }
+    await this.cancelLive({ ids: [row.id] }, REFUND_CANCELLED_BY);
+  }
+
+  /**
+   * One operator card for a paid Cashera charge whose sum or currency is not
+   * what the payer agreed to (`payment.autopay_attention`). Nothing is
+   * delivered for it — «При несовпадении не зачисляйте средства и сохраните
+   * событие для разбора» — and the card says how to settle it either way. Once
+   * per charge per process: every look meets the charge again.
+   */
+  private tellCasheraChargeMismatch(row: ProviderSubscription, charge: CasheraCharge): void {
+    const charged =
+      charge.amountMinor === null ? 'без суммы' : `${(charge.amountMinor / 100).toFixed(2)} ${charge.currency ?? ''}`.trim();
+    this.logger.error(
+      `Cashera charge ${charge.uuid} of ${row.id} is ${charged}, not the ${row.amount.toString()} ${row.currency} ` +
+        'the payer agreed to; not delivered',
+    );
+    if (this.mismatchedCasheraChargesTold.has(charge.uuid)) return;
+    this.mismatchedCasheraChargesTold.add(charge.uuid);
+    if (this.mismatchedCasheraChargesTold.size > UNMATCHED_DISPUTES_REMEMBERED) {
+      const oldest = this.mismatchedCasheraChargesTold.values().next().value;
+      if (oldest !== undefined) this.mismatchedCasheraChargesTold.delete(oldest);
+    }
+    this.systemEvents?.warn(
+      EVENT_TYPES.PAYMENT_AUTOPAY_ATTENTION,
+      'PAYMENT',
+      'Списание по автоплатежу Cashera не совпало с условиями подписки: продления не было',
+      {
+        gatewayType: PaymentGatewayType.CASHERA,
+        reason: 'CASHERA_CHARGE_MISMATCH',
+        providerSubscriptionId: row.providerSubscriptionId,
+        providerPaymentId: charge.uuid,
+        ...(row.userId === null ? {} : { userId: row.userId }),
+        ...(row.subscriptionId === null ? {} : { subscriptionId: row.subscriptionId }),
+        amount: row.amount.toString(),
+        currency: row.currency,
+        needsManualReview: true,
+        note:
+          `Cashera провела списание ${charged} по подписке ${row.providerSubscriptionId}, а клиент соглашался на ` +
+          `${row.amount.toString()} ${row.currency}. Панель не продлила подписку за такое списание. Найдите платёж ` +
+          `${charge.uuid} в кабинете Cashera. Если списание верное, откройте «Пользователи» → этот клиент → вкладка ` +
+          '«Подписки» и продлите подписку вручную на срок тарифа; если нет — верните деньги в Cashera.',
+      },
+    );
+  }
+
+  /**
+   * A Cashera subscription the panel cancelled that Cashera still calls live:
+   * a sign-up its payer confirmed after the panel had taken it as never
+   * confirmed, or a cancel that did not hold. Cancelled again, best effort.
+   * Whatever it charged meanwhile is still applied by this look — the money is
+   * taken — and withheld where a refund ended the autopay.
+   */
+  private async reassertCasheraCancel(
+    row: ProviderSubscription,
+    state: ProviderSubscriptionState,
+    settingsJson: Prisma.JsonValue,
+  ): Promise<void> {
+    if (row.status !== ProviderSubscriptionStatus.CANCELLED || row.cancelledBy === null || row.cancelledBy === 'PROVIDER') {
+      return;
+    }
+    if (state.status !== ProviderSubscriptionStatus.ACTIVE && state.status !== ProviderSubscriptionStatus.PAST_DUE) return;
+    try {
+      await this.cancelCasheraAtProvider(row, readGatewaySettings(settingsJson));
+      this.logger.warn(
+        `Cashera subscription ${row.providerSubscriptionId} (${row.id}) was live again after the panel cancelled it; cancelled again`,
+      );
+    } catch (error: unknown) {
+      this.logger.error(
+        `Cashera subscription ${row.providerSubscriptionId} (${row.id}) is live after the panel cancelled it, and the ` +
+          `cancel failed again: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   /**
@@ -2765,9 +3009,13 @@ export class ProviderSubscriptionService {
   private async fetchState(
     row: ProviderSubscription,
     settingsJson: Prisma.JsonValue,
+    /** The charge a callback named (AuraPay's invoice, Cashera's transaction), if one did. */
+    providerChargeId: string | null = null,
   ): Promise<ProviderSubscriptionState> {
     const settings = readGatewaySettings(settingsJson);
     switch (row.gatewayType) {
+      case PaymentGatewayType.CASHERA:
+        return this.fetchCasheraState(row, settings, providerChargeId);
       case PaymentGatewayType.PLATEGA: {
         const response = await firstValueFrom(
           this.httpService.get(
@@ -2786,6 +3034,107 @@ export class ProviderSubscriptionService {
       default:
         throw new Error(`No provider subscription API for ${row.gatewayType}`);
     }
+  }
+
+  /**
+   * Cashera's `GET /integration/subscriptions/{uuid}` and the subscription's
+   * history of charges, read with our own key. Cashera answers from its own
+   * record, which the provider's notices and Cashera's own reconciliation
+   * (every 15 minutes) keep current, so a callback lost on the way here is
+   * found by the next look. A subscription Cashera does not know (404) is read
+   * as nothing, never as a cancellation. While it still waits for the payer's
+   * agreement nothing can have been charged, so its history is not read —
+   * unless a callback named a charge.
+   */
+  private async fetchCasheraState(
+    row: ProviderSubscription,
+    settings: Record<string, unknown>,
+    providerChargeId: string | null,
+  ): Promise<ProviderSubscriptionState> {
+    const base = `${CASHERA_API}/integration/subscriptions/${encodeURIComponent(row.providerSubscriptionId)}`;
+    const headers = casheraHeaders(settings);
+    const response = await firstValueFrom(
+      this.httpService.get(base, { headers, timeout: CASHERA_CALL_TIMEOUT_MS, validateStatus: () => true }),
+    );
+    if (response.status === 404) {
+      this.logger.warn(`Cashera has no subscription ${row.providerSubscriptionId} (${row.id})`);
+      return {
+        status: null,
+        providerStatus: null,
+        chargesSuccess: null,
+        nextChargeAt: row.nextChargeAt,
+        lastChargeAt: row.lastChargeAt,
+        casheraCharges: [],
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(`Cashera GET subscription ${row.providerSubscriptionId} answered HTTP ${response.status}`);
+    }
+    const parsed = parseCasheraSubscription(response.data);
+    if (parsed.uuid !== null && parsed.uuid !== row.providerSubscriptionId) {
+      throw new Error(`Cashera GET subscription ${row.providerSubscriptionId} answered for ${parsed.uuid}`);
+    }
+    if (parsed.status === null) {
+      // An unknown word is logged and read as nothing: never as a cancellation.
+      this.logger.warn(
+        `Cashera subscription ${row.providerSubscriptionId} has a status this build does not know: ${parsed.providerStatus ?? 'none'}`,
+      );
+    }
+    const waiting =
+      parsed.status === ProviderSubscriptionStatus.PENDING &&
+      row.status === ProviderSubscriptionStatus.PENDING &&
+      providerChargeId === null;
+    const charges = waiting ? [] : await this.readCasheraCharges(base, headers);
+    let lastPaidAt: Date | null = null;
+    let paid = 0;
+    for (const charge of charges) {
+      if (charge.status !== 'paid') continue;
+      paid += 1;
+      const at = charge.paidAt ?? charge.createdAt;
+      if (at !== null && (lastPaidAt === null || at > lastPaidAt)) lastPaidAt = at;
+    }
+    return {
+      status: parsed.status,
+      providerStatus: parsed.providerStatus,
+      chargesSuccess: paid,
+      nextChargeAt: parsed.nextChargeAt,
+      // Cashera's own `last_charge_at` is «время последней попытки … не
+      // доказательство успешной оплаты»: the last paid charge is.
+      lastChargeAt: lastPaidAt ?? row.lastChargeAt,
+      casheraCharges: charges,
+    };
+  }
+
+  /**
+   * Every page of a Cashera subscription's history (`…/charges`), each charge
+   * once by its uuid: a charge that moves to the next page while the pages are
+   * read is met twice, and the later read stands.
+   */
+  private async readCasheraCharges(base: string, headers: Record<string, string>): Promise<CasheraCharge[]> {
+    const byUuid = new Map<string, CasheraCharge>();
+    for (let page = 1; page <= CASHERA_CHARGE_PAGES_MAX; page += 1) {
+      const response = await firstValueFrom(
+        this.httpService.get(`${base}/charges`, {
+          params: { page, per_page: CASHERA_CHARGES_PER_PAGE },
+          headers,
+          timeout: CASHERA_CALL_TIMEOUT_MS,
+          validateStatus: () => true,
+        }),
+      );
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`Cashera GET charges (page ${page}) answered HTTP ${response.status}`);
+      }
+      const { charges, total } = parseCasheraChargesPage(response.data);
+      for (const charge of charges) byUuid.set(charge.uuid, charge);
+      if (charges.length < CASHERA_CHARGES_PER_PAGE || (total !== null && page * CASHERA_CHARGES_PER_PAGE >= total)) {
+        return [...byUuid.values()];
+      }
+    }
+    this.logger.error(
+      `A Cashera subscription lists more than ${CASHERA_CHARGE_PAGES_MAX * CASHERA_CHARGES_PER_PAGE} charges (${base}); ` +
+        'the rest were not read',
+    );
+    return [...byUuid.values()];
   }
 
   /**
@@ -2971,6 +3320,10 @@ export class ProviderSubscriptionService {
   ): Promise<void> {
     const { gatewayType, providerSubscriptionId } = row;
     const settings = readGatewaySettings(settingsJson);
+    if (gatewayType === PaymentGatewayType.CASHERA) {
+      await this.cancelCasheraAtProvider(row, settings);
+      return;
+    }
     if (gatewayType === PaymentGatewayType.ANTILOPAY) {
       await this.cancelAntilopayAtProvider(row, settings);
       return;
@@ -3004,6 +3357,63 @@ export class ProviderSubscriptionService {
       return;
     }
     throw new Error(`No provider subscription API for ${gatewayType}`);
+  }
+
+  /**
+   * `POST /integration/subscriptions/{uuid}/cancel`, and only a confirmed
+   * `cancelled` counts («Ориентируйтесь на подтверждённый status: cancelled»):
+   * the answer is the subscription itself, and cancelling a cancelled one
+   * answers the same. A 404 is a subscription Cashera does not know, which
+   * charges nobody. A 409 is one in another final state, or one the provider
+   * does not know yet; the subscription read after it says which:
+   *
+   *  - `failed` is an end;
+   *  - a sign-up still waiting for its payer, older than the checkout and five
+   *    minutes more, is taken as one nobody will confirm — a payer who still
+   *    does is cancelled again by the next look (`reassertCasheraCancel`);
+   *  - anything else fails the cancel, and the sweep tries again.
+   */
+  private async cancelCasheraAtProvider(
+    row: Pick<ProviderSubscription, 'providerSubscriptionId' | 'createdAt'>,
+    settings: Record<string, unknown>,
+  ): Promise<void> {
+    const base = `${CASHERA_API}/integration/subscriptions/${encodeURIComponent(row.providerSubscriptionId)}`;
+    const headers = casheraHeaders(settings);
+    const answer = await firstValueFrom(
+      this.httpService.post(`${base}/cancel`, undefined, {
+        headers,
+        timeout: CASHERA_CALL_TIMEOUT_MS,
+        validateStatus: () => true,
+      }),
+    );
+    if (answer.status === 404) return;
+    let after: ReturnType<typeof parseCasheraSubscription>;
+    if (answer.status >= 200 && answer.status < 300) {
+      after = parseCasheraSubscription(answer.data);
+    } else if (answer.status === 409) {
+      const read = await firstValueFrom(
+        this.httpService.get(base, { headers, timeout: CASHERA_CALL_TIMEOUT_MS, validateStatus: () => true }),
+      );
+      if (read.status === 404) return;
+      if (read.status < 200 || read.status >= 300) {
+        throw new Error(`Cashera GET subscription ${row.providerSubscriptionId} answered HTTP ${read.status} after a refused cancel`);
+      }
+      after = parseCasheraSubscription(read.data);
+    } else {
+      throw new Error(`Cashera cancel of subscription ${row.providerSubscriptionId} answered HTTP ${answer.status}`);
+    }
+    if (after.status === ProviderSubscriptionStatus.CANCELLED || after.status === ProviderSubscriptionStatus.FAILED) return;
+    if (
+      after.status === ProviderSubscriptionStatus.PENDING &&
+      Date.now() - row.createdAt.getTime() > CHECKOUT_LIFETIME_MS + 5 * 60 * 1000
+    ) {
+      this.logger.warn(
+        `Cashera sign-up ${row.providerSubscriptionId} was never confirmed (${after.providerStatus ?? 'no status'}) and ` +
+          'cannot be cancelled before it is; taken as ended',
+      );
+      return;
+    }
+    throw new Error(`Cashera did not cancel subscription ${row.providerSubscriptionId} (${after.providerStatus ?? 'no status'})`);
   }
 
   /**
@@ -3167,6 +3577,12 @@ function readChargeNumber(gatewayData: Prisma.JsonValue | null): number | null {
 
 export function keyedChargeKey(rowId: string, providerChargeId: string): string {
   return `provider-subscription:${rowId}:payment:${providerChargeId}`;
+}
+
+/** The Cashera charge that completed a sign-up's checkout (`CASHERA_FIRST_CHARGE_KEY`), once one has. */
+export function readCasheraFirstChargeId(transaction: Pick<Transaction, 'gatewayData'> | null): string | null {
+  const value = asRecord(transaction?.gatewayData ?? null)[CASHERA_FIRST_CHARGE_KEY];
+  return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
 function antilopayErrorText(data: Record<string, unknown>): string {

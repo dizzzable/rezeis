@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { isIP } from 'node:net';
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException, Optional } from '@nestjs/common';
 import { ConfigType } from '@nestjs/config';
-import { Currency, PaymentGateway, PaymentGatewayType, Transaction } from '@prisma/client';
+import { Currency, PaymentGateway, PaymentGatewayType, ProviderSubscriptionStatus, Transaction } from '@prisma/client';
 import { firstValueFrom } from 'rxjs';
 import { HttpService } from '@nestjs/axios';
 
@@ -35,6 +35,13 @@ import { isAutopayApproved } from '../utils/gateway-autopay.util';
 import { normalizePaymentProviderError, redactPaymentDiagnosticMessage } from '../utils/payment-provider-error.util';
 import { type PlategaBuyerMetadata, plategaBuyerMetadata } from '../utils/platega-buyer.util';
 import { AURAPAY_API, aurapayHeaders, aurapaySubscriptionRef } from '../utils/aurapay-subscription.util';
+import {
+  CASHERA_API,
+  CASHERA_CALL_TIMEOUT_MS,
+  casheraHeaders,
+  casheraIntervalFor,
+  parseCasheraSubscription,
+} from '../utils/cashera-api.util';
 import { aurapayIntervalFor, PLATEGA_INTERVAL_CODE } from '../utils/provider-subscription-period.util';
 import {
   autopayNotAvailable,
@@ -1401,6 +1408,15 @@ export class PaymentProviderExecutionService {
   }): Promise<ProviderCheckoutResult> {
     const settings = readGatewaySettings(input.gateway.settings);
     const apiKey = requireSetting(settings, 'apiKey');
+    const subscriptionTerms = readProviderSubscriptionTerms(input.transaction.planSnapshot);
+    if (subscriptionTerms !== null) {
+      return this.createCasheraSubscription({
+        transaction: input.transaction,
+        description: input.description,
+        settings,
+        terms: subscriptionTerms,
+      });
+    }
     const successUrl = await this.resolveSuccessUrl(input.transaction.paymentId, input.successUrl);
     const failUrl = await this.resolveFailUrl(input.transaction.paymentId, input.failUrl, input.successUrl);
 
@@ -1430,6 +1446,172 @@ export class PaymentProviderExecutionService {
       providerStatus: readOptionalString(data, ['status']) ?? 'pending',
       gatewayData: { provider: 'CASHERA', providerResponse: this.redactProviderResponse(data), checkoutUrl },
     };
+  }
+
+  /**
+   * A Cashera recurring SBP subscription (`POST /integration/subscriptions`,
+   * method `sbp_recurring`, roubles only), under OUR payment id as its
+   * `external_id`, so a retried request returns the same subscription. The
+   * payer is sent to its `confirmation_url` and confirms it at the provider;
+   * nothing is delivered for that: the checkout is completed by the first PAID
+   * charge, which `ProviderSubscriptionService` reads with our own key.
+   *
+   * `agreement_mode: hosted` — the provider's own confirmation page, which needs
+   * no email. `h2h` demands the payer's address, and most customers come from
+   * Telegram with none: a made-up one would be refused as incorrect or reach
+   * nobody, and a real one is personal data the page does not need.
+   *
+   * Cashera takes no return address for a subscription, so none is sent (an
+   * unknown field is a 422): the cabinet's payment page is already open behind
+   * the redirect and follows the checkout.
+   */
+  private async createCasheraSubscription(input: {
+    readonly transaction: Transaction;
+    readonly description: string;
+    readonly settings: Record<string, unknown>;
+    readonly terms: ProviderSubscriptionTerms;
+  }): Promise<ProviderCheckoutResult> {
+    // Re-checked here, not only when the draft was made: a draft outlives the
+    // operator's switch, and nothing may sign a payer up the merchant is not
+    // approved for.
+    if (!isAutopayApproved(PaymentGatewayType.CASHERA, input.settings)) {
+      throw autopayNotAvailable('NOT_APPROVED');
+    }
+    const period = casheraIntervalFor(input.terms);
+    if (period === null) {
+      throw autopayNotAvailable('DURATION');
+    }
+    const amount = input.terms.amount * 100;
+    const response = await firstValueFrom(
+      this.httpService.post(
+        `${CASHERA_API}/integration/subscriptions`,
+        {
+          agreement_mode: 'hosted',
+          amount,
+          external_id: input.transaction.paymentId,
+          interval: period.interval,
+          interval_count: period.count,
+          description: input.description.slice(0, 255),
+          callback_url: this.buildWebhookUrl(PaymentGatewayType.CASHERA),
+        },
+        {
+          headers: { ...casheraHeaders(input.settings), 'Content-Type': 'application/json' },
+          timeout: 30_000,
+          // Cashera's refusals are bodies with a `message`: read here, not thrown as a bare HTTP error.
+          validateStatus: () => true,
+        },
+      ),
+    );
+    const status = typeof response.status === 'number' ? response.status : 0;
+    const data = readRecord(response.data);
+    if (status === 400 || status === 403 || status === 422) {
+      // 403 «не может создавать подписки», 422 «неверная конфигурация метода» —
+      // `sbp_recurring` is not switched on for this merchant — or 400, the
+      // provider refusing the sign-up. The payer is offered the ordinary
+      // payment, and the operator is told once what to do meanwhile.
+      const providerError = redactPaymentDiagnosticMessage(String(data['message'] ?? 'unknown'), 160) ?? 'unknown';
+      this.tellCasheraSubscriptionRefused(`CASHERA_SUBSCRIPTION_REFUSED_${status}`, providerError);
+      throw autopayRefusedByGateway(`CASHERA_SUBSCRIPTION_REFUSED_${status}`);
+    }
+    if (status < 200 || status >= 300) {
+      // A 5xx does not prove the subscription was not made («ответ 5xx не
+      // означает, что подписка не создана»): it waits unconfirmed, with no link
+      // the payer has, and charges nobody.
+      throw new ServiceUnavailableException(`Cashera create subscription: HTTP ${status}`);
+    }
+    const created = parseCasheraSubscription(data);
+    if (created.uuid === null) {
+      throw new ServiceUnavailableException('Cashera create subscription: missing uuid');
+    }
+    if (created.status === ProviderSubscriptionStatus.FAILED || created.status === ProviderSubscriptionStatus.CANCELLED) {
+      this.tellCasheraSubscriptionRefused('CASHERA_SUBSCRIPTION_FAILED', created.providerStatus ?? 'failed');
+      throw autopayRefusedByGateway('CASHERA_SUBSCRIPTION_FAILED');
+    }
+    // What each charge takes is Cashera's to say (`gross_amount`). A commission
+    // put on the payer makes it more than the price the cabinet showed, and the
+    // payer would be agreeing to a sum nobody told them: such a sign-up is
+    // cancelled before anyone confirms it, as RollyPay's is.
+    if (
+      (created.amountMinor !== null && created.amountMinor !== amount) ||
+      (created.grossAmountMinor !== null && created.grossAmountMinor !== amount) ||
+      (created.currency !== null && created.currency !== 'RUB')
+    ) {
+      await this.cancelCasheraSignUpQuietly(created.uuid, input.settings);
+      this.tellCasheraSubscriptionRefused(
+        'CASHERA_SUBSCRIPTION_SUM_DIFFERS',
+        `${created.grossAmountMinor ?? created.amountMinor ?? '?'} ${created.currency ?? ''} instead of ${amount} RUB`,
+      );
+      throw autopayRefusedByGateway('CASHERA_SUBSCRIPTION_SUM_DIFFERS');
+    }
+    if (created.confirmationUrl === null) {
+      // «all_providers_unavailable», or a link not obtained yet: nothing to send
+      // the payer to. Not a refusal of automatic charging — the provider is down.
+      throw new ServiceUnavailableException('Cashera create subscription: no confirmation url');
+    }
+    return {
+      gatewayId: created.uuid,
+      checkoutUrl: created.confirmationUrl,
+      providerMode: 'REDIRECT',
+      providerStatus: created.providerStatus,
+      gatewayData: {
+        provider: 'CASHERA',
+        providerStatus: created.providerStatus,
+        providerResponse: this.redactProviderResponse(data),
+        checkoutUrl: created.confirmationUrl,
+        providerSubscriptionId: created.uuid,
+        agreementMode: 'hosted',
+      },
+    };
+  }
+
+  /** Cancels a sign-up nobody has confirmed, best effort: unconfirmed and unshown, it cannot charge anyone. */
+  private async cancelCasheraSignUpQuietly(uuid: string, settings: Record<string, unknown>): Promise<void> {
+    try {
+      await firstValueFrom(
+        this.httpService.post(`${CASHERA_API}/integration/subscriptions/${encodeURIComponent(uuid)}/cancel`, undefined, {
+          headers: casheraHeaders(settings),
+          timeout: CASHERA_CALL_TIMEOUT_MS,
+          validateStatus: () => true,
+        }),
+      );
+    } catch (error: unknown) {
+      this.logger.warn(`Could not cancel the unconfirmed Cashera sign-up ${uuid}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * Tells the operator Cashera refused a subscription — once per cause per six
+   * hours (`payment.autopay_attention`), as AuraPay's and Antilopay's refusals
+   * are told. Every buyer refused is logged.
+   */
+  private tellCasheraSubscriptionRefused(cause: string, providerError: string): void {
+    this.logger.error(`Cashera refused a subscription (${cause}): ${providerError}`);
+    const key = `${PaymentGatewayType.CASHERA}:${cause}`;
+    const now = Date.now();
+    const last = this.refusedAutopayTold.get(key);
+    if (last !== undefined && now - last < OPERATOR_TOLD_EVERY_MS) return;
+    this.refusedAutopayTold.set(key, now);
+    const switchOff =
+      'Пока этого нет, откройте «Платёжные шлюзы» → Cashera → «Открыть настройки» и выключите «Автоплатежи одобрены ' +
+      'провайдером»: тогда пункт «для автоматического списания» перестанет предлагаться покупателям.';
+    this.systemEvents?.warn(
+      EVENT_TYPES.PAYMENT_AUTOPAY_ATTENTION,
+      'PAYMENT',
+      'Cashera отклонила автосписание: покупатели уходят на обычную оплату',
+      {
+        gatewayType: PaymentGatewayType.CASHERA,
+        reason: cause,
+        providerError,
+        note:
+          cause === 'CASHERA_SUBSCRIPTION_SUM_DIFFERS'
+            ? `Cashera списывала бы с плательщика не цену тарифа (${providerError}): в настройках мерчанта комиссия ` +
+              'возложена на плательщика. Панель такую подписку не оформляет, чтобы клиент не соглашался на сумму, ' +
+              'которую ему не показали. Переложите комиссию на мерчанта в кабинете Cashera. ' + switchOff
+            : `Cashera не создала подписку (${cause}): «${providerError}». Чаще всего это значит, что метод ` +
+              'sbp_recurring не подключён вашему мерчанту в Cashera. Попросите Cashera подключить рекуррентные ' +
+              'платежи по СБП. ' + switchOff,
+      },
+    );
   }
 
   /**

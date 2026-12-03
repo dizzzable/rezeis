@@ -690,6 +690,77 @@ describe('GatewaySettingsPage AuraPay automatic charging', () => {
   })
 })
 
+describe('GatewaySettingsPage Cashera automatic charging', () => {
+  beforeAll(async () => {
+    await loadFeatureBundle('payments')
+  })
+
+  beforeEach(() => {
+    usePermissionStore.getState().reset()
+    vi.restoreAllMocks()
+  })
+
+  // Cashera runs SBP subscriptions, but only once it has switched
+  // `sbp_recurring` on for the merchant. Without the switch its card cannot
+  // approve anything, so the cabinet is never offered automatic charging and a
+  // sign-up is refused — the operator would have no way to turn it on.
+  it('offers the approval switch, explains what Cashera has to do, and saves it', async () => {
+    mockGatewayList([
+      createGateway({
+        type: 'CASHERA',
+        isConfigured: true,
+        settings: { apiKey: 'pk_live_1', apiSecret: '********c0de' },
+      }),
+    ])
+    const patchSpy = vi.spyOn(api, 'patch').mockResolvedValue({ data: {} })
+    grantPermissions([
+      { resource: 'payment_gateways', action: 'view' },
+      { resource: 'payment_gateways', action: 'edit' },
+    ])
+    const user = userEvent.setup()
+
+    renderWithProviders(<GatewaySettingsPage />)
+    await user.click(await screen.findByRole('button', { name: 'Open settings' }))
+    const toggle = await screen.findByRole('switch', { name: 'Autopayments approved by the provider' })
+    expect(toggle).not.toBeChecked()
+    expect(screen.getByText(/sbp_recurring/)).toBeInTheDocument()
+    // The terms the panel signs a subscription up for, said before the switch.
+    expect(screen.getByText(/31 days/)).toBeInTheDocument()
+    expect(screen.getByText(/Roubles only/)).toBeInTheDocument()
+
+    await user.click(toggle)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(patchSpy).toHaveBeenCalled())
+    expect(readSavedSettings(patchSpy)).toMatchObject({ savePaymentMethod: 'true' })
+  })
+
+  it('reads an approval Cashera has already been given, and leaves it when saved untouched', async () => {
+    mockGatewayList([
+      createGateway({
+        type: 'CASHERA',
+        isConfigured: true,
+        settings: { apiKey: 'pk_live_1', apiSecret: '********c0de', savePaymentMethod: 'true' },
+      }),
+    ])
+    const patchSpy = vi.spyOn(api, 'patch').mockResolvedValue({ data: {} })
+    grantPermissions([
+      { resource: 'payment_gateways', action: 'view' },
+      { resource: 'payment_gateways', action: 'edit' },
+    ])
+    const user = userEvent.setup()
+
+    renderWithProviders(<GatewaySettingsPage />)
+    await user.click(await screen.findByRole('button', { name: 'Open settings' }))
+    expect(await screen.findByRole('switch', { name: 'Autopayments approved by the provider' })).toBeChecked()
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(patchSpy).toHaveBeenCalled())
+    expect(readSavedSettings(patchSpy)).toMatchObject({ savePaymentMethod: 'true' })
+  })
+})
+
 describe('GatewaySettingsPage RioPay/Valutix serviceId', () => {
   beforeAll(async () => {
     await loadFeatureBundle('payments')

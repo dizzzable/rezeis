@@ -26,6 +26,16 @@ import {
 } from '../utils/payment-refund-ledger.util';
 import { writeTransactionGatewayData } from '../utils/transaction-gateway-data.util';
 import {
+  CASHERA_REFUND_KEY,
+  CasheraRefundRefusedError,
+  casheraRefundTarget,
+  readCasheraRefund,
+  readStoredCasheraRefund,
+  requestCasheraRefund,
+  type StoredCasheraRefund,
+  storedCasheraRefund,
+} from '../utils/cashera-refund.util';
+import {
   checkPlategaRefund,
   type PlategaRefundAnswer,
   type PlategaRefundCheck,
@@ -60,6 +70,16 @@ export interface RefundEligibilityInterface {
   readonly partialSupported?: boolean;
   /** The provider's fee for refunding the whole, in the payment's currency (Platega); null when none. */
   readonly providerFee?: { readonly amount: string; readonly currency: string } | null;
+  /**
+   * Cashera: the refund request on file for this payment, when there is one —
+   * waiting for Cashera's decision, approved and on its way, or declined.
+   */
+  readonly refundRequest?: {
+    readonly status: string;
+    readonly phase: string;
+    readonly decisionReason: string | null;
+    readonly requestedAt: string | null;
+  } | null;
 }
 
 export interface RefundResultInterface {
@@ -75,13 +95,30 @@ export interface RefundResultInterface {
   readonly purchaseCanceled?: boolean;
   /** «Отменить покупку» waits for the provider to confirm this refund. */
   readonly purchaseCancelPending?: boolean;
+  /**
+   * Cashera: a refund REQUEST went to Cashera, which approves it: nothing counts
+   * until Cashera says the money went back (its `refunded` callback, or the
+   * request's status, `CasheraRefundStatusService`).
+   */
+  readonly requestPending?: boolean;
 }
 
 /** The gateways the panel refunds itself, through the provider's API («Вернуть»). */
 const PANEL_REFUNDED_GATEWAYS: ReadonlySet<PaymentGatewayType> = new Set([
   PaymentGatewayType.YOOKASSA,
   PaymentGatewayType.PLATEGA,
+  PaymentGatewayType.CASHERA,
 ]);
+
+/** The panel's refusal for a Cashera payment whose refund request is already with Cashera, by its phase. */
+const CASHERA_REQUEST_REASONS: Readonly<Record<string, string>> = {
+  REQUESTED: 'PAYMENT_REFUND_REQUEST_PENDING',
+  APPROVED: 'PAYMENT_REFUND_REQUEST_APPROVED',
+  COMPLETED: 'PAYMENT_REFUND_REQUEST_COMPLETED',
+  DECLINED: 'PAYMENT_REFUND_REQUEST_DECLINED',
+  SUPERSEDED: 'PAYMENT_REFUND_REQUEST_SUPERSEDED',
+  UNKNOWN: 'PAYMENT_REFUND_REQUEST_PENDING',
+};
 
 /** `refundProviderStatus` of a Platega refund taken into work. */
 export const PLATEGA_REFUND_ACCEPTED = 'ACCEPTED';
@@ -98,6 +135,8 @@ interface IssuedRefund {
   readonly countsTowardsBalance: boolean;
   readonly manualControlRequired: boolean;
   readonly providerResponse: Record<string, unknown>;
+  /** Cashera: a request its administrator decides on; kept on the payment as `casheraRefund`. */
+  readonly casheraRequest?: StoredCasheraRefund;
 }
 
 /** The panel's code for Platega's `blockReason`: a short balance gets its own words. */
@@ -172,8 +211,10 @@ function asGatewayRecord(gatewayData: unknown): Record<string, unknown> {
  * revocation) with its own idempotency. Doing it in both places would double
  * the reversal, so the split is intentional.
  *
- * ЮKassa and Platega are wired up (`PANEL_REFUNDED_GATEWAYS`; Platega since
- * 08.11.2026, the owner's request). Other gateways report
+ * ЮKassa, Platega and Cashera are wired up (`PANEL_REFUNDED_GATEWAYS`; Platega
+ * since 08.11.2026, the owner's request, Cashera since its autopay work — a
+ * full refund only, issued as a request its administrator approves, read by
+ * `CasheraRefundStatusService`). Other gateways report
  * `PAYMENT_REFUND_UNSUPPORTED_GATEWAY` so the UI can explain instead of
  * silently doing nothing; their refunds are made at the provider and recorded
  * with «Отметить возврат».
@@ -196,6 +237,9 @@ export class PaymentRefundService {
    */
   public async getEligibility(transactionId: string): Promise<RefundEligibilityInterface> {
     const transaction = await this.loadTransaction(transactionId);
+    if (transaction.gatewayType === PaymentGatewayType.CASHERA) {
+      return this.getCasheraEligibility(transaction);
+    }
     const eligibility = this.evaluateEligibility(transaction);
     if (!eligibility.refundable || transaction.gatewayType !== PaymentGatewayType.PLATEGA) {
       return { ...eligibility, ...(eligibility.refundable ? { partialSupported: true, providerFee: null } : {}) };
@@ -252,10 +296,16 @@ export class PaymentRefundService {
     }
     const amountValue = requestedAmount.toFixed(2);
 
+    // Cashera refunds only the whole of a payment («Частичный возврат не поддерживается»).
+    if (transaction.gatewayType === PaymentGatewayType.CASHERA && requestedAmount < refundableAmount - 0.000001) {
+      throw new BadRequestException('PAYMENT_REFUND_PARTIAL_UNSUPPORTED');
+    }
     const issued =
       transaction.gatewayType === PaymentGatewayType.PLATEGA
         ? await this.issuePlategaRefund(transaction, requestedAmount, amountValue)
-        : await this.issueYookassaRefund(transaction, amountValue, input.reason ?? null);
+        : transaction.gatewayType === PaymentGatewayType.CASHERA
+          ? await this.issueCasheraRefund(transaction)
+          : await this.issueYookassaRefund(transaction, amountValue, input.reason ?? null);
 
     const commit = await this.recordIssuedRefund(transaction, {
       refundId: issued.refundId,
@@ -266,6 +316,13 @@ export class PaymentRefundService {
       providerResponse: issued.providerResponse,
       currentAdmin: input.currentAdmin,
     });
+    if (issued.casheraRequest !== undefined) {
+      // What Cashera's administrator decides is read by `CasheraRefundStatusService`
+      // from here, and the refund dialog shows it.
+      await writeTransactionGatewayData(this.prismaService, transaction.id, {
+        merge: { [CASHERA_REFUND_KEY]: issued.casheraRequest },
+      });
+    }
 
     const paidAmount = Number(transaction.amount.toString());
     const partial = requestedAmount < paidAmount - 0.000001;
@@ -288,6 +345,7 @@ export class PaymentRefundService {
           partial,
           ...(partial ? { cancelPurchase: input.cancelPurchase === true } : {}),
           ...(issued.manualControlRequired ? { manualControlRequired: true } : {}),
+          ...(issued.casheraRequest === undefined ? {} : { refundRequested: true }),
         },
       }),
     });
@@ -345,7 +403,9 @@ export class PaymentRefundService {
     // refund counts: one the provider holds as pending is not money back yet —
     // save one Platega took into work, which is the operator's word to stop.
     // The provider is asked after this answer, as for a full one.
-    const accepted = issued.countsTowardsBalance || issued.manualControlRequired;
+    // A Cashera request is the operator's word too: Cashera decides on the money,
+    // and the autopay stops now, as it does for one Platega reviews by hand.
+    const accepted = issued.countsTowardsBalance || issued.manualControlRequired || issued.casheraRequest !== undefined;
     if (!fullyRefunded && accepted && refundEndsAutopay({ full: false })) {
       await this.paymentReconciliationService.endAutopayAfterResponse(transaction);
     }
@@ -383,7 +443,79 @@ export class PaymentRefundService {
       ...(issued.manualControlRequired ? { manualControlRequired: true } : {}),
       purchaseCanceled,
       ...(purchaseCancelPending ? { purchaseCancelPending: true } : {}),
+      ...(issued.casheraRequest === undefined ? {} : { requestPending: true }),
     };
+  }
+
+  /**
+   * Cashera's refund (`cashera-refund.util.ts`): a signed REQUEST for the whole
+   * payment, which a Cashera administrator approves. Nothing counts when it is
+   * made — not the balance, not the reversal: the money is back only when
+   * Cashera says so, by the payment's `refunded` callback or the request's
+   * `completed` (`CasheraRefundStatusService`), and either runs the reversal
+   * every refund takes. Asked again, Cashera answers the same request, so a
+   * second click is no second refund. An autopay's checkout and charges are
+   * refunded through the charge that paid them.
+   */
+  private async issueCasheraRefund(transaction: Transaction): Promise<IssuedRefund> {
+    const settings = await this.readGatewaySettingsOf(PaymentGatewayType.CASHERA);
+    const target = casheraRefundTarget(transaction, readProviderSubscriptionTerms(transaction.planSnapshot) !== null);
+    if (target === null) {
+      throw new BadRequestException('PAYMENT_REFUND_MISSING_PROVIDER_ID');
+    }
+    let request: Awaited<ReturnType<typeof requestCasheraRefund>>;
+    try {
+      request = await requestCasheraRefund(this.httpService, settings, target);
+    } catch (error: unknown) {
+      this.logger.error(`Cashera refund request for transaction ${transaction.id} failed: ${errorText(error)}`);
+      if (error instanceof CasheraRefundRefusedError) {
+        // 409: the payment is not `paid` there; 422: a payment Cashera cannot
+        // refund (its provider, or no provider ids). Neither changes on a retry.
+        if (error.httpStatus === 409 || error.httpStatus === 422) {
+          throw new BadRequestException('PAYMENT_REFUND_PROVIDER_BLOCKED');
+        }
+        throw new ServiceUnavailableException('PAYMENT_REFUND_PROVIDER_REJECTED');
+      }
+      throw new ServiceUnavailableException('PAYMENT_REFUND_PROVIDER_UNAVAILABLE');
+    }
+    const now = new Date();
+    const previous = readStoredCasheraRefund(transaction.gatewayData);
+    return {
+      refundId: request.uuid,
+      providerStatus: request.status,
+      countsTowardsBalance: false,
+      manualControlRequired: false,
+      providerResponse: { ...request, transactionUuid: target },
+      casheraRequest: storedCasheraRefund(request, target, previous, now, previous?.requestedAt ?? now.toISOString()),
+    };
+  }
+
+  /**
+   * Cashera: whether the whole payment can be asked back, and what became of a
+   * request made already — through the panel or in Cashera's dashboard («Одна
+   * транзакция — одна заявка»), so Cashera is asked first. A request Cashera
+   * cannot be asked about now is shown as last read.
+   */
+  private async getCasheraEligibility(transaction: Transaction): Promise<RefundEligibilityInterface> {
+    let current = transaction;
+    const target = casheraRefundTarget(transaction, readProviderSubscriptionTerms(transaction.planSnapshot) !== null);
+    if (target !== null && transaction.status === TransactionStatus.COMPLETED && transaction.fulfilledAt !== null) {
+      try {
+        const settings = await this.readGatewaySettingsOf(PaymentGatewayType.CASHERA);
+        const request = await readCasheraRefund(this.httpService, settings, target);
+        if (request !== null) {
+          const stored = storedCasheraRefund(request, target, readStoredCasheraRefund(transaction.gatewayData), new Date());
+          await writeTransactionGatewayData(this.prismaService, transaction.id, { merge: { [CASHERA_REFUND_KEY]: stored } });
+          current = {
+            ...transaction,
+            gatewayData: { ...asGatewayRecord(transaction.gatewayData), [CASHERA_REFUND_KEY]: { ...stored } } as Prisma.JsonValue,
+          };
+        }
+      } catch (error: unknown) {
+        this.logger.warn(`Cashera refund request of transaction ${transaction.id} could not be read: ${errorText(error)}`);
+      }
+    }
+    return this.evaluateEligibility(current);
   }
 
   /** ЮKassa's refund: `POST /v3/refunds`, settled in the answer or pending. */
@@ -603,9 +735,12 @@ export class PaymentRefundService {
 
   /** The Platega gateway's settings: a refund needs only its keys, not the gateway switched on. */
   private async readPlategaSettings(): Promise<Record<string, unknown>> {
-    const gateway = await this.prismaService.paymentGateway.findUnique({
-      where: { type: PaymentGatewayType.PLATEGA },
-    });
+    return this.readGatewaySettingsOf(PaymentGatewayType.PLATEGA);
+  }
+
+  /** A gateway's settings: a refund needs only its keys, not the gateway switched on. */
+  private async readGatewaySettingsOf(type: PaymentGatewayType): Promise<Record<string, unknown>> {
+    const gateway = await this.prismaService.paymentGateway.findUnique({ where: { type } });
     if (gateway === null) {
       throw new BadRequestException('PAYMENT_GATEWAY_NOT_ACTIVE');
     }
@@ -847,6 +982,9 @@ export class PaymentRefundService {
     if (transaction.fulfilledAt === null) {
       return { ...base, refundable: false, reason: 'PAYMENT_REFUND_NOT_FULFILLED' };
     }
+    if (transaction.gatewayType === PaymentGatewayType.CASHERA) {
+      return evaluateCasheraEligibility(transaction, base, remaining, refundedAmount);
+    }
     if (transaction.gatewayId === null || transaction.gatewayId.startsWith('__')) {
       return { ...base, refundable: false, reason: 'PAYMENT_REFUND_MISSING_PROVIDER_ID' };
     }
@@ -855,4 +993,48 @@ export class PaymentRefundService {
     }
     return { ...base, refundable: true, reason: null };
   }
+}
+
+/**
+ * Whether a Cashera payment can be asked back through the API, past the rules
+ * every gateway shares. A request on file decides first, whatever its end —
+ * Cashera answers a second POST with the same request, and a declined or
+ * finished one is not reopened — and the dialog says which. Otherwise only
+ * the whole payment, never part of it, through the Cashera transaction that
+ * paid it (`casheraRefundTarget`).
+ */
+function evaluateCasheraEligibility(
+  transaction: Transaction,
+  base: Pick<RefundEligibilityInterface, 'refundableAmount' | 'currency' | 'refundedAmount'>,
+  remaining: number,
+  refundedAmount: number,
+): RefundEligibilityInterface {
+  const cashera = { partialSupported: false, providerFee: null } as const;
+  const stored = readStoredCasheraRefund(transaction.gatewayData);
+  if (stored !== null) {
+    return {
+      ...base,
+      ...cashera,
+      refundable: false,
+      reason: CASHERA_REQUEST_REASONS[stored.phase] ?? 'PAYMENT_REFUND_REQUEST_PENDING',
+      refundRequest: {
+        status: stored.status,
+        phase: stored.phase,
+        decisionReason: stored.decisionReason,
+        requestedAt: stored.requestedAt,
+      },
+    };
+  }
+  if (casheraRefundTarget(transaction, readProviderSubscriptionTerms(transaction.planSnapshot) !== null) === null) {
+    return { ...base, refundable: false, reason: 'PAYMENT_REFUND_MISSING_PROVIDER_ID' };
+  }
+  if (remaining <= 0) {
+    return { ...base, refundable: false, reason: 'PAYMENT_REFUND_ALREADY_REFUNDED' };
+  }
+  // Part of it went back already (recorded by hand, or another door): Cashera
+  // would refund the whole again.
+  if (refundedAmount > 0.000001) {
+    return { ...base, ...cashera, refundable: false, reason: 'PAYMENT_REFUND_PARTIAL_UNSUPPORTED' };
+  }
+  return { ...base, ...cashera, refundable: true, reason: null, refundRequest: null };
 }

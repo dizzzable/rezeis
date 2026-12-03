@@ -169,7 +169,7 @@ export function describeAutopayOutcome(outcome: AutopayRefundOutcome): string | 
   if (unread.length > 0) {
     parts.push(
       'Проверить автосписания клиента не удалось: панель не смогла прочитать их и могла не отменить. ' +
-        'Проверьте подписку клиента в личном кабинете Platega, RollyPay, Antilopay или AuraPay и при необходимости отмените её там.',
+        'Проверьте подписку клиента в личном кабинете Platega, RollyPay, Antilopay, AuraPay или Cashera и при необходимости отмените её там.',
     );
   }
   if (outcome.providerCancelInterrupted === true) {
@@ -228,4 +228,5 @@ const GATEWAY_NAMES: Readonly<Record<string, string>> = {
   ROLLYPAY: 'RollyPay',
   ANTILOPAY: 'Antilopay',
   AURAPAY: 'AuraPay',
+  CASHERA: 'Cashera',
 };

@@ -604,7 +604,7 @@ export const en = {
       reasons: {
         default: 'This payment cannot be refunded',
         PAYMENT_REFUND_UNSUPPORTED_GATEWAY:
-          'The panel returns money by itself only through YooKassa and Platega. If you refunded this payment at the provider, close this window and press “Record refund” beside it.',
+          'The panel returns money itself through YooKassa and Platega, and sends a refund request for Cashera (Cashera approves it). If you refunded this payment at the provider, close this window and press “Record refund” beside it.',
         PAYMENT_REFUND_NOT_COMPLETED: 'The payment is not completed — there is nothing to refund',
         PAYMENT_REFUND_NOT_FULFILLED: 'The payment has not been delivered to the customer yet',
         PAYMENT_REFUND_MISSING_PROVIDER_ID: 'The payment has no provider-side identifier',
@@ -621,7 +621,7 @@ export const en = {
     // Payments bundle): one dialog on two pages, and a test holds them equal.
     providerRefund: {
       title: 'Refund made at the provider',
-      hint: 'The panel returns money by itself only through YooKassa and Platega. If you refunded this payment in the {{gateway}} dashboard or another way, record it here: the panel undoes what this payment gave, as if the provider had reported the refund.',
+      hint: 'The panel returns money itself through YooKassa and Platega, and sends a refund request for Cashera (Cashera approves it). If you refunded this payment in the {{gateway}} dashboard or another way, record it here: the panel undoes what this payment gave, as if the provider had reported the refund.',
       action: 'Record refund',
       confirmTitle: 'Record the refund?',
       confirmIntro:
@@ -629,7 +629,7 @@ export const en = {
       consequenceNew: 'the subscription this payment created is switched off; if it was renewed since, only this purchase’s days are taken off;',
       consequenceOther: 'a renewed subscription loses the days this payment bought (with fewer days left, it ends now); adjust a plan change by hand if needed; an add-on this payment bought ends at once;',
       consequenceAutopay:
-        'the customer’s autopay ends: at Platega, RollyPay, Antilopay and AuraPay for the subscription this payment paid for, through YooKassa on every saved payment method;',
+        'the customer’s autopay ends: at Platega, RollyPay, Antilopay, AuraPay and Cashera for the subscription this payment paid for, through YooKassa on every saved payment method;',
       consequenceMoney:
         'the partner commission, the referral reward and the cashback of this payment are taken back. The panel files «Мой налог» receipts for YooKassa payments only, so it has none for this one: if you declared this income in «Мой налог» yourself, cancel that receipt there.',
       confirmAfter:
@@ -661,7 +661,7 @@ export const en = {
       description:
         'How the customer’s subscriptions renew without them. Turning it off here returns no money — it only stops the next charges.',
       loadFailed: 'Could not load the customer’s autopays',
-      none: 'No autopay: no Platega, RollyPay, Antilopay or AuraPay subscription and no saved YooKassa payment method.',
+      none: 'No autopay: no Platega, RollyPay, Antilopay, AuraPay or Cashera subscription and no saved YooKassa payment method.',
       noPermission: 'Turning autopay off needs the payments:edit permission.',
       planUnnamed: 'subscription',
       providerTitle: '{{provider}} · {{plan}}',

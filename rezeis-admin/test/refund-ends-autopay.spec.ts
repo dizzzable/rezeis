@@ -307,7 +307,7 @@ describe('the refund policy', () => {
       failed: [{ gatewayType: UNKNOWN_AUTOPAY_GATEWAY, providerSubscriptionId: '' }],
     });
     assert.match(String(unread), /Проверить автосписания клиента не удалось/);
-    assert.match(String(unread), /личном кабинете Platega, RollyPay, Antilopay или AuraPay/);
+    assert.match(String(unread), /личном кабинете Platega, RollyPay, Antilopay, AuraPay или Cashera/);
     assert.doesNotMatch(String(unread), /повторяет отмену/);
   });
 

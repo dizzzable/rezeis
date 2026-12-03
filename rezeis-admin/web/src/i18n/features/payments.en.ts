@@ -265,6 +265,8 @@ export const en = {
         'The public pk_… key from the Cashera dashboard ("Получить ключи"). Sent as X-Api-Key when a payment is created.',
       casheraApiSecret:
         'The secret sk_… key from the Cashera dashboard. The panel checks every payment notification against it (the X-Secret header). The panel sends its notification address with each payment, and the payer picks the method on the Cashera page.',
+      casheraAutopay:
+        'Turn on once Cashera has switched recurring SBP charges on for your merchant (sbp_recurring): until then the cabinet does not offer automatic charging, and a sign-up made from an older draft is refused by the panel. The cabinet then shows a second Cashera option, «via SBP, for automatic charging»: the customer confirms the subscription in their bank on Cashera\'s page, and Cashera charges the same sum every period on its own. Roubles only: Cashera takes subscriptions in RUB, so a plan priced in another currency never gets the option. Offered for terms up to 31 days and for one, two or three years — not for 60, 90 or 180 days, because a Cashera calendar month runs longer than 30 days, and the VPN would end before the second charge. Turning it off stops new subscriptions only: existing ones keep charging until the customer turns them off in «Payment methods». Off by default.',
       wataApiKey:
         'JWT API key from the WATA dashboard. Sent as Authorization: Bearer …',
       wataPublicKey:
@@ -509,7 +511,7 @@ export const en = {
     // card's bundle): one dialog on two pages, and a test holds them equal.
     providerRefund: {
       title: 'Refund made at the provider',
-      hint: 'The panel returns money by itself only through YooKassa and Platega. If you refunded this payment in the {{gateway}} dashboard or another way, record it here: the panel undoes what this payment gave, as if the provider had reported the refund.',
+      hint: 'The panel returns money itself through YooKassa and Platega, and sends a refund request for Cashera (Cashera approves it). If you refunded this payment in the {{gateway}} dashboard or another way, record it here: the panel undoes what this payment gave, as if the provider had reported the refund.',
       action: 'Record refund',
       confirmTitle: 'Record the refund?',
       confirmIntro:
@@ -517,7 +519,7 @@ export const en = {
       consequenceNew: 'the subscription this payment created is switched off; if it was renewed since, only this purchase’s days are taken off;',
       consequenceOther: 'a renewed subscription loses the days this payment bought (with fewer days left, it ends now); adjust a plan change by hand if needed; an add-on this payment bought ends at once;',
       consequenceAutopay:
-        'the customer’s autopay ends: at Platega, RollyPay, Antilopay and AuraPay for the subscription this payment paid for, through YooKassa on every saved payment method;',
+        'the customer’s autopay ends: at Platega, RollyPay, Antilopay, AuraPay and Cashera for the subscription this payment paid for, through YooKassa on every saved payment method;',
       consequenceMoney:
         'the partner commission, the referral reward and the cashback of this payment are taken back. The panel files «Мой налог» receipts for YooKassa payments only, so it has none for this one: if you declared this income in «Мой налог» yourself, cancel that receipt there.',
       confirmAfter:
