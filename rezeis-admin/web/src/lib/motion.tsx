@@ -5,16 +5,23 @@
  * - StaggerList / StaggerItem:  Stagger children animations
  * - PageTransition: Full page fade/slide
  *
- * All components respect user's reduced-motion preference automatically via
- * motion's built-in handling.
+ * All components respect the operator's two stillness switches through
+ * `MotionRoot`: the system's reduced-motion preference and the panel's own
+ * animations setting. Either one leaves only the change of opacity — the
+ * motion board's rule («Меньше движения» — закон).
  */
 
 import type { ReactNode } from 'react'
 import type { Variants, Transition, HTMLMotionProps } from 'motion/react'
-import { motion, AnimatePresence, MotionConfig } from 'motion/react'
+import { motion, AnimatePresence, MotionConfig, useReducedMotionConfig } from 'motion/react'
+
+import { useAppearanceStore } from '@/lib/theme/appearance-store'
+
+import { EASE_ENTER, PAGE_ENTER, PAGE_EXIT, PAGE_SHIFT_PX } from './motion-timing'
 
 // ── Standard easing & durations ──────────────────────────────────────────────
-const EASE_OUT: Transition['ease'] = [0.16, 1, 0.3, 1]
+// The board's arrival curve; the rest of its numbers are in motion-timing.ts.
+const EASE_OUT: Transition['ease'] = EASE_ENTER
 
 const DEFAULT_DURATION = 0.35
 const STAGGER_STEP = 0.04
@@ -78,15 +85,37 @@ export function StaggerItem({ children, className, ...rest }: HTMLMotionProps<'d
 }
 
 // ── PageTransition ────────────────────────────────────────────────────────────
-export function PageTransition({ children, keyId }: { children: ReactNode; keyId: string }) {
+/**
+ * One page out, the next one in: 160 ms up and away, then 240 ms in from 8 px
+ * below. `mode="wait"`, so the two never share the screen and the new page
+ * mounts only once the old one is gone — `onExitComplete` is that moment.
+ *
+ * Whatever is passed as `children` with a given `keyId` is what that page
+ * keeps showing while it leaves: AnimatePresence renders a leaving child from
+ * its last element. `AnimatedOutlet` relies on exactly that.
+ *
+ * STILL MEANS NO SHIFT AT ALL. Under either stillness switch motion/react does
+ * not animate `y` — it SETS it: measured in Chromium, the leaving page jumped
+ * 8 px up in one frame and then faded. So the shift itself is zero there, and
+ * only the fade is left, as the board says.
+ */
+export function PageTransition({
+  children,
+  keyId,
+  onExitComplete,
+}: {
+  children: ReactNode
+  keyId: string
+  onExitComplete?: () => void
+}) {
+  const shift = useReducedMotionConfig() ? 0 : PAGE_SHIFT_PX
   return (
-    <AnimatePresence mode="wait">
+    <AnimatePresence mode="wait" onExitComplete={onExitComplete}>
       <motion.div
         key={keyId}
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -8 }}
-        transition={{ duration: 0.24, ease: EASE_OUT }}
+        initial={{ opacity: 0, y: shift }}
+        animate={{ opacity: 1, y: 0, transition: PAGE_ENTER }}
+        exit={{ opacity: 0, y: -shift, transition: PAGE_EXIT }}
       >
         {children}
       </motion.div>
@@ -110,8 +139,24 @@ export function HoverLift({ children, className, ...rest }: HTMLMotionProps<'div
 }
 
 // ── Root motion config ────────────────────────────────────────────────────────
+/**
+ * Everything motion/react animates in the panel answers to BOTH stillness
+ * switches here: the system's reduced-motion preference (`"user"`) and the
+ * panel's own «Анимации» setting (`"always"` while it is off).
+ *
+ * WHY THE SETTING TOO. Its CSS half — `data-animations="off"` in index.css —
+ * collapses CSS animations only; motion/react drives its own from JavaScript,
+ * where no stylesheet reaches. Measured in Chromium with the setting off, the
+ * active sidebar row still glided to the next section. The setting's own copy
+ * promises «Анимации и переходы по всей панели».
+ *
+ * Under either, motion/react drops transforms and layout animation and keeps
+ * opacity — exactly the board's rule, so a page still fades in, but nothing
+ * moves.
+ */
 export function MotionRoot({ children }: { children: ReactNode }) {
-  return <MotionConfig reducedMotion="user">{children}</MotionConfig>
+  const animationsEnabled = useAppearanceStore((s) => s.animationsEnabled)
+  return <MotionConfig reducedMotion={animationsEnabled ? 'user' : 'always'}>{children}</MotionConfig>
 }
 
 // Re-export for convenience

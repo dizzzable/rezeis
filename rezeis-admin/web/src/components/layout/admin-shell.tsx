@@ -11,7 +11,8 @@
  *    sharing the same <NavItems/> implementation.
  *  - <AdminTopbar/> — search trigger, brand links, theme/locale
  *    pickers, profile dropdown.
- *  - <AnimatedOutlet/> — fades routed page content on every render.
+ *  - <AnimatedOutlet/> — changes the routed page the way the motion board
+ *    changes a section: the old page leaves up, the new one arrives from below.
  *
  * Each child subscribes to the slice of state it actually needs (theme,
  * locale, glass), so a route change only re-mounts the outlet. The

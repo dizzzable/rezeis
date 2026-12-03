@@ -34,7 +34,10 @@ export function AdminSidebar({ collapsed, onToggleCollapsed }: AdminSidebarProps
     <aside
       aria-label={t('adminShell.sidebarLandmark', { defaultValue: 'Admin sidebar' })}
       className={cn(
-        'relative hidden md:flex flex-col text-sidebar-foreground transition-[width] duration-300 ease-out',
+        // Collapsing is a move, not an arrival: the board's 300 ms on its move
+        // curve, and none of it for whoever asked for stillness (the panel's own
+        // switch collapses it through `data-animations="off"`).
+        'relative hidden md:flex flex-col text-sidebar-foreground transition-[width] duration-300 ease-rz-move motion-reduce:transition-none',
         collapsed ? 'w-16' : 'w-64',
         sidebarGlassActive
           ? 'bg-sidebar/50 border-r border-sidebar-border/30'
