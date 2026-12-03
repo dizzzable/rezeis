@@ -8,6 +8,7 @@ import type { ComponentType, SVGProps } from 'react'
 
 import { api } from '@/lib/api'
 import { motion } from '@/lib/motion'
+import { NAV_INDICATOR_MOVE } from '@/lib/motion-timing'
 import { cn } from '@/lib/utils'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
@@ -26,6 +27,20 @@ interface SortableNavItemProps {
  * One row in the sidebar. Behaves as a `<NavLink>` in normal mode and
  * as a draggable handle in edit mode (kept stable via dnd-kit's
  * `useSortable`).
+ *
+ * THE ACTIVE ROW'S BLADE IS ONE SHARED PIECE. Only the current row draws it, under
+ * one `layoutId`, so when another section opens motion/react carries the same
+ * blade from the old row to the new one instead of the old row going dark and the
+ * new one lighting up. It travels on the board's move (`NAV_INDICATOR_MOVE`:
+ * 180 ms, 0.4/0/0.2/1) — it was a spring that took about half a second to settle.
+ * `MotionRoot` stops it, like every motion/react layout animation, when the
+ * system asks to reduce motion or the panel's animations are off: the blade is
+ * simply at the new row.
+ *
+ * `layoutDependency` keeps it to that. A blade mounts once per row it lands on,
+ * and its own re-renders — the sidebar collapsing (group labels vanish and every
+ * row jumps up), a badge, the language — are not a journey; without it the blade
+ * drifted 30 px after its row on every collapse.
  */
 export function SortableNavItem({
   item,
@@ -97,8 +112,10 @@ export function SortableNavItem({
               {isCurrent && !editMode && (
                 <motion.span
                   layoutId="sidebar-active-indicator"
+                  layoutDependency={item.key}
+                  data-nav-indicator=""
                   className="rz-blade absolute inset-0 rounded-md bg-sidebar-primary [--rz-cut:7px]"
-                  transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+                  transition={NAV_INDICATOR_MOVE}
                 />
               )}
               <motion.span

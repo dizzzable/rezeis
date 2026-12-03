@@ -25,6 +25,14 @@
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif,
     "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* The motion board's three curves (design/motion, «Кривые и расстояния»):
+   * arriving, leaving, and moving from one place to another. As `ease-rz-*`
+   * utilities they set the curve tw-animate-css reads (`--tw-ease`); the
+   * overlays take them from components/ui/overlay-motion.ts. */
+  --ease-rz-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-rz-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-rz-move: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 /*
