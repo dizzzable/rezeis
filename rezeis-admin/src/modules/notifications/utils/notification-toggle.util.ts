@@ -251,6 +251,15 @@ export const MAILABLE_WITHOUT_SWITCH_TYPES = [
   // would get that their VPN is not paid for.
   'autopay_first_charge_failed',
   'autopay_first_charge_failed_new',
+  // A subscription of two parts spent the traffic of its SECOND one
+  // (`second_part_limited`, the owner, 29.11): half of what they paid for
+  // stopped. Mailed for the same reason as the two above — it is a statement
+  // about the service the customer already bought, and for the customer whose
+  // second part is the one they actually use, the letter is how they find out.
+  // Nor is there a switch to put it under: the cabinet offers none for
+  // «Трафик исчерпан» either, and a notice about what the service is doing is
+  // not the marketing a person is entitled to turn off.
+  'second_part_limited',
 ] as const;
 
 /**

@@ -29,10 +29,30 @@ export interface AddOnsStatsTimelinePointInterface {
   readonly revenueByCurrency: Record<string, string>;
 }
 
+/**
+ * Which part of a subscription of two parts a completed purchase was for
+ * (the owner, 29.11): `UNPARTED` — a subscription of one part, a device
+ * add-on, and every sale made before the parts were told apart.
+ */
+export type AddOnsStatsPartClass = 'UNPARTED' | 'PRIMARY' | 'SECONDARY';
+
+export interface AddOnsStatsPartLineInterface {
+  readonly purchases: number;
+  readonly revenueByCurrency: Record<string, string>;
+}
+
 export interface AddOnsStatsResultInterface {
   readonly totals: AddOnsStatsTotalsInterface;
   readonly topBuyers: readonly AddOnsStatsTopBuyerInterface[];
   readonly timeline: readonly AddOnsStatsTimelinePointInterface[];
+  /**
+   * The same purchases, split by the part they were bought for — so an
+   * operator can see what the second part of a plan actually sells. Read from
+   * the checkout's own snapshot (`AddOnPurchaseService` writes
+   * `planSnapshot.targetPart` only on a two-part subscription), never guessed
+   * from the add-on's kind.
+   */
+  readonly partBreakdown: Readonly<Record<AddOnsStatsPartClass, AddOnsStatsPartLineInterface>>;
   /**
    * Completed add-on purchases classified by their linked entitlement/source
    * line (T-012) rather than the generic `ADDITIONAL` type: legacy top-ups
@@ -80,6 +100,21 @@ function emptyDeliveryBreakdown(): Record<AddOnDeliveryClass, number> {
   };
 }
 
+/** The part a completed purchase names, or `UNPARTED` (see `AddOnsStatsPartClass`). */
+function classifyPart(snapshot: unknown): AddOnsStatsPartClass {
+  if (snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)) return 'UNPARTED';
+  const part = (snapshot as Record<string, unknown>)['targetPart'];
+  return part === 'secondary' ? 'SECONDARY' : part === 'primary' ? 'PRIMARY' : 'UNPARTED';
+}
+
+function emptyPartBreakdown(): Record<AddOnsStatsPartClass, { purchases: number; revenueByCurrency: Record<string, string> }> {
+  return {
+    UNPARTED: { purchases: 0, revenueByCurrency: {} },
+    PRIMARY: { purchases: 0, revenueByCurrency: {} },
+    SECONDARY: { purchases: 0, revenueByCurrency: {} },
+  };
+}
+
 function addRevenue(
   target: Record<string, string>,
   currency: string,
@@ -113,6 +148,8 @@ export class AddOnsStatsService {
         amount: true,
         currency: true,
         createdAt: true,
+        // The checkout's own record of the part it was for.
+        planSnapshot: true,
         user: {
           select: {
             name: true,
@@ -126,6 +163,7 @@ export class AddOnsStatsService {
 
     const totalsRevenue: Record<string, string> = {};
     const buyerSet = new Set<string>();
+    const partBreakdown = emptyPartBreakdown();
 
     const buyerMap = new Map<
       string,
@@ -151,6 +189,10 @@ export class AddOnsStatsService {
     for (const row of rows) {
       addRevenue(totalsRevenue, row.currency, row.amount);
       buyerSet.add(row.userId);
+
+      const partLine = partBreakdown[classifyPart(row.planSnapshot)];
+      partLine.purchases += 1;
+      addRevenue(partLine.revenueByCurrency, row.currency, row.amount);
 
       let buyerEntry = buyerMap.get(row.userId);
       if (!buyerEntry) {
@@ -227,6 +269,7 @@ export class AddOnsStatsService {
       },
       topBuyers,
       timeline,
+      partBreakdown,
       deliveryBreakdown,
     };
   }

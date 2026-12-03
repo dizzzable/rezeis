@@ -129,6 +129,8 @@ describe('a plan squad edit reaches existing subscriptions', () => {
       // could be moved" — now reports a count instead, which is the whole point
       // of the field.
       subscriptionsSkippedDiverged: 0,
+      secondPartUpdated: 0,
+      secondPartSkippedDiverged: 0,
       syncJobsCreated: 0,
       syncJobsSkippedUnlinked: 0,
       pushedWithResetRule: 0,

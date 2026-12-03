@@ -122,8 +122,17 @@ export default function PlansPage() {
       toast.success(t('plansPage.updated'))
       const propagation = saved?.squadPropagation
       if (propagation && propagation.syncJobsCreated > 0) {
+        // A save that moved only the second part — its squads or its limit —
+        // is not a squad change of the plan, and is not called one.
+        const secondPartOnly =
+          propagation.subscriptionsUpdated === 0 && (propagation.secondPartUpdated ?? 0) > 0
         toast.info(
-          t('plansPage.squadPropagation.queued', { count: propagation.syncJobsCreated }),
+          secondPartOnly
+            ? t('plansPage.squadPropagation.secondPartQueued', {
+                count: propagation.syncJobsCreated,
+                defaultValue: 'Second part change queued for {{count}} existing subscriptions',
+              })
+            : t('plansPage.squadPropagation.queued', { count: propagation.syncJobsCreated }),
         )
         setWatchedPropagationPlanId(variables.id)
       }
@@ -137,6 +146,19 @@ export default function PlansPage() {
         toast.warning(
           t('plansPage.squadPropagation.skippedDiverged', {
             count: propagation.subscriptionsSkippedDiverged,
+          }),
+          { duration: 12_000 },
+        )
+      }
+      // The second part's own: those customers keep the part they have until
+      // their next renewal, and nothing else would tell the operator so.
+      const secondPartSkipped = propagation?.secondPartSkippedDiverged ?? 0
+      if (secondPartSkipped > 0) {
+        toast.warning(
+          t('plansPage.squadPropagation.secondPartSkippedDiverged', {
+            count: secondPartSkipped,
+            defaultValue:
+              "{{count}} subscriptions kept their own second part: it already differed from the plan's, and a plan edit does not overwrite it. They get the plan's part at their next renewal.",
           }),
           { duration: 12_000 },
         )

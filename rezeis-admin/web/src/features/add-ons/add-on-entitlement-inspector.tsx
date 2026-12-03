@@ -68,6 +68,14 @@ interface EntitlementRow {
   sourceTransactionId: string
   sourceLineKey: string
   catalogRevision: number
+  /**
+   * Which part of a subscription of two parts this entry is for, and what the
+   * plan calls it («Обход»). Both `null` on a subscription of one part and for
+   * an add-on that cannot address a part (devices) — the server reads them with
+   * `entitlementTargetPart`, the rule the customer's «Мои доп. услуги» uses.
+   */
+  targetPart: 'primary' | 'secondary' | null
+  targetPartLabel: string | null
 }
 
 interface ProjectionInspection {
@@ -571,6 +579,15 @@ export function AddOnEntitlementInspector({
                           <p className="font-mono text-xs">
                             {row.type} · {row.state} · {row.totalAmount} {row.currency}
                           </p>
+                          {row.targetPart === 'primary' || row.targetPart === 'secondary' ? (
+                            <p className="text-xs">
+                              {t('addOnsPage.entitlements.inspect.ledger.part', {
+                                defaultValue: 'часть «{{label}}» ({{part}})',
+                                label: row.targetPartLabel ?? row.targetPart,
+                                part: row.targetPart,
+                              })}
+                            </p>
+                          ) : null}
                           <p className="font-mono text-xs text-muted-foreground">{row.id}</p>
                         </div>
                         {row.state === 'REVERSED' ? null : (

@@ -187,6 +187,37 @@ export function buildSubscriptionFacts(
 }
 
 /**
+ * The traffic of a subscription's SECOND PART, as a notice about that part
+ * prints it: `{{partTraffic}}` — the line `{{traffic}}` is, lamp and all — and
+ * `{{partTrafficUsed}}`, `{{partTrafficLimit}}`, `{{partTrafficLeft}}` beside
+ * it. The same words by the same rules (`buildSubscriptionFacts`), from the
+ * part's own numbers. A payload that names no part's traffic gives nothing, so
+ * no other notice grows a «Безлимит» it never had.
+ */
+export function buildPartTrafficFacts(
+  input: { readonly trafficLimitGb?: number | null; readonly trafficUsedGb?: number | null },
+  locale: NotificationLocaleTag,
+): Record<string, string> {
+  const limit = input.trafficLimitGb ?? null;
+  const used = input.trafficUsedGb ?? null;
+  if (limit === null && used === null) return {};
+  const facts = buildSubscriptionFacts({ trafficLimitGb: limit, trafficUsedGb: used }, locale);
+  const out: Record<string, string> = {};
+  for (const [key, partKey] of PART_TRAFFIC_KEYS) {
+    const value = facts[key];
+    if (value !== undefined) out[partKey] = value;
+  }
+  return out;
+}
+
+const PART_TRAFFIC_KEYS: ReadonlyArray<readonly [string, string]> = [
+  ['traffic', 'partTraffic'],
+  ['trafficUsed', 'partTrafficUsed'],
+  ['trafficLimit', 'partTrafficLimit'],
+  ['trafficLeft', 'partTrafficLeft'],
+];
+
+/**
  * Raw facts an add-on notice's payload carries (`AddOnExpiryNoticeService`):
  * the add-on's kind, its size — gigabytes for traffic, a count for devices —
  * and when it ends. Stored JSON, so every field is read as `unknown`.
@@ -202,6 +233,13 @@ export interface AddOnFactsInput {
    * counter goes back to zero. Absent for every other add-on.
    */
   readonly resetAt?: unknown;
+  /**
+   * The part of a subscription of two parts the purchase was made for, as the
+   * plan calls it («Обход»). Absent for a subscription of one part and for a
+   * device add-on — and the line below then prints nothing at all, not an empty
+   * pair of quotes.
+   */
+  readonly part?: unknown;
   /** IANA zone the operator configured. Falls back to UTC. */
   readonly timezone?: string | null;
 }
@@ -234,6 +272,12 @@ function devicesWord(count: number, locale: NotificationLocaleTag): string {
  * `{{resetDate}}`, `{{resetTime}}`, `{{resetZone}}` — the zone named, «по
  * Москве» (the owner, 25.09.2026: a reset time is never printed without its
  * zone) — and `{{resetDateTime}}`, «1 октября в 03:20 по Москве».
+ *
+ * `{{addonPart}}` is the LINE naming the part of a two-part subscription the
+ * add-on was bought for, and nothing at all when it names none: it carries its
+ * own blank line, so the shipped texts append it as a whole (`…меньше на
+ * {{addonAmount}}.{{addonPart}}`) and an install whose customer has one part
+ * prints the sentence it always did.
  */
 export function buildAddOnFacts(input: AddOnFactsInput, locale: NotificationLocaleTag): Record<string, string> {
   const out: Record<string, string> = {};
@@ -260,6 +304,11 @@ export function buildAddOnFacts(input: AddOnFactsInput, locale: NotificationLoca
     out['resetTime'] = formatTime(reset, zone);
     out['resetZone'] = zonePhrase(zone, reset, locale);
     out['resetDateTime'] = `${out['resetDate']} ${WORDS[locale].at} ${out['resetTime']} ${out['resetZone']}`;
+  }
+  const part = typeof input.part === 'string' && input.part.trim().length > 0 ? input.part.trim() : null;
+  if (part !== null) {
+    out['addonPart'] =
+      locale === 'en' ? `\n\n🏷 Plan part: “${part}”.` : `\n\n🏷 Часть тарифа: «${part}».`;
   }
   return out;
 }

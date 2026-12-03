@@ -37,6 +37,8 @@ function buildService(options: {
   const updates: Array<Record<string, unknown>> = [];
   const syncJobs: Array<Record<string, unknown>> = [];
   const audit: Array<Record<string, unknown>> = [];
+  /** The reference every traffic reset was sent to: an id, or a stored identity. */
+  const resets: unknown[] = [];
   let panelCall = 0;
 
   const prisma = {
@@ -81,9 +83,10 @@ function buildService(options: {
   };
 
   const remnawave = {
-    resetPanelUserTraffic: async () => {
+    resetPanelUserTraffic: async (ref: unknown) => {
       panelCall += 1;
       calls.push('reset')
+      resets.push(ref)
       if (options.panelThrowsOn === panelCall) throw new Error('panel refused');
     },
     deleteAllPanelUserDevices: async () => {
@@ -115,7 +118,7 @@ function buildService(options: {
       requestMetadata: REQUEST_METADATA,
     });
 
-  return { run, calls, updates, syncJobs, audit };
+  return { run, calls, updates, syncJobs, audit, resets };
 }
 
 describe('resetting traffic in bulk', () => {
@@ -217,6 +220,62 @@ describe('resetting traffic in bulk', () => {
     assert.deepStrictEqual(calls, ['reset']);
     assert.equal(result.succeeded, 1);
     assert.equal(result.failed, 0);
+  });
+
+  // The owner, 29.11: a subscription of two parts has TWO counters, and the
+  // card's «Сбросить трафик» zeroes both. The toolbar zeroed the first alone,
+  // so the part the customer actually uses kept the traffic the operator had
+  // just cleared.
+  const TWO_PARTS = {
+    id: 'sub-2p',
+    status: SubscriptionStatus.ACTIVE,
+    expiresAt: new Date(NOW + 5 * 24 * 60 * 60 * 1000),
+    remnawaveId: '4711',
+    remnawavePanelId: 4711,
+    remnawavePanelUsername: 'rz_one',
+    secondRemnawaveId: '4777',
+  };
+
+  /** The profile each reset was sent to: the bare id for a second profile, the stored identity for a first. */
+  const resetTargets = (resets: ReadonlyArray<unknown>): string[] =>
+    resets.map((ref) => (typeof ref === 'string' ? ref : (ref as { remnawaveId: string }).remnawaveId));
+
+  it('resets the second part too: both counters of a subscription of two parts', async () => {
+    const { run, calls, resets } = buildService({ subscriptions: [TWO_PARTS] });
+
+    const result = await run('reset_traffic');
+
+    assert.deepStrictEqual(calls, ['reset', 'reset'], 'the second profile was left with its traffic');
+    assert.deepStrictEqual(resetTargets(resets), ['4711', '4777']);
+    assert.deepStrictEqual([result.succeeded, result.failed], [1, 0]);
+  });
+
+  it('a second profile the panel refused fails its subscription — and the first reset is still recorded', async () => {
+    // The first counter DID zero, so the record that keeps a stale
+    // `user.limited` from putting LIMITED back has to stand; the row is an
+    // error because one of the two profiles was left as it was.
+    const { run, syncJobs, audit } = buildService({ subscriptions: [TWO_PARTS], panelThrowsOn: 2 });
+
+    const result = await run('reset_traffic');
+
+    assert.equal(result.failed, 1);
+    assert.match(result.items[0].message ?? '', /1 of 1 profiles failed/);
+    assert.deepStrictEqual(syncJobs.map((job) => job['subscriptionId']), ['sub-2p']);
+    const metadata = audit[0]['metadata'] as { profiles: number; failed: number };
+    assert.deepStrictEqual([metadata.profiles, metadata.failed], [0, 1]);
+  });
+
+  it('does not guess at a second link that is not a decimal', async () => {
+    // `secondPanelProfileRef` answers `null` rather than an address, and the
+    // reset of the first profile is the whole act.
+    const { run, calls } = buildService({
+      subscriptions: [{ ...TWO_PARTS, secondRemnawaveId: 'not-a-panel-id' }],
+    });
+
+    const result = await run('reset_traffic');
+
+    assert.deepStrictEqual(calls, ['reset']);
+    assert.deepStrictEqual([result.succeeded, result.failed], [1, 0]);
   });
 });
 

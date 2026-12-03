@@ -402,7 +402,9 @@ describe('the notices are in the templates catalogue, so «Карта бота»
       assert.equal((SUBSCRIBER_MUTABLE_NOTIFICATION_TYPES as readonly string[]).includes(type), false, `${type} became a switch`);
     }
     // Beside them only «Автосписание не прошло» (18.10.2026), for the same reason:
-    // the answer to the customer's own purchase (`antilopay-sbp-first-charge.spec.ts`).
+    // the answer to the customer's own purchase (`antilopay-sbp-first-charge.spec.ts`),
+    // and «Трафик второй части закончился» (29.11): half of a subscription of
+    // two parts stopped, and the cabinet has no switch for traffic notices.
     assert.deepEqual(
       [...MAILABLE_WITHOUT_SWITCH_TYPES].sort(),
       [
@@ -410,6 +412,7 @@ describe('the notices are in the templates catalogue, so «Карта бота»
         ADD_ON_NOT_APPLIED_OTHER_NOTICE_TYPE,
         'autopay_first_charge_failed',
         'autopay_first_charge_failed_new',
+        'second_part_limited',
       ].sort(),
     );
   });

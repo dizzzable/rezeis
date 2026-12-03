@@ -358,6 +358,69 @@ describe('BotMapComposerService.compose', () => {
     );
   });
 
+  // The owner, 29.11: «Трафик второй части закончился» sends its
+  // «📦 Докупить трафик» to the add-on page — where the customer picks the
+  // part — and only while that part has something to buy
+  // (`withoutPartTopUpWhenNothingToBuy`). «Карта бота» says so beside the
+  // button, and says it on this template alone.
+  it('draws when «Трафик второй части закончился» has something to buy for the part', () => {
+    const composer = makeComposer();
+    const secondPart = {
+      id: 'tpl-second-part',
+      type: 'second_part_limited',
+      title: '⚠️ Трафик «Обход» закончился',
+      body: 'Трафик серверов «{{part}}» закончился',
+      titleEn: null,
+      bodyEn: null,
+      isActive: true,
+      buttons: [
+        { labelRu: '📦 Докупить трафик', labelEn: '📦 Buy more traffic', kind: 'webApp', target: '/addons' },
+        { labelRu: '🏠 Главное меню', labelEn: '🏠 Main menu', kind: 'callback', target: 'menu:main' },
+      ],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    // Another notice that also opens the add-on page: its arrow keeps the
+    // operator's own label, because that customer paid and the page is full.
+    const addonEnded = {
+      id: 'tpl-addon-ended',
+      type: 'addon_ended',
+      title: '📦 Докупка закончилась',
+      body: 'Докупка закончилась',
+      titleEn: null,
+      bodyEn: null,
+      isActive: true,
+      buttons: [
+        { labelRu: '📦 Купить снова', labelEn: '📦 Buy again', kind: 'webApp', target: '/addons' },
+      ],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    const out = composer.compose({
+      flow: null,
+      replyButtons: [],
+      templates: [secondPart, addonEnded, ...(TEMPLATES as unknown as unknown[])] as never,
+    });
+
+    const edges = out.edges.filter((e) => e.source === 'notif:second_part_limited');
+    assert.deepStrictEqual(
+      edges.map((e) => e.id),
+      ['notif-btn:notif:second_part_limited:0', 'notif-btn:notif:second_part_limited:1'],
+      'the template’s two buttons, and nothing invented beside them',
+    );
+    assert.equal(edges[0]?.target, 'mini-app:/addons');
+    assert.equal(edges[0]?.valid, true);
+    assert.match(edges[0]?.sourceLabel ?? '', /^📦 Докупить трафик — если для этой части есть что докупить$/);
+    assert.ok(out.nodes.some((n) => n.id === 'mini-app:/addons'), 'the add-on page is on the map');
+
+    const addonEdges = out.edges.filter((e) => e.source === 'notif:addon_ended');
+    assert.deepStrictEqual(
+      addonEdges.map((e) => e.sourceLabel),
+      ['📦 Купить снова'],
+      'the condition belongs to the second part’s notice alone',
+    );
+  });
+
   it('reads a notification button by its PATH, so a query string or fragment is not a broken route', () => {
     // «📲 Подключить» on the connect-help notice opens the dashboard told which
     // card to open. Compared whole, the string matched no known route and the

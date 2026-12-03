@@ -23,6 +23,7 @@ export const ru = {
       expires_in_1_hour: 'Подписка закончится через час',
       expired: 'Подписка истекла',
       limited: 'Трафик исчерпан',
+      second_part_limited: 'Трафик второй части закончился',
       expired_1_day_ago: 'Подписка истекла 1 день назад',
       expired_3_days_ago: 'Возврат: 3 дня после окончания',
       expired_7_days_ago: 'Возврат: 7 дней после окончания',

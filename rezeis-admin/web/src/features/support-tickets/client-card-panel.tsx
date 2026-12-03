@@ -41,6 +41,25 @@ interface ClientCardSubscription {
     devices: number | null;
   } | null;
   sync: { status: 'PENDING' | 'RUNNING' | 'FAILED'; since: string; attempts: number } | null;
+  /**
+   * The second part of a subscription of two parts — its own limit and its own
+   * profile. `null` on a subscription of one part, absent from a panel that
+   * predates the parts.
+   */
+  secondPart?: ClientCardSecondPart | null;
+}
+
+/** Mirrors `ClientCardSecondPart` in `support-client-card.ts` (panel server). */
+interface ClientCardSecondPart {
+  label: string;
+  primaryLabel: string;
+  trafficLimitGb: number | null;
+  read: 'live' | 'missing' | 'unavailable' | 'not_read';
+  remnawave: {
+    status: string | null;
+    expiresAt: string | null;
+    usedBytes: number | null;
+  } | null;
 }
 
 interface ClientCardPayment {
@@ -160,6 +179,11 @@ export function ClientCardPanel({ ticketId }: { readonly ticketId: string }) {
             <div key={sub.id} className="rounded-md border px-2 py-1.5">
               <p className="text-foreground">{subscriptionSummary(sub, t, card.asOf)}</p>
               <p className="text-muted-foreground">{liveLine(sub, t, ago)}</p>
+              {sub.secondPart === undefined || sub.secondPart === null ? null : (
+                <p className="text-muted-foreground" data-testid="client-second-part">
+                  {secondPartLine(sub.secondPart, t)}
+                </p>
+              )}
               {sub.sync !== null && (
                 <p className={cn(sub.sync.status === 'FAILED' ? 'text-rose-600 dark:text-rose-400' : 'text-muted-foreground')}>
                   {sub.sync.status === 'FAILED'
@@ -246,6 +270,33 @@ function liveLine(sub: ClientCardSubscription, t: T, ago: (iso: string) => strin
         : t(k('neverOnline')),
   );
   return parts.join(' · ');
+}
+
+/**
+ * THE SECOND PART, beside the subscription's own line (the owner, 29.11): its
+ * limit, what it has used, and what the panel says about its profile. This is
+ * the line a ticket about «обход не работает» is answered from — the
+ * subscription's own traffic is a different number, and often a healthy one.
+ */
+function secondPartLine(part: ClientCardSecondPart, t: T): string {
+  const k = (key: string) => `supportTicketsPage.detail.client.secondPart.${key}`;
+  const limit =
+    part.trafficLimitGb !== null && part.trafficLimitGb > 0
+      ? t(k('limit'), { gb: part.trafficLimitGb })
+      : t(k('unlimited'));
+  const head = t(k('head'), { label: part.label, limit });
+  if (part.read === 'live' && part.remnawave !== null) {
+    const bits: string[] = [];
+    if (part.remnawave.usedBytes !== null) {
+      const used = (part.remnawave.usedBytes / 1024 ** 3).toFixed(part.remnawave.usedBytes >= 100 * 1024 ** 3 ? 0 : 1);
+      bits.push(t(k('used'), { used }));
+    }
+    if (part.remnawave.status !== null) bits.push(t(k('status'), { status: part.remnawave.status }));
+    return bits.length === 0 ? head : `${head}: ${bits.join(' · ')}`;
+  }
+  if (part.read === 'missing') return `${head}: ${t(k('missing'))}`;
+  if (part.read === 'unavailable') return `${head}: ${t(k('unavailable'))}`;
+  return `${head}: ${t(k('notRead'))}`;
 }
 
 function alertText(alert: ClientCardAlert, t: T, label: (id: string) => string): string {

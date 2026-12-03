@@ -365,6 +365,12 @@ export class PlansAdminService implements OnModuleDestroy {
         // mention the individually-adjusted exception. Full reasoning, and what
         // an opt-in propagation would have to write, is on
         // `PlanSnapshotSyncService.syncPlanSnapshotMetadata`.
+        //
+        // The SECOND PART fans out with the squads, its limit included (owner,
+        // 29.11): a subscriber still on the plan's previous part takes the new
+        // one, and its limit follows the renewal's rule — what the plan issued
+        // moves, an operator's number and the part's add-ons stay. The reasons
+        // are on `PlanSquadPropagationService`.
         const squadPropagation = await this.planSquadPropagationService.propagateInTransaction(
           transactionClient,
           {
@@ -373,6 +379,8 @@ export class PlansAdminService implements OnModuleDestroy {
             previousExternalSquad: currentPlan.externalSquad,
             nextInternalSquads: updatedPlan.internalSquads,
             nextExternalSquad: updatedPlan.externalSquad,
+            previousSecondPart: currentPlan.secondPart,
+            nextSecondPart: updatedPlan.secondPart,
             // A subscriber whose reset rule this save changed gets the rule's
             // push, which carries the new squads too — after its follow, not
             // before it (review R4-02). `?? []`: a spec's double of the

@@ -8,6 +8,8 @@ import { RawCacheService } from '../../../common/cache';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
 import { expectedSecondProfileUsername } from '../../profile-sync/second-profile-ownership.util';
+import { readPanelUserStatus } from '../../profile-sync/panel-answer-status';
+import { secondPanelProfileRef } from './second-panel-profile';
 import {
   RemnawaveExternalSquadHostOverrideInterface,
   RemnawaveHostInterface,
@@ -113,8 +115,12 @@ export class SubscriberServersService {
     // The second part's servers are the customer's only once its profile
     // exists: until the sync has made it, the merged link carries the first
     // part alone, and listing servers no app of theirs has would be a promise.
+    // The reference through the one rule that names it elsewhere
+    // (`secondPanelProfileRef`): a value that is not a decimal is no profile,
+    // never an id to ask the panel about.
+    const secondProfileId = secondPanelProfileRef(subscription);
     const secondPart =
-      subscription.secondRemnawaveId === null ? null : readPlanSecondPart(subscription.secondPart);
+      secondProfileId === null ? null : readPlanSecondPart(subscription.secondPart);
     if (subscription.internalSquads.length === 0 && secondPart === null) {
       this.explain(subscriptionId, explainEmpty([], EMPTY_SNAPSHOT));
       return { servers: [], recommendedServerId: null };
@@ -133,8 +139,28 @@ export class SubscriberServersService {
       now: Date.now(),
     };
     const own = buildServers(subscription.internalSquads, snapshot, subscriber);
+    // THE SECOND PART'S SERVERS ARE NOT OFFERED WHILE ITS PROFILE CANNOT CARRY
+    // ANYTHING (the owner, 29.11). «LIMITED» on that profile means its traffic
+    // is spent and Remnawave refuses it — the servers are in the merged link,
+    // and the app will try them and fail. This screen's own promise is "which
+    // servers you have, and which to use now", so a server the panel will not
+    // accept is left out rather than drawn as another working place. HIDDEN,
+    // NOT MARKED, for two reasons: the response shape of a subscription of ONE
+    // part stays byte-for-byte what it was (a mark would be a new field every
+    // cabinet would have to learn, and an older cabinet would draw it as a
+    // working server anyway), and the list already tells "online / offline /
+    // unknown" about a server that exists — "limited" is not a state of a
+    // server, it is a state of the profile behind it.
+    //
+    // ONLY the second profile's own LIMITED is read, never the subscription's
+    // status: the subscription's status is the FIRST profile's, and the first
+    // part carrying on while the second is spent is exactly the case this is
+    // for. A first part that is LIMITED or EXPIRED is the subscription's own
+    // state, which this screen has never second-guessed.
+    const secondPartLimited =
+      secondProfileId === null ? false : await this.secondProfileIsLimited(secondProfileId);
     const servers =
-      secondPart === null
+      secondPart === null || secondPartLimited
         ? own
         : withSecondPartServers(
             own,
@@ -157,6 +183,47 @@ export class SubscriberServersService {
     // spend it while an ordinary server is up. With none of those to
     // recommend, the least busy of the whole list is.
     return { servers, recommendedServerId: pickRecommended(own) ?? pickRecommended(servers) };
+  }
+
+  /**
+   * Whether the SECOND profile's own panel state is LIMITED — its traffic is
+   * spent, and Remnawave refuses it until a reset or a top-up.
+   *
+   * THE ONE PANEL CALL THIS SCREEN MAKES PER SUBSCRIBER, and only for a
+   * subscription of two parts: the profile's state is not in our database (the
+   * subscription's `status` is the FIRST profile's, on purpose — one part
+   * running out is not the subscription ending), and the panel is the only
+   * party that knows it. Cached for the same short TTL as the snapshot, so a
+   * reopening sheet does not re-ask and a top-up shows up within twenty
+   * seconds.
+   *
+   * FAILS OPEN, ALWAYS. A panel that cannot answer — unreachable, a token
+   * scope, a profile the panel no longer has — leaves the list exactly as it
+   * was before this rule existed: hiding servers on an unanswered question
+   * would take away places that may be working, on the screen whose whole job
+   * is to show them. The customer's second part is not marked limited by
+   * anything but the panel's own word.
+   */
+  private async secondProfileIsLimited(panelId: string): Promise<boolean> {
+    const key = `${SECOND_PROFILE_STATUS_CACHE_PREFIX}${panelId}`;
+    const cached = await this.cacheService.get<boolean>(key);
+    if (cached !== null) return cached;
+    try {
+      const outcome = await this.remnawaveApiService.getPanelUserOutcome(panelId);
+      if (outcome.kind !== 'ok') return false;
+      const limited = readPanelUserStatus(outcome.user.status) === SubscriptionStatus.LIMITED;
+      await this.cacheService.set(key, limited, SNAPSHOT_TTL_SECONDS);
+      return limited;
+    } catch (error: unknown) {
+      // `getPanelUserOutcome` is written not to throw, and this screen must not
+      // be the place that discovers otherwise.
+      this.logger.warn(
+        `Could not read the second profile ${panelId} for the subscriber server list: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return false;
+    }
   }
 
   /**
@@ -259,6 +326,14 @@ export class SubscriberServersService {
  * it — a stale row deserialises silently, which is the whole problem.
  */
 const SNAPSHOT_CACHE_KEY = 'remnawave:subscriber-servers:snapshot:v3';
+
+/**
+ * Where the second profile's own panel state is kept between requests, keyed by
+ * that profile's id. Its own key, and therefore its own lifetime: the snapshot
+ * is panel-wide, this is one subscriber's profile. Same TTL as the snapshot, so
+ * the two cannot disagree about how stale "right now" is.
+ */
+const SECOND_PROFILE_STATUS_CACHE_PREFIX = 'remnawave:subscriber-servers:second-profile-limited:';
 
 /**
  * What a host's squad rule means when it is absent — no restriction, which is

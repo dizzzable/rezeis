@@ -415,6 +415,33 @@ describe('what the operator knows about the client (30.10.2026)', () => {
     expect(screen.queryByText('Never connected')).not.toBeInTheDocument()
   })
 
+  it('names the second part of a two-part subscription, which is the traffic a ticket about it is about', async () => {
+    mockTicketWithCard({
+      ...liveCard,
+      subscriptions: [
+        {
+          ...liveCard.subscriptions[0],
+          secondPart: {
+            label: 'Обход',
+            primaryLabel: 'Обычные',
+            trafficLimitGb: 100,
+            read: 'live',
+            remnawave: { status: 'LIMITED', expiresAt: null, usedBytes: 91.5 * 1024 ** 3 },
+          },
+        },
+      ],
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<SupportTicketsPage />)
+    await user.click(await screen.findByRole('button', { name: /VPN не работает/ }))
+
+    // The subscription's own traffic is healthy; the part the customer writes
+    // about is spent — the card has to say both, apart.
+    const line = await screen.findByTestId('client-second-part')
+    expect(line).toHaveTextContent('Second part “Обход” (limit 100 GB): 91.5 GB used · profile: LIMITED')
+    expect(screen.getByTestId('ticket-client-card')).toHaveTextContent('traffic 2.0 of 100 GB')
+  })
+
   it('stays folded to one line when nothing is wrong', async () => {
     mockTicketWithCard({ ...liveCard, alerts: [], payments: [] })
     const user = userEvent.setup()

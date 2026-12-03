@@ -3,6 +3,7 @@ import { setImmediate } from 'node:timers';
 import { describe, it } from 'node:test';
 
 import { UserNotificationsService } from '../src/modules/notifications/services/user-notifications.service';
+import { DEFAULT_NOTIFICATION_TEMPLATES } from '../src/modules/notifications/catalog/default-templates.catalog';
 import { isSubscriberMailableType } from '../src/modules/notifications/utils/notification-toggle.util';
 
 type NotificationCreateArgs = {
@@ -277,8 +278,19 @@ function createService(
       readonly name: string | null;
       /** The subscriber's own switches; absent means "everything on". */
       readonly notificationPrefs?: Record<string, boolean> | null;
+      /** The reader's language (`User.language`): `ru` unless it says `EN`. */
+      readonly language?: string | null;
     } | null;
-    readonly template?: { readonly isActive: boolean; readonly title: string; readonly body: string } | null;
+    readonly template?: {
+      readonly isActive: boolean;
+      readonly title: string;
+      readonly body: string;
+      /** The EN columns, for the reader whose language is not `ru`. */
+      readonly titleEn?: string | null;
+      readonly bodyEn?: string | null;
+      /** The stored `buttons` JSON, as the operator saved it. */
+      readonly buttons?: unknown;
+    } | null;
     /** SMTP config the email leg reads. Absent means the leg is not wired. */
     readonly smtp?: { readonly enabled: boolean; readonly notifyUsers: boolean } | null;
     /** An address on file, or `null` for none. */
@@ -838,5 +850,123 @@ describe('the email leg', () => {
 
     assert.deepStrictEqual(state.emailCalls, []);
     assert.equal(isSubscriberMailableType('points_cashback_credited'), false);
+  });
+});
+
+/**
+ * «Трафик второй части закончился» (the owner, 29.11)
+ * ═════════════════════════════════════════════════════
+ *
+ * A subscription of two parts spent the traffic of its SECOND one: only that
+ * part's servers stopped, the subscription itself runs on. The notice is the
+ * shipped catalogue's, so what follows is the text an operator who has edited
+ * nothing sends — with the part named, its own traffic line, and the first
+ * part's beside it, in the reader's language.
+ */
+describe('«Трафик второй части закончился»', () => {
+  const SHIPPED = DEFAULT_NOTIFICATION_TEMPLATES.find((entry) => entry.type === 'second_part_limited')!;
+
+  /** The payload `RemnawaveWebhookService.notifySecondPartLimited` writes. */
+  const PAYLOAD = {
+    subscriptionId: 'sub-1',
+    plan: 'Два в одном',
+    profile: 'ivan-2',
+    part: 'Обход',
+    primaryPart: 'Обычные',
+    partTrafficLimitGb: 100,
+    partTrafficUsedGb: 100,
+    trafficLimitGb: 300,
+    trafficUsedGb: 35,
+    expiresAt: '2026-12-20T10:00:00.000Z',
+    daysLeft: 0,
+  };
+
+  /** The Telegram text of a notice created from the shipped template. */
+  async function rendered(
+    payload: Record<string, unknown>,
+    options: {
+      readonly language?: string | null;
+      readonly userNotifications?: Record<string, unknown>;
+      readonly smtp?: { readonly enabled: boolean; readonly notifyUsers: boolean } | null;
+      /** `null`: a customer the bot cannot reach. */
+      readonly telegramId?: bigint | null;
+    } = {},
+  ) {
+    const state = createState(options.userNotifications === undefined ? {} : { userNotifications: options.userNotifications });
+    const service = createService(state, {
+      user: {
+        telegramId: options.telegramId === undefined ? 42n : options.telegramId,
+        isBotBlocked: false,
+        name: 'Nina',
+        language: options.language ?? 'RU',
+      },
+      template: { ...SHIPPED, isActive: true },
+      smtp: options.smtp ?? null,
+      verifiedEmail: 'nina@example.com',
+    });
+    await service.create({ userId: 'user-1', type: 'second_part_limited', payload });
+    await flushFanout();
+    return state;
+  }
+
+  it('names the part and prints its own traffic line above the first part’s, in Russian', async () => {
+    const state = await rendered(PAYLOAD);
+
+    const text = String((state.notifyUserCalls[0] as { text: string }).text);
+    assert.ok(text.includes('<b>⚠️ Трафик «Обход» закончился</b>'), text);
+    assert.ok(text.includes('📊 Обход — 🔴 100 из 100 ГБ · осталось 0 ГБ'), text);
+    assert.ok(text.includes('📊 Обычные — 🟢 35 из 300 ГБ · осталось 265 ГБ'), text);
+    assert.ok(text.includes('📆 Окончание действия подписки:'), text);
+    // The subscription is running: the way on is more traffic for the part,
+    // not a renewal — the add-on page ON this subscription.
+    const buttons = (state.notifyUserCalls[0] as { buttons: Array<Record<string, string>> }).buttons;
+    assert.deepStrictEqual(buttons, [
+      { text: '📦 Докупить трафик', webAppPath: '/addons?subscriptionId=sub-1' },
+      { text: '🏠 Главное меню', callbackData: 'menu:main' },
+    ]);
+    assert.equal((state.webPushCalls[0] as { url: string }).url, '/addons?subscriptionId=sub-1');
+  });
+
+  it('says the same in English, for a reader whose language is not Russian', async () => {
+    const state = await rendered(PAYLOAD, { language: 'EN' });
+
+    const text = String((state.notifyUserCalls[0] as { text: string }).text);
+    assert.ok(text.includes('<b>⚠️ “Обход” traffic used up</b>'), text);
+    assert.ok(text.includes('📊 Обход — 🔴 100 of 100 GB · left 0 GB'), text);
+    assert.ok(text.includes('📊 Обычные — 🟢 35 of 300 GB · left 265 GB'), text);
+    assert.ok(text.includes('📆 Subscription ends:'), text);
+    const buttons = (state.notifyUserCalls[0] as { buttons: Array<Record<string, string>> }).buttons;
+    assert.equal(buttons[0].text, '📦 Buy more traffic');
+  });
+
+  it('leaves out the add-on button and the add-on page when nothing there brings the part back', async () => {
+    const state = await rendered({ ...PAYLOAD, trafficTopUp: false });
+
+    const buttons = (state.notifyUserCalls[0] as { buttons: Array<Record<string, string>> }).buttons;
+    assert.deepStrictEqual(buttons, [{ text: '🏠 Главное меню', callbackData: 'menu:main' }]);
+    // Never the renewal a running subscription cannot take, and never an empty
+    // add-on page: the dashboard shows both parts.
+    assert.equal((state.webPushCalls[0] as { url: string }).url, '/dashboard');
+  });
+
+  it('is one switch of its own: the operator turns it off without silencing «Трафик исчерпан»', async () => {
+    const state = await rendered(PAYLOAD, { userNotifications: { second_part_limited: false } });
+
+    assert.equal(state.createCalls.length, 1, 'the cabinet feed row is written regardless');
+    assert.deepStrictEqual(state.notifyUserCalls, []);
+    assert.deepStrictEqual(state.webPushCalls, []);
+  });
+
+  it('reaches a customer with no Telegram by letter, under the operator’s mail gates', async () => {
+    const state = await rendered(PAYLOAD, {
+      telegramId: null,
+      smtp: { enabled: true, notifyUsers: true },
+    });
+
+    assert.deepStrictEqual(state.notifyUserCalls, [], 'fixture: no Telegram to reach');
+    assert.equal(state.emailCalls.length, 1);
+    assert.equal(state.emailCalls[0].subject, '⚠️ Трафик «Обход» закончился');
+    assert.equal(state.emailCalls[0].templateType, 'second_part_limited');
+    assert.equal(isSubscriberMailableType('second_part_limited'), true);
   });
 });

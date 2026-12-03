@@ -559,6 +559,12 @@ export const en = {
     squadPropagation: {
       queued_one: 'Squad change queued for {{count}} existing subscription',
       queued_other: 'Squad change queued for {{count}} existing subscriptions',
+      secondPartQueued_one: 'Second part change queued for {{count}} existing subscription',
+      secondPartQueued_other: 'Second part change queued for {{count}} existing subscriptions',
+      secondPartSkippedDiverged_one:
+        "{{count}} subscription kept its own second part: it already differed from the plan's, and a plan edit does not overwrite it. It gets the plan's part at its next renewal.",
+      secondPartSkippedDiverged_other:
+        "{{count}} subscriptions kept their own second part: it already differed from the plan's, and a plan edit does not overwrite it. They get the plan's part at their next renewal.",
       skippedDiverged_one:
         '{{count}} subscription was left on its old squads: its set already differed from the plan, and a plan edit does not overwrite that. Check it separately — if the old squads were deleted in Remnawave, its renewal will fail.',
       skippedDiverged_other:
@@ -4172,6 +4178,17 @@ export const en = {
         firstTraffic: 'VPN first worked {{date}}',
         neverConnected: 'VPN has never carried traffic',
         remnawave: 'Remnawave: {{status}}',
+        // The second part of a two-part subscription: its own limit and profile (29.11).
+        secondPart: {
+          head: 'Second part “{{label}}” ({{limit}})',
+          limit: 'limit {{gb}} GB',
+          unlimited: 'unlimited',
+          used: '{{used}} GB used',
+          status: 'profile: {{status}}',
+          missing: 'profile not found',
+          unavailable: 'profile did not answer — panel data',
+          notRead: 'not read live',
+        },
         traffic: 'traffic {{used}} of {{limit}} GB',
         trafficUnlimited: 'traffic {{used}} GB',
         devices: '{{count}} of {{limit}} devices',
@@ -4841,6 +4858,8 @@ export const en = {
           empty: 'No add-on entitlements for this subscription.',
           reverse: 'Reverse',
           reverseAria: 'Reverse entitlement {{id}}',
+          // The second part of a subscription of two parts: the entry is for it, not for the whole subscription.
+          part: 'part “{{label}}” ({{part}})',
         },
         plans: {
           title: 'Device-reduction plans',
@@ -4878,6 +4897,14 @@ export const en = {
         purchases: 'Purchases',
         revenue: 'Revenue',
         uniqueBuyers: 'Unique buyers',
+      },
+      // Purchases bought for one part of a two-part plan (29.11).
+      parts: {
+        title: 'By part of the subscription',
+        subtitle: 'Add-on purchases bought for one part of a two-part plan',
+        primary: 'First part',
+        secondary: 'Second part',
+        unparted: 'No part',
       },
       topBuyers: {
         title: 'Top buyers',

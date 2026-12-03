@@ -67,3 +67,38 @@ describe('AddOnsStatsService deliveryBreakdown (T-012)', () => {
     });
   });
 });
+
+describe('AddOnsStatsService partBreakdown (the owner, 29.11)', () => {
+  it('splits purchases by the part the checkout was for, and counts the unpatted ones apart', async () => {
+    const rows = [
+      // The part is the checkout's own record, in the payment's snapshot.
+      txRow('t1', { planSnapshot: { targetPart: 'secondary' } }),
+      txRow('t2', { planSnapshot: { targetPart: 'secondary' } }),
+      txRow('t3', { planSnapshot: { targetPart: 'primary' } }),
+      // A subscription of one part, a device add-on, and a sale before the
+      // parts: no part in the snapshot.
+      txRow('t4', { planSnapshot: { addOnId: 'addon-1' } }),
+      txRow('t5'),
+    ];
+    const service = build(rows, []);
+    const result = await service.getStats({});
+
+    assert.deepEqual(result.partBreakdown, {
+      UNPARTED: { purchases: 2, revenueByCurrency: { USD: '5.00' } },
+      PRIMARY: { purchases: 1, revenueByCurrency: { USD: '2.50' } },
+      SECONDARY: { purchases: 2, revenueByCurrency: { USD: '5.00' } },
+    });
+    // The totals still count every purchase once.
+    assert.equal(result.totals.purchases, 5);
+  });
+
+  it('reads a malformed or absent snapshot as "no part" rather than guessing one', async () => {
+    const service = build(
+      [txRow('t1', { planSnapshot: null }), txRow('t2', { planSnapshot: ['secondary'] }), txRow('t3', { planSnapshot: { targetPart: 'both' } })],
+      [],
+    );
+    const result = await service.getStats({});
+    assert.deepEqual(result.partBreakdown.SECONDARY, { purchases: 0, revenueByCurrency: {} });
+    assert.equal(result.partBreakdown.UNPARTED.purchases, 3);
+  });
+});

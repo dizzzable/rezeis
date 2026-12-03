@@ -92,6 +92,12 @@ const USER_NOTIFICATION_KEYS = [
   'expires_in_1_hour',
   'expired',
   'limited',
+  // «Трафик второй части закончился» (the owner, 29.11): a subscription of two
+  // parts spent the traffic of its second one — only the servers of that part
+  // stopped, the subscription itself is running. Its own switch, because the
+  // parts run out at different times and the one still working is what the
+  // customer paid for.
+  'second_part_limited',
   'expired_1_day_ago',
   // «Возврат покупателя» (the owner, 15.10.2026): a customer who paid and has
   // not come back, 3, 7 and 14 days after the end. OFF until switched on
@@ -280,6 +286,10 @@ const EVENT_TYPE_CATALOG: Readonly<Record<string, readonly string[]>> = {
     'remnawave.user.first_connected', 'remnawave.user.expired', 'remnawave.user.limited',
     'remnawave.user.expire_soon', 'remnawave.user.enabled', 'remnawave.user.disabled',
     'remnawave.user.traffic_reset', 'remnawave.user.bandwidth_threshold', 'remnawave.panel.started',
+    // The second part of a subscription of two parts: its traffic ran out, or
+    // crossed a threshold — types of their own, so a pop-up bound to the
+    // subscription-wide «Трафик исчерпан» is not raised by one part (29.11).
+    'remnawave.user.second_part_limited', 'remnawave.user.second_part_bandwidth_threshold',
     'remnawave.hwid_average_high',
   ],
   SYSTEM: [

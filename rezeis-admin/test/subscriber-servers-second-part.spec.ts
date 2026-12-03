@@ -104,17 +104,46 @@ const PANEL = {
   squads: [squad(), squad({ uuid: 'squad-bypass', name: 'Bypass', inboundUuids: ['inbound-bypass'] })],
 };
 
-function serviceOver(row: Record<string, unknown> | null, panel: typeof PANEL = PANEL): SubscriberServersService {
-  return new SubscriberServersService(
+/**
+ * The service over the panel above, plus the reads that are about ONE
+ * subscriber: `panelCalls` counts the second profile's own state reads, which
+ * are the only panel call this screen makes per subscriber.
+ */
+function serviceOver(
+  row: Record<string, unknown> | null,
+  panel: typeof PANEL = PANEL,
+  options: {
+    /** The second profile's status as the panel reports it; `null` = no such profile. */
+    readonly secondProfileStatus?: string | null;
+    /** The panel cannot answer at all. */
+    readonly panelUnavailable?: boolean;
+  } = {},
+): { readonly service: SubscriberServersService; readonly panelCalls: unknown[] } {
+  const panelCalls: unknown[] = [];
+  /** One cache for the whole call, as Redis is: the snapshot and the profile state both live in it. */
+  const cache = new Map<string, unknown>();
+  const service = new SubscriberServersService(
     { subscription: { findFirst: async () => row } } as never,
     {
       getAllHosts: async () => panel.hosts,
       getAllNodes: async () => panel.nodes,
       getInternalSquadDetails: async () => panel.squads,
       getExternalSquadHostOverrides: async () => [],
+      getPanelUserOutcome: async (ref: unknown) => {
+        panelCalls.push(ref);
+        if (options.panelUnavailable === true) return { kind: 'unavailable' };
+        if (options.secondProfileStatus === null) return { kind: 'missing' };
+        return { kind: 'ok', user: { status: options.secondProfileStatus ?? 'ACTIVE' } };
+      },
     } as never,
-    { get: async () => null, set: async () => undefined } as never,
+    {
+      get: async (key: string) => (cache.has(key) ? cache.get(key) : null),
+      set: async (key: string, value: unknown) => {
+        cache.set(key, value);
+      },
+    } as never,
   );
+  return { service, panelCalls };
 }
 
 function subscription(over: Record<string, unknown> = {}): Record<string, unknown> {
@@ -130,9 +159,18 @@ function subscription(over: Record<string, unknown> = {}): Record<string, unknow
   };
 }
 
+/** The answer `GET .../servers` gives for a subscription, as the cabinet reads it. */
+async function listFor(
+  row: Record<string, unknown> | null,
+  panel: typeof PANEL = PANEL,
+  options: Parameters<typeof serviceOver>[2] = {},
+) {
+  return serviceOver(row, panel, options).service.getForSubscription('user-1', 'sub-1');
+}
+
 describe('the server list of a subscription of two parts', () => {
   it("lists its own servers, then the second part's under the part's label", async () => {
-    const answer = await serviceOver(subscription()).getForSubscription('user-1', 'sub-1');
+    const answer = await listFor(subscription());
 
     assert.deepEqual(
       answer.servers.map((server) => [server.id, server.name]),
@@ -151,7 +189,7 @@ describe('the server list of a subscription of two parts', () => {
   it("recommends one of its own servers even when the second part's is less busy", async () => {
     // The second part has a traffic limit of its own: "use this one now" must
     // not spend it while an ordinary server is up.
-    const answer = await serviceOver(subscription()).getForSubscription('user-1', 'sub-1');
+    const answer = await listFor(subscription());
 
     assert.equal(answer.recommendedServerId, 'host-de');
   });
@@ -159,7 +197,7 @@ describe('the server list of a subscription of two parts', () => {
   it("recommends the second part's server when none of its own can be", async () => {
     const down = { ...PANEL, nodes: [node({ isConnected: false }), PANEL.nodes[1]] };
 
-    const answer = await serviceOver(subscription(), down).getForSubscription('user-1', 'sub-1');
+    const answer = await listFor(subscription(), down);
 
     assert.equal(answer.recommendedServerId, 'host-bypass');
   });
@@ -167,24 +205,24 @@ describe('the server list of a subscription of two parts', () => {
   it("does not list the second part's servers before its profile exists", async () => {
     // Until the sync has created the second profile the merged link carries
     // the first part alone.
-    const answer = await serviceOver(subscription({ secondRemnawaveId: null })).getForSubscription('user-1', 'sub-1');
+    const answer = await listFor(subscription({ secondRemnawaveId: null }));
 
     assert.deepEqual(answer.servers.map((server) => server.id), ['host-de']);
   });
 
   it("lists the second part's servers for a subscription whose own squads are empty", async () => {
-    const answer = await serviceOver(subscription({ internalSquads: [] })).getForSubscription('user-1', 'sub-1');
+    const answer = await listFor(subscription({ internalSquads: [] }));
 
     assert.deepEqual(answer.servers.map((server) => server.name), ['Обход · Moscow 🇷🇺']);
   });
 
   it('a subscription of one part gets exactly the list it always did', async () => {
-    const onePart = await serviceOver(subscription({ secondPart: null, secondRemnawaveId: null })).getForSubscription('user-1', 'sub-1');
+    const onePart = await listFor(subscription({ secondPart: null, secondRemnawaveId: null }));
     // A row read by a build that does not select the two columns at all.
     const bare = subscription();
     delete bare['secondPart'];
     delete bare['secondRemnawaveId'];
-    const before = await serviceOver(bare).getForSubscription('user-1', 'sub-1');
+    const before = await listFor(bare);
 
     assert.deepEqual(onePart, before);
     assert.deepEqual(onePart.servers.map((server) => [server.id, server.name]), [['host-de', 'Frankfurt 🇩🇪']]);
@@ -197,9 +235,78 @@ describe('the server list of a subscription of two parts', () => {
       hosts: [PANEL.hosts[0], { ...PANEL.hosts[1], remark: 'Moscow {{USERNAME}}' }],
     };
 
-    const answer = await serviceOver(subscription(), panel).getForSubscription('user-1', 'sub-1');
+    const answer = await listFor(subscription(), panel);
 
     assert.equal(answer.servers[1].name, 'Обход · Moscow ivan-part2');
+  });
+
+  // The owner, 29.11: «LIMITED» on the second profile means its traffic is
+  // spent and Remnawave refuses it — the servers are in the merged link, and
+  // the app will try them and fail. The globe must not offer them as places to
+  // use while that is true.
+  it('leaves the second part out while its profile is LIMITED, and offers its own as before', async () => {
+    const answer = await listFor(subscription(), PANEL, { secondProfileStatus: 'LIMITED' });
+
+    assert.deepEqual(answer.servers.map((server) => server.id), ['host-de']);
+    // The rows are untouched: nothing marks them, nothing new is on them.
+    assert.deepEqual(Object.keys(answer.servers[0]).sort(), [
+      'countryCode',
+      'description',
+      'flag',
+      'id',
+      'kind',
+      'name',
+      'status',
+      'uptimeSeconds',
+      'usersOnline',
+    ]);
+    assert.equal(answer.recommendedServerId, 'host-de');
+  });
+
+  it('recommends nothing rather than a limited second-part server when none of its own is up', async () => {
+    const down = { ...PANEL, nodes: [node({ isConnected: false }), PANEL.nodes[1]] };
+
+    const answer = await listFor(subscription(), down, { secondProfileStatus: 'LIMITED' });
+
+    assert.deepEqual(answer.servers.map((server) => server.id), ['host-de']);
+    assert.equal(answer.recommendedServerId, null);
+  });
+
+  it('lists the second part again as soon as the profile is not limited', async () => {
+    for (const status of ['ACTIVE', 'DISABLED', 'EXPIRED']) {
+      const answer = await listFor(subscription(), PANEL, { secondProfileStatus: status });
+      assert.deepEqual(
+        answer.servers.map((server) => server.id),
+        ['host-de', 'host-bypass'],
+        status,
+      );
+    }
+  });
+
+  it('hides nothing on a panel that cannot answer, and nothing when the profile is gone', async () => {
+    // Fail open: an unanswered question must not take away places that may be
+    // working. The second part is not marked limited by anything but the
+    // panel's own LIMITED — a missing profile is the sync's business.
+    for (const options of [{ panelUnavailable: true }, { secondProfileStatus: null }]) {
+      const answer = await listFor(subscription(), PANEL, options);
+      assert.deepEqual(
+        answer.servers.map((server) => server.id),
+        ['host-de', 'host-bypass'],
+        JSON.stringify(options),
+      );
+    }
+  });
+
+  it('asks the panel for that state once per cache window — and never for a subscription of one part', async () => {
+    const twoParts = serviceOver(subscription());
+    await twoParts.service.getForSubscription('user-1', 'sub-1');
+    await twoParts.service.getForSubscription('user-1', 'sub-1');
+    assert.deepEqual(twoParts.panelCalls, ['77'], 'one read of the second profile, then the cache answers');
+
+    const onePart = serviceOver(subscription({ secondPart: null, secondRemnawaveId: null }));
+    await onePart.service.getForSubscription('user-1', 'sub-1');
+    // The screen a subscription of one part has always had: not one call more.
+    assert.deepEqual(onePart.panelCalls, []);
   });
 });
 

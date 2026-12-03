@@ -40,6 +40,24 @@ export function offerBringsTrafficBack(offer: {
   return offer.addOns.some((addOn) => TRAFFIC_BRINGING_TYPES.has(addOn.type));
 }
 
+/**
+ * The same question about ONE PART of a subscription of two parts — «Трафик
+ * второй части закончился» asks it about the second: an add-on that brings
+ * traffic back AND can be bought for that part (`targetParts`, which the offer
+ * lists for every traffic add-on of a subscription of two parts). One the
+ * offer does not address to a part says nothing about this one.
+ */
+export function offerBringsPartTrafficBack(
+  offer: {
+    readonly addOns: ReadonlyArray<{ readonly type: AddOnType; readonly targetParts?: readonly string[] }>;
+  },
+  part: 'primary' | 'secondary',
+): boolean {
+  return offer.addOns.some(
+    (addOn) => TRAFFIC_BRINGING_TYPES.has(addOn.type) && addOn.targetParts !== undefined && addOn.targetParts.includes(part),
+  );
+}
+
 /** What a notice's payload says: `true`/`false` when it was decided, `null` when it says nothing. */
 export function readTrafficTopUp(payload: unknown): boolean | null {
   if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return null;

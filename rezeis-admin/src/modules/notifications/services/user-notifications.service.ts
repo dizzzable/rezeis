@@ -22,6 +22,7 @@ import {
   AUTOPAY_FIRST_CHARGE_FAILED_NEW_NOTICE_TYPE,
   AUTOPAY_FIRST_CHARGE_FAILED_NOTICE_TYPE,
   ADD_ON_NOT_APPLIED_OTHER_NOTICE_TYPE,
+  SECOND_PART_LIMITED_NOTICE_TYPE,
 } from '../catalog/default-templates.catalog';
 import {
   isNotificationDeliveryEnabled,
@@ -37,7 +38,12 @@ import {
   type NotificationLocale,
 } from '../utils/notification-template-locale.util';
 import { readPlatformBranding } from '../../settings/utils/platform-branding.util';
-import { buildAddOnFacts, buildContestFacts, buildSubscriptionFacts } from '../utils/subscription-facts.util';
+import {
+  buildAddOnFacts,
+  buildContestFacts,
+  buildPartTrafficFacts,
+  buildSubscriptionFacts,
+} from '../utils/subscription-facts.util';
 import { EmailDeliveryService } from '../../email/services/email-delivery.service';
 import { isRetryableRelayOutcome } from '../../backup/backup-delivery-retry.util';
 import type { NotifyDeliveryResult } from './bot-notifier.client';
@@ -46,7 +52,12 @@ import type { NotifyDeliveryResult } from './bot-notifier.client';
 import { AddOnEligibilityService } from '../../add-ons/services/add-on-eligibility.service';
 import type { CabinetView } from '../../reiwa-peers/cabinet-capabilities';
 import { ReiwaPeerRegistry } from '../../reiwa-peers/reiwa-peer-registry.service';
-import { offerBringsTrafficBack, readTrafficTopUp, TRAFFIC_TOP_UP_KEY } from '../utils/traffic-top-up.util';
+import {
+  offerBringsPartTrafficBack,
+  offerBringsTrafficBack,
+  readTrafficTopUp,
+  TRAFFIC_TOP_UP_KEY,
+} from '../utils/traffic-top-up.util';
 
 /**
  * Categories the user notifications fall under for topic routing when
@@ -326,6 +337,8 @@ const PUSH_TTL_BY_TYPE: Readonly<Record<string, number>> = {
   expires_in_1_days: 12 * 60 * 60,
   // A statement about right now, in both directions.
   limited: 60 * 60,
+  // The same statement about the second part of a subscription of two parts.
+  [SECOND_PART_LIMITED_NOTICE_TYPE]: 60 * 60,
 };
 
 function pushTtlForType(type: string): number | undefined {
@@ -401,6 +414,10 @@ const PUSH_TAG_FAMILY_BY_TYPE: Readonly<Record<string, string>> = {
   // older one — the same reading of this type that gave it a one-hour TTL
   // above — without ever touching an expiry warning.
   limited: 'subscription-traffic',
+  // The second part's traffic: a newer statement about it supersedes an older
+  // one, and neither touches the whole subscription's «Трафик исчерпан» — the
+  // first part may still be working, or may have run out on its own.
+  [SECOND_PART_LIMITED_NOTICE_TYPE]: 'subscription-second-part-traffic',
 };
 
 /**
@@ -545,10 +562,15 @@ export class UserNotificationsService {
     type: string,
     payload: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
-    if (!isLifetimeTrafficNotice(type, payload) || readTrafficTopUp(payload) !== null) return payload;
+    // «Трафик второй части закончился» asks the same question about its part:
+    // its «📦 Докупить трафик» is there exactly when the add-on page sells
+    // something that brings THAT part's traffic back (`offerBringsPartTrafficBack`).
+    const secondPart = isSecondPartTrafficNotice(type);
+    if ((!secondPart && !isLifetimeTrafficNotice(type, payload)) || readTrafficTopUp(payload) !== null) return payload;
     const subscriptionId = payloadSubscriptionId(payload);
     const offers = this.resolveAddOnOffers();
     if (subscriptionId === null || offers === null) return payload;
+    const notice = secondPart ? '«Трафик второй части закончился»' : '«Трафик исчерпан»';
     try {
       const asked = (async () => {
         const audience = await this.cabinetWebView();
@@ -556,7 +578,7 @@ export class UserNotificationsService {
       })();
       const offer = await withLadderDeadline(asked, TRAFFIC_TOP_UP_DEADLINE_MS);
       if (offer === null) {
-        this.logger.warn(`«Трафик исчерпан» for ${subscriptionId}: the add-on offer did not answer in time; the notice keeps its buttons`);
+        this.logger.warn(`${notice} for ${subscriptionId}: the add-on offer did not answer in time; the notice keeps its buttons`);
         return payload;
       }
       if (offer === UNKNOWN_CABINET) {
@@ -564,13 +586,16 @@ export class UserNotificationsService {
         // from, or its records unreadable): the floor would stand in at a
         // gate, but written into the notice it would outlast the moment
         // (review R1-08). The notice keeps its buttons, as before the answer.
-        this.logger.warn(`«Трафик исчерпан» for ${subscriptionId}: the cabinet is not known to the panel; the notice keeps its buttons`);
+        this.logger.warn(`${notice} for ${subscriptionId}: the cabinet is not known to the panel; the notice keeps its buttons`);
         return payload;
       }
-      return { ...payload, [TRAFFIC_TOP_UP_KEY]: offerBringsTrafficBack(offer) };
+      return {
+        ...payload,
+        [TRAFFIC_TOP_UP_KEY]: secondPart ? offerBringsPartTrafficBack(offer, 'secondary') : offerBringsTrafficBack(offer),
+      };
     } catch (err: unknown) {
       this.logger.warn(
-        `«Трафик исчерпан» for ${subscriptionId}: the add-on offer could not be read (${
+        `${notice} for ${subscriptionId}: the add-on offer could not be read (${
           err instanceof Error ? err.message : String(err)
         }); the notice keeps its buttons`,
       );
@@ -1361,11 +1386,15 @@ export class UserNotificationsService {
             ? undefined
             : (() => {
                 const resolved = linkButtonsToSubscription(
-                  offerTrafficTopUpForLifetime(
-                    resolveTemplateButtons({ buttons: (template as { buttons?: unknown }).buttons ?? null }, locale),
+                  withoutPartTopUpWhenNothingToBuy(
+                    offerTrafficTopUpForLifetime(
+                      resolveTemplateButtons({ buttons: (template as { buttons?: unknown }).buttons ?? null }, locale),
+                      input.type,
+                      input.payload,
+                      locale,
+                    ),
                     input.type,
                     input.payload,
-                    locale,
                   ),
                   input.payload,
                 );
@@ -1956,6 +1985,16 @@ export class UserNotificationsService {
         },
         locale === 'en' ? 'en' : 'ru',
       ),
+      // A notice about the second part of a subscription of two parts: that
+      // part's traffic line, `{{partTraffic}}` and its parts, from the part's
+      // own numbers; nothing for any other payload.
+      ...buildPartTrafficFacts(
+        {
+          trafficLimitGb: readOptionalNumber(payloadRecord['partTrafficLimitGb']),
+          trafficUsedGb: readOptionalNumber(payloadRecord['partTrafficUsedGb']),
+        },
+        locale === 'en' ? 'en' : 'ru',
+      ),
       // An add-on notice's words — «+2 устройства», when it ends — for the
       // locale in hand, from the raw facts its sender stored
       // (`AddOnExpiryNoticeService`); nothing for any other payload.
@@ -1965,6 +2004,9 @@ export class UserNotificationsService {
           total: payloadRecord['addonTotal'],
           endsAt: payloadRecord['addonEndsAt'],
           resetAt: payloadRecord['addonResetAt'],
+          // The part of a two-part subscription the add-on was bought for: the
+          // shipped texts name it in a line of their own (`{{addonPart}}`).
+          part: payloadRecord['part'],
           timezone: branding.timezone,
         },
         locale === 'en' ? 'en' : 'ru',
@@ -2450,6 +2492,35 @@ function isLifetimeTrafficNotice(type: string, payload: unknown): boolean {
   return Object.prototype.hasOwnProperty.call(record, 'expiresAt') && record['expiresAt'] === null;
 }
 
+/**
+ * «Трафик второй части закончился» (`second_part_limited`): the traffic of the
+ * second part of a subscription of two parts is spent, and only that part's
+ * servers stopped (the owner, 29.11). Its way on is more traffic for that
+ * part, never a renewal — the subscription is still running.
+ */
+function isSecondPartTrafficNotice(type: string): boolean {
+  return resolveToggleKey(type) === SECOND_PART_LIMITED_NOTICE_TYPE;
+}
+
+/**
+ * «📦 Докупить трафик» of «Трафик второй части закончился» ONLY WHEN THERE IS
+ * SOMETHING TO BUY, the rule «Трафик исчерпан» keeps (N1 gap 4): when the
+ * notice says nothing on the add-on page brings the part's traffic back
+ * (`trafficTopUp: false`) every Mini App button of it to `/addons` is left
+ * out — an empty add-on page is no way on. Any other notice or button is left
+ * as the operator saved it.
+ */
+function withoutPartTopUpWhenNothingToBuy(buttons: NotifyButton[], type: string, payload: unknown): NotifyButton[] {
+  if (!isSecondPartTrafficNotice(type) || readTrafficTopUp(payload) !== false) return buttons;
+  return buttons.filter((button) => {
+    const path = button.webAppPath;
+    if (path === undefined) return true;
+    const cut = path.search(/[?#]/);
+    const page = cut === -1 ? path : path.slice(0, cut);
+    return (page.startsWith('/') ? page : `/${page}`) !== ADD_ONS_PAGE;
+  });
+}
+
 /** What the renewal button of such a notice becomes, in the reader's language. */
 const TRAFFIC_TOP_UP_BUTTON = { ru: '📦 Докупить трафик', en: '📦 Buy more traffic' } as const;
 
@@ -2525,6 +2596,17 @@ function resolveNotificationPushUrl(type: string, payload?: unknown): string {
   // nothing that brings traffic back (N1 gap 4): not an empty add-on page, and
   // not the renewal it cannot take — the dashboard, like any other notice.
   if (isLifetimeTrafficNotice(type, payload) && readTrafficTopUp(payload) === false) return '/dashboard';
+  // «Трафик второй части закончился»: the add-on page of its subscription,
+  // where the customer buys the part more traffic — or the dashboard, which
+  // shows both parts, when nothing there brings it back. Never the renewal
+  // the substring rule below would give it: the subscription is running.
+  if (isSecondPartTrafficNotice(type)) {
+    if (readTrafficTopUp(payload) === false) return '/dashboard';
+    const subscriptionId = payloadSubscriptionId(payload);
+    return subscriptionId === null
+      ? ADD_ONS_PAGE
+      : `${ADD_ONS_PAGE}?subscriptionId=${encodeURIComponent(subscriptionId)}`;
+  }
   // An add-on's notice, and «Трафик исчерпан» for a subscription that is never
   // renewed (`isLifetimeTrafficNotice`): the add-on page, on its subscription.
   if (isAddOnNoticeType(type) || isLifetimeTrafficNotice(type, payload)) {

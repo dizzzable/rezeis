@@ -61,11 +61,39 @@ export interface ClientCardSubscription {
     /** `null` — the device list could not be read. */
     readonly devices: number | null;
   } | null;
+  /**
+   * THE SECOND PART of a subscription of two parts, with its own limit and its
+   * own profile (the owner, 29.11): support reading a ticket about «обход не
+   * работает» needs the traffic that ran out, which is not the subscription's.
+   * `null` for a subscription of one part — and absent from a card built before
+   * the parts, which an older reader renders as it always did.
+   */
+  readonly secondPart?: ClientCardSecondPart | null;
   /** The newest push of this subscription to Remnawave that has not landed. */
   readonly sync: {
     readonly status: 'PENDING' | 'RUNNING' | 'FAILED';
     readonly since: string;
     readonly attempts: number;
+  } | null;
+}
+
+/** What became of the live read of the second profile. */
+export type SecondPartRead = 'live' | 'missing' | 'unavailable' | 'not_read';
+
+/** The second part of a subscription of two parts, as support reads it. */
+export interface ClientCardSecondPart {
+  /** What the plan calls the part's servers («Обход»). */
+  readonly label: string;
+  /** What it calls the first part's («Обычные»), so the two lines cannot be confused. */
+  readonly primaryLabel: string;
+  /** The part's EFFECTIVE limit, GB — the plan's plus what add-ons added; `null` — unlimited. */
+  readonly trafficLimitGb: number | null;
+  readonly read: SecondPartRead;
+  /** Its profile as the panel states it now; `null` unless `read` is `live`. */
+  readonly remnawave: {
+    readonly status: string | null;
+    readonly expiresAt: string | null;
+    readonly usedBytes: number | null;
   } | null;
 }
 
@@ -325,6 +353,12 @@ export function describeClientCardForModel(card: ClientCard): string {
       } else if (sub.read === 'unlinked') {
         parts.push('VPN-профиль ещё не создан.');
       }
+      // The second part has its own limit and its own profile, and its own
+      // traffic is what ran out when the customer writes that one kind of
+      // server stopped while the subscription itself still runs.
+      if (sub.secondPart !== undefined && sub.secondPart !== null) {
+        parts.push(describeSecondPart(sub.secondPart));
+      }
       if (sub.sync !== null) {
         parts.push(
           sub.sync.status === 'FAILED'
@@ -355,6 +389,30 @@ export function describeClientCardForModel(card: ClientCard): string {
     for (const alert of card.alerts) lines.push(`• ${describeAlert(alert, card)}`);
   }
   return lines.join('\n');
+}
+
+/**
+ * «Вторая часть «Обход» (лимит 100 ГБ): израсходовано 91,5 ГБ, профиль: трафик
+ * исчерпан.» — the sentence an operator needs when the customer writes that one
+ * kind of server stopped while the subscription itself still runs.
+ */
+function describeSecondPart(part: ClientCardSecondPart): string {
+  const limit =
+    part.trafficLimitGb !== null && part.trafficLimitGb > 0 ? `лимит ${part.trafficLimitGb} ГБ` : 'без лимита';
+  const head = `Вторая часть «${part.label}» (${limit})`;
+  if (part.read === 'live' && part.remnawave !== null) {
+    const bits: string[] = [];
+    if (part.remnawave.usedBytes !== null) {
+      bits.push(`израсходовано ${gigabytes(part.remnawave.usedBytes)} ГБ`);
+    }
+    if (part.remnawave.status !== null) {
+      bits.push(`профиль: ${REMNAWAVE_STATUS[part.remnawave.status.toUpperCase()] ?? part.remnawave.status}`);
+    }
+    return bits.length === 0 ? `${head}: живые данные профиля пусты.` : `${head}: ${bits.join(', ')}.`;
+  }
+  if (part.read === 'missing') return `${head}: VPN-профиль второй части не найден.`;
+  if (part.read === 'unavailable') return `${head}: живые данные VPN-профиля второй части сейчас недоступны.`;
+  return `${head}: живые данные VPN-профиля второй части не читались.`;
 }
 
 function describeAlert(alert: ClientCardAlert, card: ClientCard): string {

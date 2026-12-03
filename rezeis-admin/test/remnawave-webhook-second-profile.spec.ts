@@ -18,8 +18,11 @@ import { RemnawaveWebhookService } from '../src/modules/remnawave/services/remna
  * for every other state the second profile reports about itself.
  *
  * What the event may do: record that the customer connected (the merged link
- * puts both parts in one app), and clear the link of a second profile an
- * operator deleted in Remnawave, so the next sync creates it again.
+ * puts both parts in one app), clear the link of a second profile an operator
+ * deleted in Remnawave, so the next sync creates it again — and tell the part's
+ * own traffic in words of the part (the owner, 29.11): «Трафик «Обход»
+ * закончился» to the customer, and the operator's card under the part's own
+ * types, never the subscription's.
  */
 
 type Row = Record<string, unknown>;
@@ -42,6 +45,7 @@ function subscriptionRow(overrides: Row = {}): Row {
     remnawavePanelId: 41,
     remnawavePanelUsername: 'ivan',
     secondPart: PART,
+    secondTrafficLimit: 100,
     secondRemnawaveId: '77',
     secondConfigUrl: 'https://sub.example.com/77',
     user: USER,
@@ -59,7 +63,14 @@ interface Emitted {
  * evaluated: a fake that answered every question with the same rows could not
  * tell "the event reached the subscription" from "it reached nothing".
  */
-function buildService(rows: Row[], options: { readonly firstTrafficClaimed?: boolean } = {}) {
+function buildService(
+  rows: Row[],
+  options: {
+    readonly firstTrafficClaimed?: boolean;
+    /** The customer's notices already written, as the dedup read finds them. */
+    readonly earlierNotices?: ReadonlyArray<{ readonly type: string; readonly createdAt: Date; readonly payload: Row }>;
+  } = {},
+) {
   // The person's first traffic is claimed once, ever. By default it already
   // is: a profile whose traffic ran out connected long ago.
   let firstTrafficClaimed = options.firstTrafficClaimed ?? true;
@@ -68,6 +79,7 @@ function buildService(rows: Row[], options: { readonly firstTrafficClaimed?: boo
   const writes: Array<{ readonly where: Row; readonly data: Row }> = [];
   const connectWrites: unknown[][] = [];
   const firstTrafficClaims: Row[] = [];
+  const noticeReads: Row[] = [];
 
   const matches = (row: Row, where: Row): boolean =>
     Object.entries(where).every(([key, condition]) => {
@@ -112,6 +124,15 @@ function buildService(rows: Row[], options: { readonly firstTrafficClaimed?: boo
         return row ?? {};
       },
     },
+    // The second part's notice asks what was already written (its dedup).
+    userNotificationEvent: {
+      findMany: async ({ where }: { where: { type: string; createdAt: { gt: Date } } }) => {
+        noticeReads.push(where as unknown as Row);
+        return (options.earlierNotices ?? [])
+          .filter((notice) => notice.type === where.type && notice.createdAt > where.createdAt.gt)
+          .map((notice) => ({ payload: notice.payload }));
+      },
+    },
     user: {
       findUnique: async () => null,
       // `claimFirstTraffic`: the person's first traffic, claimed once.
@@ -143,7 +164,7 @@ function buildService(rows: Row[], options: { readonly firstTrafficClaimed?: boo
       error: () => undefined,
     } as never,
     { getPanelUserUsage: async () => null } as never,
-    { build: async () => ({}) } as never,
+    { build: async (subscription: Row) => ({ subscriptionId: subscription['id'], plan: 'Два в одном' }) } as never,
     {
       create: async (notice: Row) => {
         notices.push(notice);
@@ -151,7 +172,7 @@ function buildService(rows: Row[], options: { readonly firstTrafficClaimed?: boo
     } as never,
   );
 
-  return { service, rows, emitted, notices, writes, connectWrites, firstTrafficClaims };
+  return { service, rows, emitted, notices, writes, connectWrites, firstTrafficClaims, noticeReads };
 }
 
 /** A user event as a 3.x panel sends it about the SECOND profile. */
@@ -175,7 +196,7 @@ function secondProfileEvent(overrides: Row = {}): Record<string, unknown> {
 }
 
 describe('user.limited about the second profile', () => {
-  it('leaves the subscription ACTIVE with its own limits, and tells nobody the subscription is limited', async () => {
+  it('leaves the subscription ACTIVE with its own limits, and never tells anybody the subscription is limited', async () => {
     const { service, rows, emitted, notices, writes } = buildService([subscriptionRow()]);
 
     await service.handleEvent('user.limited', secondProfileEvent(), null);
@@ -183,8 +204,93 @@ describe('user.limited about the second profile', () => {
     assert.equal(rows[0]['status'], SubscriptionStatus.ACTIVE);
     assert.equal(rows[0]['trafficLimit'], 300, "the second part's limit was mirrored onto the subscription");
     assert.deepEqual(writes, []);
-    assert.deepEqual(notices, [], 'the customer was told «Подписка ограничена» about one part');
-    assert.deepEqual(emitted, [], 'the event was forwarded as the subscription\'s own');
+    assert.equal(notices.some((notice) => notice['type'] === 'limited'), false, 'the customer was told «Подписка ограничена» about one part');
+    assert.equal(
+      emitted.some((event) => event.type === 'remnawave.user.limited'),
+      false,
+      'the event was forwarded as the subscription\'s own',
+    );
+  });
+
+  it('tells the customer «Трафик «Обход» закончился» with the part\'s traffic, once', async () => {
+    const { service, notices } = buildService([subscriptionRow()]);
+
+    await service.handleEvent(
+      'user.limited',
+      secondProfileEvent({ userTraffic: { usedTrafficBytes: 100.5 * 1024 ** 3, lifetimeUsedTrafficBytes: 0, onlineAt: null, firstConnectedAt: null } }),
+      null,
+    );
+
+    assert.deepEqual(notices, [
+      {
+        userId: 'user-1',
+        type: 'second_part_limited',
+        payload: {
+          subscriptionId: 'sub-1',
+          plan: 'Два в одном',
+          part: 'Обход',
+          primaryPart: 'Обычные',
+          partTrafficLimitGb: 100,
+          partTrafficUsedGb: 100.5,
+        },
+      },
+    ]);
+  });
+
+  it('gives the operator the part\'s own card, naming the customer, the subscription and the part', async () => {
+    const { service, emitted } = buildService([subscriptionRow()]);
+
+    await service.handleEvent('user.limited', secondProfileEvent(), null);
+
+    assert.deepEqual(emitted.map((event) => event.type), ['remnawave.user.second_part_limited']);
+    const card = emitted[0]!.metadata;
+    assert.equal(card['partLabel'], 'Обход');
+    assert.equal(card['userId'], 'user-1');
+    assert.equal(card['subscriptionId'], 'sub-1');
+    assert.equal(card['remnawaveUsername'], 'ivan-2', 'the profile the card points at is the second one');
+    assert.equal(card['trafficLimitBytes'], 100 * 1024 ** 3, "the part's limit, not the subscription's 300 GB");
+  });
+
+  it('a report made against a limit raised since — a top-up of the part — tells nobody', async () => {
+    const { service, emitted, notices } = buildService([subscriptionRow({ secondTrafficLimit: 150 })]);
+
+    await service.handleEvent('user.limited', secondProfileEvent(), null);
+
+    assert.deepEqual(notices, []);
+    assert.deepEqual(emitted, []);
+  });
+
+  it('a part made unlimited since, and a subscription that is not running, tell nobody either', async () => {
+    for (const row of [subscriptionRow({ secondTrafficLimit: null }), subscriptionRow({ status: SubscriptionStatus.EXPIRED })]) {
+      const { service, emitted, notices } = buildService([row]);
+
+      await service.handleEvent('user.limited', secondProfileEvent(), null);
+
+      assert.deepEqual(notices, []);
+      assert.deepEqual(emitted, []);
+    }
+  });
+
+  it('the same crossing reported twice within the hour is told once; after a traffic reset it is a new one', async () => {
+    const told = { type: 'second_part_limited', createdAt: new Date(Date.now() - 10 * 60_000), payload: { subscriptionId: 'sub-1' } };
+    const again = buildService([subscriptionRow()], { earlierNotices: [told] });
+    await again.service.handleEvent('user.limited', secondProfileEvent(), null);
+    assert.deepEqual(again.notices, [], 'the redelivered webhook told the customer twice');
+    assert.equal(again.emitted.length, 1, 'the operator\'s card is the event\'s own and goes out');
+
+    const afterReset = buildService([subscriptionRow()], { earlierNotices: [told] });
+    await afterReset.service.handleEvent(
+      'user.limited',
+      secondProfileEvent({ lastTrafficResetAt: new Date(Date.now() - 5 * 60_000).toISOString() }),
+      null,
+    );
+    assert.equal(afterReset.notices.length, 1);
+
+    const otherSubscription = buildService([subscriptionRow()], {
+      earlierNotices: [{ ...told, payload: { subscriptionId: 'sub-9' } }],
+    });
+    await otherSubscription.service.handleEvent('user.limited', secondProfileEvent(), null);
+    assert.equal(otherSubscription.notices.length, 1, 'a notice about another subscription is not this one\'s');
   });
 
   it('ANTI-VACUITY: the same event about the FIRST profile limits the subscription and notifies', async () => {
@@ -209,7 +315,6 @@ describe('every other state the second profile reports about itself', () => {
     ['user.enabled', 'ACTIVE'],
     ['user.modified', 'ACTIVE'],
     ['user.expiration', 'ACTIVE'],
-    ['user.bandwidth_usage_threshold_reached', 'ACTIVE'],
     ['user.traffic_reset', 'ACTIVE'],
   ] as const;
 
@@ -235,6 +340,40 @@ describe('every other state the second profile reports about itself', () => {
       assert.deepEqual(emitted, []);
     });
   }
+});
+
+describe('user.bandwidth_usage_threshold_reached about the second profile', () => {
+  it('goes to the operator as the part\'s own threshold, writes nothing and tells the customer nothing', async () => {
+    // Where the first part's threshold goes: the operator's card, and nothing
+    // the customer is sent by itself.
+    const { service, rows, emitted, notices, writes } = buildService([subscriptionRow({ status: SubscriptionStatus.DISABLED })]);
+
+    await service.handleEvent(
+      'user.bandwidth_usage_threshold_reached',
+      secondProfileEvent({ status: 'ACTIVE', userTraffic: { usedTrafficBytes: 80 * 1024 ** 3, lifetimeUsedTrafficBytes: 0, onlineAt: null, firstConnectedAt: null } }),
+      null,
+    );
+
+    assert.equal(rows[0]['status'], SubscriptionStatus.DISABLED);
+    assert.deepEqual(writes, []);
+    assert.deepEqual(notices, []);
+    assert.deepEqual(emitted, [], 'a subscription that is not running hears nothing of one part');
+  });
+
+  it('on a running subscription: the card of remnawave.user.second_part_bandwidth_threshold with the part\'s traffic', async () => {
+    const { service, emitted, notices } = buildService([subscriptionRow()]);
+
+    await service.handleEvent(
+      'user.bandwidth_usage_threshold_reached',
+      secondProfileEvent({ status: 'ACTIVE', userTraffic: { usedTrafficBytes: 80 * 1024 ** 3, lifetimeUsedTrafficBytes: 0, onlineAt: null, firstConnectedAt: null } }),
+      null,
+    );
+
+    assert.deepEqual(notices, []);
+    assert.deepEqual(emitted.map((event) => event.type), ['remnawave.user.second_part_bandwidth_threshold']);
+    assert.equal(emitted[0]!.metadata['usedTrafficBytes'], 80 * 1024 ** 3);
+    assert.equal(emitted[0]!.metadata['partLabel'], 'Обход');
+  });
 });
 
 describe('user.deleted about the second profile', () => {
