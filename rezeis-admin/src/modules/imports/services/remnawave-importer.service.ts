@@ -2,6 +2,7 @@ import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
 import { ImportStatus, Prisma, SubscriptionStatus } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { withAutopayGraceKept } from '../../autopay-grace/autopay-grace.util';
 import {
   describeStrictOutcome,
   RemnawaveStrictOutcome,
@@ -639,13 +640,18 @@ export class RemnawaveImporterService {
       });
       // Update existing subscription. Outside the model too, a subscription
       // with no end keeps it: the profile's date is not taken over it, nor an
-      // EXPIRED derived from that date (`withLocalOpenEndKept`).
+      // EXPIRED derived from that date (`withLocalOpenEndKept`) — and a date
+      // that is the autopay grace is not taken either (`autopay-grace.util.ts`).
+      const data =
+        verdict === null
+          ? withLocalOpenEndKept(
+              withAutopayGraceKept(subscriptionData, existing.expiresAt, readAt),
+              existing.expiresAt,
+            )
+          : withoutWithheldReadbackFields(subscriptionData, verdict);
       await this.prismaService.subscription.update({
         where: { id: existing.id },
-        data:
-          verdict === null
-            ? withLocalOpenEndKept(subscriptionData, existing.expiresAt)
-            : withoutWithheldReadbackFields(subscriptionData, verdict),
+        data,
       });
       await this.stampProfileFacts(existing.id, panelUser);
       if (verdict !== null) {

@@ -307,4 +307,58 @@ describe('parts in the subscription payload', () => {
     ]);
     assert.deepStrictEqual([...h.reads].sort(), ['first:4471', 'first:5150', 'second:4472']);
   });
+
+  /**
+   * «ОТСРОЧКА ОТКЛЮЧЕНИЯ ПРИ АВТОПЛАТЕЖЕ» — the cabinet and the bot see the
+   * subscription's own end, never the date a provider autopay charge keeps the
+   * profile alive on (`autopay-grace.util.ts`): the grace is not an extension,
+   * and the ACTIVE Remnawave derives from it is not a revival.
+   */
+  it('shows the subscription’s own end while the profile holds the autopay grace', async () => {
+    const end = new Date(Date.now() - 30 * 60_000);
+    const grace = new Date(end.getTime() + 60 * 60_000);
+    const h = harness({
+      rows: [subscriptionRow('sub-grace', { status: SubscriptionStatus.EXPIRED, expiresAt: end })],
+      panel: { 'first:4471': usage({ status: 'ACTIVE', expireAt: grace.toISOString() }) },
+    });
+
+    const payload = await current(h);
+
+    assert.equal(payload.expiresAt, end.toISOString(), 'the paid end, not the grace');
+    assert.equal(payload.status, SubscriptionStatus.EXPIRED, 'the grace keeps running upstream only');
+
+    const list = await h.service.getAllSubscriptions(QUERY);
+    assert.equal(list.subscriptions[0].expiresAt, end.toISOString());
+    assert.equal(list.subscriptions[0].status, SubscriptionStatus.EXPIRED);
+  });
+
+  it('still takes a Remnawave date beyond the grace, and the status it states', async () => {
+    const end = new Date(Date.now() - 60 * 60_000);
+    // Past the window the grace can ever reach: an operator's extension in the
+    // panel, which the cabinet has always shown.
+    const extended = new Date(end.getTime() + 4 * 60 * 60_000);
+    const h = harness({
+      rows: [subscriptionRow('sub-extended', { expiresAt: end })],
+      panel: { 'first:4471': usage({ status: 'LIMITED', expireAt: extended.toISOString() }) },
+    });
+
+    const payload = await current(h);
+
+    assert.equal(payload.expiresAt, extended.toISOString());
+    assert.equal(payload.status, SubscriptionStatus.LIMITED);
+  });
+
+  it('keeps the running row’s status while its date is the grace, and still shows its own end', async () => {
+    const end = new Date(Date.now() + 30 * 60_000);
+    const grace = new Date(end.getTime() + 60 * 60_000);
+    const h = harness({
+      rows: [subscriptionRow('sub-running', { expiresAt: end })],
+      panel: { 'first:4471': usage({ status: 'LIMITED', expireAt: grace.toISOString() }) },
+    });
+
+    const payload = await current(h);
+
+    assert.equal(payload.expiresAt, end.toISOString());
+    assert.equal(payload.status, SubscriptionStatus.LIMITED, 'out of traffic is real news while the row runs');
+  });
 });

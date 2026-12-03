@@ -45,6 +45,7 @@ import { Request } from 'express';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { parseTelegramId } from '../../../common/utils/postgres-bigint.util';
+import { withAutopayGraceKept } from '../../autopay-grace/autopay-grace.util';
 import { CurrentAdmin } from '../../auth/decorators/current-admin.decorator';
 import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
 import { RequirePermission } from '../../rbac/decorators/require-permission.decorator';
@@ -1496,7 +1497,12 @@ export class AdminUserSubscriptionsController {
     // (`keepsOpenEnd`).
     const refreshed: PanelRefreshWrites =
       verdict === null
-        ? withLocalOpenEndKept(stated, sub?.expiresAt)
+        ? withLocalOpenEndKept(
+            // Outside the model too, a date that is the autopay grace is not
+            // the row's end (`autopay-grace.util.ts`).
+            withAutopayGraceKept(stated, sub?.expiresAt, readAt),
+            sub?.expiresAt,
+          )
         : withoutWithheldReadbackFields(stated, verdict);
     if (Object.keys(refreshed).length > 0) {
       await this.prismaService.$transaction(async (tx) => {
@@ -1564,9 +1570,14 @@ export class AdminUserSubscriptionsController {
     // equal dates, the card warned on every press while any push was queued,
     // running or failed — and after a failed one, for good.
     const statedExpiry = stated.expiresAt;
+    // The autopay grace is not the panel withholding a newer expiry: nothing of
+    // rezeis' is ahead of it, there is simply no date to take
+    // (`term-model-readback.ts`). Told "not taken", the card would warn on
+    // every press for as long as a charge is on its way.
     const expiryWithheld =
       verdict !== null &&
       !verdict.takeExpiry &&
+      verdict.autopayGrace === null &&
       statedExpiry !== undefined &&
       (statedExpiry?.getTime() ?? null) !== (sub?.expiresAt?.getTime() ?? null);
     const readback: SubscriptionSyncReadback | null =

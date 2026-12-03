@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 
 import { Logger } from '@nestjs/common';
 
+import { AUTOPAY_GRACE_MS } from '../src/modules/autopay-grace/autopay-grace.util';
 import { RemnawaveWebhookService } from '../src/modules/remnawave/services/remnawave-webhook.service';
 
 /**
@@ -312,6 +313,31 @@ describe('RemnawaveWebhookService reconcile (panel → rezeis)', () => {
     const { service, reconciled } = buildService();
     await service.handleEvent('user.modified', { data: { status: 'ACTIVE' } }, null);
     assert.equal(reconciled.length, 0);
+  });
+
+  /**
+   * «ОТСРОЧКА ОТКЛЮЧЕНИЯ ПРИ АВТОПЛАТЕЖЕ» — a `user.*` event that states the
+   * date a provider autopay charge keeps the profile alive on is not news about
+   * the subscription's end (`autopay-grace.util.ts`). The row whose own end is
+   * inside the window below that date keeps it: the write excludes exactly that
+   * window, and the interval is the grace itself.
+   */
+  it('never writes the autopay grace over a row whose own end is inside its window', async () => {
+    const { service, reconciled } = buildService();
+    await service.handleEvent(
+      'user.modified',
+      { data: { id: 4821, status: 'ACTIVE', expireAt: '2027-01-01T00:00:00.000Z', hwidDeviceLimit: 3 } },
+      null,
+    );
+
+    assert.equal(reconciled.length, 1);
+    const stated = new Date('2027-01-01T00:00:00.000Z');
+    assert.deepEqual(reconciled[0]!.where['NOT'], {
+      expiresAt: { gte: new Date(stated.getTime() - AUTOPAY_GRACE_MS), lt: stated },
+    });
+    // Still the dated-rows statement: the excluded rows keep their end, and a
+    // row with no end is what the fallback below handles.
+    assert.deepEqual(reconciled[0]!.where['expiresAt'], { not: null });
   });
 });
 
