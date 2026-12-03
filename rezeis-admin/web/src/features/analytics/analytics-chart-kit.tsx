@@ -144,7 +144,10 @@ export interface LegendItem {
 }
 
 export function Key({ color, shape, dash }: { readonly color: string; readonly shape: LegendItem['shape']; readonly dash?: string }): JSX.Element {
-  if (shape === 'rect') return <span aria-hidden="true" className="size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: color }} />
+  // `inline-block`: in a tooltip row the key sits in an inline wrapper, where a
+  // plain span has no box to size and the square came out 0 × 0 — the tooltips
+  // named their series with no colour beside them.
+  if (shape === 'rect') return <span aria-hidden="true" className="inline-block size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: color }} />
   // A stroke drawn as a stroke, so a dashed or dotted line keys as itself.
   return (
     <svg aria-hidden="true" width="16" height="4" viewBox="0 0 16 4" className="shrink-0 overflow-visible" data-legend-key={shape}>

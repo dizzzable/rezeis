@@ -365,7 +365,7 @@ function ShareBar({
 }): JSX.Element {
   const width = `${Math.round(Math.min(1, Math.max(0, share)) * 1000) / 10}%`
   return (
-    <div aria-hidden="true" className={cn('h-1.5 overflow-hidden rounded-full bg-muted', className)}>
+    <div aria-hidden="true" className={cn('h-1.5 overflow-hidden rounded-full bg-foreground/10', className)}>
       {animate ? (
         <motion.div
           data-share-bar={width}
