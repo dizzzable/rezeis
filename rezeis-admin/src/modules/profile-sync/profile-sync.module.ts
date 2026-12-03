@@ -2,6 +2,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 
 import { AuthModule } from '../auth/auth.module';
+import { AutopayGraceModule } from '../autopay-grace/autopay-grace.module';
 import { RemnawaveModule } from '../remnawave/remnawave.module';
 import { SettingsModule } from '../settings/settings.module';
 import { AdminDuplicateSubscriptionMergeController } from './duplicate-subscription-merge.controller';
@@ -38,6 +39,8 @@ import { RemnawaveProfileNamingService } from './remnawave-profile-naming.servic
     // walk and the duplicate merge; `RemnawaveApiService` for the comparison.
     RemnawaveModule,
     SettingsModule,
+    // `AutopayGraceService`: the `expireAt` of every push, both profiles'.
+    AutopayGraceModule,
     BullModule.registerQueue({ name: PROFILE_SYNC_QUEUE }),
   ],
   controllers: [AdminPanelLinkCheckController, AdminDuplicateSubscriptionMergeController],

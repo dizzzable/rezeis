@@ -1483,7 +1483,9 @@ export class SettingsService {
   /**
    * Effective Remnawave cleanup policy (deletion on/off + grace days). Read by
    * the SPA settings tab AND by the worker's `ExpiredProfileCleanupService`
-   * sweep. Defaults to deletion ON with a 3-day grace when unset.
+   * sweep. Defaults to deletion ON with a 3-day grace when unset. Carries
+   * «Отсрочка отключения при автоплатеже» too, which every profile push reads
+   * (`AutopayGraceService`) — ON when unset.
    */
   public async getRemnawaveCleanupSettings(): Promise<RemnawaveCleanupSettingsView> {
     return toRemnawaveCleanupSettingsView(await this.readStoredRemnawaveCleanup());
@@ -1502,6 +1504,7 @@ export class SettingsService {
       const next = mergeRemnawaveCleanupSettings(previous, {
         deleteEnabled: input.patch.deleteEnabled,
         graceDays: input.patch.graceDays,
+        autopayGrace: input.patch.autopayGrace,
       });
       const updated = await write({
         remnawaveCleanupSettings: next as unknown as Prisma.InputJsonValue,
