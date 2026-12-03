@@ -625,9 +625,32 @@ export class BulkUserOperationsService {
       case 'reset_traffic': {
         // Not a destructive verb: the reset reaches a stale row's profile
         // through the address chain, as every read and PATCH does.
-        const outcome = await this.forEachPanelProfile(user.id, async (identity, subscriptionId) => {
+        //
+        // BOTH COUNTERS OF A SUBSCRIPTION OF TWO PARTS (the owner, 29.11). The
+        // card's «Сбросить трафик» zeroes the second profile with the first
+        // (`AdminUserSubscriptionsController.resetTraffic`); the toolbar used to
+        // zero the first alone, so the part the customer actually uses kept the
+        // traffic the operator had just cleared. The second is reset AFTER the
+        // first and inside the subscription's own row: one row per subscription,
+        // as every panel action here reports, and a second profile Remnawave
+        // would not reset fails it — `2 of 3 profiles failed` then names
+        // subscriptions, and a re-run finishes the job (the reset is idempotent).
+        //
+        // The record is written even when the second refuses: the first counter
+        // DID zero, and the record is what keeps a `user.limited` stamped before
+        // this reset from putting LIMITED back (`own-traffic-resets.ts`, R4-03).
+        const outcome = await this.forEachPanelProfile(user.id, async (identity, subscriptionId, secondRef) => {
           await this.remnawaveApiService?.resetPanelUserTraffic(identity);
+          let secondFailure: Error | null = null;
+          if (secondRef !== null) {
+            try {
+              await this.remnawaveApiService?.resetPanelUserTraffic(secondRef);
+            } catch (err: unknown) {
+              secondFailure = err instanceof Error ? err : new Error(String(err));
+            }
+          }
           await this.recordTrafficReset(subscriptionId);
+          if (secondFailure !== null) throw secondFailure;
         });
         if (outcome.attempted === 0) {
           return { userId, status: 'skipped', message: outcome.reason };
