@@ -59,11 +59,11 @@ export function AdminTopbar({ onOpenMobileSidebar, onOpenSearch }: AdminTopbarPr
       )}
     >
       <div className="flex min-w-0 items-center gap-2">
-        {/* Mobile hamburger */}
+        {/* Mobile hamburger — `shrink-0` so it keeps its 36 px, not a 16 px sliver */}
         <Button
           variant="ghost"
           size="icon"
-          className="md:hidden"
+          className="shrink-0 md:hidden"
           onClick={onOpenMobileSidebar}
         >
           <Menu className="h-5 w-5" />
@@ -72,12 +72,26 @@ export function AdminTopbar({ onOpenMobileSidebar, onOpenSearch }: AdminTopbarPr
         <TopbarBreadcrumb />
       </div>
 
+      {/* WHAT FITS, AND WHY THE BREAKPOINTS MOVED.
+        * The bar carries nine controls: menu, search, bell, updates, Telegram,
+        * support, language, theme, account. At 768 px they need 484 px of the
+        * 512 px the main column has beside the sidebar, so the cluster — fixed
+        * at its natural size — ran past the right edge and the account menu, the
+        * only way to settings and sign-out, was cut off the screen. On a phone
+        * the same cluster was squeezed instead: the menu button measured 16 px
+        * wide and every icon sat in a 28 px box.
+        *
+        * So the wide search field appears at `lg` (from 1024 px it has room for
+        * its 224 px), and the two links to things outside the panel — the
+        * Telegram channel and the support dropdown — start at `sm`, where they
+        * first fit. Every remaining control keeps its 36 px box at every width:
+        * six icon buttons and the avatar need 248 px of a phone's 328 px. */}
       <div className="flex shrink-0 items-center gap-1">
         {/* Quick search button */}
         <Button
           variant="outline"
           size="sm"
-          className="mr-1 hidden h-8 w-56 items-center justify-start gap-2 border-border bg-muted/40 px-2.5 text-muted-foreground hover:bg-muted hover:text-foreground md:flex"
+          className="mr-1 hidden h-8 w-56 items-center justify-start gap-2 border-border bg-muted/40 px-2.5 text-muted-foreground hover:bg-muted hover:text-foreground lg:flex"
           onClick={onOpenSearch}
         >
           <Search className="h-3.5 w-3.5" />
@@ -87,7 +101,7 @@ export function AdminTopbar({ onOpenMobileSidebar, onOpenSearch }: AdminTopbarPr
         <Button
           variant="ghost"
           size="icon"
-          className="md:hidden"
+          className="lg:hidden"
           onClick={onOpenSearch}
           aria-label={t('adminShell.search')}
         >
@@ -99,13 +113,21 @@ export function AdminTopbar({ onOpenMobileSidebar, onOpenSearch }: AdminTopbarPr
         <UpdateIndicator />
 
         {/* Telegram link */}
-        <Button variant="ghost" size="icon" asChild aria-label={t('adminShell.telegramAria')}>
+        <Button
+          variant="ghost"
+          size="icon"
+          asChild
+          className="hidden sm:inline-flex"
+          aria-label={t('adminShell.telegramAria')}
+        >
           <a href="https://t.me/rezies_reiwa" target="_blank" rel="noreferrer">
             <TelegramIcon className="h-4 w-4 text-[#2AABEE]" />
           </a>
         </Button>
 
-        <SupportDropdown />
+        <div className="hidden sm:block">
+          <SupportDropdown />
+        </div>
         <LanguageToggle />
         <ThemeToggle />
 

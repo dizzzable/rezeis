@@ -218,7 +218,7 @@ export function NavItems({ collapsed = false, onNavigate }: NavItemsProps) {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-5 w-5 text-sidebar-foreground/40 hover:text-sidebar-foreground"
+                        className="-my-2 h-8 w-8 text-sidebar-foreground/40 hover:text-sidebar-foreground"
                         onClick={startEditing}
                         aria-label={t('adminNav.editOrder')}
                       >
@@ -229,7 +229,7 @@ export function NavItems({ collapsed = false, onNavigate }: NavItemsProps) {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-5 w-5 text-destructive/60 hover:text-destructive"
+                        className="-my-2 h-8 w-8 text-destructive/60 hover:text-destructive"
                         onClick={() => removeCustomGroup(group.key)}
                         aria-label={t('adminNav.removeGroup')}
                       >
