@@ -49,6 +49,16 @@ const ALLOWED: readonly Allowed[] = [
       'are claims on the owed-refund marker, re-checked by PostgreSQL under the row lock, and the other two ' +
       'run on a row no settle can reach. Not converted: the file is in active work elsewhere (WP2).',
   },
+  {
+    file: 'src/modules/payments/services/payment-refund.service.ts',
+    contains: '{ ...asGatewayRecord(transaction.gatewayData), [CASHERA_REFUND_KEY]',
+    count: 1,
+    reason:
+      'Not a write: the Cashera eligibility read has just stored the refund record through ' +
+      'writeTransactionGatewayData, then projects it onto the copy it evaluates, so the answer reflects the ' +
+      'request it read instead of the copy taken before the call. Nothing in the database is written from this ' +
+      'object — the statement above it is the atomic one.',
+  },
 ];
 
 /** Source text with comments blanked out and line breaks kept, so offsets and lines still line up. */
