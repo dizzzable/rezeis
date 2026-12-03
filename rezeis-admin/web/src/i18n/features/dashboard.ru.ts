@@ -215,6 +215,11 @@ export const ru = {
       eventLoopLagTooltip: 'Задержка цикла событий — показывает нагрузку на процесс',
       processUptime: 'Аптайм процесса',
       nodeVersion: 'Node.js',
+      status: {
+        normal: 'В норме',
+        warning: 'Внимание',
+        critical: 'Критично',
+      },
     },
     onlineTrend: {
       title: 'Онлайн пользователей',
