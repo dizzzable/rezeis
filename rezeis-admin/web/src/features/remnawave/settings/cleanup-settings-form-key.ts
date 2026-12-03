@@ -7,5 +7,5 @@ import type { RemnawaveCleanupSettings } from '../remnawave-api'
  */
 export function getCleanupSettingsFormKey(data: RemnawaveCleanupSettings | undefined): string {
   if (!data) return 'initial'
-  return JSON.stringify([data.deleteEnabled, data.graceDays])
+  return JSON.stringify([data.deleteEnabled, data.graceDays, data.autopayGrace])
 }

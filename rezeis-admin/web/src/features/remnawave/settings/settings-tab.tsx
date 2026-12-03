@@ -186,6 +186,10 @@ function CleanupCardForm({
   const queryClient = useQueryClient()
   const [deleteEnabled, setDeleteEnabled] = useState(initialSettings?.deleteEnabled ?? true)
   const [graceDays, setGraceDays] = useState(() => String(initialSettings?.graceDays ?? 3))
+  // «Отсрочка отключения при автоплатеже»: the panel's own switch, ON unless
+  // an operator switched it off (`autopay-grace.util.ts`).
+  const [autopayGrace, setAutopayGrace] = useState(initialSettings?.autopayGrace ?? true)
+  const autopayGraceMinutes = initialSettings?.autopayGraceMinutes ?? 120
   // «Возврат покупателя»: the reminders switched on that these values would
   // cut short — read as typed, before saving. The notifications page's own
   // query; an operator who cannot read it gets no warning.
@@ -204,6 +208,7 @@ function CleanupCardForm({
       remnawaveApi.updateCleanupSettings({
         deleteEnabled,
         graceDays: Math.max(0, Math.min(365, Math.trunc(Number(graceDays) || 0))),
+        autopayGrace,
       }),
     onSuccess: (next) => {
       queryClient.setQueryData(KEYS.cleanupSettings, next)
@@ -264,6 +269,30 @@ function CleanupCardForm({
                 disabled={!deleteEnabled}
                 onChange={(e) => setGraceDays(e.target.value)}
                 className="w-24"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+              <div className="space-y-0.5">
+                <Label className="text-sm font-medium">
+                  {t('remnaWavePage.settings.cleanup.autopayGraceLabel', {
+                    defaultValue: 'Отсрочка отключения при автоплатеже',
+                  })}
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  {t('remnaWavePage.settings.cleanup.autopayGraceHint', {
+                    minutes: autopayGraceMinutes,
+                    defaultValue:
+                      'Пока платёж автоплатежа в пути, профиль в Remnawave отключается на {{minutes}} мин позже оплаченного срока. Срок подписки, уведомления и истечение не меняются.',
+                  })}
+                </p>
+              </div>
+              <Switch
+                checked={autopayGrace}
+                onCheckedChange={setAutopayGrace}
+                aria-label={t('remnaWavePage.settings.cleanup.autopayGraceLabel', {
+                  defaultValue: 'Отсрочка отключения при автоплатеже',
+                })}
               />
             </div>
 
