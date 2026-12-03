@@ -624,6 +624,16 @@ const GATEWAY_META: ReadonlyArray<GatewayMeta> = [
         secret: true,
         hintKey: 'paymentGateways.hints.casheraApiSecret',
       },
+      {
+        // Recurring SBP subscriptions Cashera runs (gateway-autopay.util.ts on
+        // the server): off until the operator says Cashera switched
+        // `sbp_recurring` on for the merchant.
+        key: 'savePaymentMethod',
+        labelKey: 'paymentGateways.fields.savePaymentMethod',
+        placeholder: '',
+        type: 'toggle',
+        hintKey: 'paymentGateways.hints.casheraAutopay',
+      },
     ],
   },
   {
@@ -1593,7 +1603,10 @@ function GatewaySettingsForm({ gateway, onClose }: GatewaySettingsFormProps) {
                     <p className="text-xs text-muted-foreground">{t(field.hintKey)}</p>
                   )}
                   {((field.key === 'savePaymentMethod' &&
-                    (gateway.type === 'PLATEGA' || gateway.type === 'ROLLYPAY' || gateway.type === 'AURAPAY')) ||
+                    (gateway.type === 'PLATEGA' ||
+                      gateway.type === 'ROLLYPAY' ||
+                      gateway.type === 'AURAPAY' ||
+                      gateway.type === 'CASHERA')) ||
                     field.key === 'autopayCardApproved') && (
                     <ProviderAutopaySummary gatewayType={gateway.type} />
                   )}
