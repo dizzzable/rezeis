@@ -187,7 +187,7 @@ export class BotMapComposerService {
       let edgeIndex = 0;
       for (const button of stored) {
         const synthesized = composeNotificationButtonEdge(node.id, edgeIndex++, button, routes);
-        edges.push(synthesized);
+        edges.push(withPartTopUpCondition(synthesized, template.type));
       }
       // Implicit click-through edge: when no buttons are configured, the
       // notification's primary destination is still a Mini App route
@@ -505,6 +505,25 @@ function composeNotificationButtonEdge(
 
 /** The template the bot changes for a subscription with no end date: «Трафик исчерпан». */
 const LIMITED_NOTIFICATION_TYPE = 'limited';
+
+/** «Трафик второй части закончился»: the catalogue's `SECOND_PART_LIMITED_NOTICE_TYPE`. */
+const SECOND_PART_LIMITED_NOTIFICATION_TYPE = 'second_part_limited';
+
+/** When its add-on button goes out at all, as the map's edge says it. */
+const PART_TOP_UP_CONDITION = 'если для этой части есть что докупить';
+
+/**
+ * «📦 Докупить трафик» of «Трафик второй части закончился» goes out only when
+ * the add-on page sells something that brings THAT part's traffic back
+ * (`withoutPartTopUpWhenNothingToBuy`, `user-notifications.service.ts`), the
+ * rule the lifetime substitution below keeps: the edge of every button of the
+ * template to the add-on page says so. Any other edge is left as it is.
+ */
+function withPartTopUpCondition(edge: BotMapEdge, type: string): BotMapEdge {
+  if (type !== SECOND_PART_LIMITED_NOTIFICATION_TYPE) return edge;
+  if (edge.target !== miniAppTerminalNodeId(ADD_ONS_ROUTE)) return edge;
+  return { ...edge, sourceLabel: `${edge.sourceLabel} — ${PART_TOP_UP_CONDITION}` };
+}
 
 /** The renewal page such a subscription is never sent to, and where it is sent instead. */
 const RENEWAL_ROUTE: MiniAppRoute = '/renew';

@@ -187,6 +187,37 @@ export function buildSubscriptionFacts(
 }
 
 /**
+ * The traffic of a subscription's SECOND PART, as a notice about that part
+ * prints it: `{{partTraffic}}` — the line `{{traffic}}` is, lamp and all — and
+ * `{{partTrafficUsed}}`, `{{partTrafficLimit}}`, `{{partTrafficLeft}}` beside
+ * it. The same words by the same rules (`buildSubscriptionFacts`), from the
+ * part's own numbers. A payload that names no part's traffic gives nothing, so
+ * no other notice grows a «Безлимит» it never had.
+ */
+export function buildPartTrafficFacts(
+  input: { readonly trafficLimitGb?: number | null; readonly trafficUsedGb?: number | null },
+  locale: NotificationLocaleTag,
+): Record<string, string> {
+  const limit = input.trafficLimitGb ?? null;
+  const used = input.trafficUsedGb ?? null;
+  if (limit === null && used === null) return {};
+  const facts = buildSubscriptionFacts({ trafficLimitGb: limit, trafficUsedGb: used }, locale);
+  const out: Record<string, string> = {};
+  for (const [key, partKey] of PART_TRAFFIC_KEYS) {
+    const value = facts[key];
+    if (value !== undefined) out[partKey] = value;
+  }
+  return out;
+}
+
+const PART_TRAFFIC_KEYS: ReadonlyArray<readonly [string, string]> = [
+  ['traffic', 'partTraffic'],
+  ['trafficUsed', 'partTrafficUsed'],
+  ['trafficLimit', 'partTrafficLimit'],
+  ['trafficLeft', 'partTrafficLeft'],
+];
+
+/**
  * Raw facts an add-on notice's payload carries (`AddOnExpiryNoticeService`):
  * the add-on's kind, its size — gigabytes for traffic, a count for devices —
  * and when it ends. Stored JSON, so every field is read as `unknown`.

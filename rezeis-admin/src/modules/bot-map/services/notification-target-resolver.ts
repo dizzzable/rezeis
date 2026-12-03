@@ -38,6 +38,11 @@ export function resolveTerminalRouteFor(type: string): MiniAppRoute {
   if (t === AUTOPAY_FIRST_CHARGE_FAILED_TYPE) return '/renew';
   // An add-on's end, or its approach: the add-on page, where it is bought again.
   if (isAddOnNoticeType(t)) return '/addons';
+  // «Трафик второй части закончился»: the add-on page too, where the part is
+  // bought more traffic — ahead of the substring rule below, which would send
+  // it to the renewal of a subscription that is still running. Kept in step
+  // with `resolveNotificationPushUrl`.
+  if (t === SECOND_PART_LIMITED_TYPE) return '/addons';
   if (t.includes('support')) return '/support';
   // Contest notices: «События». Kept in step with `resolveNotificationPushUrl`.
   if (t.startsWith('contest_')) return '/events';
@@ -77,6 +82,8 @@ export function resolveNotificationCategory(type: string): NotificationCategory 
   if (isAddOnNoticeType(t)) return 'expires';
   // A subscription its automatic charge did not pay for: with them too.
   if (t === AUTOPAY_FIRST_CHARGE_FAILED_TYPE || t === AUTOPAY_FIRST_CHARGE_FAILED_NEW_TYPE) return 'expires';
+  // The traffic of one part of a subscription: beside «Трафик исчерпан».
+  if (t === SECOND_PART_LIMITED_TYPE) return 'expires';
   if (t.startsWith('expires_') || t === 'expired' || t === 'limited' || t.startsWith('expired_')) {
     return 'expires';
   }
@@ -127,3 +134,6 @@ const AUTOPAY_FIRST_CHARGE_FAILED_TYPE = 'autopay_first_charge_failed';
 
 /** The same for a subscription never made: the catalogue's `AUTOPAY_FIRST_CHARGE_FAILED_NEW_NOTICE_TYPE`. */
 const AUTOPAY_FIRST_CHARGE_FAILED_NEW_TYPE = 'autopay_first_charge_failed_new';
+
+/** «Трафик второй части закончился»: the catalogue's `SECOND_PART_LIMITED_NOTICE_TYPE`. */
+const SECOND_PART_LIMITED_TYPE = 'second_part_limited';

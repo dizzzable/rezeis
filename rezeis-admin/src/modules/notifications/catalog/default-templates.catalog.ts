@@ -117,6 +117,43 @@ const SUBSCRIPTION_CARD_EN =
   '📆 Subscription ends: {{expiresDate}}\n' +
   '⏳ Time: {{expiresTime}}';
 
+/**
+ * «Трафик второй части закончился» — the type of the notice to a customer whose
+ * subscription of two parts spent the traffic of its SECOND part. Not `limited`:
+ * that one says the whole subscription is restricted, and every reader of it —
+ * the renewal button, the push, «Карта бота», an automation — takes it so.
+ */
+export const SECOND_PART_LIMITED_NOTICE_TYPE = 'second_part_limited';
+
+/**
+ * The card under it. `{{part}}` and `{{primaryPart}}` are the part labels the
+ * plan gives («Обход», «Обычные»); `{{partTraffic}}` is the second part's
+ * traffic line, built like `{{traffic}}` (with `{{partTrafficUsed}}`,
+ * `{{partTrafficLimit}}` and `{{partTrafficLeft}}` beside it), and
+ * `{{traffic}}` stays the first part's — the subscription's own.
+ */
+const SECOND_PART_CARD_RU =
+  '\n\n' +
+  '👤 {{profile}}\n' +
+  '📦 Тариф: {{plan}}\n' +
+  '📊 {{part}} — {{partTraffic}}\n' +
+  '📊 {{primaryPart}} — {{traffic}}\n\n' +
+  '📆 Окончание действия подписки: {{expiresDate}}';
+
+const SECOND_PART_CARD_EN =
+  '\n\n' +
+  '👤 {{profile}}\n' +
+  '📦 Plan: {{plan}}\n' +
+  '📊 {{part}} — {{partTraffic}}\n' +
+  '📊 {{primaryPart}} — {{traffic}}\n\n' +
+  '📆 Subscription ends: {{expiresDate}}';
+
+/** More traffic for the part — the add-on page of that subscription — and the menu. */
+const SECOND_PART_TOP_UP_BUTTONS: ReadonlyArray<DefaultNotificationTemplateButton> = [
+  { labelRu: '📦 Докупить трафик', labelEn: '📦 Buy more traffic', kind: 'webApp', target: '/addons' },
+  { labelRu: '🏠 Главное меню', labelEn: '🏠 Main menu', kind: 'callback', target: 'menu:main' },
+];
+
 const DURATION_TEMPLATES: ReadonlyArray<DefaultNotificationTemplate> = [
   {
     type: 'expires_in_3_days',
@@ -247,6 +284,26 @@ const DURATION_TEMPLATES: ReadonlyArray<DefaultNotificationTemplate> = [
       'Hi, {{name}}! Your traffic limit is used up and access is temporarily restricted ⚠️' +
       SUBSCRIPTION_CARD_EN,
     buttons: EXPIRY_BUTTONS,
+  },
+  {
+    // The SECOND PART of a subscription of two parts ran out of traffic: only
+    // its servers stop, the subscription stays as it is (the owner, 29.11).
+    // Sent from the second profile's `user.limited` (`RemnawaveWebhookService`).
+    // «📦 Докупить трафик» opens the add-on page of that subscription, where
+    // the customer picks the part — and is left out when nothing there brings
+    // the part's traffic back (`trafficTopUp: false`), as for «Трафик исчерпан».
+    type: SECOND_PART_LIMITED_NOTICE_TYPE,
+    title: '⚠️ Трафик «{{part}}» закончился',
+    titleEn: '⚠️ “{{part}}” traffic used up',
+    body:
+      'Привет, {{name}}! Трафик серверов «{{part}}» закончился ⚠️ Они не работают до сброса трафика или докупки — ' +
+      'остальные серверы подписки работают как обычно.' +
+      SECOND_PART_CARD_RU,
+    bodyEn:
+      'Hi, {{name}}! The traffic of the “{{part}}” servers is used up ⚠️ They do not work until the traffic resets ' +
+      'or you buy more — the rest of your subscription works as usual.' +
+      SECOND_PART_CARD_EN,
+    buttons: SECOND_PART_TOP_UP_BUTTONS,
   },
 ];
 

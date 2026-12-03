@@ -23,6 +23,7 @@ export const en = {
       expires_in_1_hour: 'Subscription ends in an hour',
       expired: 'Subscription expired',
       limited: 'Traffic exhausted',
+      second_part_limited: 'Second part traffic used up',
       expired_1_day_ago: 'Subscription expired 1 day ago',
       expired_3_days_ago: 'Win-back: 3 days after the end',
       expired_7_days_ago: 'Win-back: 7 days after the end',

@@ -44,6 +44,40 @@ import {
 import { toPanelTrafficLimitBytes } from '../utils/panel-limit-wire.util';
 import { panelTrafficLimitToGb } from '../utils/panel-traffic-limit.util';
 import { readRemnawaveProfileFacts, stampRemnawaveProfileFacts } from '../utils/remnawave-profile-facts.util';
+import { SECOND_PART_EVENT_MAP, secondPartReportVerdict, secondPartTrafficFacts } from '../utils/second-part-report.util';
+import { SECOND_PART_LIMITED_NOTICE_TYPE } from '../../notifications/catalog/default-templates.catalog';
+import { type PlanSecondPart, readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
+
+/**
+ * What a traffic report about the second part reads of its subscription: the
+ * notice's facts (`SubscriptionNoticePayloadService.SELECT`), the card's
+ * customer, and the part and its limit as they are now.
+ */
+const SECOND_PART_REPORT_SELECT = {
+  ...SubscriptionNoticePayloadService.SELECT,
+  status: true,
+  secondPart: true,
+  secondTrafficLimit: true,
+  user: { select: { id: true, telegramId: true, name: true, username: true } },
+} satisfies Prisma.SubscriptionSelect;
+
+/**
+ * How long a «Трафик второй части закончился» stands for its crossing: the
+ * notice's own push lives this long (`PUSH_TTL_BY_TYPE`), and a `user.limited`
+ * about the same part inside it — with no traffic reset since — is the same
+ * report delivered twice.
+ */
+const SECOND_PART_NOTICE_REPEAT_MS = 60 * 60 * 1000;
+
+/** Whether a notice's payload is about this subscription. */
+function payloadNamesSubscription(payload: unknown, subscriptionId: string): boolean {
+  return (
+    payload !== null &&
+    typeof payload === 'object' &&
+    !Array.isArray(payload) &&
+    (payload as Record<string, unknown>)['subscriptionId'] === subscriptionId
+  );
+}
 
 /**
  * How long a first-connection card may hold the webhook open waiting for the
@@ -901,12 +935,14 @@ export class RemnawaveWebhookService {
    *    subscription stays as it is. `user.expired`, `user.disabled`,
    *    `user.enabled` and every other state arrive from the first profile too,
    *    and that one is the authority;
-   *  - nothing is forwarded. «Подписка ограничена», «Трафик на исходе» and
-   *    «Подписка закончилась» — the customer's notice, the operator's card, an
-   *    automation's pop-up, an outbound webhook — all speak of the whole
-   *    subscription, and the first profile's own event says them when they are
-   *    true. No notice is worded for one part yet, so this one is withheld:
-   *    the event stays in the Activity Feed and is logged here;
+   *  - nothing is forwarded as the subscription's. «Подписка ограничена»,
+   *    «Трафик на исходе» and «Подписка закончилась» — the customer's notice,
+   *    the operator's card, an automation's pop-up, an outbound webhook — all
+   *    speak of the whole subscription, and the first profile's own event says
+   *    them when they are true. The part's OWN traffic — spent, or past a
+   *    threshold — is told in words of the part, under types of its own
+   *    (`announceSecondPartEvent`, the owner, 29.11); every other event stays
+   *    in the Activity Feed and is logged here;
    *  - `createdAt` and the last traffic reset are the first profile's facts
    *    (MONTH_ROLLING counts from them), so the second's are not stamped.
    *
@@ -1001,9 +1037,153 @@ export class RemnawaveWebhookService {
       }
     }
 
+    // The part's own traffic: told in words of the part, to the customer and
+    // the operator — never as the subscription's (see above).
+    const partEvent = SECOND_PART_EVENT_MAP[normalizedEvent];
+    if (owner !== null && partEvent !== undefined) {
+      try {
+        await this.announceSecondPartEvent({ normalizedEvent, eventType, payload, owner, mapped: partEvent });
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Telling the second part's traffic failed for ${eventType}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      return;
+    }
+
     if (REMNAWAVE_WEBHOOK_EVENT_MAP[normalizedEvent] !== undefined) {
       this.logger.log(
         `Remnawave webhook ${eventType} not forwarded: it is about ${whose}, and the subscription's state is its first profile's`,
+      );
+    }
+  }
+
+  /**
+   * THE PART'S TRAFFIC, TOLD (the owner, 29.11) — `user.limited` and
+   * `user.bandwidth_usage_threshold_reached` about the second profile; the
+   * rule is `second-part-report.util.ts`'s:
+   *
+   *  - the operator's card, under the part's own type, naming the customer,
+   *    the subscription and the part, with the part's traffic;
+   *  - for `user.limited`, the customer's notice «Трафик «<part>» закончился»
+   *    (`second_part_limited`) — through `UserNotificationsService`, so the
+   *    operator's text, switch and buttons, the bot, the cabinet's bell and the
+   *    push are the ones every notice has.
+   *
+   * The subscription is read as it is NOW, and a report it has outgrown — not
+   * running, no second part, a limit raised since — tells nobody anything.
+   * Nothing is written to it: the first part goes on working.
+   */
+  private async announceSecondPartEvent(input: {
+    readonly normalizedEvent: string;
+    readonly eventType: string;
+    readonly payload: Record<string, unknown>;
+    readonly owner: SecondProfileOwner;
+    readonly mapped: { readonly type: string; readonly category: SystemEventCategory; readonly severity: SystemEventSeverity };
+  }): Promise<void> {
+    const subscription = await this.prismaService.subscription.findUnique({
+      where: { id: input.owner.subscriptionId },
+      select: SECOND_PART_REPORT_SELECT,
+    });
+    if (subscription === null) return;
+    const part = readPlanSecondPart(subscription.secondPart);
+    const data =
+      input.payload['data'] !== null && typeof input.payload['data'] === 'object'
+        ? (input.payload['data'] as Record<string, unknown>)
+        : input.payload;
+    const reportedLimitBytes = this.coerceTrafficNumber(data['trafficLimitBytes']);
+    const verdict = secondPartReportVerdict({
+      status: subscription.status,
+      part,
+      secondTrafficLimit: subscription.secondTrafficLimit,
+      reportedLimitBytes,
+    });
+    if (verdict !== 'ANNOUNCE' || part === null) {
+      this.logger.log(
+        `Remnawave webhook ${input.eventType} about the second part of subscription ${subscription.id} is not told: ${verdict}`,
+      );
+      return;
+    }
+    this.systemEvents.emit({
+      type: input.mapped.type,
+      category: input.mapped.category,
+      severity: input.mapped.severity,
+      message: `Remnawave: ${input.eventType} (second part)`,
+      metadata: {
+        ...this.enrichUserMetadata(this.extractEventMetadata(input.eventType, input.payload), {
+          user: subscription.user,
+          subscription,
+        }),
+        partLabel: part.serverLabel,
+      },
+    });
+    if (input.normalizedEvent === 'user.limited') {
+      await this.notifySecondPartLimited(subscription, part, {
+        reportedLimitBytes,
+        usedTrafficBytes: this.readUsedTrafficBytes(data),
+        resetAt: readRemnawaveProfileFacts(data).lastTrafficResetAt,
+      });
+    }
+  }
+
+  /**
+   * «Трафик «<part>» закончился» to the customer, ONCE PER CROSSING: a second
+   * `user.limited` within the hour (a webhook delivered twice) that follows no
+   * traffic reset Remnawave reports since is the same crossing, and the notice
+   * already written says it. A dedup read that fails sends the notice anyway —
+   * a second copy is a smaller wrong than none.
+   *
+   * Best-effort, like «Трафик исчерпан» (`notifyTrafficLimited`): nothing of
+   * the webhook waits on it.
+   */
+  private async notifySecondPartLimited(
+    subscription: Prisma.SubscriptionGetPayload<{ select: typeof SECOND_PART_REPORT_SELECT }>,
+    part: PlanSecondPart,
+    facts: {
+      readonly reportedLimitBytes: number | null;
+      readonly usedTrafficBytes: number | null;
+      readonly resetAt: Date | null;
+    },
+  ): Promise<void> {
+    try {
+      const since = new Date(Math.max(Date.now() - SECOND_PART_NOTICE_REPEAT_MS, facts.resetAt?.getTime() ?? 0));
+      let recent: ReadonlyArray<{ readonly payload: Prisma.JsonValue }> = [];
+      try {
+        recent = await this.prismaService.userNotificationEvent.findMany({
+          where: { userId: subscription.userId, type: SECOND_PART_LIMITED_NOTICE_TYPE, createdAt: { gt: since } },
+          select: { payload: true },
+          take: 20,
+        });
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Second-part traffic notice for ${subscription.id}: the earlier notices could not be read (${
+            err instanceof Error ? err.message : String(err)
+          }); sending it`,
+        );
+      }
+      if (recent.some((row) => payloadNamesSubscription(row.payload, subscription.id))) {
+        this.logger.log(`Second-part traffic notice for ${subscription.id} already sent for this crossing`);
+        return;
+      }
+      const base = await this.noticePayload.build(subscription, { daysLeft: 0 });
+      await this.userNotifications.create({
+        userId: subscription.userId,
+        type: SECOND_PART_LIMITED_NOTICE_TYPE,
+        payload: {
+          ...base,
+          part: part.serverLabel,
+          primaryPart: part.primaryLabel,
+          ...secondPartTrafficFacts({
+            reportedLimitBytes: facts.reportedLimitBytes,
+            usedTrafficBytes: facts.usedTrafficBytes,
+            secondTrafficLimit: subscription.secondTrafficLimit,
+          }),
+        },
+      });
+      this.logger.log(`Second-part traffic notice created for subscription ${subscription.id}`);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Second-part traffic notice failed for ${subscription.id}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }

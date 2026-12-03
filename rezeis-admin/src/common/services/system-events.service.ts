@@ -423,6 +423,16 @@ export const EVENT_TYPES = {
   REMNAWAVE_USER_DISABLED: 'remnawave.user.disabled',
   REMNAWAVE_USER_TRAFFIC_RESET: 'remnawave.user.traffic_reset',
   REMNAWAVE_BANDWIDTH_THRESHOLD: 'remnawave.user.bandwidth_threshold',
+  /**
+   * The same two reports about the SECOND profile of a subscription of two
+   * parts (the owner, 29.11): its traffic ran out, or crossed a threshold. Only
+   * that part's servers are concerned — the subscription stays as it is — so
+   * they are types of their own, not the two above: every reader bound to
+   * those (a pop-up «трафик закончился», an outbound webhook, a ticked
+   * tick-box) takes them for the whole subscription.
+   */
+  REMNAWAVE_USER_SECOND_PART_LIMITED: 'remnawave.user.second_part_limited',
+  REMNAWAVE_SECOND_PART_BANDWIDTH_THRESHOLD: 'remnawave.user.second_part_bandwidth_threshold',
   REMNAWAVE_PANEL_STARTED: 'remnawave.panel.started',
   /**
    * Panel-wide device average crossed a band (`RemnawaveDetectors`, polled —
@@ -1716,6 +1726,10 @@ export class SystemEventsService {
       if (meta['subscriptionId'])
         planLines.push(`🗳 ID: <code>${escapeHtml(meta['subscriptionId'])}</code>`);
       if (meta['planName']) planLines.push(`🏷 План: ${escapeHtml(meta['planName'])}`);
+      // A report about ONE part of a subscription of two parts names it: the
+      // traffic line below is then that part's, not the subscription's.
+      if (typeof meta['partLabel'] === 'string' && meta['partLabel'].length > 0)
+        planLines.push(`🧩 Часть: «${escapeHtml(meta['partLabel'])}»`);
       if (meta['status'] !== undefined)
         planLines.push(`🚦 Статус: ${humanizeSubscriptionStatus(meta['status'])}`);
       if (meta['planType']) planLines.push(`📦 Тип: ${humanizePlanType(meta['planType'])}`);
@@ -4178,6 +4192,8 @@ export const EVENT_PRESENTATION: Record<string, EventPresentation> = {
   'remnawave.user.disabled': { emoji: '🔴', title: 'Профиль отключён (Remnawave)' },
   'remnawave.user.traffic_reset': { emoji: '♻️', title: 'Сброшен трафик профиля' },
   'remnawave.user.bandwidth_threshold': { emoji: '📊', title: 'Порог трафика достигнут' },
+  'remnawave.user.second_part_limited': { emoji: '🚧', title: 'Закончился трафик второй части' },
+  'remnawave.user.second_part_bandwidth_threshold': { emoji: '📊', title: 'Порог трафика второй части достигнут' },
   'remnawave.panel.started': { emoji: '🟢', title: 'Панель Remnawave запущена' },
   'remnawave.hwid_average_high': {
     emoji: '📈',
