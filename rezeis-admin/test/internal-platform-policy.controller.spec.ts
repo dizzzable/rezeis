@@ -22,6 +22,9 @@ const EXPECTED_POLICY_KEYS: readonly string[] = [
   'channelRequired',
   'channelUsername',
   'defaultCurrency',
+  // «Регистрация и вход по e-mail»: the cabinet reads it to show the address
+  // field on sign-up and to accept an address on sign-in.
+  'emailRegistration',
   'inviteModeStartedAt',
   'requireTelegramWebCredentials',
   'rulesLink',
@@ -74,6 +77,7 @@ describe('InternalPlatformPolicyController', () => {
       channelNewUsersSince: null,
       requireTelegramWebCredentials: true,
       subscriptionLinkRecovery: true,
+      emailRegistration: false,
       accessMode: AccessMode.INVITED,
       inviteModeStartedAt: '2026-04-01T00:00:00.000Z',
       defaultCurrency: Currency.USD,
@@ -131,6 +135,7 @@ function createSettingsService(accessMode: AccessMode): SettingsService {
       channelNewUsersSince: null,
       requireTelegramWebCredentials: true,
       subscriptionLinkRecovery: true,
+      emailRegistration: false,
       accessMode,
       inviteModeStartedAt: null,
       defaultCurrency: Currency.USD,

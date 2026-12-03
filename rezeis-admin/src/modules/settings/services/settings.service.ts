@@ -253,6 +253,9 @@ const DEFAULT_INTERNAL_PLATFORM_POLICY: InternalPlatformPolicyInterface = {
   channelNewUsersSince: null,
   requireTelegramWebCredentials: false,
   subscriptionLinkRecovery: true,
+  // «Регистрация и вход по e-mail» starts OFF: login + password only, as every
+  // cabinet shipped so far expects.
+  emailRegistration: false,
   accessMode: 'PUBLIC',
   inviteModeStartedAt: null,
   defaultCurrency: 'USD',
@@ -1872,6 +1875,7 @@ function mapInternalPlatformPolicy(settings: Settings): InternalPlatformPolicyIn
     channelNewUsersSince: isoOrNull(settings.channelNewUsersSince),
     requireTelegramWebCredentials: branding.requireTelegramWebCredentials,
     subscriptionLinkRecovery: branding.subscriptionLinkRecovery,
+    emailRegistration: branding.emailRegistration,
     accessMode: settings.accessMode,
     inviteModeStartedAt:
       settings.inviteModeStartedAt === null ? null : settings.inviteModeStartedAt.toISOString(),

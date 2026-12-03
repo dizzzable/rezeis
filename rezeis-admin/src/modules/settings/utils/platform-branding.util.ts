@@ -47,6 +47,13 @@ export function readPlatformBranding(value: unknown): PlatformBrandingInterface 
       typeof record['subscriptionLinkRecovery'] === 'boolean'
         ? (record['subscriptionLinkRecovery'] as boolean)
         : DEFAULT_PLATFORM_BRANDING.subscriptionLinkRecovery,
+    // Absent — every install from before the switch existed — reads as the
+    // default, OFF: a save of any other branding field must not switch e-mail
+    // sign-up on by omission.
+    emailRegistration:
+      typeof record['emailRegistration'] === 'boolean'
+        ? (record['emailRegistration'] as boolean)
+        : DEFAULT_PLATFORM_BRANDING.emailRegistration,
   };
 }
 
@@ -93,6 +100,10 @@ export function mergePlatformBranding(input: {
       patch.subscriptionLinkRecovery !== undefined
         ? patch.subscriptionLinkRecovery
         : current.subscriptionLinkRecovery,
+    emailRegistration:
+      patch.emailRegistration !== undefined
+        ? patch.emailRegistration
+        : current.emailRegistration,
   };
 }
 
@@ -109,4 +120,6 @@ export interface PlatformBrandingPatch {
   readonly channelRecheck?: boolean;
   readonly requireTelegramWebCredentials?: boolean;
   readonly subscriptionLinkRecovery?: boolean;
+  /** «Регистрация и вход по e-mail» — see `PlatformBrandingInterface`. */
+  readonly emailRegistration?: boolean;
 }

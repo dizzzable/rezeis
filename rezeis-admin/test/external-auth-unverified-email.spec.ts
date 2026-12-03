@@ -166,6 +166,7 @@ function platformPolicy(): InternalPlatformPolicyInterface {
     channelNewUsersSince: null,
     requireTelegramWebCredentials: false,
     subscriptionLinkRecovery: true,
+    emailRegistration: false,
     accessMode: AccessMode.PUBLIC,
     inviteModeStartedAt: null,
     defaultCurrency: Currency.RUB,

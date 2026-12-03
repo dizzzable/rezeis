@@ -41,6 +41,8 @@ interface BrandingSettings {
   readonly requireTelegramWebCredentials?: boolean
   /** «Восстановление пароля по ссылке подписки»; absent reads as ON, as on the server. */
   readonly subscriptionLinkRecovery?: boolean
+  /** «Регистрация и вход по e-mail»; absent reads as OFF, as on the server. */
+  readonly emailRegistration?: boolean
 }
 
 /**
@@ -576,6 +578,7 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
   const [subscriptionLinkRecovery, setSubscriptionLinkRecovery] = useState(
     branding.subscriptionLinkRecovery ?? true,
   )
+  const [emailRegistration, setEmailRegistration] = useState(branding.emailRegistration ?? false)
 
   const mutation = useMutation({
     mutationFn: (data: BrandingSettings) => api.patch('/admin/settings/platform', { platformBranding: data }),
@@ -591,6 +594,7 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
       channelRecheck,
       requireTelegramWebCredentials,
       subscriptionLinkRecovery,
+      emailRegistration,
     })
   }
 
@@ -654,6 +658,24 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
             checked={requireTelegramWebCredentials}
             onCheckedChange={setRequireTelegramWebCredentials}
             aria-label={t('settingsPage.branding.requireTgWebCreds')}
+          />
+        </div>
+
+        <div className="flex items-center justify-between rounded-lg border p-3">
+          <div className="pr-3">
+            <Label>{t('settingsPage.branding.emailRegistration', { defaultValue: 'Регистрация и вход по e-mail' })}</Label>
+            <p className="text-xs text-muted-foreground">
+              {t('settingsPage.branding.emailRegistrationHint', {
+                defaultValue:
+                  'Если включено — при регистрации обязательна почта (логин, почта и пароль), а на входе вместо логина можно ввести почту. Вход по логину работает всегда. Адрес не подтверждается, поэтому это только идентификатор для входа.',
+              })}
+            </p>
+          </div>
+          <Switch
+            checked={emailRegistration}
+            onCheckedChange={setEmailRegistration}
+            disabled={!canEdit}
+            aria-label={t('settingsPage.branding.emailRegistration', { defaultValue: 'Регистрация и вход по e-mail' })}
           />
         </div>
 

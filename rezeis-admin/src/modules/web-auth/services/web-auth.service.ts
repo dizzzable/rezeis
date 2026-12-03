@@ -44,6 +44,22 @@ import { raiseSessionsRevokedAt } from '../utils/sessions-revoked-at.util';
 import { RegistrationSnapshotService } from './registration-snapshot.service';
 
 /**
+ * The row a sign-in needs, whichever key found it. Every field this service
+ * reads is named here, so the two lookups (login, e-mail) hand the SAME shape to
+ * the SAME checks — a refusal cannot differ by the way the account was found.
+ */
+interface WebAccountLoginRow {
+  readonly id: string;
+  readonly userId: string;
+  readonly passwordHash: string | null;
+  readonly passwordBootstrapPending: boolean;
+  readonly requiresPasswordChange: boolean;
+  readonly email: string | null;
+  readonly emailVerifiedAt: Date | null;
+  readonly user: { readonly telegramId: bigint | null; readonly isBlocked: boolean };
+}
+
+/**
  * WebAuthService
  * ──────────────
  * Owns the four credential flows reiwa exposes to its SPA / Mini App:
@@ -200,6 +216,19 @@ export class WebAuthService {
       });
     }
 
+    // «Регистрация по e-mail»: with the operator's switch on, the sign-up form
+    // sends login + e-mail + password, and all three are required. The switch is
+    // read from the policy fetched above, so a cabinet talking to a panel that
+    // predates the field — absent in the policy, hence `false` — keeps the old
+    // contract, where the address was optional and only used for recovery.
+    //
+    // The refusal names the missing field and says nothing about any account:
+    // an address that is merely absent cannot reveal that one exists.
+    const hasEmail = typeof input.email === 'string' && input.email.trim().length > 0;
+    if (policy.emailRegistration === true && !hasEmail) {
+      throw new BadRequestException('email is required');
+    }
+
     if (!loginPolicy.isValidLogin(input.login)) {
       throw new BadRequestException('login is invalid');
     }
@@ -234,6 +263,23 @@ export class WebAuthService {
       });
       if (loginConflict !== null) {
         throw new ConflictException('login is already taken');
+      }
+
+      // Phase 3b — guard against e-mail conflicts (case-insensitive). The
+      // `email_normalized` index is unique, so a second account on the same
+      // address used to fail at the write, past every check, as a 500; asking
+      // here gives it the same shape as the login conflict above. It runs for
+      // every registration that carries an address, switch on or off: the
+      // address was already this row's unique identity before the setting
+      // existed.
+      if (emailNormalized !== null) {
+        const emailConflict = await tx.webAccount.findUnique({
+          where: { emailNormalized },
+          select: { id: true },
+        });
+        if (emailConflict !== null) {
+          throw new ConflictException('email is already taken');
+        }
       }
 
       // Phase 4 — create the WebAccount.
@@ -813,15 +859,47 @@ export class WebAuthService {
     return { available: existing === null };
   }
 
-  public async login(input: WebAuthLoginDto): Promise<WebAuthLoginResultInterface> {
-    if (!loginPolicy.isValidLogin(input.login)) {
-      throw new UnauthorizedException('Invalid login or password');
+  /**
+   * Finds the account a sign-in identifier names. Two keys, one contract.
+   *
+   * «Вход по e-mail»: when the operator switched e-mail registration on AND the
+   * typed value contains `@`, the value is an address and the account is looked
+   * up by `emailNormalized` — trimmed and lower-cased, exactly as sign-up stored
+   * it and as the unique index holds it. Everything else stays a login and is
+   * looked up as it always was, which is what keeps login + password working
+   * with the switch on. The two spaces cannot meet: `loginPolicy` forbids `@`
+   * in a login.
+   *
+   * With the switch OFF an `@` is not an address here — it is a login that
+   * cannot exist — and this returns `null` WITHOUT a lookup, so an
+   * unauthenticated visitor cannot learn whether the operator has the feature
+   * on by watching how the form refuses them. The caller answers every `null`
+   * the same way.
+   */
+  private async resolveLoginAccount(identifier: string): Promise<WebAccountLoginRow | null> {
+    const trimmed = identifier.trim();
+    if (trimmed.includes('@')) {
+      const policy = await this.settingsService.getInternalPlatformPolicy();
+      if (policy.emailRegistration !== true) {
+        return null;
+      }
+      return this.prismaService.webAccount.findUnique({
+        where: { emailNormalized: trimmed.toLowerCase() },
+        include: { user: { select: { telegramId: true, isBlocked: true } } },
+      });
     }
-    const loginNormalized = loginPolicy.normalizeLogin(input.login);
-    const webAccount = await this.prismaService.webAccount.findUnique({
+    if (!loginPolicy.isValidLogin(identifier)) {
+      return null;
+    }
+    const loginNormalized = loginPolicy.normalizeLogin(identifier);
+    return this.prismaService.webAccount.findUnique({
       where: { loginNormalized },
       include: { user: { select: { telegramId: true, isBlocked: true } } },
     });
+  }
+
+  public async login(input: WebAuthLoginDto): Promise<WebAuthLoginResultInterface> {
+    const webAccount = await this.resolveLoginAccount(input.login);
     if (webAccount === null) {
       throw new UnauthorizedException('Invalid login or password');
     }

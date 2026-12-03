@@ -131,6 +131,9 @@ describe('SettingsService', () => {
       // «Восстановление пароля по ссылке подписки» is ON until an operator
       // switches it off — a fresh install included.
       subscriptionLinkRecovery: true,
+      // «Регистрация и вход по e-mail» is OFF until an operator switches it on:
+      // login + password only, as before.
+      emailRegistration: false,
       accessMode: AccessMode.PUBLIC,
       inviteModeStartedAt: null,
       defaultCurrency: Currency.USD,

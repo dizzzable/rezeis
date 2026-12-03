@@ -34,6 +34,14 @@ export interface InternalPlatformPolicyInterface {
    * that predates the field treats its absence as OFF.
    */
   readonly subscriptionLinkRecovery: boolean;
+  /**
+   * «Регистрация и вход по e-mail» (default false). When `true`, the cabinet's
+   * sign-up requires an e-mail beside the login and password, and its sign-in
+   * accepts an e-mail in place of the login (`emailNormalized`). A cabinet
+   * reading a panel that predates the field treats its absence as OFF, which is
+   * the login-only contract it already knows.
+   */
+  readonly emailRegistration: boolean;
   readonly accessMode: AccessMode;
   readonly inviteModeStartedAt: string | null;
   readonly defaultCurrency: Currency;

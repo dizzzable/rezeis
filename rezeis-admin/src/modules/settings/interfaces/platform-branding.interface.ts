@@ -57,6 +57,20 @@ export interface PlatformBrandingInterface {
    * the cabinet points to support instead.
    */
   readonly subscriptionLinkRecovery: boolean;
+  /**
+   * «Регистрация и вход по e-mail». When `true`, the cabinet's sign-up asks for
+   * an e-mail beside the login and the password — all three required — and its
+   * sign-in form accepts an e-mail in place of the login: a typed value that
+   * contains `@` is looked up by `emailNormalized`. When `false` (the default,
+   * and the behaviour of every install that never touched it) the cabinet
+   * registers and signs in by login only, and a request without a login is
+   * refused as it always was.
+   *
+   * The e-mail is a SIGN-IN IDENTIFIER, not proof of ownership. Nothing in this
+   * volume sends a confirmation, so `WebAccount.emailVerifiedAt` stays unset and
+   * an address entered here must not be treated as a recovery channel.
+   */
+  readonly emailRegistration: boolean;
 }
 
 export const DEFAULT_PLATFORM_BRANDING: PlatformBrandingInterface = {
@@ -67,4 +81,7 @@ export const DEFAULT_PLATFORM_BRANDING: PlatformBrandingInterface = {
   channelRecheck: true,
   requireTelegramWebCredentials: false,
   subscriptionLinkRecovery: true,
+  // OFF until an operator switches it on: the cabinet's sign-up and sign-in
+  // contract stays login + password for every install that never touched it.
+  emailRegistration: false,
 };

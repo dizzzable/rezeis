@@ -131,6 +131,14 @@ export class PlatformBrandingDto {
   @IsBoolean()
   public subscriptionLinkRecovery?: boolean;
 
+  /**
+   * «Регистрация и вход по e-mail» — see `PlatformBrandingInterface`. A
+   * boolean-only switch in the same column as the other cabinet sign-in policy.
+   */
+  @IsOptional()
+  @IsBoolean()
+  public emailRegistration?: boolean;
+
   /** Accepted and ignored — see `VerificationTemplatesDto`. */
   @IsOptional()
   @ValidateNested()

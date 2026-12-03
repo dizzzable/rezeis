@@ -1024,6 +1024,9 @@ export const en = {
         'A customer whose account has neither Telegram nor a verified email linked can set a new password by entering only their login on the recovery page. No subscription link, and no subscription, is needed.\n\nA login is not a secret, so anyone who knows someone else’s login can do the same.\n\nAfter such a recovery, the account’s other sessions are signed out and the partner balance is held for {{count}} hour: it can be neither withdrawn nor used to pay for a subscription. Operators get a notice.',
       subscriptionLinkRecoveryInfo_other:
         'A customer whose account has neither Telegram nor a verified email linked can set a new password by entering only their login on the recovery page. No subscription link, and no subscription, is needed.\n\nA login is not a secret, so anyone who knows someone else’s login can do the same.\n\nAfter such a recovery, the account’s other sessions are signed out and the partner balance is held for {{count}} hours: it can be neither withdrawn nor used to pay for a subscription. Operators get a notice.',
+      emailRegistration: 'Sign-up and sign-in by e-mail',
+      emailRegistrationHint:
+        'When on, sign-up requires an e-mail (login, e-mail and password), and sign-in accepts an e-mail in place of the login. Signing in with the login keeps working. The address is not confirmed, so it is only a sign-in identifier.',
       projectNamePlaceholder: 'Rezeis VPN',
       webTitlePlaceholder: 'Rezeis — Fast VPN',
       channelUsernamePlaceholder: '@yourchannel',

@@ -536,6 +536,7 @@ function platformPolicy(overrides: Partial<InternalPlatformPolicyInterface> = {}
     channelNewUsersSince: null,
     requireTelegramWebCredentials: false,
     subscriptionLinkRecovery: true,
+    emailRegistration: false,
     accessMode: 'PUBLIC',
     inviteModeStartedAt: null,
     defaultCurrency: 'RUB',
