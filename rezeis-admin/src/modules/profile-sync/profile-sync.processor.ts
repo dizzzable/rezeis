@@ -12,6 +12,13 @@ import { Job } from 'bullmq';
 import { createHash } from 'node:crypto';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
+import {
+  type AutopayGracePanelExpiry,
+  type AutopayGracePushOptions,
+  AutopayGraceService,
+  panelExpiryOf,
+} from '../autopay-grace/autopay-grace.service';
+import { AUTOPAY_GRACE_ENDED_SOURCE } from '../autopay-grace/autopay-grace.util';
 import { SecondProfileSyncService } from './second-profile-sync.service';
 import { SystemEventsService, EVENT_TYPES } from '../../common/services/system-events.service';
 import {
@@ -126,6 +133,13 @@ export class ProfileSyncProcessor extends WorkerHost {
      */
     @Optional() private readonly trafficLimitNotices?: RemnawaveWebhookService,
     @Optional() private readonly secondProfiles?: SecondProfileSyncService,
+    /**
+     * «Отсрочка отключения при автоплатеже»: the `expireAt` every push of
+     * this processor sends (`panelExpiry`). `@Optional()` and last for the
+     * specs that build this processor positionally; absent, every push sends
+     * the row's own end, as before the grace.
+     */
+    @Optional() private readonly autopayGrace?: AutopayGraceService,
   ) {
     super();
   }
@@ -170,11 +184,11 @@ export class ProfileSyncProcessor extends WorkerHost {
           if ((await this.handleCreate(syncJob)) === 'adopted') {
             await this.handleUpdate(syncJob);
           }
-          await this.runSecondProfile(syncJob.subscriptionId, 'sync');
+          await this.runSecondProfile(syncJob.subscriptionId, 'sync', autopayGracePushOptions(syncJob.payload));
           break;
         case SyncAction.UPDATE:
           await this.handleUpdate(syncJob);
-          await this.runSecondProfile(syncJob.subscriptionId, 'sync');
+          await this.runSecondProfile(syncJob.subscriptionId, 'sync', autopayGracePushOptions(syncJob.payload));
           // A paid renewal starts the period's traffic over (`resetTraffic`,
           // which `handleUpdate` has just obeyed for the first profile): the
           // second part's allowance is of the same period, and its counter
@@ -646,13 +660,29 @@ export class ProfileSyncProcessor extends WorkerHost {
     }
   }
 
+  /**
+   * The `expireAt` a push of this subscription sends: its own end — the 2099
+   * sentinel for none (`panel-expiry.ts`) — or, while a provider-managed
+   * autopay charge is on its way, the autopay grace (`panelExpiryOf`, the one
+   * helper both profiles of a subscription ask).
+   */
+  private panelExpiry(
+    subscription: SyncJobRecord['subscription'],
+    job: { readonly payload: unknown },
+  ): Promise<AutopayGracePanelExpiry> {
+    return panelExpiryOf(this.autopayGrace, subscription, autopayGracePushOptions(job.payload));
+  }
+
   private async runSecondProfile(
     subscriptionId: string | null,
     step: 'sync' | 'remove' | 'resetTraffic',
+    /** For `sync`: what the job says about the autopay grace, so both profiles end it alike. */
+    options: AutopayGracePushOptions = {},
   ): Promise<void> {
     if (this.secondProfiles === undefined || subscriptionId === null) return;
     try {
-      await this.secondProfiles[step](subscriptionId);
+      if (step === 'sync') await this.secondProfiles.sync(subscriptionId, options);
+      else await this.secondProfiles[step](subscriptionId);
     } catch (error: unknown) {
       this.logger.warn(
         `The second Remnawave profile of subscription ${subscriptionId} (${step}) failed: ${
@@ -732,8 +762,12 @@ export class ProfileSyncProcessor extends WorkerHost {
     // The expiry as the panel is told it: the row's own date, or — for a
     // subscription with no end — the date the panel reads as "for ever"
     // (`panel-expiry.ts`). It used to be now + 30 days, and Remnawave cut a
-    // customer who had bought a plan for ever off at day 30.
-    const panelExpireAt = toPanelExpireAt(subscription.expiresAt);
+    // customer who had bought a plan for ever off at day 30. While a
+    // provider's autopay charge is on its way it is the autopay grace
+    // (`autopay-grace.util.ts`); a CREATE always carries a date, so a grace
+    // that has already run out leaves the row's own end.
+    const expiry = await this.panelExpiry(subscription, syncJob);
+    const panelExpireAt = expiry.expireAt ?? toPanelExpireAt(subscription.expiresAt);
     // And as the operator's card shows it: no date line for one with no end.
     const expireAt = subscription.expiresAt?.toISOString();
 
@@ -1008,6 +1042,7 @@ export class ProfileSyncProcessor extends WorkerHost {
     this.logger.log(
       `Created Remnawave profile '${remnawaveId}' (username: ${createUsername}) for subscription ${subscription.id}`,
     );
+    await this.autopayGrace?.recordSent(syncJob, expiry.sentPastEnd);
     // A fresh profile has passed no traffic: a LIMITED row is lifted. The POST
     // sent DISABLED for a blocked owner, and nothing otherwise.
     await this.takeAnswerStatus(syncJob, panelUser, subscription.status, {
@@ -1671,6 +1706,7 @@ export class ProfileSyncProcessor extends WorkerHost {
         throw this.panelFailure(address, `Updating subscription ${subscription.id}`);
       }
 
+      const expiry = await this.panelExpiry(subscription, current);
       const patched = await this.panelUsers.updateUser({
         id: address.userId,
         telegramId: contacts.telegramId ? Number(contacts.telegramId) : null,
@@ -1681,8 +1717,12 @@ export class ProfileSyncProcessor extends WorkerHost {
         // ALWAYS a date: the sentinel for a subscription with no end
         // (`panel-expiry.ts`). Leaving the key out, as this did for one, kept
         // whatever date the profile had — the thirty days its CREATE gave it —
-        // and Remnawave cut the customer off when it passed.
-        expireAt: toPanelExpireAt(subscription.expiresAt),
+        // and Remnawave cut the customer off when it passed. The date is the
+        // autopay grace while a provider's charge is on its way, and the key
+        // is left out by one push alone: the one that ends a grace which has
+        // already run out by itself — the profile's own date has ended the
+        // access, and Remnawave refuses a past one (`autopay-grace.util.ts`).
+        ...(expiry.expireAt === undefined ? {} : { expireAt: expiry.expireAt }),
         // The same two functions the webhook compares a panel event against
         // (`panel-limit-wire.util.ts`): the echo of this PATCH must read as
         // "in step", or the webhook would push it again.
@@ -1796,6 +1836,10 @@ export class ProfileSyncProcessor extends WorkerHost {
       // the row DISABLED reads it to tell our switch-off from Remnawave's
       // (`panel-answer-status.ts`).
       if (panelStatus !== null) await this.recordStatusSent(current, panelStatus);
+      // After `recordStatusSent`, which writes the payload whole: the date
+      // this push sent past the row's own end, which the grace sweep reads as
+      // what the profile holds.
+      await this.autopayGrace?.recordSent(current, expiry.sentPastEnd);
       await this.takeAnswerStatus(syncJob, lastAnswer, latest.subscription.status, {
         sent: panelStatus,
         ownerBlocked,
@@ -3383,6 +3427,14 @@ function readOptionalString(record: Record<string, unknown>, key: string): strin
 
 function readBoolean(record: Record<string, unknown>, key: string): boolean {
   return record[key] === true;
+}
+
+/**
+ * What a sync job says about the autopay grace: the grace sweep queued it to
+ * end a grace the profile holds (`AUTOPAY_GRACE_ENDED_SOURCE`).
+ */
+function autopayGracePushOptions(payload: unknown): AutopayGracePushOptions {
+  return { endsGrace: readOptionalString(readRecord(payload), 'source') === AUTOPAY_GRACE_ENDED_SOURCE };
 }
 
 /**

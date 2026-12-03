@@ -15,6 +15,7 @@ import {
 } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { withAutopayGraceKept } from '../../autopay-grace/autopay-grace.util';
 import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.service';
 import {
   finishTermModelReadback,
@@ -588,6 +589,9 @@ export class RemnashopImporterService {
         remnawaveId: true,
         trafficLimit: true,
         deviceLimit: true,
+        // The row's own end, which a stated AUTOPAY GRACE must not move
+        // (`autopay-grace.util.ts`).
+        expiresAt: true,
         ...TERM_MODEL_MARKER_SELECT,
       } as const;
       const existing = foreignPanel
@@ -687,7 +691,10 @@ export class RemnashopImporterService {
           readAt: panelLookup.readAt,
           claims: panel === null ? [] : panelProfileClaims(panel),
         });
-        const data = verdict === null ? subscriptionData : withoutWithheldReadbackFields(subscriptionData, verdict);
+        const data =
+          verdict === null
+            ? withAutopayGraceKept(subscriptionData, existing.expiresAt, panelLookup.readAt)
+            : withoutWithheldReadbackFields(subscriptionData, verdict);
         if (sub.is_trial) {
           await this.prismaService.$transaction(async (tx) => {
             await lockTrialClaimUser(tx, userId);

@@ -40,6 +40,7 @@ import {
   judgeTermModelReadback,
   OUTSIDE_TERM_MODEL,
   withoutWithheldReadbackFields,
+  type TermModelReadbackVerdict,
 } from './term-model-readback';
 import { toPanelTrafficLimitBytes } from '../utils/panel-limit-wire.util';
 import { panelTrafficLimitToGb } from '../utils/panel-traffic-limit.util';
@@ -47,6 +48,7 @@ import { readRemnawaveProfileFacts, stampRemnawaveProfileFacts } from '../utils/
 import { SECOND_PART_EVENT_MAP, secondPartReportVerdict, secondPartTrafficFacts } from '../utils/second-part-report.util';
 import { SECOND_PART_LIMITED_NOTICE_TYPE } from '../../notifications/catalog/default-templates.catalog';
 import { type PlanSecondPart, readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
+import { autopayGraceEndRange } from '../../autopay-grace/autopay-grace.util';
 
 /**
  * What a traffic report about the second part reads of its subscription: the
@@ -78,6 +80,7 @@ function payloadNamesSubscription(payload: unknown, subscriptionId: string): boo
     (payload as Record<string, unknown>)['subscriptionId'] === subscriptionId
   );
 }
+
 
 /**
  * How long a first-connection card may hold the webhook open waiting for the
@@ -1497,9 +1500,30 @@ export class RemnawaveWebhookService {
     // statement runs only when the first reached no row. A profile names one
     // row but for a duplicate pair, and a row with no end beside a dated
     // duplicate takes nothing from such an event (merge the pair).
+    //
+    // THE AUTOPAY GRACE IS NOT AN END either (`autopay-grace.util.ts`). While a
+    // provider-managed charge is on its way, the panel is told a date up to the
+    // grace past the row's own end, and a `user.*` event may well be the echo
+    // of that very push: a row whose own end lies inside the window below the
+    // stated date keeps it. The date is not written, and neither is the
+    // ACTIVE/LIMITED it derives once that end has passed — that is exactly the
+    // write that would revive a row the paid period has already ended. Such a
+    // row takes NOTHING from the event: its profile is read live by the cabinet
+    // and the ↻ refresh, and the grace sweep's own push writes the panel's
+    // answer (`panel-answer-status.ts`). One statement, not two: the exclusion
+    // lives in the WHERE, so the hottest path this service has stays one write.
     const statesADate = mirroredExpiresAt instanceof Date;
+    // The row ends for which the stated date IS the grace, as a range on
+    // `expiresAt` — the same predicate `isAutopayGraceDate` reads row by row.
+    const graceEnds = statesADate ? autopayGraceEndRange(mirroredExpiresAt) : null;
+    const datedWhere: Prisma.SubscriptionWhereInput =
+      statesADate && graceEnds !== null
+        ? { ...outsideModel, expiresAt: { not: null }, NOT: { expiresAt: graceEnds } }
+        : statesADate
+          ? { ...outsideModel, expiresAt: { not: null } }
+          : outsideModel;
     const result = await this.prismaService.subscription.updateMany({
-      where: statesADate ? { ...outsideModel, expiresAt: { not: null } } : outsideModel,
+      where: datedWhere,
       data: update,
     });
     const openEndedUpdate = withLocalOpenEndKept(update, null);
@@ -1511,6 +1535,8 @@ export class RemnawaveWebhookService {
           })
         : { count: 0 };
     const dateReport = DATE_REPORTS.has(normalizedEvent) && statesADate;
+    // The event's own instant, read once: the term model is judged by it below.
+    const eventAt = webhookEventTime(payload, new Date());
 
     // Additive second pass, never a replacement for the write above. It exists
     // only to move `planSnapshot` to wherever the columns just landed, and it
@@ -1530,7 +1556,7 @@ export class RemnawaveWebhookService {
       const targets = await this.prismaService.subscription.findMany({
         // The rows the statements above wrote: when only the dated one ran,
         // not a row with no end beside it, whose columns did not move.
-        where: statesADate && result.count > 0 ? { ...outsideModel, expiresAt: { not: null } } : outsideModel,
+        where: datedWhere,
         select: { id: true, planSnapshot: true },
       });
       for (const target of targets) {
@@ -1553,7 +1579,7 @@ export class RemnawaveWebhookService {
           normalizedEvent,
           where,
           remnawaveId,
-          eventAt: webhookEventTime(payload, new Date()),
+          eventAt,
           status,
           expiresAt: mirroredExpiresAt,
           trafficLimitBytes,
@@ -1594,7 +1620,8 @@ export class RemnawaveWebhookService {
       );
     }
     // Outside the model a row takes the event as it always did — except a row
-    // with no end, which takes nothing of a date report.
+    // with no end, which takes nothing of a date report, and a row holding the
+    // autopay grace, which takes nothing of the date (`autopay-grace.util.ts`).
     const outsideReached = result.count + (dateReport ? 0 : openEnded.count);
     return {
       reachedNoRow: outsideWritten + inModel.rows > 0 && outsideReached + inModel.reached === 0,
@@ -1609,7 +1636,10 @@ export class RemnawaveWebhookService {
    *
    *  - STATUS and EXPIRY are written unless the panel's own state outranks
    *    the event — one decision for both — and a row with no end takes no
-   *    stated date, nor an EXPIRED derived from it (`keepsOpenEnd`);
+   *    stated date, nor an EXPIRED derived from it (`keepsOpenEnd`); a stated
+   *    date that is the AUTOPAY GRACE is not taken either, nor the ACTIVE or
+   *    LIMITED it derives once the row's own end has passed (`autopayGrace`,
+   *    `autopay-grace.util.ts`);
    *  - while the panel's latest push has FAILED, a LIMITED is still taken when
    *    the traffic the event reports used is at or over the row's OWN limit
    *    (the owner, 24.09.2026): that push may never land, and the counter
@@ -1720,7 +1750,7 @@ export class RemnawaveWebhookService {
     input: { readonly normalizedEvent: string; readonly status: SubscriptionStatus | undefined; readonly expiresAt: Date | null | undefined },
     row: { readonly id: string; readonly status: SubscriptionStatus; readonly expiresAt: Date | null },
     written: Prisma.SubscriptionUpdateManyMutationInput,
-    verdict: { readonly takeStatus: boolean },
+    verdict: Pick<TermModelReadbackVerdict, 'takeStatus' | 'autopayGrace'>,
     provenLimited: boolean,
   ): void {
     const withheld = [
@@ -1737,7 +1767,9 @@ export class RemnawaveWebhookService {
     const why = !verdict.takeStatus
       ? "stamped before the panel's own last change or traffic reset reached Remnawave" +
         (provenLimited ? ' (a failed push; LIMITED taken on the traffic used)' : '')
-      : "the subscription has no end date, and the profile's date is not one of ours";
+      : verdict.autopayGrace !== null && verdict.autopayGrace !== undefined
+        ? "the profile holds the autopay grace, not an end (autopay-grace.util.ts)"
+        : "the subscription has no end date, and the profile's date is not one of ours";
     this.logger.log(
       `Remnawave webhook ${input.normalizedEvent} not taken for subscription ${row.id} (in the term model): ` +
         `${withheld.join(', ')} — ${why}`,

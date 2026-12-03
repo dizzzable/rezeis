@@ -17,12 +17,24 @@
  *
  * Defaults preserve a safe, non-aggressive behaviour: deletion ON with a 3-day
  * grace.
+ *
+ * Beside them, the other side of the same moment — whether the profile is
+ * switched off AT the expiry:
+ *     - `autopayGrace`   — «Отсрочка отключения при автоплатеже» (default ON):
+ *                          while a provider-managed autopay charge is on its
+ *                          way, Remnawave is told the moment the payments sweep
+ *                          gives up on it, not the paid end
+ *                          (`autopay-grace.util.ts`). The panel's own end,
+ *                          its notices and its EXPIRED do not move.
  */
+
+import { AUTOPAY_GRACE_MS } from '../../autopay-grace/autopay-grace.util';
 
 /** Raw JSON shape persisted in the settings column. */
 export interface StoredRemnawaveCleanupSettings {
   deleteEnabled?: boolean;
   graceDays?: number;
+  autopayGrace?: boolean;
 }
 
 /** Effective view returned to the SPA and consumed by the cleanup sweep. */
@@ -31,6 +43,10 @@ export interface RemnawaveCleanupSettingsView {
   readonly deleteEnabled: boolean;
   /** Days to wait AFTER a subscription expires before deleting its profile. */
   readonly graceDays: number;
+  /** «Отсрочка отключения при автоплатеже»: ON unless an operator switched it off. */
+  readonly autopayGrace: boolean;
+  /** The most that grace runs past a paid end, in minutes — the payments sweep's own window; read-only. */
+  readonly autopayGraceMinutes: number;
 }
 
 export const DEFAULT_CLEANUP_GRACE_DAYS = 3;
@@ -52,12 +68,15 @@ export function toRemnawaveCleanupSettingsView(
       typeof stored.graceDays === 'number'
         ? clampInt(stored.graceDays, MIN_GRACE_DAYS, MAX_GRACE_DAYS, DEFAULT_CLEANUP_GRACE_DAYS)
         : DEFAULT_CLEANUP_GRACE_DAYS,
+    autopayGrace: typeof stored.autopayGrace === 'boolean' ? stored.autopayGrace : true,
+    autopayGraceMinutes: Math.round(AUTOPAY_GRACE_MS / 60_000),
   };
 }
 
 export interface RemnawaveCleanupSettingsPatch {
   deleteEnabled?: boolean;
   graceDays?: number;
+  autopayGrace?: boolean;
 }
 
 export function mergeRemnawaveCleanupSettings(
@@ -66,6 +85,7 @@ export function mergeRemnawaveCleanupSettings(
 ): StoredRemnawaveCleanupSettings {
   const next: StoredRemnawaveCleanupSettings = { ...previous };
   if (patch.deleteEnabled !== undefined) next.deleteEnabled = patch.deleteEnabled;
+  if (patch.autopayGrace !== undefined) next.autopayGrace = patch.autopayGrace;
   if (patch.graceDays !== undefined) {
     next.graceDays = clampInt(
       patch.graceDays,

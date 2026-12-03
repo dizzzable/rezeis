@@ -1,11 +1,16 @@
 import { randomBytes } from 'node:crypto';
 
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Prisma, SubscriptionStatus } from '@prisma/client';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { shouldRunSchedules } from '../../common/runtime/process-role.util';
+import {
+  type AutopayGracePushOptions,
+  AutopayGraceService,
+  panelExpiryOf,
+} from '../autopay-grace/autopay-grace.service';
 import { readPlanSecondPart } from '../plans/utils/plan-second-part.util';
 import type { PanelCommandOutcome } from '../remnawave/services/panel-command.executor';
 import { toPanelExpireAt } from '../remnawave/services/panel-expiry';
@@ -31,6 +36,8 @@ const SWEEP_BATCH = 25;
 
 const SECOND_PROFILE_SELECT = {
   id: true,
+  // Whose autopays keep a grace (`panelExpiryOf`).
+  userId: true,
   status: true,
   expiresAt: true,
   deviceLimit: true,
@@ -60,9 +67,16 @@ export class SecondProfileSyncService {
   public constructor(
     private readonly prismaService: PrismaService,
     private readonly panelUsers: PanelUsersClient,
+    /**
+     * The `expireAt` of the second profile: the first profile's, autopay grace
+     * and all (`panelExpiryOf`). `@Optional()` and last for the specs that
+     * build this service positionally; absent, the row's own end.
+     */
+    @Optional() private readonly autopayGrace?: AutopayGraceService,
   ) {}
 
-  public async sync(subscriptionId: string): Promise<void> {
+  /** `options`: what the profile-sync job says about the autopay grace — the first profile's push, told alike. */
+  public async sync(subscriptionId: string, options: AutopayGracePushOptions = {}): Promise<void> {
     const row = await this.read(subscriptionId);
     if (row === null) return;
     const part = readPlanSecondPart(row.secondPart);
@@ -71,8 +85,13 @@ export class SecondProfileSyncService {
       return;
     }
     const strategy = readResetPeriod(row.planSnapshot);
+    // The first profile's expiry, by the same helper: the two parts are one
+    // subscription and end together, the autopay grace included. Left out
+    // only by a push that ends a grace which has already run out by itself
+    // (`autopay-grace.util.ts`); a CREATE then takes the row's own end.
+    const expiry = await panelExpiryOf(this.autopayGrace, row, options);
     const limits = {
-      expireAt: toPanelExpireAt(row.expiresAt),
+      ...(expiry.expireAt === undefined ? {} : { expireAt: expiry.expireAt }),
       // The EFFECTIVE limit, not `part.trafficLimit`: that one is what the plan
       // issued, and a traffic add-on addressed to the second part — or an
       // operator's edit — raises the column, never the snapshot.
@@ -94,6 +113,7 @@ export class SecondProfileSyncService {
         description: `${SECOND_PROFILE_DESCRIPTION_PREFIX}${primary}`,
         ...(disabled ? { status: 'DISABLED' as const } : {}),
         ...limits,
+        expireAt: expiry.expireAt ?? toPanelExpireAt(row.expiresAt),
       });
       if (created.kind === 'ok') {
         await this.link(row, created.data);
@@ -117,7 +137,7 @@ export class SecondProfileSyncService {
         );
       }
       await this.link(row, existing.data);
-      await this.sync(subscriptionId);
+      await this.sync(subscriptionId, options);
       return;
     }
 
@@ -128,7 +148,7 @@ export class SecondProfileSyncService {
           where: { id: row.id },
           data: { secondRemnawaveId: null, secondConfigUrl: null, secondRemnawaveProfileCreatedAt: null },
         });
-        await this.sync(subscriptionId);
+        await this.sync(subscriptionId, options);
         return;
       }
       throw new Error(`Reading the second Remnawave profile ${panelId} of subscription ${row.id} failed: ${describe(current)}`);

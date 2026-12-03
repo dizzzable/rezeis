@@ -483,6 +483,14 @@ export interface RemnawaveCleanupSettings {
   deleteEnabled: boolean;
   /** Days after expiry before a profile is deleted (0–365). */
   graceDays: number;
+  /**
+   * «Отсрочка отключения при автоплатеже»: while a provider-managed autopay
+   * charge is on its way, Remnawave is told the moment the payments sweep gives
+   * up on it, instead of the paid end. ON unless the operator switched it off.
+   */
+  autopayGrace: boolean;
+  /** The most that grace runs past a paid end, in minutes — read-only, the sweep's own window. */
+  autopayGraceMinutes: number;
 }
 
 async function getCleanupSettings(): Promise<RemnawaveCleanupSettings> {

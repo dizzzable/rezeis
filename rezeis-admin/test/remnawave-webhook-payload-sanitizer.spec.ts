@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { RemnawaveWebhookService } from '../src/modules/remnawave/services/remnawave-webhook.service';
+import { autopayGraceEndRange } from '../src/modules/autopay-grace/autopay-grace.util';
 
 /**
  * Remnawave webhook payload sanitization
@@ -281,11 +282,16 @@ describe('RemnawaveWebhookService payload sanitization — user events', () => {
     // states a date, so a row with no end is not in it either: such a row
     // takes no date from Remnawave (`panel-expiry.ts`), and is written apart
     // only when this statement reached no row.
+    // …and a row whose own end lies inside the autopay grace below that date
+    // keeps it: such a date may be the panel's own push while a provider
+    // charge is on its way (`autopay-grace.util.ts`), so the event writes
+    // neither the date nor the EXPIRED derived from it.
     assert.deepEqual(reconciled[0]!.where, {
       OR: [{ remnawaveId: '4821' }, { remnawavePanelId: 4821 }],
       status: { not: 'DELETED' },
       terms: { none: { status: 'ACTIVE' } },
       expiresAt: { not: null },
+      NOT: { expiresAt: autopayGraceEndRange(new Date('2026-08-05T09:00:00.000Z')) },
     });
     assert.equal(reconciled[0]!.data['status'], 'EXPIRED');
     assert.deepEqual(reconciled[0]!.data['expiresAt'], new Date('2026-08-05T09:00:00.000Z'));

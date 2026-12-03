@@ -337,6 +337,9 @@ export const en = {
         graceLabel: 'Delete after (days past expiry)',
         graceHint: 'How many days to wait after a subscription expires before deleting its profile. 0 = delete immediately.',
         disabledNote: 'Deletion is off — Remnawave profiles are left untouched.',
+        autopayGraceLabel: 'Grace before switching off on autopay',
+        autopayGraceHint:
+          'While an autopay charge is on its way, the Remnawave profile is switched off {{minutes}} min after the paid end. The subscription’s own end, its notices and its expiry do not move.',
         winbackConflict:
           'Win-back reminders ({{reminders}}) will not arrive: the subscription is deleted sooner. Set at least {{needed}} here, or turn the deletion off.',
         winbackShort: {

@@ -6,6 +6,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { shouldRunSchedules } from '../../common/runtime/process-role.util';
 import { EVENT_TYPES, SystemEventsService } from '../../common/services/system-events.service';
 import { planNamesMetadata } from '../../common/utils/plan-snapshot.util';
+import { isAutopayGraceDate } from '../autopay-grace/autopay-grace.util';
 import { panelExpiryToLocal } from '../remnawave/services/panel-expiry';
 import { storedIdentityOf } from '../remnawave/services/panel-user-address';
 import { PanelUsersClient } from '../remnawave/services/panel-users.client';
@@ -492,10 +493,28 @@ export class ExpiredProfileCleanupService implements OnApplicationBootstrap {
         continue;
       }
 
+      // A date the panel holds past the row's own end by no more than the grace
+      // is rezeis' OWN autopay grace, not a stale local expiry
+      // (`autopay-grace.util.ts`): it is never healed onto the row, and while
+      // it still runs the profile is serving, so there is nothing to delete
+      // either. Once it has passed, the row's own end is what the sweep decides
+      // on — the deletion branch below — because the grace never moved it.
+      const graceOnly =
+        panelExpiry instanceof Date && isAutopayGraceDate(panelExpiry, expectedExpiresAt);
+      if (graceOnly && panelExpiry instanceof Date && panelExpiry.getTime() > readAt.getTime()) {
+        deferred += 1;
+        deferredKinds.add('autopayGrace');
+        continue;
+      }
+
       // Panel says the subscription is NOT expired past the grace cutoff, or
       // has no end at all — the local `expiresAt` was stale. Self-heal it and
       // skip deletion.
-      if (panelExpiry !== undefined && (panelExpiry === null || panelExpiry.getTime() >= cutoff.getTime())) {
+      if (
+        !graceOnly &&
+        panelExpiry !== undefined &&
+        (panelExpiry === null || panelExpiry.getTime() >= cutoff.getTime())
+      ) {
         // Unless the row is in the term model and a push of rezeis' own is
         // newer than this read — the rule every Remnawave read-back shares
         // (`term-model-readback.ts`). Then the later date is the one that

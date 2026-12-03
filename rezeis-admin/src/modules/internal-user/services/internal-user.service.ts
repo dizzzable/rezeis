@@ -43,6 +43,7 @@ import {
   RemnawaveApiService,
   type PanelUserTraffic,
 } from '../../remnawave/services/remnawave-api.service';
+import { withAutopayGraceKept } from '../../autopay-grace/autopay-grace.util';
 import { panelExpiryToLocal, withLocalOpenEndKept } from '../../remnawave/services/panel-expiry';
 import { panelIdentityWhere } from '../../remnawave/services/remnawave-webhook.service';
 import { panelTrafficLimitToGb } from '../../remnawave/utils/panel-traffic-limit.util';
@@ -1080,10 +1081,20 @@ export class InternalUserService {
     }
     // A subscription with no end shows none: not the profile's date, nor an
     // EXPIRED Remnawave derived from it — the rule every read-back writes by.
+    //
+    // A subscription on the autopay grace shows its OWN end, never the date the
+    // grace gave Remnawave: the cabinet and the bot are told the paid end while
+    // a provider charge is on its way, and once that end has passed they are
+    // told the subscription has ended — the ACTIVE the grace date derives is
+    // not an extension (`autopay-grace.util.ts`).
+    const readAt = new Date();
     return {
       profileName: usage.username,
       trafficUsedGb,
-      overlay: withLocalOpenEndKept(overlay, subscription?.expiresAt),
+      overlay: withLocalOpenEndKept(
+        withAutopayGraceKept(overlay, subscription?.expiresAt, readAt),
+        subscription?.expiresAt,
+      ),
       userTraffic: usage.userTraffic,
       secondary,
     };

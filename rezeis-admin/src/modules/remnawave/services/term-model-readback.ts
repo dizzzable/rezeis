@@ -7,6 +7,10 @@ import {
 } from '@prisma/client';
 
 import { toPanelDeviceLimit, toPanelTrafficLimitBytes } from '../utils/panel-limit-wire.util';
+import {
+  isAutopayGraceDate,
+  withAutopayGraceKept,
+} from '../../autopay-grace/autopay-grace.util';
 import { panelExpiryToLocal, withLocalOpenEndKept } from './panel-expiry';
 import type { RemnawavePanelUser } from './remnawave-api.service';
 
@@ -52,6 +56,14 @@ import type { RemnawavePanelUser } from './remnawave-api.service';
  *    nor an EXPIRED Remnawave derived from one (`keepsOpenEnd`,
  *    `panel-expiry.ts`). A read that states "no end" — the year 2099 — is
  *    `null` like the row's own.
+ *  - THE AUTOPAY GRACE IS NOT AN EXTENSION (`autopay-grace.util.ts`). While a
+ *    provider-managed autopay charge is on its way, the profile is told a date
+ *    up to the grace (`AUTOPAY_GRACE_MS` in `autopay-grace.util.ts`) past the
+ *    row's own end, and every read that
+ *    states that date states the grace. It is not taken — the row keeps its
+ *    end — and neither is the ACTIVE or LIMITED that date derives once that end
+ *    has passed. A stated date within the window is the grace and nothing else:
+ *    no writer of rezeis pushes anything else there.
  *
  * ── The time of a read ─────────────────────────────────────────────────────
  *
@@ -333,6 +345,17 @@ export interface TermModelReadback {
  */
 export type PanelLimitsVerdict = 'IN_STEP' | 'PUT_BACK' | 'OUTRANKED' | 'PROFILE_DELETED' | 'SHARED_PROFILE' | 'UNLINKED';
 
+/**
+ * The autopay grace a read's expiry turned out to be (`isAutopayGraceDate`):
+ * the pair `withAutopayGraceKept` needs, and the reason `takeExpiry` is false.
+ */
+export interface AutopayGraceReadback {
+  /** The row's own end, which the stated date lies past by no more than the grace. */
+  readonly localExpiresAt: Date;
+  /** When the read was made — the instant the row's own end is compared with. */
+  readonly at: Date;
+}
+
 export interface TermModelReadbackVerdict {
   /** False when the panel's own state outranks the read: its expiry is not written. */
   readonly takeExpiry: boolean;
@@ -348,6 +371,13 @@ export interface TermModelReadbackVerdict {
    * Independent of `takeExpiry`, which stays "not outranked".
    */
   readonly keepsOpenEnd: boolean;
+  /**
+   * The read's expiry is the AUTOPAY GRACE, not an end (`autopay-grace.util.ts`):
+   * it is not written, and neither is an ACTIVE/LIMITED Remnawave derived from
+   * it once the row's own end has passed (`withAutopayGraceKept`). `null` on an
+   * ordinary read.
+   */
+  readonly autopayGrace: AutopayGraceReadback | null;
   /**
    * The read is outranked because the latest push of ours FAILED — not queued,
    * not running, not landed after it. The one case where a reader may still
@@ -372,14 +402,24 @@ export async function judgeTermModelReadback(
   const latest = await latestPanelPush(client, input.subscriptionId);
   const outranked = latestPushOutranks(latest, input.readAt);
   const resetSince = await trafficResetOutranksStatus(client, input.subscriptionId, input.readAt);
+  const autopayGrace = autopayGraceOf(input);
   return {
-    takeExpiry: !outranked,
+    takeExpiry: !outranked && autopayGrace === null,
     takeStatus: !outranked && !resetSince,
     keepsOpenEnd: input.localExpiresAt === null && input.statedExpiresAt instanceof Date,
+    autopayGrace,
     // Not when a reset landed since: the counter the read reports is gone.
     outrankedByFailedPush: outranked && latest?.status === SyncJobStatus.FAILED && !resetSince,
     limits: limitsVerdict(input, outranked),
   };
+}
+
+/** The autopay grace this read states, or `null` for an ordinary expiry. */
+function autopayGraceOf(input: TermModelReadback): AutopayGraceReadback | null {
+  const local = input.localExpiresAt;
+  const stated = input.statedExpiresAt;
+  if (!(local instanceof Date) || !(stated instanceof Date)) return null;
+  return isAutopayGraceDate(stated, local) ? { localExpiresAt: local, at: input.readAt } : null;
 }
 
 function limitsVerdict(input: TermModelReadback, outranked: boolean): PanelLimitsVerdict {
@@ -471,11 +511,20 @@ export async function judgePanelRowReadback(
  * A writer's own data for an UPDATE of a row in the term model, less what the
  * verdict withholds: the limits always, the expiry unless `takeExpiry`, the
  * status unless `takeStatus` — and, on a row with no end (`keepsOpenEnd`), a
- * stated date and an EXPIRED derived from it. Every other field goes out as
- * the writer built it.
+ * stated date and an EXPIRED derived from it; on a row whose stated date is the
+ * autopay grace (`autopayGrace`), that date and the ACTIVE/LIMITED it derives
+ * once the row's own end has passed (`withAutopayGraceKept`). Every other field
+ * goes out as the writer built it.
  */
 export function withoutWithheldReadbackFields<T extends object>(data: T, verdict: TermModelReadbackVerdict): T {
-  const { trafficLimit: _limitTraffic, deviceLimit: _limitDevices, expiresAt, status, ...rest } = data as T & {
+  // The grace is applied to the writer's data BEFORE the withholding: the date
+  // it drops is the one `takeExpiry` already refuses, and the status it drops
+  // would otherwise survive as "taken".
+  const graceKept =
+    verdict.autopayGrace === null
+      ? data
+      : withAutopayGraceKept(data, verdict.autopayGrace.localExpiresAt, verdict.autopayGrace.at);
+  const { trafficLimit: _limitTraffic, deviceLimit: _limitDevices, expiresAt, status, ...rest } = graceKept as T & {
     readonly trafficLimit?: unknown;
     readonly deviceLimit?: unknown;
     readonly expiresAt?: unknown;

@@ -16,6 +16,7 @@ import {
 } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { withAutopayGraceKept } from '../../autopay-grace/autopay-grace.util';
 import { clampDiscountPercent } from '../../../common/utils/discount.util';
 import { PointsWalletService } from '../../points/services/points-wallet.service';
 import {
@@ -536,6 +537,9 @@ export class BedolagaImporterService {
       remnawaveId: true,
       trafficLimit: true,
       deviceLimit: true,
+      // The row's own end, which a stated AUTOPAY GRACE must not move
+      // (`autopay-grace.util.ts`).
+      expiresAt: true,
       ...TERM_MODEL_MARKER_SELECT,
     } as const;
     const existing = foreignPanel
@@ -710,7 +714,10 @@ export class BedolagaImporterService {
         readAt: panelLookup.readAt,
         claims: panel === null ? [] : panelProfileClaims(panel),
       });
-      const data = verdict === null ? shared : withoutWithheldReadbackFields(shared, verdict);
+      const data =
+        verdict === null
+          ? withAutopayGraceKept(shared, existing.expiresAt, panelLookup.readAt)
+          : withoutWithheldReadbackFields(shared, verdict);
       await this.prismaService.$transaction(async (tx) => {
         if (sub.is_trial) await lockTrialClaimUser(tx, userId);
         await tx.subscription.update({ where: { id: existing.id }, data });

@@ -86,12 +86,26 @@ function buildService(
       if (condition === undefined) return true;
       if (key === 'OR') return (condition as Row[]).some((arm) => matches(row, arm));
       if (key === 'AND') return (condition as Row[]).every((arm) => matches(row, arm));
+      // The autopay grace's exclusion, and any other Prisma `NOT`: the row is
+      // matched by the inner clause and then negated (`autopay-grace.util.ts`).
+      if (key === 'NOT') return !matches(row, condition as Row);
       // No row here is in the term model: `terms: { none }` holds, `terms: { some }` does not.
       if (key === 'terms') return 'none' in (condition as Row);
       if (condition !== null && typeof condition === 'object' && !(condition instanceof Date)) {
         const filter = condition as Row;
         if ('not' in filter) return filter['not'] === null || typeof filter['not'] !== 'object' ? row[key] !== filter['not'] : row[key] !== null && row[key] !== undefined;
         if ('in' in filter) return (filter['in'] as unknown[]).includes(row[key]);
+        // A range on a date column, as `autopayGraceEndRange` builds one.
+        if ('gte' in filter || 'lt' in filter || 'gt' in filter || 'lte' in filter) {
+          const value = row[key];
+          if (!(value instanceof Date)) return false;
+          const at = value.getTime();
+          if ('gte' in filter && at < (filter['gte'] as Date).getTime()) return false;
+          if ('lt' in filter && at >= (filter['lt'] as Date).getTime()) return false;
+          if ('gt' in filter && at <= (filter['gt'] as Date).getTime()) return false;
+          if ('lte' in filter && at > (filter['lte'] as Date).getTime()) return false;
+          return true;
+        }
         throw new Error(`unsupported filter on ${key}: ${JSON.stringify(condition)}`);
       }
       return row[key] === condition;

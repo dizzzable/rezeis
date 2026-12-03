@@ -14,6 +14,7 @@ import {
 } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { withAutopayGraceKept } from '../../autopay-grace/autopay-grace.util';
 import { PointsWalletService } from '../../points/services/points-wallet.service';
 import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.service';
 import {
@@ -593,6 +594,9 @@ export class StealthnetImporterService {
       remnawaveId: true,
       trafficLimit: true,
       deviceLimit: true,
+      // The row's own end, which a stated AUTOPAY GRACE must not move
+      // (`autopay-grace.util.ts`).
+      expiresAt: true,
       ...TERM_MODEL_MARKER_SELECT,
     } as const;
     const existing = foreignPanel
@@ -739,7 +743,10 @@ export class StealthnetImporterService {
       });
       await this.prismaService.subscription.update({
         where: { id: existing.id },
-        data: verdict === null ? dataShared : withoutWithheldReadbackFields(dataShared, verdict),
+        data:
+          verdict === null
+            ? withAutopayGraceKept(dataShared, existing.expiresAt, panelLookup.readAt)
+            : withoutWithheldReadbackFields(dataShared, verdict),
       });
       // The profile's `createdAt` and `lastTrafficResetAt`, from the user the
       // overlay read — whatever the read-back rule took of the rest.

@@ -30,6 +30,11 @@ import {
 import { UserNotificationsService } from '../../notifications/services/user-notifications.service';
 import { releasePaidTrialClaim } from '../../subscriptions/services/trial-claim-ledger.util';
 import { CHECKOUT_LIFETIME_MS } from '../constants/checkout-lifetime.constant';
+import {
+  DUE_CHARGE_EAGER_FOR_MS,
+  DUE_CHARGE_FIRST_LOOK_MS,
+  DUE_CHARGE_RECHECK_MS,
+} from '../constants/provider-subscription-sweep.constant';
 import type { CabinetView } from '../../reiwa-peers/cabinet-capabilities';
 import {
   PAYMENT_RECONCILIATION_ENQUEUE_FAILED,
@@ -140,10 +145,6 @@ const LIVE_STATUSES: readonly ProviderSubscriptionStatus[] = [
   ProviderSubscriptionStatus.ACTIVE,
   ProviderSubscriptionStatus.PAST_DUE,
 ];
-
-const DUE_CHARGE_FIRST_LOOK_MS = 2 * 60 * 1000;
-const DUE_CHARGE_RECHECK_MS = 5 * 60 * 1000;
-const DUE_CHARGE_EAGER_FOR_MS = 2 * 60 * 60 * 1000;
 
 export function providerSubscriptionSweepWhere(now: number): Prisma.ProviderSubscriptionWhereInput {
   return {

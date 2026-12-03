@@ -3,12 +3,14 @@ import { describe, it } from 'node:test';
 
 import { SubscriptionStatus } from '@prisma/client';
 
+import { AUTOPAY_GRACE_MS } from '../src/modules/autopay-grace/autopay-grace.util';
 import {
   panelAnswerStatusMove,
   readPanelUserStatus,
   type PanelAnswerPush,
 } from '../src/modules/profile-sync/panel-answer-status';
 import {
+  judgeTermModelReadback,
   withoutWithheldReadbackFields,
   type TermModelReadbackVerdict,
 } from '../src/modules/remnawave/services/term-model-readback';
@@ -27,6 +29,16 @@ const PAST = new Date('2026-09-23T12:00:00.000Z');
 
 /** A push that sent no status, for an owner who is not blocked: the common case. */
 const PLAIN: PanelAnswerPush = { sent: null, ownerBlocked: false };
+
+/** A read-back verdict nothing outranks, with the fields each case varies. */
+const verdict = (taken: boolean, keepsOpenEnd = false): TermModelReadbackVerdict => ({
+  takeExpiry: taken,
+  takeStatus: taken,
+  keepsOpenEnd,
+  autopayGrace: null,
+  outrankedByFailedPush: false,
+  limits: taken ? 'IN_STEP' : 'OUTRANKED',
+});
 
 describe('readPanelUserStatus', () => {
   it('reads the four statuses a profile has, as the panel spells them or not', () => {
@@ -128,13 +140,6 @@ describe('withoutWithheldReadbackFields', () => {
     deviceLimit: 7,
     configUrl: 'https://panel.example/sub/1',
   };
-  const verdict = (taken: boolean, keepsOpenEnd = false): TermModelReadbackVerdict => ({
-    takeExpiry: taken,
-    takeStatus: taken,
-    keepsOpenEnd,
-    outrankedByFailedPush: false,
-    limits: taken ? 'IN_STEP' : 'OUTRANKED',
-  });
 
   it('withholds the status with the expiry when the panel’s own push outranks the read', () => {
     assert.deepEqual(withoutWithheldReadbackFields(data, verdict(false)), { configUrl: data.configUrl });
@@ -166,6 +171,68 @@ describe('withoutWithheldReadbackFields', () => {
       withoutWithheldReadbackFields({ ...data, status: LIMITED }, verdict(true, true)),
       { status: LIMITED, configUrl: data.configUrl },
       'LIMITED says nothing about the date',
+    );
+  });
+});
+
+describe('the autopay grace in a read-back', () => {
+  /** No push of rezeis is newer than the read: the verdict is the grace's own. */
+  const prisma = { profileSyncJob: { findFirst: async (): Promise<null> => null } } as never;
+  const GRACE = 60 * 60 * 1000;
+  const graceOf = (end: Date): Date => new Date(end.getTime() + GRACE);
+  const read = (localExpiresAt: Date | null, statedExpiresAt: Date | null, readAt: Date) =>
+    judgeTermModelReadback(prisma, {
+      subscriptionId: 'sub-1',
+      remnawaveId: '4471',
+      columns: { trafficLimit: 100, deviceLimit: 3 },
+      stated: {},
+      readAt,
+      sharedProfile: false,
+      profileDeleted: false,
+      localExpiresAt,
+      statedExpiresAt,
+    });
+
+  it('does not take a stated date that is only the grace, and names it', async () => {
+    const v = await read(PAST, graceOf(PAST), NOW);
+
+    assert.equal(v.takeExpiry, false, 'the grace is not an end');
+    assert.equal(v.takeStatus, true, 'the status the event states is still read');
+    assert.deepEqual(v.autopayGrace, { localExpiresAt: PAST, at: NOW });
+  });
+
+  it('takes a date past the grace window, as it takes every Remnawave extension', async () => {
+    const v = await read(PAST, new Date(PAST.getTime() + AUTOPAY_GRACE_MS + 1), NOW);
+
+    assert.equal(v.takeExpiry, true);
+    assert.equal(v.autopayGrace, null);
+  });
+
+  it('withholds the grace date and the ACTIVE it derives once the row’s own end has passed', () => {
+    const written = withoutWithheldReadbackFields(
+      { status: ACTIVE, expiresAt: graceOf(PAST), configUrl: 'https://panel.example/sub/1' },
+      { ...verdict(true), takeExpiry: false, autopayGrace: { localExpiresAt: PAST, at: NOW } },
+    );
+
+    assert.deepEqual(written, { configUrl: 'https://panel.example/sub/1' });
+  });
+
+  it('keeps a stated EXPIRED, and keeps the status while the row’s own end still runs', () => {
+    assert.deepEqual(
+      withoutWithheldReadbackFields(
+        { status: EXPIRED, expiresAt: graceOf(PAST), configUrl: 'x' },
+        { ...verdict(true), takeExpiry: false, autopayGrace: { localExpiresAt: PAST, at: NOW } },
+      ),
+      { status: EXPIRED, configUrl: 'x' },
+      'the subscription has ended: nothing derives EXPIRED from the date',
+    );
+    assert.deepEqual(
+      withoutWithheldReadbackFields(
+        { status: ACTIVE, expiresAt: graceOf(AHEAD), configUrl: 'x' },
+        { ...verdict(true), takeExpiry: false, autopayGrace: { localExpiresAt: AHEAD, at: NOW } },
+      ),
+      { status: ACTIVE, configUrl: 'x' },
+      'the row still runs: only its date is the grace',
     );
   });
 });

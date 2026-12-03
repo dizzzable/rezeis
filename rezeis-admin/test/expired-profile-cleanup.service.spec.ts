@@ -300,6 +300,82 @@ describe('ExpiredProfileCleanupService', () => {
     assert.equal(events[0]?.[0], EVENT_TYPES.SUBSCRIPTION_SYNCED);
   });
 
+  /**
+   * «ОТСРОЧКА ОТКЛЮЧЕНИЯ ПРИ АВТОПЛАТЕЖЕ» — the panel date a provider autopay
+   * charge keeps the profile alive on is rezeis' OWN push, not a stale local
+   * end (`autopay-grace.util.ts`). Healed onto the row it would be a small
+   * extension, and deleting on it would cut a customer whose charge is on its
+   * way.
+   */
+  it('DEFERS both deletion and self-heal while the panel date is only the autopay grace', async () => {
+    const deletions: DeletionInput[] = [];
+    const updates: unknown[] = [];
+    const end = new Date(Date.now() - 30 * 60_000);
+
+    const service = new ExpiredProfileCleanupService(
+      {
+        subscription: {
+          findMany: async (input: { where: Record<string, unknown> }) => {
+            if (input.where['remnawaveId'] === null) return [];
+            return [candidate({ id: 'sub-grace', remnawaveId: 'rw-grace', expiresAt: end })];
+          },
+          update: async (input: unknown) => {
+            updates.push(input);
+            return {};
+          },
+        },
+      } as never,
+      eventsMock(),
+      settingsMock({ deleteEnabled: true, graceDays: 3 }),
+      // The profile holds an end one hour out — the grace, not the row's own end.
+      panelUsersMock(60 * 60_000),
+      deletionMock(deletions),
+    );
+
+    const count = await service.runSweep();
+
+    assert.equal(count, 0);
+    assert.equal(deletions.length, 0, 'the profile is serving on the grace');
+    assert.equal(updates.length, 0, 'the grace is not the row’s end: nothing to heal to');
+  });
+
+  it('once that grace has passed, deletes on the row’s own end and never heals to the grace', async () => {
+    const deletions: DeletionInput[] = [];
+    const updates: unknown[] = [];
+    // The row's own end: three days and an hour ago — past the 3-day cutoff.
+    const end = new Date(Date.now() - 3 * DAY_MS - 60 * 60_000);
+    // The date the profile still holds: ninety minutes past that end, so still
+    // inside the grace window and still at/after the cutoff — which is exactly
+    // the read the sweep used to adopt as the row's end.
+    const panelOffset = -3 * DAY_MS + 30 * 60_000;
+
+    const service = new ExpiredProfileCleanupService(
+      {
+        subscription: {
+          findMany: async (input: { where: Record<string, unknown> }) => {
+            if (input.where['remnawaveId'] === null) return [];
+            return [candidate({ id: 'sub-grace-past', remnawaveId: 'rw-grace-past', expiresAt: end })];
+          },
+          update: async (input: unknown) => {
+            updates.push(input);
+            return {};
+          },
+        },
+      } as never,
+      eventsMock(),
+      settingsMock({ deleteEnabled: true, graceDays: 3 }),
+      panelUsersMock(panelOffset),
+      deletionMock(deletions),
+    );
+
+    const count = await service.runSweep();
+
+    assert.equal(count, 1);
+    assert.equal(deletions.length, 1);
+    assert.equal(updates.length, 0, 'the grace date never becomes the row’s end');
+    assert.equal(deletions[0]?.expectedExpiresAt.getTime(), end.getTime());
+  });
+
   it('DEFERS deletion (no delete, no self-heal) when the panel is unreachable', async () => {
     const deletions: DeletionInput[] = [];
     const updates: unknown[] = [];
