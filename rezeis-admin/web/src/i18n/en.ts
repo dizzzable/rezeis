@@ -4847,6 +4847,8 @@ export const en = {
           empty: 'No add-on entitlements for this subscription.',
           reverse: 'Reverse',
           reverseAria: 'Reverse entitlement {{id}}',
+          // The second part of a subscription of two parts: the entry is for it, not for the whole subscription.
+          part: 'part “{{label}}” ({{part}})',
         },
         plans: {
           title: 'Device-reduction plans',
@@ -4884,6 +4886,14 @@ export const en = {
         purchases: 'Purchases',
         revenue: 'Revenue',
         uniqueBuyers: 'Unique buyers',
+      },
+      // Purchases bought for one part of a two-part plan (29.11).
+      parts: {
+        title: 'By part of the subscription',
+        subtitle: 'Add-on purchases bought for one part of a two-part plan',
+        primary: 'First part',
+        secondary: 'Second part',
+        unparted: 'No part',
       },
       topBuyers: {
         title: 'Top buyers',

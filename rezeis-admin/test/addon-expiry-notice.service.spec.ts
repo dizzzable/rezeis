@@ -13,6 +13,7 @@ import {
 } from '../src/modules/add-on-entitlements/addon-expiry-notice.constants';
 import { AddOnExpiryNoticeProcessor } from '../src/modules/add-on-entitlements/addon-expiry-notice.processor';
 import {
+  addOnNoticePart,
   addOnNoticeType,
   AddOnExpiryNoticeService,
   decideAddOnNotice,
@@ -415,7 +416,7 @@ describe('which template a notice is sent with', () => {
     assert.equal(
       body('addon_reset_ends_in_3_days').body,
       'Опция «{{addon}}» ({{addonValue}}) к подписке «{{plan}}» действует до сброса трафика {{resetDateTime}}; ' +
-        'после сброса лимит вернётся к тарифу.',
+        'после сброса лимит вернётся к тарифу.{{addonPart}}',
     );
     assert.match(body('addon_reset_ended').body, /закончилась со сбросом трафика \{\{resetDateTime\}\}: лимит вернулся к тарифу/);
     assert.match(body('addon_reset_ends_in_3_days').bodyEn ?? '', /until the traffic reset on \{\{resetDateTime\}\}; after the reset/);
@@ -498,6 +499,74 @@ describe('the words, in the customer’s language', () => {
 
   it('says nothing for a payload without an add-on', () => {
     assert.deepEqual(buildAddOnFacts({ type: undefined, total: undefined, endsAt: undefined }, 'ru'), {});
+  });
+
+  // The owner, 29.11: a notice about an add-on bought for ONE PART of a
+  // two-part subscription names it — otherwise «лимит станет меньше на 50 ГБ»
+  // says nothing about which of the two limits.
+  it('names the part of a two-part subscription the add-on was bought for, and nothing on one part', () => {
+    const endsAt = '2090-03-12T12:00:00.000Z';
+    const ru = buildAddOnFacts({ type: 'EXTRA_TRAFFIC', total: 50, endsAt, part: 'Обход' }, 'ru');
+    assert.equal(ru['addonPart'], '\n\n🏷 Часть тарифа: «Обход».');
+    const en = buildAddOnFacts({ type: 'EXTRA_TRAFFIC', total: 50, endsAt, part: 'Обход' }, 'en');
+    assert.equal(en['addonPart'], '\n\n🏷 Plan part: “Обход”.');
+    // A subscription of one part, and a device add-on: no line at all, so the
+    // sentence reads exactly as it always did.
+    assert.equal(buildAddOnFacts({ type: 'EXTRA_TRAFFIC', total: 50, endsAt }, 'ru')['addonPart'], undefined);
+    assert.equal(buildAddOnFacts({ type: 'EXTRA_DEVICES', total: 2, endsAt, part: '  ' }, 'ru')['addonPart'], undefined);
+    // The shipped texts put it where the sentence ends, so the line stands on
+    // its own and the renewal note keeps its own paragraph.
+    for (const type of [...DATED_NOTICE_TYPES, ...RESET_NOTICE_TYPES]) {
+      if (type.startsWith('addon_devices')) continue;
+      const template = DEFAULT_NOTIFICATION_TEMPLATES.find((entry) => entry.type === type)!;
+      assert.match(template.body, /\{\{addonPart\}\}/, type);
+      assert.match(template.bodyEn ?? '', /\{\{addonPart\}\}/, type);
+    }
+    for (const type of ['addon_devices_ends_in_3_days', 'addon_devices_ended']) {
+      const template = DEFAULT_NOTIFICATION_TEMPLATES.find((entry) => entry.type === type)!;
+      assert.doesNotMatch(template.body, /\{\{addonPart\}\}/, `${type}: devices address no part`);
+    }
+  });
+
+  it('takes the part from the plan that was sold, and only from a traffic add-on', () => {
+    const base = {
+      id: 'e-1',
+      subscriptionId: 's-1',
+      type: AddOnType.EXTRA_TRAFFIC,
+      state: 'ACTIVE' as const,
+      receiptName: '+50 ГБ',
+      totalValue: 50n * 1024n ** 3n,
+      activatedAt: null,
+      expiresAt: new Date('2090-03-12T12:00:00.000Z'),
+      lifetime: AddOnLifetime.UNTIL_SUBSCRIPTION_END,
+      expiryEpoch: null,
+      subscription: {
+        userId: 'u-1',
+        status: 'ACTIVE' as const,
+        expiresAt: null,
+        planSnapshot: { name: 'Два в одном' },
+        trafficLimit: 300,
+        deviceLimit: 3,
+        remnawavePanelUsername: null,
+        secondPart: {
+          internalSquads: ['squad-2'],
+          trafficLimit: 100,
+          primaryLabel: 'Обычные',
+          serverLabel: 'Обход',
+          shownInApp: 'secondary',
+        },
+      },
+    };
+    assert.equal(addOnNoticePart({ ...base, applicabilitySnapshot: { targetPart: 'secondary' } }), 'Обход');
+    // Bought before the parts were told apart: it counts for the first, as it
+    // always did — the rule the cabinet's «Мои доп. услуги» reads.
+    assert.equal(addOnNoticePart(base), 'Обычные');
+    // One part, and devices: nothing to name.
+    assert.equal(addOnNoticePart({ ...base, subscription: { ...base.subscription, secondPart: null } }), null);
+    assert.equal(
+      addOnNoticePart({ ...base, type: AddOnType.EXTRA_DEVICES, applicabilitySnapshot: { targetPart: 'secondary' } }),
+      null,
+    );
   });
 
   it('names the reset — its date, its time and its zone — in the operator’s zone', () => {

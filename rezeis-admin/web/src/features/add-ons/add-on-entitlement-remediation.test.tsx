@@ -57,6 +57,9 @@ const INSPECTION = {
       sourceTransactionId: 'tx-1',
       sourceLineKey: 'line-1',
       catalogRevision: 3,
+      // The part of a two-part subscription this entry was bought for.
+      targetPart: 'secondary',
+      targetPartLabel: 'Обход',
     },
   ],
   projection: {
@@ -194,6 +197,18 @@ describe('add-on entitlement remediation from the Delivery tab', () => {
     await openInspector(user)
 
     expect(api.get).toHaveBeenCalledWith('/admin/add-on-entitlements/subscriptions/sub-1')
+  })
+
+  it('names the part a ledger row was bought for, so two traffic lines are not a duplicate', async () => {
+    const user = userEvent.setup()
+    mockCommands()
+    renderWithProviders(<AddOnEntitlementsTab />)
+
+    await openInspector(user)
+
+    // The plan's own word first, the machine token beside it: the operator
+    // reversing this row is taking traffic off THAT part.
+    expect(screen.getByText('part “Обход” (secondary)')).toBeInTheDocument()
   })
 
   it('will not reverse an entitlement until a confirmation naming it is accepted', async () => {

@@ -31,7 +31,30 @@ interface AddOnsStatsResponse {
     purchases: number
     revenueByCurrency: Record<string, string>
   }>
+  /**
+   * Completed purchases split by the part of a two-part subscription they were
+   * bought for, as the checkout recorded it. `UNPARTED` is a subscription of one
+   * part, a device add-on, and every sale made before the parts were told apart.
+   * Absent from a panel that predates the split — and partial for one that knows
+   * fewer buckets than this page does.
+   */
+  partBreakdown?: Partial<Record<'UNPARTED' | 'PRIMARY' | 'SECONDARY', {
+    purchases: number
+    revenueByCurrency: Record<string, string>
+  }>>
 }
+
+/**
+ * The parts an add-on can be bought for, in the order they are read: the first,
+ * the second, then the purchases that name none. Rendered only when at least
+ * one sale names a part — on an install with no two-part plans this card would
+ * be a row of zeroes.
+ */
+const PART_ROWS = [
+  { key: 'PRIMARY', labelKey: 'addOnsPage.stats.parts.primary', fallback: 'Первая часть' },
+  { key: 'SECONDARY', labelKey: 'addOnsPage.stats.parts.secondary', fallback: 'Вторая часть' },
+  { key: 'UNPARTED', labelKey: 'addOnsPage.stats.parts.unparted', fallback: 'Без части' },
+] as const
 
 function buildQuery(period: StatsPeriod): string {
   const parts: string[] = []
@@ -76,6 +99,21 @@ export function AddOnsStatsTab() {
     timeline: [],
   }
 
+  // Only the split that has something to say: a sale for a part of a two-part
+  // subscription. Anything else is the ordinary tab, unchanged.
+  const partRows = (() => {
+    const breakdown = stats.partBreakdown
+    if (breakdown === undefined) return []
+    const parted = (breakdown.PRIMARY?.purchases ?? 0) + (breakdown.SECONDARY?.purchases ?? 0)
+    if (parted === 0) return []
+    return PART_ROWS.flatMap((row) => {
+      const line = breakdown[row.key]
+      return line === undefined || line.purchases === 0
+        ? []
+        : [{ ...row, purchases: line.purchases, revenueByCurrency: line.revenueByCurrency }]
+    })
+  })()
+
   return (
     <div className="space-y-4">
       <StatsPeriodFilter value={period} onChange={setPeriod} />
@@ -97,6 +135,46 @@ export function AddOnsStatsTab() {
           icon={<Users className="h-4 w-4 text-purple-500" />}
         />
       </div>
+
+      {partRows.length === 0 ? null : (
+        <Card>
+          <CardContent className="p-0">
+            <div className="px-4 py-3 border-b">
+              <p className="text-sm font-semibold">
+                {t('addOnsPage.stats.parts.title', { defaultValue: 'По частям подписки' })}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {t('addOnsPage.stats.parts.subtitle', {
+                  defaultValue: 'Покупки доп. услуг, купленных на определённую часть тарифа из двух частей',
+                })}
+              </p>
+            </div>
+            <div className="divide-y">
+              {partRows.map((row) => (
+                <div
+                  key={row.key}
+                  className="px-4 py-2.5 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">
+                      {t(row.labelKey, { defaultValue: row.fallback })}
+                    </p>
+                    <p className="text-xs font-mono text-muted-foreground">{row.key}</p>
+                  </div>
+                  <div className="flex items-center gap-3 text-xs whitespace-nowrap">
+                    <Badge variant="secondary" className="font-mono">
+                      {row.purchases}
+                    </Badge>
+                    <span className="font-mono text-foreground">
+                      {formatRevenue(row.revenueByCurrency)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardContent className="p-0">

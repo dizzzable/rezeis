@@ -2004,6 +2004,9 @@ export class UserNotificationsService {
           total: payloadRecord['addonTotal'],
           endsAt: payloadRecord['addonEndsAt'],
           resetAt: payloadRecord['addonResetAt'],
+          // The part of a two-part subscription the add-on was bought for: the
+          // shipped texts name it in a line of their own (`{{addonPart}}`).
+          part: payloadRecord['part'],
           timezone: branding.timezone,
         },
         locale === 'en' ? 'en' : 'ru',

@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
+import { entitlementTargetPart, type AddOnTargetPart } from '../domain/add-on-target-part';
 
 export interface EntitlementInspectionRow {
   readonly id: string;
@@ -18,6 +20,20 @@ export interface EntitlementInspectionRow {
   readonly sourceTransactionId: string;
   readonly sourceLineKey: string;
   readonly catalogRevision: number;
+  /**
+   * WHICH PART of a subscription of two parts this entry is for (the owner,
+   * 29.11): `null` on a subscription of one part, and for an add-on that
+   * cannot address a part (devices) — the same rule the customer's «Мои доп.
+   * услуги» reads (`entitlementTargetPart`). Without it two traffic lines of
+   * the same add-on in this ledger look like a duplicate, and the operator
+   * reversing one cannot tell which part's limit it takes away.
+   */
+  readonly targetPart: AddOnTargetPart | null;
+  /**
+   * What that part is called in the plan («Обход», «Обычные»), for the
+   * operator to read instead of the machine word; `null` with `targetPart`.
+   */
+  readonly targetPartLabel: string | null;
 }
 
 export interface ProjectionInspection {
@@ -88,7 +104,7 @@ export class AddOnEntitlementInspectionService {
   public constructor(private readonly prismaService: PrismaService) {}
 
   public async inspectSubscription(subscriptionId: string): Promise<SubscriptionEntitlementInspection> {
-    const [entitlements, projection, incidents, plans] = await Promise.all([
+    const [entitlements, projection, incidents, plans, subscription] = await Promise.all([
       this.prismaService.addOnEntitlement.findMany({
         where: { subscriptionId },
         orderBy: { purchasedAt: 'desc' },
@@ -108,6 +124,9 @@ export class AddOnEntitlementInspectionService {
           sourceTransactionId: true,
           sourceLineKey: true,
           catalogRevision: true,
+          // Where the part a purchase was made for is kept: the capture's own
+          // snapshot, which the ledger never rewrites.
+          applicabilitySnapshot: true,
         },
       }),
       this.prismaService.subscriptionEffectiveProjection.findUnique({
@@ -140,27 +159,45 @@ export class AddOnEntitlementInspectionService {
           lastErrorCode: true,
         },
       }),
+      // The part labels the plan gave, for the rows below: «Обход», «Обычные».
+      // A subscription of one part has no `secondPart`, and no row is labelled.
+      this.prismaService.subscription.findUnique({
+        where: { id: subscriptionId },
+        select: { secondPart: true },
+      }),
     ]);
+
+    const secondPart = readPlanSecondPart(subscription?.secondPart ?? null);
 
     return {
       subscriptionId,
-      entitlements: entitlements.map((row) => ({
-        id: row.id,
-        type: row.type,
-        state: row.state,
-        lifetime: row.lifetime,
-        valuePerUnit: row.valuePerUnit,
-        totalValue: row.totalValue.toString(),
-        currency: row.currency,
-        totalAmount: row.totalAmount.toString(),
-        purchasedAt: row.purchasedAt.toISOString(),
-        activatedAt: row.activatedAt?.toISOString() ?? null,
-        expiresAt: row.expiresAt?.toISOString() ?? null,
-        terminalReason: row.terminalReason,
-        sourceTransactionId: row.sourceTransactionId,
-        sourceLineKey: row.sourceLineKey,
-        catalogRevision: row.catalogRevision,
-      })),
+      entitlements: entitlements.map((row) => {
+        const targetPart = entitlementTargetPart(row, subscription?.secondPart ?? null) ?? null;
+        return {
+          id: row.id,
+          type: row.type,
+          state: row.state,
+          lifetime: row.lifetime,
+          valuePerUnit: row.valuePerUnit,
+          totalValue: row.totalValue.toString(),
+          currency: row.currency,
+          totalAmount: row.totalAmount.toString(),
+          purchasedAt: row.purchasedAt.toISOString(),
+          activatedAt: row.activatedAt?.toISOString() ?? null,
+          expiresAt: row.expiresAt?.toISOString() ?? null,
+          terminalReason: row.terminalReason,
+          sourceTransactionId: row.sourceTransactionId,
+          sourceLineKey: row.sourceLineKey,
+          catalogRevision: row.catalogRevision,
+          targetPart,
+          targetPartLabel:
+            targetPart === null || secondPart === null
+              ? null
+              : targetPart === 'secondary'
+                ? secondPart.serverLabel
+                : secondPart.primaryLabel,
+        };
+      }),
       projection:
         projection === null
           ? null

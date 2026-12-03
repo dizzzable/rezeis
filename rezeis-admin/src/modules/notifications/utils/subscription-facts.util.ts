@@ -233,6 +233,13 @@ export interface AddOnFactsInput {
    * counter goes back to zero. Absent for every other add-on.
    */
   readonly resetAt?: unknown;
+  /**
+   * The part of a subscription of two parts the purchase was made for, as the
+   * plan calls it («Обход»). Absent for a subscription of one part and for a
+   * device add-on — and the line below then prints nothing at all, not an empty
+   * pair of quotes.
+   */
+  readonly part?: unknown;
   /** IANA zone the operator configured. Falls back to UTC. */
   readonly timezone?: string | null;
 }
@@ -265,6 +272,12 @@ function devicesWord(count: number, locale: NotificationLocaleTag): string {
  * `{{resetDate}}`, `{{resetTime}}`, `{{resetZone}}` — the zone named, «по
  * Москве» (the owner, 25.09.2026: a reset time is never printed without its
  * zone) — and `{{resetDateTime}}`, «1 октября в 03:20 по Москве».
+ *
+ * `{{addonPart}}` is the LINE naming the part of a two-part subscription the
+ * add-on was bought for, and nothing at all when it names none: it carries its
+ * own blank line, so the shipped texts append it as a whole (`…меньше на
+ * {{addonAmount}}.{{addonPart}}`) and an install whose customer has one part
+ * prints the sentence it always did.
  */
 export function buildAddOnFacts(input: AddOnFactsInput, locale: NotificationLocaleTag): Record<string, string> {
   const out: Record<string, string> = {};
@@ -291,6 +304,11 @@ export function buildAddOnFacts(input: AddOnFactsInput, locale: NotificationLoca
     out['resetTime'] = formatTime(reset, zone);
     out['resetZone'] = zonePhrase(zone, reset, locale);
     out['resetDateTime'] = `${out['resetDate']} ${WORDS[locale].at} ${out['resetTime']} ${out['resetZone']}`;
+  }
+  const part = typeof input.part === 'string' && input.part.trim().length > 0 ? input.part.trim() : null;
+  if (part !== null) {
+    out['addonPart'] =
+      locale === 'en' ? `\n\n🏷 Plan part: “${part}”.` : `\n\n🏷 Часть тарифа: «${part}».`;
   }
   return out;
 }

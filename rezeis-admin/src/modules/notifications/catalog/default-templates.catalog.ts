@@ -838,11 +838,11 @@ const ADD_ON_TEMPLATES: ReadonlyArray<DefaultNotificationTemplate> = [
     titleEn: '⏳ Extra traffic ends in 3 days',
     body:
       'Опция «{{addon}}» ({{addonValue}}) к подписке «{{plan}}» действует до {{endsDateTime}}. ' +
-      'После этого лимит трафика станет меньше на {{addonAmount}}.' +
+      'После этого лимит трафика станет меньше на {{addonAmount}}.{{addonPart}}' +
       ADD_ON_RENEWAL_RU,
     bodyEn:
       'The add-on “{{addon}}” ({{addonValue}}) to your “{{plan}}” subscription runs until {{endsDateTime}}. ' +
-      'After that, your traffic limit goes down by {{addonAmount}}.' +
+      'After that, your traffic limit goes down by {{addonAmount}}.{{addonPart}}' +
       ADD_ON_RENEWAL_EN,
     buttons: ADD_ON_BUTTONS,
   },
@@ -852,10 +852,10 @@ const ADD_ON_TEMPLATES: ReadonlyArray<DefaultNotificationTemplate> = [
     titleEn: '⌛ Extra traffic has ended',
     body:
       'Опция «{{addon}}» ({{addonValue}}) к подписке «{{plan}}» закончилась {{endsDateTime}}: ' +
-      'лимит трафика стал меньше на {{addonAmount}}.\n\nЕё можно купить снова.',
+      'лимит трафика стал меньше на {{addonAmount}}.{{addonPart}}\n\nЕё можно купить снова.',
     bodyEn:
       'The add-on “{{addon}}” ({{addonValue}}) to your “{{plan}}” subscription ended on {{endsDateTime}}: ' +
-      'your traffic limit went down by {{addonAmount}}.\n\nYou can buy it again.',
+      'your traffic limit went down by {{addonAmount}}.{{addonPart}}\n\nYou can buy it again.',
     buttons: ADD_ON_BUTTONS,
   },
   {
@@ -866,10 +866,10 @@ const ADD_ON_TEMPLATES: ReadonlyArray<DefaultNotificationTemplate> = [
     titleEn: '⏳ Extra traffic ends in 3 days',
     body:
       'Опция «{{addon}}» ({{addonValue}}) к подписке «{{plan}}» действует до сброса трафика {{resetDateTime}}; ' +
-      'после сброса лимит вернётся к тарифу.',
+      'после сброса лимит вернётся к тарифу.{{addonPart}}',
     bodyEn:
       'The add-on “{{addon}}” ({{addonValue}}) to your “{{plan}}” subscription runs until the traffic reset on ' +
-      '{{resetDateTime}}; after the reset, your traffic limit goes back to your plan’s.',
+      '{{resetDateTime}}; after the reset, your traffic limit goes back to your plan’s.{{addonPart}}',
     buttons: ADD_ON_BUTTONS,
   },
   {
@@ -878,10 +878,10 @@ const ADD_ON_TEMPLATES: ReadonlyArray<DefaultNotificationTemplate> = [
     titleEn: '⌛ Extra traffic has ended',
     body:
       'Опция «{{addon}}» ({{addonValue}}) к подписке «{{plan}}» закончилась со сбросом трафика {{resetDateTime}}: ' +
-      'лимит вернулся к тарифу.\n\nЕё можно купить снова.',
+      'лимит вернулся к тарифу.{{addonPart}}\n\nЕё можно купить снова.',
     bodyEn:
       'The add-on “{{addon}}” ({{addonValue}}) to your “{{plan}}” subscription ended with the traffic reset on ' +
-      '{{resetDateTime}}: your traffic limit is back to your plan’s.\n\nYou can buy it again.',
+      '{{resetDateTime}}: your traffic limit is back to your plan’s.{{addonPart}}\n\nYou can buy it again.',
     buttons: ADD_ON_BUTTONS,
   },
   {

@@ -28,9 +28,11 @@ import {
 } from '../addon-expiry-notice.constants';
 import { readAddOnRolloutFlags } from '../add-on-rollout.config';
 import { entitlementEndBound } from '../domain/add-on-lifetime';
+import { entitlementTargetPart } from '../domain/add-on-target-part';
 import { RESET_EXPIRY_MARGIN_MS } from '../domain/reset-cycle-policy';
 import { LAPSED_TERM_WINDOW_MS } from '../domain/term-window';
 import { AddOnSwitchesService } from '../switches/add-on-switches.service';
+import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
 
 /** The two moments a customer is told about: three days before the end, and the end. */
 export type AddOnNoticeMoment = 'endsSoon' | 'ended';
@@ -460,6 +462,9 @@ export class AddOnExpiryNoticeService implements BeforeApplicationShutdown {
         activatedAt: true,
         expiresAt: true,
         lifetime: true,
+        // Where the part the purchase was made for is kept, for the notice to
+        // name it (the owner, 29.11).
+        applicabilitySnapshot: true,
         expiryEpoch: { select: { startsAt: true, plannedEndsAt: true } },
         subscription: {
           select: {
@@ -470,6 +475,8 @@ export class AddOnExpiryNoticeService implements BeforeApplicationShutdown {
             trafficLimit: true,
             deviceLimit: true,
             remnawavePanelUsername: true,
+            // The plan's own part labels: «Обход», «Обычные».
+            secondPart: true,
           },
         },
       },
@@ -498,7 +505,7 @@ export class AddOnExpiryNoticeService implements BeforeApplicationShutdown {
               ? await this.notifications.createInTransaction(tx, {
                   userId: row.subscription.userId,
                   type,
-                  payload: noticePayload(row),
+                  payload: noticePayload(row, addOnNoticePart(row)),
                 })
               : null;
           const claimed = await tx.addOnEntitlementEvent.createMany({
@@ -787,6 +794,12 @@ export interface AddOnNoticeRow {
   readonly activatedAt: Date | null;
   readonly expiresAt: Date | null;
   readonly lifetime: AddOnLifetime;
+  /**
+   * WHERE THE PART IS KEPT: the capture's own snapshot, `targetPart` inside it
+   * on a subscription of two parts. Optional on this type because
+   * `decideAddOnNotice` reads neither — the notice path selects it.
+   */
+  readonly applicabilitySnapshot?: unknown;
   /** The reset cycle the add-on is bound to; `null` for one bound to none. */
   readonly expiryEpoch: { readonly startsAt: Date; readonly plannedEndsAt: Date } | null;
   readonly subscription: {
@@ -797,6 +810,8 @@ export interface AddOnNoticeRow {
     readonly trafficLimit: number | null;
     readonly deviceLimit: number;
     readonly remnawavePanelUsername: string | null;
+    /** The plan's part labels; read only to name the part in the notice. */
+    readonly secondPart?: unknown;
   };
 }
 
@@ -831,13 +846,33 @@ export function decideAddOnNotice(
 }
 
 /**
+ * WHICH PART the add-on was bought for, as the plan calls it — or `null` when
+ * it was bought for no part in particular (a subscription of one part, a device
+ * add-on). One rule with the customer's «Мои доп. услуги» and the operator's
+ * inspector (`entitlementTargetPart`); the label comes from the subscription's
+ * own `secondPart`, never from the plan as it is today.
+ */
+export function addOnNoticePart(row: AddOnNoticeRow): string | null {
+  const part = readPlanSecondPart(row.subscription.secondPart ?? null);
+  if (part === null) return null;
+  const target = entitlementTargetPart(
+    { type: row.type, applicabilitySnapshot: row.applicabilitySnapshot },
+    row.subscription.secondPart ?? null,
+  );
+  if (target === undefined) return null;
+  return target === 'secondary' ? part.serverLabel : part.primaryLabel;
+}
+
+/**
  * What the notice's words are made from, as raw facts — the renderer turns them
  * into words in the customer's language (`buildAddOnFacts`,
  * `buildSubscriptionFacts`). `subscriptionId` is what «Купить снова», the push
  * and the cabinet's feed open the add-on page on. `addonResetAt` — only for an
  * add-on that ends with the traffic reset — is the reset the texts name.
+ * `part` — the part's label, when the add-on was bought for one of two parts;
+ * the shipped texts print it in a line of their own (`{{addonPart}}`).
  */
-function noticePayload(row: AddOnNoticeRow): Record<string, unknown> {
+function noticePayload(row: AddOnNoticeRow, part: string | null): Record<string, unknown> {
   const plan = planNameOf(row.subscription.planSnapshot);
   const resetAt = trafficResetEndOf(row);
   return {
@@ -852,6 +887,7 @@ function noticePayload(row: AddOnNoticeRow): Record<string, unknown> {
         : Number(row.totalValue),
     addonEndsAt: row.expiresAt?.toISOString() ?? null,
     ...(resetAt === null ? {} : { addonResetAt: resetAt.toISOString() }),
+    ...(part === null ? {} : { part }),
     plan,
     planName: plan,
     expiresAt: row.subscription.expiresAt?.toISOString() ?? null,
