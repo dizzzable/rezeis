@@ -513,22 +513,44 @@ export class WebAuthService {
       throw new UnauthorizedException('Invalid login or password');
     }
 
+    // Read inside the transaction below, acted on after it: a correct password
+    // that the link still refuses (an account the operator has to merge) must
+    // not rewrite the credential row. A holder object rather than a plain `let`:
+    // TypeScript narrows a local assigned only inside a callback to `null` and
+    // then refuses every read of it.
+    const rehash: {
+      current: {
+        readonly webAccountId: string;
+        readonly storedPasswordHash: string;
+        readonly legacy: boolean;
+      } | null;
+    } = { current: null };
+
     const outcome = await this.prismaService.$transaction(async (tx) => {
       // 1. Verify credentials → resolve the target web account / user.
       const webAccount = await tx.webAccount.findUnique({
         where: { loginNormalized },
-        select: { userId: true, passwordHash: true },
+        select: { id: true, userId: true, passwordHash: true },
       });
       if (webAccount === null || webAccount.passwordHash === null) {
         throw new UnauthorizedException('Invalid login or password');
       }
-      const ok = await this.passwordHashService.verifyPassword({
+      // The password in the clear, with the legacy digest beside it from a
+      // client that still computes one — the account may not have been through
+      // the plain-text sign-in yet.
+      const verified = await this.verifyRequestPassword({
         plainTextPassword: input.password,
+        legacyDigest: input.passwordHash ?? null,
         passwordHash: webAccount.passwordHash,
       });
-      if (!ok) {
+      if (!verified.ok) {
         throw new UnauthorizedException('Invalid login or password');
       }
+      rehash.current = {
+        webAccountId: webAccount.id,
+        storedPasswordHash: webAccount.passwordHash,
+        legacy: verified.legacy,
+      };
 
       const target = await tx.user.findUnique({
         where: { id: webAccount.userId },
@@ -575,6 +597,16 @@ export class WebAuthService {
     });
 
     if (outcome.status === 'linked') {
+      // A correct password, and the link went through: this is the moment the
+      // plain text is in hand, so the row is upgraded exactly as a sign-in does.
+      if (rehash.current !== null) {
+        await this.upgradePasswordHashIfNeeded({
+          webAccountId: rehash.current.webAccountId,
+          storedPasswordHash: rehash.current.storedPasswordHash,
+          plainTextPassword: input.password,
+          rewriteRegardless: rehash.current.legacy,
+        });
+      }
       this.systemEventsService.info(
         EVENT_TYPES.USER_TELEGRAM_LINKED,
         'USER',
@@ -589,6 +621,14 @@ export class WebAuthService {
       return { status: 'linked', userId: outcome.userId };
     }
     if (outcome.status === 'already_linked') {
+      if (rehash.current !== null) {
+        await this.upgradePasswordHashIfNeeded({
+          webAccountId: rehash.current.webAccountId,
+          storedPasswordHash: rehash.current.storedPasswordHash,
+          plainTextPassword: input.password,
+          rewriteRegardless: rehash.current.legacy,
+        });
+      }
       return { status: 'already_linked', userId: outcome.userId };
     }
     return { status: outcome.status };
@@ -941,17 +981,22 @@ export class WebAuthService {
       }
       throw new UnauthorizedException('Invalid login or password');
     }
-    const ok = await this.passwordHashService.verifyPassword({
+    const verified = await this.verifyRequestPassword({
       plainTextPassword: input.password,
+      legacyDigest: input.passwordHash ?? null,
       passwordHash: webAccount.passwordHash,
     });
-    if (!ok) {
+    if (!verified.ok) {
       throw new UnauthorizedException('Invalid login or password');
     }
     await this.upgradePasswordHashIfNeeded({
       webAccountId: webAccount.id,
       storedPasswordHash: webAccount.passwordHash,
       plainTextPassword: input.password,
+      // The digest answered: the row holds `scrypt(sha256(password))`, the shape
+      // this change exists to retire. It is re-saved whether or not its scrypt
+      // parameters are already current.
+      rewriteRegardless: verified.legacy,
     });
     return {
       userId: webAccount.userId,
@@ -979,6 +1024,45 @@ export class WebAuthService {
       },
       smtpOn,
     );
+  }
+
+  /**
+   * Verifies the password of a request that may carry the old digest beside it.
+   *
+   * ONE branch, in one place: a call that carries no digest — every client that
+   * knows better, and every test double ever written for this service — is
+   * verified exactly as it always was, with no second derivation and no new
+   * method to stub. The combined rule (`verifyPasswordOrLegacyDigest`) runs only
+   * when a digest actually arrived.
+   *
+   * AND ONLY WHEN THE PAIR AGREES: a digest that is not `sha256(plainText)` is
+   * ignored, never believed. Believing it is what would let a captured digest be
+   * re-saved from a text of the sender's choosing — see `matchesDigest`.
+   */
+  private async verifyRequestPassword(input: {
+    readonly plainTextPassword: string;
+    readonly legacyDigest?: string | null;
+    readonly passwordHash: string;
+  }): Promise<{ readonly ok: boolean; readonly legacy: boolean }> {
+    const digest = input.legacyDigest;
+    if (
+      digest === undefined ||
+      digest === null ||
+      !this.passwordHashService.matchesDigest(input.plainTextPassword, digest)
+    ) {
+      return {
+        ok: await this.passwordHashService.verifyPassword({
+          plainTextPassword: input.plainTextPassword,
+          passwordHash: input.passwordHash,
+        }),
+        legacy: false,
+      };
+    }
+    return this.passwordHashService.verifyPasswordOrLegacyDigest({
+      plainTextPassword: input.plainTextPassword,
+      legacyDigest: digest,
+      passwordHash: input.passwordHash,
+    });
   }
 
   /**
@@ -1021,8 +1105,15 @@ export class WebAuthService {
     readonly webAccountId: string;
     readonly storedPasswordHash: string;
     readonly plainTextPassword: string;
+    /**
+     * Re-save even when the cost is current. Set when the row was verified
+     * through the legacy digest: its parameters can already be the highest this
+     * product mints, and the row is still `scrypt(sha256(password))` — the shape
+     * whose digest is itself a credential. Cost alone cannot see that.
+     */
+    readonly rewriteRegardless?: boolean;
   }): Promise<void> {
-    if (!this.passwordHashService.needsRehash(input.storedPasswordHash, 'subscriber')) {
+    if (input.rewriteRegardless !== true && !this.passwordHashService.needsRehash(input.storedPasswordHash, 'subscriber')) {
       return;
     }
     try {
@@ -1036,7 +1127,9 @@ export class WebAuthService {
       });
       if (count > 0) {
         this.logger.log(
-          `Re-hashed the password of web account ${input.webAccountId} at the current subscriber scrypt work factor`,
+          input.rewriteRegardless === true
+            ? `Re-saved the password of web account ${input.webAccountId} from the plain text, retiring its digest-derived hash`
+            : `Re-hashed the password of web account ${input.webAccountId} at the current subscriber scrypt work factor`,
         );
       }
     } catch (error) {
@@ -1059,11 +1152,17 @@ export class WebAuthService {
     if (webAccount === null || webAccount.passwordHash === null) {
       throw new NotFoundException('Web account not found');
     }
-    const ok = await this.passwordHashService.verifyPassword({
+    // The current password arrives in plain text, with the legacy digest beside
+    // it from a client that still computes one: an account whose row is still
+    // `scrypt(sha256(currentPassword))` can change its password, and the write
+    // below stores the NEW one in the plain-text shape either way
+    // (`verifyPasswordOrLegacyDigest`).
+    const current = await this.verifyRequestPassword({
       plainTextPassword: input.currentPassword,
+      legacyDigest: input.currentPasswordHash ?? null,
       passwordHash: webAccount.passwordHash,
     });
-    if (!ok) {
+    if (!current.ok) {
       throw new UnauthorizedException('Invalid current password');
     }
     const newPasswordHash = await this.passwordHashService.hashPassword({

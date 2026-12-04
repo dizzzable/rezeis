@@ -24,7 +24,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { randomBytes, scrypt } from 'node:crypto';
+import { createHash, randomBytes, scrypt } from 'node:crypto';
 import { describe, it } from 'node:test';
 
 import { PasswordHashService } from '../src/modules/auth/services/password-hash.service';
@@ -86,6 +86,13 @@ function buildHarness(
     },
     verifyPassword: (input: { plainTextPassword: string; passwordHash: string }) =>
       real.verifyPassword(input),
+    verifyPasswordOrLegacyDigest: (input: {
+      plainTextPassword: string;
+      legacyDigest?: string | null;
+      passwordHash: string;
+    }) => real.verifyPasswordOrLegacyDigest(input),
+    matchesDigest: (plainTextPassword: string, digest: string) =>
+      real.matchesDigest(plainTextPassword, digest),
     needsRehash: (passwordHash: string, audience: 'admin' | 'subscriber') => {
       needsRehashAudiences.push(audience);
       return real.needsRehash(passwordHash, audience);
@@ -290,5 +297,120 @@ describe('a correct subscriber sign-in upgrades a password stored below the curr
       telegramLinked: true,
       emailVerified: true,
     });
+  });
+});
+
+/**
+ * THE OLD SHAPE STOPS WORKING (owner, 04.12.2026, from the fork's report).
+ *
+ * The cabinet used to send `sha256(password)` INSTEAD of the password, and the
+ * row holds `scrypt(sha256(password))` — so a captured request, being the
+ * credential, could be replayed. The cabinet sends the password now, with the
+ * digest beside it for accounts that have not been through this path yet. The
+ * old shape is then re-saved from the clear text, and the digest stops opening
+ * the account.
+ */
+describe('a sign-in that carries the old digest retires it', () => {
+  const digestOf = (password: string): string =>
+    createHash('sha256').update(password).digest('hex');
+
+  it('re-saves the digest-derived row from the clear text, even though its cost is current', async () => {
+    const DIGEST = digestOf(PASSWORD);
+    // The digest-derived row at TODAY's parameters: `needsRehash` would say no,
+    // which is exactly why the rewrite cannot be left to the cost check.
+    const stored = await new PasswordHashService().hashPassword({
+      plainTextPassword: DIGEST,
+      audience: 'subscriber',
+    });
+    const harness = buildHarness(stored);
+
+    const result = await harness.service.login({
+      login: LOGIN,
+      password: PASSWORD,
+      passwordHash: DIGEST,
+    });
+
+    assert.equal(result.userId, 'user-1', 'the sign-in itself did not succeed');
+    assert.equal(harness.updateManyCalls.length, 1, 'the digest-derived row was left in place');
+    const written = String(harness.updateManyCalls[0].data['passwordHash']);
+    const hasher = new PasswordHashService();
+    assert.equal(
+      await hasher.verifyPassword({ plainTextPassword: PASSWORD, passwordHash: written }),
+      true,
+      'the row no longer verifies the password the customer typed',
+    );
+    assert.equal(
+      await hasher.verifyPassword({ plainTextPassword: DIGEST, passwordHash: written }),
+      false,
+      'the digest still opens the account — a captured request is still a password',
+    );
+  });
+
+  it('leaves a plain-text row alone when the digest is merely carried along', async () => {
+    // The new cabinet always sends both. A row already stored from the text is
+    // verified by the text, and nothing is derived a second time.
+    const stored = await new PasswordHashService().hashPassword({
+      plainTextPassword: PASSWORD,
+      audience: 'subscriber',
+    });
+    const harness = buildHarness(stored);
+
+    await harness.service.login({ login: LOGIN, password: PASSWORD, passwordHash: digestOf(PASSWORD) });
+
+    assert.deepEqual(harness.updateManyCalls, [], 'a current row was rewritten for nothing');
+  });
+
+  it('refuses a wrong password whether or not a well-formed digest came with it', async () => {
+    const DIGEST = digestOf(PASSWORD);
+    const stored = await new PasswordHashService().hashPassword({
+      plainTextPassword: DIGEST,
+      audience: 'subscriber',
+    });
+    const harness = buildHarness(stored);
+
+    // The digest is the RIGHT one, but it was presented beside the wrong text:
+    // the pair disagrees, so the digest is not believed at all
+    // (`matchesDigest`). Otherwise the row would have been re-saved from the
+    // attacker's text — a takeover from a captured digest.
+    await assert.rejects(
+      harness.service.login({ login: LOGIN, password: 'not-the-password', passwordHash: DIGEST }),
+      /Invalid login or password/,
+    );
+    assert.deepEqual(harness.updateManyCalls, [], 'a failed sign-in wrote to the password hash');
+  });
+
+  it('still signs in a cabinet older than the change, which sends only the digest', async () => {
+    // The old wire put the digest IN the password field, with nothing beside it.
+    // That keeps working while the row is digest-derived — and nothing is
+    // re-saved, because there is no clear text to re-save from.
+    const DIGEST = digestOf(PASSWORD);
+    const stored = await new PasswordHashService().hashPassword({
+      plainTextPassword: DIGEST,
+      audience: 'subscriber',
+    });
+    const harness = buildHarness(stored);
+
+    const result = await harness.service.login({ login: LOGIN, password: DIGEST });
+
+    assert.equal(result.userId, 'user-1');
+    assert.deepEqual(
+      harness.updateManyCalls,
+      [],
+      'a digest-only sign-in re-saved the row from the digest, which changes nothing',
+    );
+  });
+
+  it('spends no second derivation on a digest that is not one', async () => {
+    const stored = await new PasswordHashService().hashPassword({
+      plainTextPassword: 'x'.repeat(64),
+      audience: 'subscriber',
+    });
+    const harness = buildHarness(stored);
+
+    await assert.rejects(
+      harness.service.login({ login: LOGIN, password: PASSWORD, passwordHash: 'x'.repeat(63) }),
+      /Invalid login or password/,
+    );
+    assert.deepEqual(harness.updateManyCalls, []);
   });
 });

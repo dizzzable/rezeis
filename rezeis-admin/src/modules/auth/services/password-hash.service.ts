@@ -1,10 +1,17 @@
 import { Injectable } from '@nestjs/common';
-import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 
 const HASH_KEY_LENGTH: number = 64;
 const SALT_LENGTH: number = 16;
 const HASH_DELIMITER: string = '$';
 const HASH_PREFIX: string = 'scrypt';
+
+/**
+ * What a client that predates the plain-text wire sends beside the password:
+ * the hex SHA-256 of it. Checked before it is spent on a scrypt derivation, so
+ * a request cannot make the server derive against an arbitrary string.
+ */
+const LEGACY_DIGEST_PATTERN: RegExp = /^[a-f0-9]{64}$/i;
 
 export interface ScryptParametersInterface {
   readonly cost: number;
@@ -256,6 +263,72 @@ export class PasswordHashService {
       return false;
     }
     return timingSafeEqual(derivedHash, parsedHash.hashBuffer);
+  }
+
+  /**
+   * Whether `digest` really is the hex SHA-256 of `plainTextPassword`.
+   *
+   * THE PAIR MUST BE CONSISTENT BEFORE THE DIGEST IS BELIEVED (04.12.2026).
+   * A sign-in that carries both is trusted to let the server retire a
+   * digest-derived row by re-saving it from the clear text. Without this check
+   * that trust is a takeover: whoever captured a digest — which is what the old
+   * wire leaked — could present it beside ANY text, pass the digest fallback,
+   * and have the row rewritten as a hash of their own string, which they alone
+   * know. A pair that disagrees is therefore not a fallback at all: the digest is
+   * ignored and the clear text is verified on its own.
+   */
+  public matchesDigest(plainTextPassword: string, digest: string): boolean {
+    if (!LEGACY_DIGEST_PATTERN.test(digest)) return false;
+    const computed = createHash('sha256').update(plainTextPassword, 'utf8').digest('hex');
+    return computed === digest.toLowerCase();
+  }
+
+  /**
+   * Verifies a sign-in password that may arrive in EITHER of the two shapes the
+   * product has ever put on the wire, and says which one answered.
+   *
+   * THE OLD SHAPE WAS THE CREDENTIAL. The cabinet used to compute
+   * `sha256(password)` in the browser and send only that; the server stored
+   * `scrypt(sha256(password))`. Nothing in that arrangement proves the person
+   * knows the password: the digest IS the password, so a captured request can
+   * be replayed. The cure is to send the password itself (inside TLS) and store
+   * `scrypt(password)` — which the sign-in paths now do.
+   *
+   * One row cannot tell which shape it holds: `scrypt(password)` and
+   * `scrypt(sha256(password))` are the same format. So both are tried, in the
+   * order that keeps the NEW one cheap: the plain text first, and the legacy
+   * digest only when a caller still sent one and the plain text did not match.
+   * `legacy: true` then tells the caller the row still holds the digest-derived
+   * key and must be re-saved from the plain text — after which the bare digest
+   * no longer opens the account, which is the whole point.
+   *
+   * A request carrying only the digest (a client older than this change) keeps
+   * signing in while its row is still legacy; it cannot once the account has
+   * been through a sign-in that sent the password.
+   */
+  public async verifyPasswordOrLegacyDigest(input: {
+    readonly plainTextPassword: string;
+    /** `sha256(password)` from a client that still computes it; absent otherwise. */
+    readonly legacyDigest?: string | null;
+    readonly passwordHash: string;
+  }): Promise<{ readonly ok: boolean; readonly legacy: boolean }> {
+    if (
+      await this.verifyPassword({
+        plainTextPassword: input.plainTextPassword,
+        passwordHash: input.passwordHash,
+      })
+    ) {
+      return { ok: true, legacy: false };
+    }
+    const digest = input.legacyDigest;
+    if (digest === undefined || digest === null || !LEGACY_DIGEST_PATTERN.test(digest)) {
+      return { ok: false, legacy: false };
+    }
+    const legacyOk = await this.verifyPassword({
+      plainTextPassword: digest,
+      passwordHash: input.passwordHash,
+    });
+    return { ok: legacyOk, legacy: legacyOk };
   }
 
   /**
