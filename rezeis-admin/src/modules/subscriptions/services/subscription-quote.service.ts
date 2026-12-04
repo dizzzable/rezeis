@@ -99,7 +99,7 @@ type SubscriptionRecord = Pick<
    */
   readonly effectiveProjection: Pick<
     SubscriptionEffectiveProjection,
-    'activeTrafficContributionBytes' | 'activeDeviceContribution'
+    'activeTrafficContributionBytes' | 'activeDeviceContribution' | 'activeSecondTrafficContributionBytes'
   > | null;
 };
 
@@ -501,7 +501,9 @@ export class SubscriptionQuoteService {
     const carry =
       upgradeCarry === null ? null : resolveUpgradeLimitCarry(upgradeCarry.source, upgradeCarry.plan);
     const carriedAbovePlan =
-      upgradeCarry === null || carry === null ? null : describeCarriedAbovePlan(upgradeCarry.source, carry);
+      upgradeCarry === null || carry === null
+        ? null
+        : describeCarriedAbovePlan(upgradeCarry.source, upgradeCarry.plan, carry);
     const paidRemainderDays =
       upgradeCarry === null
         ? null
@@ -745,7 +747,11 @@ export class SubscriptionQuoteService {
         secondPart: true,
         secondTrafficLimit: true,
         effectiveProjection: {
-          select: { activeTrafficContributionBytes: true, activeDeviceContribution: true },
+          select: {
+            activeTrafficContributionBytes: true,
+            activeDeviceContribution: true,
+            activeSecondTrafficContributionBytes: true,
+          },
         },
       },
     });
@@ -1337,6 +1343,7 @@ function resolveUpgradeLimitCarry(source: SubscriptionRecord, plan: PlanRecord):
  */
 function describeCarriedAbovePlan(
   source: SubscriptionRecord,
+  plan: PlanRecord,
   carry: PlanChangeLimitCarry,
 ): SubscriptionQuoteCarriedLimitsInterface | null {
   const recorded = recordedAddOnContributionOf(source.effectiveProjection);
@@ -1345,16 +1352,83 @@ function describeCarriedAbovePlan(
   const { carried } = carry;
   const trafficLimitGb = carried.trafficLimitGb > 0 ? Math.max(0, carried.trafficLimitGb - recordedGb) : 0;
   const deviceLimit = carried.deviceLimit > 0 ? Math.max(0, carried.deviceLimit - recordedDevices) : 0;
+  // …and the second part's own carry, which the first part's numbers say
+  // nothing about (`describeCarriedOnSecondPart`).
+  const second = describeCarriedOnSecondPart(source, plan);
   const carriesAnything =
-    deviceLimit > 0 || trafficLimitGb > 0 || carried.unlimitedDevices || carried.unlimitedTraffic;
+    deviceLimit > 0 ||
+    trafficLimitGb > 0 ||
+    carried.unlimitedDevices ||
+    carried.unlimitedTraffic ||
+    second.trafficLimitGb > 0 ||
+    second.unlimitedTraffic;
   return carriesAnything
     ? {
         deviceLimit,
         trafficLimitGb,
         unlimitedDevices: carried.unlimitedDevices,
         unlimitedTraffic: carried.unlimitedTraffic,
+        // Present only when the second part carries something: `+0 ГБ` is not
+        // a thing a review should ever say, and an older cabinet reads the
+        // absence as "no line", which is true.
+        ...(second.trafficLimitGb > 0 ? { secondTrafficLimitGb: second.trafficLimitGb } : {}),
+        ...(second.unlimitedTraffic ? { secondUnlimitedTraffic: true } : {}),
       }
     : null;
+}
+
+/**
+ * What a plan change keeps ABOVE the NEW plan's SECOND part — the mirror of the
+ * first part's `trafficLimitGb`, by the rule fulfilment writes with
+ * (`carrySecondPartOntoPlan`, move `PLAN_CHANGE`), `null` second part and
+ * unlimited included:
+ *
+ *  - the new plan issues no second part, or issues it unlimited: nothing
+ *    carries. The part is taken away, or unlimited absorbs everything — neither
+ *    adds a number the customer could read as "kept";
+ *  - the subscription had no second part: the plan change gives it the plan's
+ *    own, so nothing carries above it;
+ *  - an operator made the part unlimited over the finite limit its plan issued:
+ *    that override stays, so the review says «безлимитный трафик второй части»;
+ *  - otherwise what sat above the OLD plan's issued limit carries: extra
+ *    traffic bought for the part, an operator's raise, a legacy add-on.
+ *
+ * WITHOUT THE LIVE DURABLE ADD-ONS either: the carry adds their recorded share
+ * up there, and they are listed on their own date (`activeAddOns`), so the share
+ * is taken off exactly as it was put on.
+ */
+function describeCarriedOnSecondPart(
+  source: SubscriptionRecord,
+  plan: PlanRecord,
+): { readonly trafficLimitGb: number; readonly unlimitedTraffic: boolean } {
+  const nothing = { trafficLimitGb: 0, unlimitedTraffic: false } as const;
+  const target = readPlanSecondPart(plan.secondPart);
+  if (target === null || target.trafficLimit === null) return nothing;
+  const current = readPlanSecondPart(source.secondPart);
+  // No part until now: the change gives it the plan's own. A part the OLD plan
+  // issued unlimited: a number an operator typed over it is not "above the
+  // plan" — the carry keeps the number only as the applied limit, and it never
+  // reads as extra traffic.
+  if (current === null || current.trafficLimit === null) return nothing;
+  const held = source.secondTrafficLimit;
+  if (held === null) {
+    // The part is unlimited now: because the plan issued it so (INHERITED — the
+    // new plan's number replaces it) or because an operator made it so over a
+    // finite issued limit, which the carry keeps. The guard above left only the
+    // second case, so the override does stay.
+    return { trafficLimitGb: 0, unlimitedTraffic: true };
+  }
+  // Not a number at all — a row a reader older than the column produced, or one
+  // that could not be read. Nothing is claimed on the strength of it.
+  if (typeof held !== 'number' || !Number.isInteger(held) || held < 0) return nothing;
+  const recordedBytes = source.effectiveProjection?.activeSecondTrafficContributionBytes ?? 0n;
+  const heldBytes = BigInt(held) * GIB_BYTES;
+  const remaining = heldBytes - recordedBytes;
+  if (recordedBytes < 0n || remaining < 0n || remaining % GIB_BYTES !== 0n) return nothing;
+  const own = Number(remaining / GIB_BYTES);
+  return own > current.trafficLimit
+    ? { trafficLimitGb: own - current.trafficLimit, unlimitedTraffic: false }
+    : nothing;
 }
 
 /** `from` plus whole days, on the UTC calendar — as fulfilment's `calculateExpiry` counts them. */

@@ -103,6 +103,19 @@ export interface SubscriptionQuoteCarriedLimitsInterface {
   readonly unlimitedDevices: boolean;
   /** Unlimited traffic stays on a finite new plan (an operator's setting). */
   readonly unlimitedTraffic: boolean;
+  /**
+   * Gigabytes kept above the new plan's SECOND-part limit, on a subscription of
+   * two parts that keeps its second part. ABSENT — not zero — when nothing
+   * carries, so a cabinet older than the field and a subscription of one part
+   * are told nothing rather than «+0 ГБ».
+   */
+  readonly secondTrafficLimitGb?: number;
+  /**
+   * The second part an operator made unlimited over the finite limit its plan
+   * issued stays unlimited onto a finite new plan. Absent when it does not
+   * stay — an older cabinet shows no line, never a wrong one.
+   */
+  readonly secondUnlimitedTraffic?: boolean;
 }
 
 /**

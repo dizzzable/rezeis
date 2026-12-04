@@ -379,6 +379,74 @@ describe('SubscriptionQuoteService', () => {
         else process.env.ADDON_ENTITLEMENT_SHADOW = previous;
       }
     });
+
+    it('names what the SECOND part carries above the new plan, and never a «+0 ГБ»', async () => {
+      // Owner, 04.12.2026: «если он меняет где у него докупка есть сверх лимита
+      // то ему показать что доп трафик который он взял сверху он переносится на
+      // новый». A plan of two parts keeps the part, and what sat above the old
+      // plan's issued limit for it carries by the first part's own rule.
+      const PART = {
+        internalSquads: ['squad-bypass'],
+        trafficLimit: 50,
+        primaryLabel: 'Обычные',
+        serverLabel: 'Обход',
+        shownInApp: 'secondary',
+      } as const;
+      const SECOND_PLANS = [
+        createPlan({ id: 'plan-a', availability: PlanAvailability.ALL, upgradeToPlanIds: ['plan-b'] }),
+        { ...createPlan({ id: 'plan-b', availability: PlanAvailability.ALL }), trafficLimit: 2048, deviceLimit: 5, secondPart: PART },
+      ];
+      // On plan A's part of 50 GB, raised to 70: 20 GB above what the plan
+      // issued, and five devices above its one — the first part carries too.
+      const withSecondPart = (columns: Record<string, unknown>): Record<string, unknown> => ({
+        ...holderOfExtras(),
+        secondPart: { ...PART, trafficLimit: 50 },
+        secondTrafficLimit: 70,
+        ...columns,
+      });
+      const quoteOf = (source: Record<string, unknown>, plans = SECOND_PLANS) =>
+        quote(
+          createService({
+            user: createUser({ maxSubscriptions: 1 }),
+            subscriptions: [source],
+            plans,
+          }),
+        );
+
+      const raised = await quoteOf(withSecondPart({}));
+      assert.equal(raised.carriedAbovePlan?.secondTrafficLimitGb, 20);
+      assert.equal(raised.carriedAbovePlan?.trafficLimitGb, 50, 'the first part’s own number is untouched');
+
+      // A live durable add-on of the second part is that part's `activeAddOns`
+      // entry, not «Сверх тарифа»: the recorded share comes off first, exactly
+      // as `withRecordedSecondTraffic` put it on. 70 − 20 recorded = the plan's
+      // own 50, so nothing carries.
+      const withRecordedAddOn = await quoteOf(
+        withSecondPart({
+          effectiveProjection: { activeTrafficContributionBytes: 0n, activeDeviceContribution: 0, activeSecondTrafficContributionBytes: 20n * 1024n ** 3n },
+        }),
+      );
+      assert.equal(withRecordedAddOn.carriedAbovePlan?.secondTrafficLimitGb, undefined);
+
+      // The new plan takes the second part away: nothing carries onto nothing,
+      // and the review must not promise it.
+      const onePart = await quoteOf(withSecondPart({}), [
+        SECOND_PLANS[0]!,
+        { ...SECOND_PLANS[1]!, secondPart: null },
+      ]);
+      assert.equal(onePart.carriedAbovePlan?.secondTrafficLimitGb, undefined);
+
+      // A part an operator made unlimited over the finite limit its plan issued
+      // stays unlimited: said as a line, not as gigabytes.
+      const madeUnlimited = await quoteOf(withSecondPart({ secondTrafficLimit: null }));
+      assert.equal(madeUnlimited.carriedAbovePlan?.secondUnlimitedTraffic, true);
+      assert.equal(madeUnlimited.carriedAbovePlan?.secondTrafficLimitGb, undefined);
+
+      // Nothing above the plan's own part: no field at all, so no line.
+      const onPlan = await quoteOf(withSecondPart({ secondTrafficLimit: 50 }));
+      assert.equal(onPlan.carriedAbovePlan?.secondTrafficLimitGb, undefined);
+      assert.equal(onPlan.carriedAbovePlan?.secondUnlimitedTraffic, undefined);
+    });
   });
 
   describe('the live add-ons an UPGRADE keeps, each with the end it will have', () => {
