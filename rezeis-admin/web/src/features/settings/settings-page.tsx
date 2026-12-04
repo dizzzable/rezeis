@@ -43,6 +43,29 @@ interface BrandingSettings {
   readonly subscriptionLinkRecovery?: boolean
   /** «Регистрация и вход по e-mail»; absent reads as OFF, as on the server. */
   readonly emailRegistration?: boolean
+  /** «Экран входа» — see `EntryScreenSettings`. Absent reads as the shipped screen. */
+  readonly entry?: EntryScreenSettings
+}
+
+/**
+ * «Экран входа» (owner, 04.12.2026): what the cabinet's sign-in and sign-up
+ * screens are made of. Every key optional — the panel sends the whole object on
+ * save, and the server merges it key by key, so an older SPA that never knew the
+ * section cannot reset it.
+ */
+interface EntryScreenSettings {
+  readonly showLogo?: boolean
+  readonly showSubtitle?: boolean
+  /** `null` — the cabinet's own, translated heading. */
+  readonly title?: string | null
+  /** `null` — the cabinet's own, translated explanation. */
+  readonly subtitle?: string | null
+  readonly showCreateAccount?: boolean
+  readonly showProviders?: boolean
+  readonly showSupport?: boolean
+  readonly sheet?: 'glass' | 'none'
+  readonly width?: 'narrow' | 'medium' | 'wide'
+  readonly density?: 'compact' | 'regular'
 }
 
 /**
@@ -579,6 +602,19 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
     branding.subscriptionLinkRecovery ?? true,
   )
   const [emailRegistration, setEmailRegistration] = useState(branding.emailRegistration ?? false)
+  // «Экран входа» — one state per control, seeded from the stored section with
+  // the shipped defaults (every missing key reads as what a fresh install has).
+  const entry = branding.entry ?? {}
+  const [entryTitle, setEntryTitle] = useState(entry.title ?? '')
+  const [entrySubtitle, setEntrySubtitle] = useState(entry.subtitle ?? '')
+  const [entryShowLogo, setEntryShowLogo] = useState(entry.showLogo ?? true)
+  const [entryShowSubtitle, setEntryShowSubtitle] = useState(entry.showSubtitle ?? true)
+  const [entryShowCreateAccount, setEntryShowCreateAccount] = useState(entry.showCreateAccount ?? true)
+  const [entryShowProviders, setEntryShowProviders] = useState(entry.showProviders ?? true)
+  const [entryShowSupport, setEntryShowSupport] = useState(entry.showSupport ?? true)
+  const [entrySheet, setEntrySheet] = useState<'glass' | 'none'>(entry.sheet ?? 'glass')
+  const [entryWidth, setEntryWidth] = useState<'narrow' | 'medium' | 'wide'>(entry.width ?? 'medium')
+  const [entryDensity, setEntryDensity] = useState<'compact' | 'regular'>(entry.density ?? 'regular')
 
   const mutation = useMutation({
     mutationFn: (data: BrandingSettings) => api.patch('/admin/settings/platform', { platformBranding: data }),
@@ -595,6 +631,20 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
       requireTelegramWebCredentials,
       subscriptionLinkRecovery,
       emailRegistration,
+      // The whole section on every save: the server merges key by key, and an
+      // empty text means «как в кабинете» (`null`), not an empty heading.
+      entry: {
+        showLogo: entryShowLogo,
+        showSubtitle: entryShowSubtitle,
+        title: entryTitle.trim() === '' ? null : entryTitle.trim(),
+        subtitle: entrySubtitle.trim() === '' ? null : entrySubtitle.trim(),
+        showCreateAccount: entryShowCreateAccount,
+        showProviders: entryShowProviders,
+        showSupport: entryShowSupport,
+        sheet: entrySheet,
+        width: entryWidth,
+        density: entryDensity,
+      },
     })
   }
 
@@ -697,6 +747,159 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
           />
         </div>
 
+        <Separator />
+
+        {/* ── «Экран входа» (owner, 04.12.2026) ─────────────────────────────
+            The composition of the cabinet's unauthenticated screens: which
+            blocks appear, the two texts an operator may replace, and the shape
+            of the sheet. A miniature of what the cabinet will draw sits beside
+            the controls, so a switch is never saved blind. */}
+        <div className="space-y-4">
+          <div>
+            <Label>{t('settingsPage.entry.title', { defaultValue: 'Экран входа' })}</Label>
+            <p className="text-xs text-muted-foreground">
+              {t('settingsPage.entry.hint', {
+                defaultValue:
+                  'Что показывать на входе и регистрации в кабинете: блоки, тексты и форма плитки. Пустое поле — кабинет покажет свой текст на языке клиента.',
+              })}
+            </p>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <Label htmlFor="settings-entry-logo">{t('settingsPage.entry.showLogo', { defaultValue: 'Логотип над формой' })}</Label>
+              <Switch
+                id="settings-entry-logo"
+                checked={entryShowLogo}
+                onCheckedChange={setEntryShowLogo}
+                disabled={!canEdit}
+                aria-label={t('settingsPage.entry.showLogo', { defaultValue: 'Логотип над формой' })}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <Label htmlFor="settings-entry-subtitle">{t('settingsPage.entry.showSubtitle', { defaultValue: 'Подпись под заголовком' })}</Label>
+              <Switch
+                id="settings-entry-subtitle"
+                checked={entryShowSubtitle}
+                onCheckedChange={setEntryShowSubtitle}
+                disabled={!canEdit}
+                aria-label={t('settingsPage.entry.showSubtitle', { defaultValue: 'Подпись под заголовком' })}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="pr-3">
+                <Label htmlFor="settings-entry-create">{t('settingsPage.entry.showCreateAccount', { defaultValue: 'Кнопка «Создать аккаунт»' })}</Label>
+                <p className="text-xs text-muted-foreground">
+                  {t('settingsPage.entry.showCreateAccountHint', {
+                    defaultValue: 'Скрывается и без этой настройки, если регистрация закрыта.',
+                  })}
+                </p>
+              </div>
+              <Switch
+                id="settings-entry-create"
+                checked={entryShowCreateAccount}
+                onCheckedChange={setEntryShowCreateAccount}
+                disabled={!canEdit}
+                aria-label={t('settingsPage.entry.showCreateAccount', { defaultValue: 'Кнопка «Создать аккаунт»' })}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <Label htmlFor="settings-entry-providers">{t('settingsPage.entry.showProviders', { defaultValue: 'Провайдеры входа' })}</Label>
+              <Switch
+                id="settings-entry-providers"
+                checked={entryShowProviders}
+                onCheckedChange={setEntryShowProviders}
+                disabled={!canEdit}
+                aria-label={t('settingsPage.entry.showProviders', { defaultValue: 'Провайдеры входа' })}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <Label htmlFor="settings-entry-support">{t('settingsPage.entry.showSupport', { defaultValue: 'Капсула поддержки' })}</Label>
+              <Switch
+                id="settings-entry-support"
+                checked={entryShowSupport}
+                onCheckedChange={setEntryShowSupport}
+                disabled={!canEdit}
+                aria-label={t('settingsPage.entry.showSupport', { defaultValue: 'Капсула поддержки' })}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <Label htmlFor="settings-entry-sheet">{t('settingsPage.entry.sheet', { defaultValue: 'Плитка' })}</Label>
+              <Select value={entrySheet} onValueChange={(v) => setEntrySheet(v === 'none' ? 'none' : 'glass')} disabled={!canEdit}>
+                <SelectTrigger id="settings-entry-sheet" className="w-40" aria-label={t('settingsPage.entry.sheet', { defaultValue: 'Плитка' })}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="glass">{t('settingsPage.entry.sheetGlass', { defaultValue: 'Стеклянная' })}</SelectItem>
+                  <SelectItem value="none">{t('settingsPage.entry.sheetNone', { defaultValue: 'Без плитки' })}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="settings-entry-title">{t('settingsPage.entry.titleText', { defaultValue: 'Заголовок' })}</Label>
+              <Input
+                id="settings-entry-title"
+                value={entryTitle}
+                maxLength={120}
+                onChange={(e) => setEntryTitle(e.target.value)}
+                placeholder={t('settingsPage.entry.textPlaceholder', { defaultValue: 'Как в кабинете' })}
+                disabled={!canEdit}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="settings-entry-subtitle-text">{t('settingsPage.entry.subtitleText', { defaultValue: 'Подпись' })}</Label>
+              <Input
+                id="settings-entry-subtitle-text"
+                value={entrySubtitle}
+                maxLength={200}
+                onChange={(e) => setEntrySubtitle(e.target.value)}
+                placeholder={t('settingsPage.entry.textPlaceholder', { defaultValue: 'Как в кабинете' })}
+                disabled={!canEdit}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="settings-entry-width">{t('settingsPage.entry.width', { defaultValue: 'Ширина' })}</Label>
+              <Select value={entryWidth} onValueChange={(v) => setEntryWidth(v === 'narrow' || v === 'wide' ? v : 'medium')} disabled={!canEdit}>
+                <SelectTrigger id="settings-entry-width" className="w-full" aria-label={t('settingsPage.entry.width', { defaultValue: 'Ширина' })}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="narrow">{t('settingsPage.entry.widthNarrow', { defaultValue: 'Узкая' })}</SelectItem>
+                  <SelectItem value="medium">{t('settingsPage.entry.widthMedium', { defaultValue: 'Средняя' })}</SelectItem>
+                  <SelectItem value="wide">{t('settingsPage.entry.widthWide', { defaultValue: 'Широкая' })}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="settings-entry-density">{t('settingsPage.entry.density', { defaultValue: 'Плотность' })}</Label>
+              <Select value={entryDensity} onValueChange={(v) => setEntryDensity(v === 'compact' ? 'compact' : 'regular')} disabled={!canEdit}>
+                <SelectTrigger id="settings-entry-density" className="w-full" aria-label={t('settingsPage.entry.density', { defaultValue: 'Плотность' })}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="compact">{t('settingsPage.entry.densityCompact', { defaultValue: 'Компактно' })}</SelectItem>
+                  <SelectItem value="regular">{t('settingsPage.entry.densityRegular', { defaultValue: 'Обычная' })}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <EntryScreenPreview
+            caption={t('settingsPage.entry.previewLabel', { defaultValue: 'Так это выглядит' })}
+            showLogo={entryShowLogo}
+            showSubtitle={entryShowSubtitle}
+            showCreateAccount={entryShowCreateAccount}
+            showProviders={entryShowProviders}
+            showSupport={entryShowSupport}
+            sheet={entrySheet}
+            width={entryWidth}
+            density={entryDensity}
+          />
+        </div>
+
         <Button onClick={handleSave} disabled={mutation.isPending || !canEdit}>
           {mutation.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
           {t('settingsPage.branding.saveButton')}
@@ -707,6 +910,76 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
 }
 
 // ── Multi-Subscription Tab ────────────────────────────────────────────────────
+
+/**
+ * A miniature of the cabinet's sign-in screen, drawn from the same switches that
+ * are being edited — the point is that a switch is never saved blind.
+ *
+ * It is a sketch, not a replica: bars stand where the cabinet prints the
+ * operator's own words and the customer's fields, because the panel cannot run
+ * the cabinet's code and a pixel copy would drift the first time either side
+ * changed. What it does show faithfully is the COMPOSITION: what is present,
+ * what is gone, how wide the sheet is, and how tight its rhythm is.
+ */
+function EntryScreenPreview({
+  caption,
+  showLogo,
+  showSubtitle,
+  showCreateAccount,
+  showProviders,
+  showSupport,
+  sheet,
+  width,
+  density,
+}: {
+  readonly caption: string
+  readonly showLogo: boolean
+  readonly showSubtitle: boolean
+  readonly showCreateAccount: boolean
+  readonly showProviders: boolean
+  readonly showSupport: boolean
+  readonly sheet: 'glass' | 'none'
+  readonly width: 'narrow' | 'medium' | 'wide'
+  readonly density: 'compact' | 'regular'
+}) {
+  const column = width === 'narrow' ? 'w-[190px]' : width === 'wide' ? 'w-[290px]' : 'w-[240px]'
+  const rhythm = density === 'compact' ? 'space-y-1.5 p-3' : 'space-y-2 p-4'
+  return (
+    <div className="rounded-lg border bg-muted/40 p-4">
+      <p className="mb-3 text-xs font-medium text-muted-foreground">{caption}</p>
+      <div className="flex justify-center">
+        <div className={`flex flex-col items-center gap-2 ${column}`}>
+          {showLogo && <div className="h-6 w-6 rounded-md bg-primary/70" aria-hidden />}
+          <div
+            className={`w-full ${rhythm} ${sheet === 'glass' ? 'rounded-xl border bg-card/80 shadow-sm' : ''}`}
+            data-testid="entry-screen-preview-sheet"
+            data-sheet={sheet}
+          >
+            <div className="mx-auto h-2 w-2/3 rounded bg-foreground/70" aria-hidden />
+            {showSubtitle && <div className="mx-auto h-1.5 w-3/4 rounded bg-foreground/30" aria-hidden />}
+            <div className="h-5 rounded-md border bg-muted" aria-hidden />
+            <div className="h-5 rounded-md border bg-muted" aria-hidden />
+            <div className="h-6 rounded-full bg-primary" aria-hidden />
+            <div className="flex gap-1.5">
+              <div className="h-4 flex-1 rounded-full border bg-muted" aria-hidden />
+              {showCreateAccount && <div className="h-4 flex-1 rounded-full border bg-muted" aria-hidden />}
+            </div>
+            {showProviders && (
+              <div className="space-y-1.5">
+                <div className="mx-auto h-1.5 w-2/3 rounded bg-foreground/20" aria-hidden />
+                <div className="flex justify-center gap-1.5">
+                  <div className="h-5 w-5 rounded-full border bg-muted" aria-hidden />
+                  <div className="h-5 w-5 rounded-full border bg-muted" aria-hidden />
+                </div>
+              </div>
+            )}
+            {showSupport && <div className="mx-auto h-4 w-2/3 rounded-full border" aria-hidden />}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 export function MultiSubTab({ settings }: { settings: AdminSettings | undefined }) {
   const { t } = useTranslation()

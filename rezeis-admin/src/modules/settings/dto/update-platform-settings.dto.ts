@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -14,6 +15,75 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+
+import {
+  ENTRY_DENSITIES,
+  ENTRY_PANEL_WIDTHS,
+  ENTRY_SHEETS,
+  type EntryDensity,
+  type EntryPanelWidth,
+  type EntrySheet,
+} from '../interfaces/platform-branding.interface';
+
+/**
+ * «Экран входа» — the cabinet's unauthenticated screens (owner, 04.12.2026).
+ *
+ * Every key is optional and merged KEY BY KEY over what is stored
+ * (`mergePlatformEntry`), so the section can be saved one control at a time.
+ * `title`/`subtitle` accept `null` — that means "use the cabinet's own,
+ * translated text", which is the shipped state.
+ */
+export class PlatformEntrySettingsDto {
+  /** The brand mark above the sheet. */
+  @IsOptional()
+  @IsBoolean()
+  public showLogo?: boolean;
+
+  /** The one-line explanation under the heading. */
+  @IsOptional()
+  @IsBoolean()
+  public showSubtitle?: boolean;
+
+  @IsOptional()
+  @ValidateIf((_o: object, value: unknown): boolean => value !== null)
+  @IsString()
+  @MaxLength(120)
+  public title?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_o: object, value: unknown): boolean => value !== null)
+  @IsString()
+  @MaxLength(200)
+  public subtitle?: string | null;
+
+  /** «Создать аккаунт»; the cabinet also hides it when registration is closed. */
+  @IsOptional()
+  @IsBoolean()
+  public showCreateAccount?: boolean;
+
+  /** The divider and the external providers under the form. */
+  @IsOptional()
+  @IsBoolean()
+  public showProviders?: boolean;
+
+  /** The guest-support capsule at the foot of the sheet. */
+  @IsOptional()
+  @IsBoolean()
+  public showSupport?: boolean;
+
+  /** `glass` paints the sheet, `none` leaves the form on the background. */
+  @IsOptional()
+  @IsIn(ENTRY_SHEETS)
+  public sheet?: EntrySheet;
+
+  @IsOptional()
+  @IsIn(ENTRY_PANEL_WIDTHS)
+  public width?: EntryPanelWidth;
+
+  @IsOptional()
+  @IsIn(ENTRY_DENSITIES)
+  public density?: EntryDensity;
+}
 
 /**
  * Multi-subscription policy block (persisted to `Settings.multiSubscriptionSettings`).
@@ -138,6 +208,12 @@ export class PlatformBrandingDto {
   @IsOptional()
   @IsBoolean()
   public emailRegistration?: boolean;
+
+  /** «Экран входа» — see `PlatformEntrySettingsDto`. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => PlatformEntrySettingsDto)
+  public entry?: PlatformEntrySettingsDto;
 
   /** Accepted and ignored — see `VerificationTemplatesDto`. */
   @IsOptional()

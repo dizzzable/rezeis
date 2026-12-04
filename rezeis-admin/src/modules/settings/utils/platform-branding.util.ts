@@ -7,7 +7,15 @@
  */
 import {
   DEFAULT_PLATFORM_BRANDING,
+  DEFAULT_PLATFORM_ENTRY,
+  ENTRY_DENSITIES,
+  ENTRY_PANEL_WIDTHS,
+  ENTRY_SHEETS,
   PlatformBrandingInterface,
+  type EntryDensity,
+  type EntryPanelWidth,
+  type EntrySheet,
+  type PlatformEntrySettings,
 } from '../interfaces/platform-branding.interface';
 
 function readRecord(value: unknown): Record<string, unknown> {
@@ -54,7 +62,47 @@ export function readPlatformBranding(value: unknown): PlatformBrandingInterface 
       typeof record['emailRegistration'] === 'boolean'
         ? (record['emailRegistration'] as boolean)
         : DEFAULT_PLATFORM_BRANDING.emailRegistration,
+    // Absent — every install from before the section existed — reads as the
+    // shipped entry screen: every block on, the sheet as glass.
+    entry: readPlatformEntry(record['entry']),
   };
+}
+
+/**
+ * The entry-screen section, normalised field by field.
+ *
+ * Every field falls back to {@link DEFAULT_PLATFORM_ENTRY} on its own, so a
+ * column written by an older build — or by a hand edit — can lose one key
+ * without losing the rest, and an unknown enum value lands on the shipped one
+ * rather than reaching the cabinet as something it cannot render.
+ */
+export function readPlatformEntry(value: unknown): PlatformEntrySettings {
+  const record = readRecord(value);
+  return {
+    showLogo: readBooleanOr(record['showLogo'], DEFAULT_PLATFORM_ENTRY.showLogo),
+    showSubtitle: readBooleanOr(record['showSubtitle'], DEFAULT_PLATFORM_ENTRY.showSubtitle),
+    title: readNullableString(record['title']),
+    subtitle: readNullableString(record['subtitle']),
+    showCreateAccount: readBooleanOr(
+      record['showCreateAccount'],
+      DEFAULT_PLATFORM_ENTRY.showCreateAccount,
+    ),
+    showProviders: readBooleanOr(record['showProviders'], DEFAULT_PLATFORM_ENTRY.showProviders),
+    showSupport: readBooleanOr(record['showSupport'], DEFAULT_PLATFORM_ENTRY.showSupport),
+    sheet: readOneOf(record['sheet'], ENTRY_SHEETS, DEFAULT_PLATFORM_ENTRY.sheet),
+    width: readOneOf(record['width'], ENTRY_PANEL_WIDTHS, DEFAULT_PLATFORM_ENTRY.width),
+    density: readOneOf(record['density'], ENTRY_DENSITIES, DEFAULT_PLATFORM_ENTRY.density),
+  };
+}
+
+function readBooleanOr(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function readOneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value)
+    ? (value as T)
+    : fallback;
 }
 
 /**
@@ -104,6 +152,38 @@ export function mergePlatformBranding(input: {
       patch.emailRegistration !== undefined
         ? patch.emailRegistration
         : current.emailRegistration,
+    // A PATCH merges KEY BY KEY into the section, so a form that edits only
+    // «Создать аккаунт» cannot switch the logo or the sheet back to defaults on
+    // somebody else's save. Absent from the patch, a key keeps the stored value.
+    entry: mergePlatformEntry(current.entry, patch.entry),
+  };
+}
+
+/**
+ * The entry section of a merge: every key the patch names overrides, the rest
+ * stays as stored. `null` for a text field is a VALUE here (it means "use the
+ * cabinet's own text"), which is why the check is `!== undefined` and not
+ * truthiness.
+ */
+function mergePlatformEntry(
+  current: PlatformEntrySettings,
+  patch: PlatformEntryPatch | undefined,
+): PlatformEntrySettings {
+  if (patch === undefined) return current;
+  return {
+    showLogo: patch.showLogo !== undefined ? patch.showLogo : current.showLogo,
+    showSubtitle: patch.showSubtitle !== undefined ? patch.showSubtitle : current.showSubtitle,
+    title: patch.title !== undefined ? readNullableString(patch.title) : current.title,
+    subtitle:
+      patch.subtitle !== undefined ? readNullableString(patch.subtitle) : current.subtitle,
+    showCreateAccount:
+      patch.showCreateAccount !== undefined ? patch.showCreateAccount : current.showCreateAccount,
+    showProviders:
+      patch.showProviders !== undefined ? patch.showProviders : current.showProviders,
+    showSupport: patch.showSupport !== undefined ? patch.showSupport : current.showSupport,
+    sheet: patch.sheet !== undefined ? patch.sheet : current.sheet,
+    width: patch.width !== undefined ? patch.width : current.width,
+    density: patch.density !== undefined ? patch.density : current.density,
   };
 }
 
@@ -122,4 +202,20 @@ export interface PlatformBrandingPatch {
   readonly subscriptionLinkRecovery?: boolean;
   /** «Регистрация и вход по e-mail» — see `PlatformBrandingInterface`. */
   readonly emailRegistration?: boolean;
+  /** «Экран входа» — merged key by key, see `mergePlatformEntry`. */
+  readonly entry?: PlatformEntryPatch;
+}
+
+/** The entry section as a patch: every key optional. */
+export interface PlatformEntryPatch {
+  readonly showLogo?: boolean;
+  readonly showSubtitle?: boolean;
+  readonly title?: string | null;
+  readonly subtitle?: string | null;
+  readonly showCreateAccount?: boolean;
+  readonly showProviders?: boolean;
+  readonly showSupport?: boolean;
+  readonly sheet?: EntrySheet;
+  readonly width?: EntryPanelWidth;
+  readonly density?: EntryDensity;
 }

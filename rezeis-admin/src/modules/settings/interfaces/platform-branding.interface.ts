@@ -71,7 +71,70 @@ export interface PlatformBrandingInterface {
    * an address entered here must not be treated as a recovery channel.
    */
   readonly emailRegistration: boolean;
+  /**
+   * «Экран входа» — what the cabinet's unauthenticated screens are made of
+   * (owner, 04.12.2026): which blocks appear, their texts, and the shape of the
+   * sheet they sit on.
+   *
+   * ONE nested object rather than a dozen flat keys: it is edited as one section
+   * of the Branding card, delivered as one object, and a cabinet older than the
+   * field ignores the whole thing — which is the behaviour it already has.
+   */
+  readonly entry: PlatformEntrySettings;
 }
+
+/** How wide the entry sheet is drawn. */
+export const ENTRY_PANEL_WIDTHS = ['narrow', 'medium', 'wide'] as const;
+export type EntryPanelWidth = (typeof ENTRY_PANEL_WIDTHS)[number];
+
+/** `compact` tightens the vertical rhythm; `regular` is the shipped spacing. */
+export const ENTRY_DENSITIES = ['compact', 'regular'] as const;
+export type EntryDensity = (typeof ENTRY_DENSITIES)[number];
+
+/** The entry sheet as glass, or the form straight on the background. */
+export const ENTRY_SHEETS = ['glass', 'none'] as const;
+export type EntrySheet = (typeof ENTRY_SHEETS)[number];
+
+export interface PlatformEntrySettings {
+  /** The brand mark above the sheet. */
+  readonly showLogo: boolean;
+  /** The one-line explanation under the heading. */
+  readonly showSubtitle: boolean;
+  /**
+   * The heading itself; `null` keeps the cabinet's own translated text. An
+   * operator's own words are NOT translated — the rule the rest of
+   * `platformBranding` follows.
+   */
+  readonly title: string | null;
+  /** The explanation under the heading; `null` keeps the cabinet's own. */
+  readonly subtitle: string | null;
+  /**
+   * «Создать аккаунт». Hidden REGARDLESS of this when registration is closed —
+   * the cabinet knows that separately and must not send a visitor into a form
+   * that refuses them.
+   */
+  readonly showCreateAccount: boolean;
+  /** The divider and the external providers under the form. */
+  readonly showProviders: boolean;
+  /** The guest-support capsule at the foot of the sheet. */
+  readonly showSupport: boolean;
+  readonly sheet: EntrySheet;
+  readonly width: EntryPanelWidth;
+  readonly density: EntryDensity;
+}
+
+export const DEFAULT_PLATFORM_ENTRY: PlatformEntrySettings = {
+  showLogo: true,
+  showSubtitle: true,
+  title: null,
+  subtitle: null,
+  showCreateAccount: true,
+  showProviders: true,
+  showSupport: true,
+  sheet: 'glass',
+  width: 'medium',
+  density: 'regular',
+};
 
 export const DEFAULT_PLATFORM_BRANDING: PlatformBrandingInterface = {
   projectName: null,
@@ -84,4 +147,7 @@ export const DEFAULT_PLATFORM_BRANDING: PlatformBrandingInterface = {
   // OFF until an operator switches it on: the cabinet's sign-up and sign-in
   // contract stays login + password for every install that never touched it.
   emailRegistration: false,
+  // Every block on, the sheet as glass: an install that never opens the
+  // section keeps exactly the entry screen it ships with.
+  entry: DEFAULT_PLATFORM_ENTRY,
 };

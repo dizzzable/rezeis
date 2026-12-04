@@ -8,6 +8,7 @@ import { InternalAdminAuthGuard } from '../../auth/guards/internal-admin-auth.gu
 import { EmailDeliveryService } from '../../email/services/email-delivery.service';
 import { BrandingSettingsInterface } from '../interfaces/branding-settings.interface';
 import { CustomIconInterface } from '../interfaces/custom-icon.interface';
+import type { PlatformEntrySettings } from '../interfaces/platform-branding.interface';
 import { SettingsService } from '../services/settings.service';
 
 /**
@@ -40,6 +41,14 @@ export interface InternalPublicConfigInterface {
   readonly platformBranding: {
     readonly projectName: string | null;
     readonly webTitle: string | null;
+    /**
+     * «Экран входа»: which blocks the cabinet's sign-in and sign-up screens
+     * show, their texts, and the shape of the sheet they sit on (owner,
+     * 04.12.2026). Always present and complete — the panel fills every field
+     * from `DEFAULT_PLATFORM_ENTRY`, so the cabinet needs no defaults of its
+     * own, and a cabinet older than the field ignores the key.
+     */
+    readonly entry: PlatformEntrySettings;
   };
   /**
    * Whether platform email delivery is configured + enabled (SMTP on with a
@@ -109,6 +118,7 @@ export class InternalBrandingController {
       platformBranding: {
         projectName: platformBranding.projectName,
         webTitle: platformBranding.webTitle,
+        entry: platformBranding.entry,
       },
       emailEnabled: smtp.enabled === true && typeof smtp.host === 'string' && smtp.host.trim().length > 0,
       telegramSupportButton: support.cabinetTelegramButton,
