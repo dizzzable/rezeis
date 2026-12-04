@@ -220,12 +220,20 @@ export interface SecondPartUsage {
  * the payload, so a payload of one part carries no `parts` key at all.
  *
  * The first part is the payload's own top-level traffic and status (the panel
- * overlay already applied). The second is the second profile's read; its limit
- * falls back to the one copied onto the subscription (`Subscription.secondPart`)
- * when Remnawave did not say, its usage stays unknown.
+ * overlay already applied). The second is the second profile's read; when
+ * Remnawave did not say, its limit falls back to `Subscription.secondTrafficLimit`
+ * — the EFFECTIVE one, what its profile is given — and never to
+ * `Subscription.secondPart.trafficLimit`, which is only what the plan ISSUED: a
+ * traffic add-on bought for the part, and an operator's edit, raise the column
+ * and not the snapshot, so the issued number would hide the gigabytes the
+ * customer paid for exactly while the profile cannot be read (a part whose
+ * profile the sync has not created yet, a panel that is down). Its usage stays
+ * unknown, which is not zero.
  */
 export function mapSubscriptionParts(input: {
   readonly secondPart: unknown;
+  /** `Subscription.secondTrafficLimit`, GB; `null` = unlimited. */
+  readonly secondaryTrafficLimit: number | null;
   readonly primary: {
     readonly trafficLimit: number | null;
     readonly trafficUsed: number | null;
@@ -251,7 +259,8 @@ export function mapSubscriptionParts(input: {
       {
         key: 'secondary',
         label: part.serverLabel,
-        trafficLimit: secondary?.trafficLimit !== undefined ? secondary.trafficLimit : part.trafficLimit,
+        trafficLimit:
+          secondary?.trafficLimit !== undefined ? secondary.trafficLimit : input.secondaryTrafficLimit,
         trafficUsed: secondary?.trafficUsed ?? null,
         limited: secondary?.limited === true,
         shownInApp: part.shownInApp === 'secondary',

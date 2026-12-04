@@ -16,6 +16,7 @@ import {
 } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { readAddOnTargetPart } from '../../add-on-entitlements/domain/add-on-target-part';
 import { GIB_BYTES } from '../../add-on-entitlements/domain/cutover-baseline';
 import { recordedAddOnContributionOf } from '../../add-on-entitlements/services/configured-baseline.util';
 import {
@@ -27,6 +28,7 @@ import { PlanCatalogService } from '../../plans/services/plan-catalog.service';
 import { PricingService } from '../../plans/services/pricing.service';
 import { isGatewayAvailableForChannel } from '../../plans/utils/purchase-gateway-policy.util';
 import { isPlanSoftDeleted } from '../../plans/utils/plan-deletion.util';
+import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
 import { PLAN_INCLUDE, PlanRecord } from '../../plans/utils/plan-record.util';
 import { evaluateTrialClaim, readTrialSettings } from '../../plans/utils/trial-settings.util';
 import { isInvitedUser } from '../../plans/utils/trial-invite.util';
@@ -592,6 +594,18 @@ export class SubscriptionQuoteService {
    * plan leaves unlimited, or one an operator's unlimited setting absorbs (the
    * carry keeps that setting). The panel would add nothing with it.
    *
+   * ── ON A SUBSCRIPTION OF TWO PARTS, ON THE PART IT WAS BOUGHT FOR ────────
+   *
+   * A traffic add-on addressed to the second part (`applicabilitySnapshot.
+   * targetPart = 'secondary'`) is judged against the SECOND part of the new
+   * plan, never the first: an unlimited first part does not absorb a top-up of
+   * a second part that stays finite, and a target plan of one part — or one
+   * whose second part it issues unlimited — takes the part away, so that
+   * add-on is meaningless there and is left out. The part is carried on the
+   * entry for `'secondary'` only, so the cabinet does not check it against the
+   * first part's limit again (`active-add-ons.ts`); every other entry is the
+   * first part's, as it always was.
+   *
    * Data beside the warnings, like `carriedAbovePlan`: `null` when there is
    * nothing to list, and when it could not be read — logged, never a quote
    * that fails.
@@ -612,15 +626,29 @@ export class SubscriptionQuoteService {
           type: { in: [AddOnType.EXTRA_TRAFFIC, AddOnType.EXTRA_DEVICES] },
         },
         orderBy: [{ expiresAt: 'asc' }, { id: 'asc' }],
-        select: { type: true, totalValue: true, expiresAt: true },
+        select: { type: true, totalValue: true, expiresAt: true, applicabilitySnapshot: true },
       });
       const newEnd =
         input.durationDays <= 0 ? null : addUtcDays(new Date(), input.durationDays + (input.paidRemainderDays ?? 0));
       const trafficAbsorbed = input.plan.trafficLimit === null || input.carry.carried.unlimitedTraffic;
       const devicesAbsorbed = input.plan.deviceLimit <= 0 || input.carry.carried.unlimitedDevices;
+      // The target plan's second part as `carrySecondPartOntoPlan` will write
+      // it: none for a plan of one part, and unlimited when it issues no number.
+      // Either way a top-up of that part delivers nothing after the upgrade.
+      const targetSecondPart = readPlanSecondPart(input.plan.secondPart);
+      const secondaryTrafficAbsorbed =
+        targetSecondPart === null || targetSecondPart.trafficLimit === null;
       const kept = rows.flatMap((row): SubscriptionQuoteActiveAddOnInterface[] => {
         const isTraffic = row.type === AddOnType.EXTRA_TRAFFIC;
-        if (isTraffic ? trafficAbsorbed : devicesAbsorbed) return [];
+        const part = isTraffic
+          ? readAddOnTargetPart(readJsonRecord(row.applicabilitySnapshot)['targetPart'])
+          : null;
+        const absorbed = isTraffic
+          ? part === 'secondary'
+            ? secondaryTrafficAbsorbed
+            : trafficAbsorbed
+          : devicesAbsorbed;
+        if (absorbed) return [];
         const end =
           newEnd === null
             ? row.expiresAt
@@ -632,6 +660,7 @@ export class SubscriptionQuoteService {
             type: isTraffic ? 'EXTRA_TRAFFIC' : 'EXTRA_DEVICES',
             value: isTraffic ? Number(row.totalValue / GIB_BYTES) : Number(row.totalValue),
             expiresAt: end === null ? null : end.toISOString(),
+            ...(part === 'secondary' ? { part } : {}),
           },
         ];
       });

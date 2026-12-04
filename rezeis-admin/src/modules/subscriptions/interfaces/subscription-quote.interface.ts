@@ -109,6 +109,14 @@ export interface SubscriptionQuoteCarriedLimitsInterface {
  * A live add-on bought through the durable ledger, as an UPGRADE keeps it: its
  * own end date, never later than the subscription's new end (owner,
  * 24.09.2026). Informational, like `carriedAbovePlan`.
+ *
+ * `part` is `'secondary'` for traffic bought for the second part of a
+ * subscription of two parts, and absent everywhere else — the first part, a
+ * subscription of one part, devices, and a panel older than the field. The
+ * cabinet shows every entry that arrives, because the panel has already judged
+ * it against the part's own limit; it only re-checks an entry with no part
+ * against the new plan's first-part traffic limit
+ * (`features/upgrade/active-add-ons.ts`).
  */
 export interface SubscriptionQuoteActiveAddOnInterface {
   readonly type: 'EXTRA_TRAFFIC' | 'EXTRA_DEVICES';
@@ -120,6 +128,8 @@ export interface SubscriptionQuoteActiveAddOnInterface {
    * with a subscription that has no end.
    */
   readonly expiresAt: string | null;
+  /** The part a traffic add-on was bought for, when it is the SECOND one. */
+  readonly part?: 'secondary';
 }
 
 export interface SubscriptionQuoteInterface {

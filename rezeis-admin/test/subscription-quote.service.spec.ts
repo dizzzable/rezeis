@@ -448,6 +448,74 @@ describe('SubscriptionQuoteService', () => {
       );
     });
 
+    it('judges a top-up of the SECOND part against the second part, never the first', async () => {
+      const GIB = 1024n ** 3n;
+      // Bought for the second part: the entitlement records the part.
+      const secondary = (gb: bigint) => ({
+        type: 'EXTRA_TRAFFIC',
+        totalValue: gb * GIB,
+        expiresAt: new Date(Date.now() + 10 * DAY),
+        applicabilitySnapshot: { targetPart: 'secondary' },
+      });
+      const PART = {
+        internalSquads: ['squad-bypass'],
+        trafficLimit: 50,
+        primaryLabel: 'Обычные',
+        serverLabel: 'Обход',
+        shownInApp: 'secondary',
+      };
+      const quoteFor = (
+        target: {
+          readonly trafficLimit: number | null;
+          readonly deviceLimit: number;
+          readonly secondPart?: Record<string, unknown>;
+        },
+        rows: readonly Record<string, unknown>[],
+      ) =>
+        createService({
+          user: createUser({ maxSubscriptions: 1 }),
+          // The source is a subscription OF TWO PARTS: only such a one can hold
+          // an entitlement addressed to the second part.
+          subscriptions: [{ ...holder(), secondPart: PART }],
+          plans: plans(target),
+          activeAddOns: rows,
+        });
+
+      // The new plan's FIRST part is unlimited; its second part stays finite.
+      // The +20 GB is kept, and is named as the second part's so the cabinet
+      // does not drop it for the first part's unlimited traffic.
+      const kept = await upgradeQuote(quoteFor({ trafficLimit: null, deviceLimit: 5, secondPart: PART }, [secondary(20n)]));
+      assert.deepStrictEqual(
+        kept.activeAddOns?.map((addOn) => [addOn.type, addOn.value, addOn.part]),
+        [['EXTRA_TRAFFIC', 20, 'secondary']],
+      );
+
+      // A plan of one part takes the second part away: the top-up delivers
+      // nothing and is not promised as kept.
+      assert.equal(
+        (await upgradeQuote(quoteFor({ trafficLimit: 500, deviceLimit: 5 }, [secondary(20n)]))).activeAddOns,
+        null,
+      );
+      // A plan that issues the second part unlimited absorbs it too.
+      assert.equal(
+        (await upgradeQuote(quoteFor({ trafficLimit: 500, deviceLimit: 5, secondPart: { ...PART, trafficLimit: null } }, [secondary(20n)])))
+          .activeAddOns,
+        null,
+      );
+      // Byte-for-byte what the old rule does for the first part on the same plan:
+      // doubled, the first part absorbable and the second not.
+      const both = await upgradeQuote(
+        quoteFor({ trafficLimit: null, deviceLimit: 5, secondPart: PART }, [
+          { ...secondary(20n), applicabilitySnapshot: {} },
+          secondary(20n),
+        ]),
+      );
+      assert.deepStrictEqual(
+        both.activeAddOns?.map((addOn) => [addOn.value, addOn.part]),
+        [[20, 'secondary']],
+      );
+    });
+
     it('is null with none, on any other action, and when they cannot be read — never a failed quote', async () => {
       const none = createService({ user: createUser({ maxSubscriptions: 1 }), subscriptions: [holder()], plans: plans({ trafficLimit: 2048, deviceLimit: 5 }) });
       assert.equal((await upgradeQuote(none)).activeAddOns, null);

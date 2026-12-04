@@ -739,6 +739,7 @@ export class InternalUserService {
           trafficUsed: u.trafficUsedGb,
           ...mapSubscriptionParts({
             secondPart: sub.secondPart,
+            secondaryTrafficLimit: sub.secondTrafficLimit,
             primary: { trafficLimit, trafficUsed: u.trafficUsedGb, status },
             secondary: u.secondary,
           }),
@@ -814,6 +815,7 @@ export class InternalUserService {
       trafficUsed: usage.trafficUsedGb,
       ...mapSubscriptionParts({
         secondPart: subscription.secondPart,
+        secondaryTrafficLimit: subscription.secondTrafficLimit,
         primary: { trafficLimit, trafficUsed: usage.trafficUsedGb, status },
         secondary: usage.secondary,
       }),

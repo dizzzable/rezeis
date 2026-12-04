@@ -60,6 +60,10 @@ function subscriptionRow(id: string, overrides: Record<string, unknown> = {}): R
     planSnapshot: { name: 'Two parts', type: 'BOTH' },
     trafficLimit: 100,
     deviceLimit: 3,
+    // The second part's EFFECTIVE limit, as `Subscription.secondTrafficLimit`
+    // holds it: the plan's issued 50 GB until something — a traffic add-on
+    // bought for the part, an operator's edit — raises it.
+    secondTrafficLimit: 50,
     remnawaveId: '4471',
     remnawavePanelId: 4471,
     remnawavePanelUsername: 'rz_anna_1',
@@ -254,13 +258,56 @@ describe('parts in the subscription payload', () => {
     }
   });
 
+  it('shows the second part’s EFFECTIVE limit, not the plan’s, when its profile cannot be read', async () => {
+    // The customer bought +20 GB for the second part: `secondTrafficLimit` is
+    // 70 while the plan still issues 50. Remnawave is not reachable, and the
+    // row must still say 70 — falling back to the part's issued 50 would hide
+    // the gigabytes that were paid for, exactly when the profile cannot speak.
+    for (const failure of [undefined, 'throw'] as const) {
+      const h = harness({
+        rows: [twoPartRow('sub-two', { secondTrafficLimit: 70 })],
+        panel: {
+          'first:4471': usage({ usedTrafficBytes: 1.5 * GIB, trafficLimitBytes: 100 * GIB }),
+          ...(failure === undefined ? {} : { 'second:4472': failure }),
+        },
+      });
+
+      const payload = await current(h);
+
+      assert.deepStrictEqual(
+        payload.parts?.[1],
+        part('secondary', { trafficLimit: 70, trafficUsed: null, limited: false, shownInApp: true }),
+        String(failure ?? 'null answer'),
+      );
+    }
+    // A part whose profile the sync has not created yet is the same case: no
+    // read is made at all, and the effective limit still stands.
+    const unlinked = harness({
+      rows: [twoPartRow('sub-two', { secondTrafficLimit: 70, secondRemnawaveId: null })],
+      panel: { 'first:4471': usage({ usedTrafficBytes: 0, trafficLimitBytes: 100 * GIB }) },
+    });
+    assert.equal((await current(unlinked)).parts?.[1]?.trafficLimit, 70);
+    // Remnawave's own number still wins when it answers: it is the profile's.
+    const read = harness({
+      rows: [twoPartRow('sub-two', { secondTrafficLimit: 70 })],
+      panel: {
+        'first:4471': usage({ usedTrafficBytes: 0, trafficLimitBytes: 100 * GIB }),
+        'second:4472': usage({ usedTrafficBytes: 0.5 * GIB, trafficLimitBytes: 40 * GIB }),
+      },
+    });
+    assert.equal((await current(read)).parts?.[1]?.trafficLimit, 40);
+  });
+
   it('shows the second part before its profile is linked, without reading it', async () => {
     const h = harness({
       rows: [
         twoPartRow('sub-two', {
           secondRemnawaveId: null,
           secondConfigUrl: null,
+          // A plan that issues the part unlimited writes both columns that way
+          // (`secondPartColumns`): the part's issued limit AND its effective one.
           secondPart: { ...SECOND_PART, trafficLimit: null },
+          secondTrafficLimit: null,
         }),
       ],
       panel: { 'first:4471': usage({ usedTrafficBytes: 0, trafficLimitBytes: 100 * GIB }) },
