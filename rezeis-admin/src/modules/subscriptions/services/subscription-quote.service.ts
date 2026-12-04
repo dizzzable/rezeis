@@ -89,6 +89,8 @@ type SubscriptionRecord = Pick<
   | 'deviceLimit'
   | 'expiresAt'
   | 'startedAt'
+  | 'secondPart'
+  | 'secondTrafficLimit'
 > & {
   /**
    * The add-on share the last projection recompute recorded, read beside the
@@ -604,7 +606,9 @@ export class SubscriptionQuoteService {
    * add-on is meaningless there and is left out. The part is carried on the
    * entry for `'secondary'` only, so the cabinet does not check it against the
    * first part's limit again (`active-add-ons.ts`); every other entry is the
-   * first part's, as it always was.
+   * first part's, as it always was. A second part an operator made unlimited
+   * over the finite limit its plan issued counts as absorbed as well: the carry
+   * keeps that override, exactly as it keeps the first part's.
    *
    * Data beside the warnings, like `carriedAbovePlan`: `null` when there is
    * nothing to list, and when it could not be read — logged, never a quote
@@ -636,8 +640,19 @@ export class SubscriptionQuoteService {
       // it: none for a plan of one part, and unlimited when it issues no number.
       // Either way a top-up of that part delivers nothing after the upgrade.
       const targetSecondPart = readPlanSecondPart(input.plan.secondPart);
+      // The mirror of the carry's other unlimited branch: an operator raised the
+      // second part above the finite limit its plan issued and made it unlimited
+      // — `carrySecondPartOntoPlan` keeps that override even onto a plan whose
+      // second part is finite, so the part absorbs the top-up there too, and
+      // `secondTrafficLimit` holding a number (or being unread) says the
+      // override is not there.
+      const sourceSecondPart = readPlanSecondPart(input.source.secondPart);
+      const secondStaysUnlimited =
+        sourceSecondPart !== null &&
+        sourceSecondPart.trafficLimit !== null &&
+        input.source.secondTrafficLimit === null;
       const secondaryTrafficAbsorbed =
-        targetSecondPart === null || targetSecondPart.trafficLimit === null;
+        targetSecondPart === null || targetSecondPart.trafficLimit === null || secondStaysUnlimited;
       const kept = rows.flatMap((row): SubscriptionQuoteActiveAddOnInterface[] => {
         const isTraffic = row.type === AddOnType.EXTRA_TRAFFIC;
         const part = isTraffic
@@ -727,6 +742,8 @@ export class SubscriptionQuoteService {
         deviceLimit: true,
         expiresAt: true,
         startedAt: true,
+        secondPart: true,
+        secondTrafficLimit: true,
         effectiveProjection: {
           select: { activeTrafficContributionBytes: true, activeDeviceContribution: true },
         },

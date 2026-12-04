@@ -471,12 +471,14 @@ describe('SubscriptionQuoteService', () => {
           readonly secondPart?: Record<string, unknown>;
         },
         rows: readonly Record<string, unknown>[],
+        /** The source's own two second-part columns; the plan's by default. */
+        sourcePart: Record<string, unknown> = { secondPart: PART },
       ) =>
         createService({
           user: createUser({ maxSubscriptions: 1 }),
           // The source is a subscription OF TWO PARTS: only such a one can hold
           // an entitlement addressed to the second part.
-          subscriptions: [{ ...holder(), secondPart: PART }],
+          subscriptions: [{ ...holder(), ...sourcePart }],
           plans: plans(target),
           activeAddOns: rows,
         });
@@ -502,6 +504,33 @@ describe('SubscriptionQuoteService', () => {
           .activeAddOns,
         null,
       );
+      // A second part an OPERATOR raised above the finite limit its plan issued
+      // and made unlimited: `carrySecondPartOntoPlan` keeps that override even
+      // onto this plan whose second part is finite, so the top-up delivers
+      // nothing there and is not promised as kept either.
+      assert.equal(
+        (await upgradeQuote(
+          quoteFor({ trafficLimit: 500, deviceLimit: 5, secondPart: PART }, [secondary(20n)], {
+            secondPart: PART,
+            secondTrafficLimit: null,
+          }),
+        )).activeAddOns,
+        null,
+      );
+      // The same source with an effective number on the part — the plan's own or
+      // a raise below unlimited — keeps it, so the override is what is judged,
+      // not the source's shape.
+      const raised = await upgradeQuote(
+        quoteFor({ trafficLimit: 500, deviceLimit: 5, secondPart: PART }, [secondary(20n)], {
+          secondPart: PART,
+          secondTrafficLimit: 70,
+        }),
+      );
+      assert.deepStrictEqual(
+        raised.activeAddOns?.map((addOn) => [addOn.value, addOn.part]),
+        [[20, 'secondary']],
+      );
+
       // Byte-for-byte what the old rule does for the first part on the same plan:
       // doubled, the first part absorbable and the second not.
       const both = await upgradeQuote(
