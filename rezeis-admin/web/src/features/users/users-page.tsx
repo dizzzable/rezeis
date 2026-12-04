@@ -15,10 +15,10 @@
  * rendered inline (no separate route needed).
  */
 
-import { memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -342,12 +342,19 @@ function UsersListTab() {
     isLoading,
     isFetching,
     isError,
-  } = useQuery({
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+  } = useInfiniteQuery({
     // The filter object is part of the key, so changing a filter refetches
     // exactly as changing the search term does.
     queryKey: ['admin', 'users', 'list', searchQuery, filterParams],
-    queryFn: async ({ signal }): Promise<UserListResponse> => {
-      const params: Record<string, string | number> = { limit: LIST_LIMIT, ...filterParams }
+    queryFn: async ({ pageParam, signal }): Promise<UserListResponse> => {
+      const params: Record<string, string | number> = {
+        limit: LIST_LIMIT,
+        offset: pageParam,
+        ...filterParams,
+      }
       const trimmed = searchQuery.trim()
       if (trimmed) {
         params.search = trimmed
@@ -355,31 +362,73 @@ function UsersListTab() {
       const res = await api.get('/admin/users', { params, signal })
       return res.data as UserListResponse
     },
+    // ── THE LIST SCROLLS TO EVERYBODY ────────────────────────────────────
+    //
+    // It used to ask for ONE page of 100 and stop there: the footer read
+    // «показано 100 из 10 000» on an install of ten thousand users, with no
+    // control to see the rest. `total` was fetched and never used to ask for
+    // more, so the operator could not reach a customer past the first
+    // hundred — the very people who wrote in about a broken subscription.
+    //
+    // Offset paging, one page at a time, as the endpoint was built for: the
+    // next page starts where the loaded rows end. A refresh re-reads every
+    // loaded page, so a user registered mid-scroll never duplicates a row
+    // from two different page starts.
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, pages) => {
+      const loaded = pages.reduce((sum, page) => sum + page.items.length, 0)
+      return loaded < lastPage.total ? loaded : undefined
+    },
     placeholderData: (prev) => prev,
   })
 
   const displayedUsers: UserListItem[] = useMemo(
     () =>
-      (listData?.items ?? []).map((u) => ({
-        id: u.id,
-        telegramId: u.telegramId,
-        username: u.username,
-        email: u.email,
-        name: u.name,
-        login: u.login,
-        role: u.role,
-        isBlocked: u.isBlocked,
-        // Defaulted rather than required, so the list still renders against a
-        // panel build that predates the field instead of showing NaN beside
-        // every name.
-        openReviewFlags: u.openReviewFlags ?? 0,
-        lastSeenAt: u.lastSeenAt,
-      })),
-    [listData?.items],
+      (listData?.pages ?? [])
+        .flatMap((page) => page.items)
+        .map((u) => ({
+          id: u.id,
+          telegramId: u.telegramId,
+          username: u.username,
+          email: u.email,
+          name: u.name,
+          login: u.login,
+          role: u.role,
+          isBlocked: u.isBlocked,
+          // Defaulted rather than required, so the list still renders against a
+          // panel build that predates the field instead of showing NaN beside
+          // every name.
+          openReviewFlags: u.openReviewFlags ?? 0,
+          lastSeenAt: u.lastSeenAt,
+        })),
+    [listData?.pages],
   )
 
-  const total = listData?.total ?? 0
-  const hasMore = total > displayedUsers.length
+  const total = listData?.pages.at(-1)?.total ?? 0
+  const hasMore = hasNextPage === true
+
+  // ── SCROLLING TO THE END LOADS THE NEXT PAGE ─────────────────────────────
+  //
+  // The operator scrolls a customer list; a list that silently ends at row 100
+  // reads as "this install has 100 users". The sentinel sits after the last
+  // row, so reaching it is the same gesture as reaching the end of the data,
+  // and the footer's button stays for keyboards and for a scroll area the
+  // observer never fires in.
+  const loadMoreRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const node = loadMoreRef.current
+    if (node === null || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting) && hasNextPage && !isFetchingNextPage) {
+          void fetchNextPage()
+        }
+      },
+      { rootMargin: '240px' },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
 
   /**
    * The list follows the box.
@@ -522,6 +571,7 @@ function UsersListTab() {
                   onSelect={handleSelectUser}
                 />
               ))}
+              {hasMore && <div ref={loadMoreRef} className="h-px" aria-hidden="true" />}
             </div>
           )}
         </ScrollArea>
@@ -534,7 +584,24 @@ function UsersListTab() {
                 ? t('usersPage.listFooter', { shown: displayedUsers.length, total })
                 : t('usersPage.listFooterAll', { total })}
             </span>
-            {isFetching && <Loader2 className="h-3 w-3 animate-spin" />}
+            {hasMore ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-[11px]"
+                onClick={() => void fetchNextPage()}
+                disabled={isFetchingNextPage}
+              >
+                {isFetchingNextPage ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  t('usersPage.listLoadMore', { defaultValue: 'Показать ещё' })
+                )}
+              </Button>
+            ) : isFetching ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : null}
           </div>
         )}
       </div>

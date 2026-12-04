@@ -3089,6 +3089,7 @@ export const ru = {
     listError: 'Не удалось загрузить список пользователей',
     listFooter: 'Показано {{shown}} из {{total}}',
     listFooterAll: 'Всего пользователей: {{total}}',
+    listLoadMore: 'Показать ещё',
     reviewFlagged: 'Помечен для проверки: устройство этого аккаунта принадлежит и заблокированному ({{count}})',
     filters: {
       open: 'Фильтры',
