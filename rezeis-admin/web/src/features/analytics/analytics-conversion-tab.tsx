@@ -220,7 +220,6 @@ function DaysCard({
   readonly buckets: readonly DaysRow[]
   readonly empty: string
 }): JSX.Element {
-  const { t } = useTranslation()
   const chartRef = useRef<HTMLDivElement>(null)
   const entrance = useChartEntrance(id, played, chartRef)
   const total = buckets.reduce((sum, bucket) => sum + bucket.users, 0)

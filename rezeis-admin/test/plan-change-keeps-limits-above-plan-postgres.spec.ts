@@ -224,6 +224,13 @@ async function push(subscriptionId: string): Promise<Record<string, unknown>> {
         return { kind: 'ok' as const, data: { response: profile } };
       },
       getUserById: async () => ({ kind: 'ok' as const, data: { response: profile } }),
+      // A paid plan change asks for the counter to be cleared (resetTraffic),
+      // so the processor makes that call after the PATCH: the fake answers it as
+      // the panel would, with the profile it just patched.
+      resetTraffic: async (userId: number) => ({
+        kind: 'ok' as const,
+        data: { response: { ...profile, id: userId } },
+      }),
     } as never,
     {
       generateProfileName: async () => ({ username: profile.username, description: 'plan change' }),

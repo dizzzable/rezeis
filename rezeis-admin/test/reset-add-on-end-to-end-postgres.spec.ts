@@ -260,6 +260,11 @@ run('a traffic add-on «до сброса», bought, held and taken off — Post
           return { kind: 'ok' as const, data: { response: { ...profile, createdAt: '2025-01-01T00:00:00.000Z' } } };
         },
         getUserById: async () => ({ kind: 'ok' as const, data: { response: profile } }),
+        // A paid plan change asks for the counter to be cleared (resetTraffic).
+        resetTraffic: async (userId: number) => ({
+          kind: 'ok' as const,
+          data: { response: { ...profile, id: userId } },
+        }),
       } as never,
       {
         generateProfileName: async () => ({ username: profile.username, description: 'e2e' }),
