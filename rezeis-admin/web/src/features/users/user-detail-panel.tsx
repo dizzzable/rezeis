@@ -57,6 +57,7 @@ import type {
   UserDetail,
   UserPartner,
   UserSubscription,
+  UserSubscriptionSecondPart,
   UserReferralEntry,
   UserPartnerTransaction,
   UserReviewFlag,
@@ -1439,10 +1440,24 @@ function RemnawaveProfileRow({
   sub,
   onLinkProfile,
   isLinkingProfile,
+  label,
+  configUrl = null,
 }: {
   sub: UserSubscription
   onLinkProfile: (remnawaveId: string, confirmedWithoutProof: boolean) => void
   isLinkingProfile: boolean
+  /**
+   * «Профиль 1 · Обычные» on a subscription of two parts, where the plain
+   * «Профиль Remnawave» would not say WHICH profile this is. Absent for a
+   * subscription of one part: there the row's meaning is unchanged.
+   */
+  label?: string
+  /**
+   * The first profile's subscription link, copied from INSIDE the row — only on
+   * a two-part subscription, where the card carries two links and the footer's
+   * single button could not say which one it copied.
+   */
+  configUrl?: string | null
 }) {
   const { t } = useTranslation()
   const profileName = sub.remnawaveProfileName?.trim()
@@ -1485,11 +1500,25 @@ function RemnawaveProfileRow({
     })
   }
 
+  function handleCopyLink(): void {
+    if (configUrl === null || configUrl === '') return
+    void copyTextToClipboard(configUrl).then((copied) => {
+      if (copied) {
+        toast.success(t('userDetailPanel.subscriptions.linkCopied'))
+        return
+      }
+      toast.error(
+        t('copyableId.copyFailed', { label: t('userDetailPanel.subscriptions.linkName') }),
+        { description: configUrl },
+      )
+    })
+  }
+
   return (
     <div className="flex items-center justify-between gap-2 py-0.5">
       <span className="flex shrink-0 items-center gap-1.5 text-pink-500 dark:text-pink-400">
         <RemnawaveIcon className="h-3 w-3" alt="" />
-        {t('userDetailPanel.subscriptions.remnawaveProfile.label')}
+        {label ?? t('userDetailPanel.subscriptions.remnawaveProfile.label')}
       </span>
       <span className="flex min-w-0 items-center gap-1.5 text-right">
         {profileName ? (
@@ -1520,6 +1549,18 @@ function RemnawaveProfileRow({
             aria-label={t('userDetailPanel.subscriptions.remnawaveProfile.copyAria')}
           >
             <Copy className="h-3 w-3" />
+          </button>
+        ) : null}
+        {configUrl ? (
+          <button
+            type="button"
+            onClick={handleCopyLink}
+            className="text-pink-500/60 transition hover:text-pink-500 dark:text-pink-400/60 dark:hover:text-pink-400"
+            aria-label={t('userDetailPanel.subscriptions.twoProfiles.copyPrimaryLink', {
+              defaultValue: 'Скопировать ссылку первого профиля',
+            })}
+          >
+            <Link2 className="h-3 w-3" />
           </button>
         ) : null}
         {canLink ? (
@@ -1610,6 +1651,126 @@ function RemnawaveProfileRow({
               </DialogContent>
             </Dialog>
           </PermissionGate>
+        ) : null}
+      </span>
+    </div>
+  )
+}
+
+
+/**
+ * The SECOND Remnawave profile of a subscription of two parts — named, marked
+ * and copyable exactly like the first.
+ *
+ * The card used to show one profile (the first) and, for the second, a bare
+ * «профиль Remnawave #77» inside the quick edits. An operator checking a
+ * customer in Remnawave followed the card to the first profile only, while the
+ * bot served both (the owner, 04.12.2026). Both now sit side by side, each with
+ * its own label: which part it is, its live name, its id and its own link.
+ *
+ * NO «Привязать» here, deliberately: the second profile is created and kept in
+ * step by `SecondProfileSyncService`, and a hand link would point the second
+ * part of a paying subscription at somebody else's profile.
+ */
+function RemnawaveSecondProfileRow({ info }: { info: UserSubscriptionSecondPart }) {
+  const { t } = useTranslation()
+  const profileName = (info.profileName ?? '').trim()
+  const remnawaveId = info.remnawaveId
+  const configUrl = info.configUrl ?? null
+  // Presence is stated only where the card actually knows it: no id means the
+  // sync has not created the profile; a name means the panel answered. An id
+  // with no name is the honest middle — the panel did not answer — and naming
+  // «не найден» there would be a claim about the profile, not about the read.
+  const presence: RemnawaveProfilePresence | null =
+    remnawaveId === null ? 'UNLINKED' : profileName !== '' ? 'LINKED' : null
+
+  function handleCopyId(): void {
+    if (remnawaveId === null) return
+    void copyTextToClipboard(remnawaveId).then((copied) => {
+      if (copied) {
+        toast.success(t('userDetailPanel.subscriptions.remnawaveProfile.copied'))
+        return
+      }
+      toast.error(
+        t('copyableId.copyFailed', { label: t('userDetailPanel.subscriptions.remnawaveProfile.label') }),
+        { description: remnawaveId },
+      )
+    })
+  }
+
+  function handleCopyLink(): void {
+    if (configUrl === null || configUrl === '') return
+    void copyTextToClipboard(configUrl).then((copied) => {
+      if (copied) {
+        toast.success(t('userDetailPanel.subscriptions.linkCopied'))
+        return
+      }
+      toast.error(
+        t('copyableId.copyFailed', { label: t('userDetailPanel.subscriptions.linkName') }),
+        { description: configUrl },
+      )
+    })
+  }
+
+  return (
+    <div className="flex items-center justify-between gap-2 py-0.5" data-testid="second-profile-row">
+      <span className="flex shrink-0 items-center gap-1.5 text-pink-500 dark:text-pink-400">
+        <RemnawaveIcon className="h-3 w-3" alt="" />
+        {t('userDetailPanel.subscriptions.twoProfiles.secondary', {
+          defaultValue: 'Профиль 2 · {{label}}',
+          label: info.serverLabel,
+        })}
+      </span>
+      <span className="flex min-w-0 items-center gap-1.5 text-right">
+        {profileName !== '' ? (
+          <span
+            className="truncate font-mono text-[11px] font-medium text-pink-500 dark:text-pink-400"
+            title={remnawaveId ?? undefined}
+          >
+            {profileName}
+          </span>
+        ) : remnawaveId !== null ? (
+          <span
+            className="truncate font-mono text-[11px] text-pink-500/70 dark:text-pink-400/70"
+            title={remnawaveId}
+          >
+            {truncate(remnawaveId, REMNAWAVE_ID_PREVIEW_LENGTH)}
+          </span>
+        ) : (
+          <span className="text-muted-foreground/70">—</span>
+        )}
+        <span
+          className={cn('text-[10px]', presence === null ? 'text-muted-foreground/70' : PRESENCE_TONE[presence])}
+        >
+          {presence === null
+            ? t('userDetailPanel.subscriptions.twoProfiles.presenceUnknown', {
+                defaultValue: 'имя не прочитано',
+              })
+            : t(`userDetailPanel.subscriptions.remnawaveProfile.presence.${presence}`)}
+        </span>
+        {remnawaveId !== null ? (
+          <button
+            type="button"
+            onClick={handleCopyId}
+            className="text-pink-500/60 transition hover:text-pink-500 dark:text-pink-400/60 dark:hover:text-pink-400"
+            aria-label={t('userDetailPanel.subscriptions.twoProfiles.copySecondId', {
+              defaultValue: 'Скопировать идентификатор второго профиля Remnawave',
+            })}
+          >
+            <Copy className="h-3 w-3" />
+          </button>
+        ) : null}
+        {configUrl !== null ? (
+          <button
+            type="button"
+            onClick={handleCopyLink}
+            className="text-pink-500/60 transition hover:text-pink-500 dark:text-pink-400/60 dark:hover:text-pink-400"
+            aria-label={t('userDetailPanel.subscriptions.twoProfiles.copySecondLink', {
+              defaultValue: 'Скопировать ссылку второго профиля',
+            })}
+          >
+            <Link2 className="h-3 w-3" />
+          </button>
         ) : null}
       </span>
     </div>
@@ -3066,11 +3227,39 @@ function SubscriptionCard({
               : new Date(sub.expireAt).toLocaleDateString(locale)
           }
         />
-        <RemnawaveProfileRow
-          sub={sub}
-          onLinkProfile={onLinkRemnawaveProfile}
-          isLinkingProfile={isLinkingRemnawaveProfile}
-        />
+        {/*
+          A subscription of TWO parts carries two Remnawave profiles, and the
+          operator has to be able to tell which is which: the card names both
+          side by side, under one «2 в одной» heading, each with its own id and
+          its own link. A subscription of one part keeps the single row it always
+          had — nothing about it changes.
+        */}
+        {secondPartInfo === null ? (
+          <RemnawaveProfileRow
+            sub={sub}
+            onLinkProfile={onLinkRemnawaveProfile}
+            isLinkingProfile={isLinkingRemnawaveProfile}
+          />
+        ) : (
+          <div className="space-y-0 border-t border-dashed pt-1" data-testid="two-profiles">
+            <p className="pb-0.5 text-[10px] text-muted-foreground">
+              {t('userDetailPanel.subscriptions.twoProfiles.title', {
+                defaultValue: 'Два профиля Remnawave в одной подписке',
+              })}
+            </p>
+            <RemnawaveProfileRow
+              sub={sub}
+              onLinkProfile={onLinkRemnawaveProfile}
+              isLinkingProfile={isLinkingRemnawaveProfile}
+              label={t('userDetailPanel.subscriptions.twoProfiles.primary', {
+                defaultValue: 'Профиль 1 · {{label}}',
+                label: secondPartInfo.primaryLabel,
+              })}
+              configUrl={sub.configUrl ?? null}
+            />
+            <RemnawaveSecondProfileRow info={secondPartInfo} />
+          </div>
+        )}
       </div>
 
       {syncActivity === 'FAILED' ? <SubscriptionSyncFailureNotice sub={sub} /> : null}
@@ -3244,7 +3433,13 @@ function SubscriptionCard({
                   </PermissionGate>
                 </div>
                 <div className="flex gap-1">
-                  {sub.configUrl && (
+                  {/*
+                    The single subscription link button, for a subscription of
+                    ONE part. A two-part subscription carries two links, so its
+                    copies live in the profile rows above, where each one says
+                    WHICH profile it is — one button here could not.
+                  */}
+                  {secondPartInfo === null && sub.configUrl && (
                     <Button
                       size="sm"
                       variant="ghost"

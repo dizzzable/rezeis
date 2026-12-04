@@ -171,6 +171,36 @@ export interface AdminSubscriptionSecondPart {
   readonly trafficAddOns: TrafficAddOnShare | null;
 }
 
+/**
+ * The second part AS THE USER CARD RETURNS IT: the description above, plus the
+ * three things only a LIVE read of the panel and the row itself can answer.
+ *
+ * Kept apart from {@link AdminSubscriptionSecondPart} on purpose. That one is
+ * built by `describeAdminSecondPart`, which performs no I/O — a property its
+ * callers and tests rely on — while these three fields cost a panel request and
+ * belong to the controller that is already opening one per profile.
+ *
+ * The card names BOTH profiles an operator has to tell apart: the first is the
+ * subscription's own (`remnawaveId`, `remnawaveProfileName`, `configUrl`), and
+ * the second is this block. Without a name and a link here the operator followed
+ * the card to the first profile only, and the second one read as a bare number
+ * (the owner, 04.12.2026: «он уводит только на первую… надо, чтобы он обе
+ * показывал как 2 в одной и с пометками»).
+ */
+export interface AdminSubscriptionSecondPartInfo extends AdminSubscriptionSecondPart {
+  /**
+   * The second profile's live `username` in Remnawave (`rz_john_sub-part2`),
+   * read by `secondRemnawaveId`. `null` until the sync creates the profile, and
+   * `null` — never an error — when the panel cannot answer, exactly as the first
+   * part's name behaves.
+   */
+  readonly profileName: string | null;
+  /** The second profile's live `description`; `null` when it was not read. */
+  readonly profileDescription: string | null;
+  /** `Subscription.secondConfigUrl` — the second profile's own link; `null` until the sync records it. */
+  readonly configUrl: string | null;
+}
+
 export function describeAdminSecondPart(
   subscription: {
     readonly id: string;

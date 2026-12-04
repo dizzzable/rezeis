@@ -234,6 +234,18 @@ export const en = {
         resetTraffic: 'Reset the second part\'s traffic',
         saveBtn: 'Save the second part\'s limit',
       },
+      // A subscription of TWO parts is two Remnawave profiles, and the operator
+      // has to see which is which: the first is the subscription's own profile,
+      // the second is the plan's other part with its own squads and own limit.
+      twoProfiles: {
+        title: 'Two Remnawave profiles in one subscription',
+        primary: 'Profile 1 · {{label}}',
+        secondary: 'Profile 2 · {{label}}',
+        copyPrimaryLink: 'Copy the first profile\'s link',
+        copySecondId: 'Copy the second Remnawave profile identifier',
+        copySecondLink: 'Copy the second profile\'s link',
+        presenceUnknown: 'name not read',
+      },
       devicesLabel: 'Device limit',
       resetBtn: 'Reset',
       linkCopied: 'Subscription link copied',

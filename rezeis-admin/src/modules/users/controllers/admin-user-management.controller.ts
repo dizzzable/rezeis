@@ -74,10 +74,14 @@ import { ReferralInviteLimitsService } from '../../referrals/services/referral-i
 import { ReferralManualAttachService } from '../../referrals/services/referral-manual-attach.service';
 import { ReferralQualificationService } from '../../referrals/services/referral-qualification.service';
 import {
+  isNumericPanelIdentity,
   storedIdentityOf,
   type PanelIdentityColumns,
 } from '../../remnawave/services/panel-user-address';
-import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.service';
+import {
+  RemnawaveApiService,
+  type RemnawavePanelUser,
+} from '../../remnawave/services/remnawave-api.service';
 import { StealthnetReferralSyncService } from '../../imports/services/stealthnet-referral-sync.service';
 import { AdjustUserPartnerBalanceDto } from '../dto/adjust-user-partner-balance.dto';
 import { AdjustUserPointsDto } from '../dto/adjust-user-points.dto';
@@ -89,7 +93,13 @@ import { readPlatformBranding } from '../../settings/utils/platform-branding.uti
 import { UserBlockService } from '../services/user-block.service';
 import { UserDeletionService } from '../services/user-deletion.service';
 import { resolveIdentityKind } from '../utils/identity-kind.util';
-import { describeAdminSecondPart, readTrafficAddOnShares } from '../utils/subscription-traffic-add-ons.util';
+import {
+  describeAdminSecondPart,
+  readTrafficAddOnShares,
+  type AdminSubscriptionSecondPart,
+  type AdminSubscriptionSecondPartInfo,
+  type TrafficAddOnSharesByPart,
+} from '../utils/subscription-traffic-add-ons.util';
 
 @Controller('admin/users')
 @UseGuards(AdminJwtAuthGuard, RbacGuard)
@@ -472,21 +482,7 @@ export class AdminUserManagementController {
       ...userPublic,
       telegramId: user.telegramId?.toString() ?? null,
       identityKind,
-      subscriptions: await this.enrichSubscriptionsWithRemnawave(subscriptions).then((enriched) =>
-        enriched.map((s) => {
-          // A subscription of two parts: its second part, with the add-ons
-          // bought for it. Absent for one part — that card says nothing new.
-          const secondPartInfo = describeAdminSecondPart(s, trafficAddOns.secondary);
-          return {
-            ...s,
-            expireAt: s.expiresAt?.toISOString(),
-            plan: s.planSnapshot,
-            /** The ACTIVE traffic add-ons inside `trafficLimit` — the first part's; `null` when there are none. */
-            trafficAddOns: trafficAddOns.primary.get(s.id) ?? null,
-            ...(secondPartInfo === null ? {} : { secondPartInfo }),
-          };
-        }),
-      ),
+      subscriptions: await this.readSubscriptionCards(subscriptions, trafficAddOns),
       /** The panel's «Часовой пояс» (Settings → «Платформа»), IANA; `null` = not set, UTC. */
       displayTimeZone: readPlatformBranding(settingsRow?.platformPolicy ?? null).timezone,
       transactions: transactions.map((t) => ({
@@ -1394,6 +1390,121 @@ export class AdminUserManagementController {
         },
       };
     });
+  }
+
+  /**
+   * The subscription rows the user card returns: the first profile's live
+   * readings, the add-on shares of both limits, and — for a subscription of two
+   * parts — the SECOND profile named and linked like the first.
+   *
+   * ONE PLACE, because the card is one answer. The second profile's name is a
+   * panel read of its own (addressed by `secondRemnawaveId`), so it is asked for
+   * HERE, after `describeAdminSecondPart` has confirmed the row really has a
+   * second part. A subscription of one part therefore costs no extra request —
+   * which matters, because this runs on every card open.
+   */
+  private async readSubscriptionCards<
+    T extends PanelIdentityColumns & {
+      readonly id: string;
+      readonly expiresAt: Date | null;
+      readonly planSnapshot: unknown;
+      readonly secondPart: unknown;
+      readonly secondTrafficLimit: number | null;
+      readonly secondRemnawaveId: string | null;
+      readonly secondConfigUrl: string | null;
+    },
+  >(
+    subscriptions: readonly T[],
+    addOns: TrafficAddOnSharesByPart,
+  ) {
+    const enriched = await this.enrichSubscriptionsWithRemnawave(subscriptions);
+    return Promise.all(
+      enriched.map(async (subscription) => {
+        // A subscription of two parts: its second part, with the add-ons bought
+        // for it. Absent for one part — that card says nothing new.
+        const described = describeAdminSecondPart(subscription, addOns.secondary);
+        const secondPartInfo =
+          described === null
+            ? null
+            : await this.completeSecondPartInfo(subscription, described);
+        return {
+          ...subscription,
+          expireAt: subscription.expiresAt?.toISOString(),
+          plan: subscription.planSnapshot,
+          /** The ACTIVE traffic add-ons inside `trafficLimit` — the first part's; `null` when there are none. */
+          trafficAddOns: addOns.primary.get(subscription.id) ?? null,
+          ...(secondPartInfo === null ? {} : { secondPartInfo }),
+        };
+      }),
+    );
+  }
+
+  /**
+   * The second part's live half: the profile's name in Remnawave, its
+   * description, and the link the row already stores.
+   *
+   * Asked only when the row HAS a second profile. `secondRemnawaveId` is written
+   * by `SecondProfileSyncService` after the profile exists, so a part the sync
+   * has not created yet answers with the three fields `null` and no request.
+   *
+   * An unavailable panel is `null`, never an error — the same rule the first
+   * profile's name follows, because a card that 500s when Remnawave blinks is a
+   * card the operator cannot open exactly when they need it.
+   */
+  private async completeSecondPartInfo<
+    T extends {
+      readonly secondRemnawaveId: string | null;
+      readonly secondConfigUrl: string | null;
+    },
+  >(
+    subscription: T,
+    described: AdminSubscriptionSecondPart,
+  ): Promise<AdminSubscriptionSecondPartInfo> {
+    const configUrl = subscription.secondConfigUrl ?? null;
+    const secondRemnawaveId = subscription.secondRemnawaveId;
+    if (secondRemnawaveId === null) {
+      return { ...described, profileName: null, profileDescription: null, configUrl };
+    }
+    const panelUser = await this.readSecondProfileQuietly(secondRemnawaveId);
+    return {
+      ...described,
+      profileName: panelUser?.username ?? null,
+      profileDescription: panelUser?.description ?? null,
+      configUrl,
+    };
+  }
+
+  /**
+   * One panel read for the second profile, addressed as a complete
+   * `StoredPanelIdentity` — the shape `storedIdentityOf` hands the adapter for
+   * the first profile, so both profiles are named the same way.
+   *
+   * `secondRemnawaveId` is the numeric id in decimal: the second part never
+   * existed on a 2.x panel (it arrived with the two-part plans), so there is no
+   * stored uuid to widen for. The numeric value is passed as `panelId` anyway,
+   * so the identity is complete rather than one relying on the fast path;
+   * `panelUsername` and `panelShortUuid` stay `null` because neither was ever
+   * recorded for a second profile, and a guessed name addresses somebody else.
+   */
+  private async readSecondProfileQuietly(
+    secondRemnawaveId: string,
+  ): Promise<RemnawavePanelUser | null> {
+    const numericId = Number(secondRemnawaveId);
+    const panelId =
+      isNumericPanelIdentity(secondRemnawaveId) && Number.isSafeInteger(numericId) ? numericId : null;
+    try {
+      const outcome = await this.remnawaveApiService.getPanelUserOutcome({
+        remnawaveId: secondRemnawaveId,
+        panelId,
+        panelUsername: null,
+        panelShortUuid: null,
+      });
+      return outcome.kind === 'ok' ? outcome.user : null;
+    } catch {
+      // `getPanelUserOutcome` is written not to throw; the catch keeps one
+      // unexpected throw from turning the whole user card into a 500.
+      return null;
+    }
   }
 
   private async findUserByTelegramId(telegramId: string) {

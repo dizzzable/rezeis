@@ -26,6 +26,20 @@ export interface UserSubscriptionSecondPart {
   readonly remnawaveId: string | null
   /** The ACTIVE traffic add-ons inside `trafficLimit` — bought for the second part; `null` when there are none. */
   readonly trafficAddOns: import('./traffic-add-on-line').TrafficAddOnShare | null
+  /**
+   * The second profile's LIVE `username` in Remnawave (`rz_john_sub-part2`) —
+   * read by `secondRemnawaveId`, like the first part's `remnawaveProfileName`.
+   * `null` until the sync creates the profile, and `null` when the panel cannot
+   * answer. Absent from an older panel.
+   */
+  readonly profileName?: string | null
+  /** The second profile's live `description`; `null` when it was not read. */
+  readonly profileDescription?: string | null
+  /**
+   * `Subscription.secondConfigUrl` — the second profile's OWN link, beside the
+   * first part's `configUrl`. `null` until the sync records it.
+   */
+  readonly configUrl?: string | null
 }
 
 export interface UserSubscription {
