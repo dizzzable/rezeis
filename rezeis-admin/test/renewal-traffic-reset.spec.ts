@@ -283,4 +283,30 @@ describe('the processor clears the counter only when the job asks', () => {
 
     assert.deepStrictEqual(ordinary, ['update', 'second:sync'], 'an ordinary update zeroes neither counter');
   });
+
+  it('on a plan change, resets the parts the new plan can count against and no others', async () => {
+    // A new first part left unlimited, a second part still limited: the change
+    // asked for `secondary`, and the first profile's counter — which no limit
+    // is spent against any more — keeps its number.
+    const secondOnly = await runUpdateJob(
+      { source: 'PAYMENT_COMPLETION', resetTraffic: 'secondary' },
+      { twoParts: true },
+    );
+    assert.deepStrictEqual(secondOnly, ['update', 'second:sync', 'second:reset']);
+
+    const firstOnly = await runUpdateJob(
+      { source: 'PAYMENT_COMPLETION', resetTraffic: 'primary' },
+      { twoParts: true },
+    );
+    assert.deepStrictEqual(
+      firstOnly,
+      ['update', 'reset', 'second:sync'],
+      'the first part is zeroed and its profile updated; the second is synced but keeps its counter',
+    );
+
+    // A part the subscription does not have: nothing to call, and no failure
+    // for it — the plan change asked for the part its plan issues.
+    const noPart = await runUpdateJob({ source: 'PAYMENT_COMPLETION', resetTraffic: 'secondary' });
+    assert.deepStrictEqual(noPart, ['update']);
+  });
 });

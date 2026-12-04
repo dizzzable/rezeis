@@ -72,6 +72,7 @@ import {
 } from './panel-owner-marker';
 import { ProfileSyncQueueService } from './profile-sync-queue.service';
 import { RemnawaveProfileNamingService } from './remnawave-profile-naming.service';
+import { readResetTrafficParts } from './traffic-reset-parts.util';
 
 interface ProfileSyncJobData {
   readonly syncJobId: string;
@@ -186,17 +187,23 @@ export class ProfileSyncProcessor extends WorkerHost {
           }
           await this.runSecondProfile(syncJob.subscriptionId, 'sync', autopayGracePushOptions(syncJob.payload));
           break;
-        case SyncAction.UPDATE:
+        case SyncAction.UPDATE: {
           await this.handleUpdate(syncJob);
           await this.runSecondProfile(syncJob.subscriptionId, 'sync', autopayGracePushOptions(syncJob.payload));
-          // A paid renewal starts the period's traffic over (`resetTraffic`,
-          // which `handleUpdate` has just obeyed for the first profile): the
-          // second part's allowance is of the same period, and its counter
-          // starts over with it — after its limit is right, as for the first.
-          if (readBoolean(readRecord(syncJob.payload), 'resetTraffic')) {
+          // A paid renewal — and a paid plan change — starts the period's
+          // traffic over (`resetTraffic`, which `handleUpdate` has just obeyed
+          // for the first profile): the second part's allowance is of the same
+          // period, and its counter starts over with it — after its limit is
+          // right, as for the first. WHICH parts the job means is the payload's
+          // (`traffic-reset-parts.util.ts`): a plan change onto a part the new
+          // plan leaves unlimited asks for the other one only, and a renewal
+          // asks for both.
+          const resetParts = readResetTrafficParts(syncJob.payload);
+          if (resetParts === 'both' || resetParts === 'secondary') {
             await this.runSecondProfile(syncJob.subscriptionId, 'resetTraffic');
           }
           break;
+        }
         case SyncAction.DELETE:
           await this.handleDelete(syncJob);
           // `sync`, not `remove`: a DELETE the first step declined (the row is
@@ -1809,12 +1816,25 @@ export class ProfileSyncProcessor extends WorkerHost {
       // OLD limit. Here the order is fixed — the profile is correct first, then
       // the counter is cleared — and a failure retries both together.
       //
+      // A paid PLAN CHANGE is the same count: the customer bought a new
+      // allowance, not the remainder of the old plan's one, so both its parts
+      // start at zero after the new limits are in place (owner, 04.12.2026) —
+      // except a part the new plan leaves unlimited, where there is nothing to
+      // count (`traffic-reset-parts.util.ts`).
+      //
       // Placed after the fingerprint check on purpose: the loop above re-PATCHes
       // when the subscription moved under us, and this is the iteration that
       // settled. A retry of the whole job can still reset twice; that costs at
       // most the few megabytes used between the attempts, which is the right
       // side of the trade against not resetting at all.
-      if (readBoolean(readRecord(current.payload), 'resetTraffic')) {
+      // `resetTraffic`, and WHERE it applies: `both` for a paid renewal, the
+      // parts the customer actually bought a fresh allowance for on a paid plan
+      // change (`traffic-reset-parts.util.ts` — a part the new plan leaves
+      // unlimited has nothing to count, and the row's LIMITED status asks for
+      // both regardless, since a counter above the old limit is what keeps it
+      // cut off).
+      const resetParts = readResetTrafficParts(current.payload);
+      if (resetParts === 'both' || resetParts === 'primary') {
         // The id the PATCH landed on, not a second resolve. Re-addressing here
         // would put another round-trip between the two halves of one renewal
         // and could, on a profile that was deleted and re-provisioned under the
@@ -1827,7 +1847,7 @@ export class ProfileSyncProcessor extends WorkerHost {
           );
         }
         this.logger.log(
-          `Reset traffic counter for subscription ${subscription.id} after a paid renewal`,
+          `Reset traffic counter for subscription ${subscription.id} (${resetParts}) after a paid renewal or plan change`,
         );
         lastAnswer = reset.data.response;
       }

@@ -45,11 +45,16 @@ function world(options: {
   /** Earlier payments of the subscription, as fulfilment reads them. */
   readonly payments?: ReadonlyArray<Record<string, unknown>>;
   readonly selectedDurationDays?: number;
+  /** The source subscription's own columns, when a case needs a second part. */
+  readonly subscriptionOverrides?: Record<string, unknown>;
+  /** The purchased plan's own columns, when a case needs a second part. */
+  readonly planOverrides?: Record<string, unknown>;
 }) {
   const subscriptionUpdates: Array<Record<string, unknown>> = [];
   const gatewayDataWrites: Array<Record<string, unknown>> = [];
   const paymentReads: Array<Record<string, unknown>> = [];
   const emitted: Emitted[] = [];
+  const syncJobs: Array<Record<string, unknown>> = [];
   const subscription = {
     id: 'sub-1',
     userId: 'user-1',
@@ -62,6 +67,7 @@ function world(options: {
     trafficLimit: 100,
     deviceLimit: 3,
     planSnapshot: { id: 'plan-basic', trafficLimit: 100, deviceLimit: 3 },
+    ...options.subscriptionOverrides,
   };
   const tx = {
     $queryRaw: async (query: { readonly sql?: string }) => {
@@ -101,7 +107,10 @@ function world(options: {
       ],
     },
     profileSyncJob: {
-      create: async ({ data }: { data: Record<string, unknown> }) => ({ id: 'job-1', ...data }),
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        syncJobs.push(data);
+        return { id: 'job-1', ...data };
+      },
     },
   };
   const premium = {
@@ -118,6 +127,7 @@ function world(options: {
     internalSquads: [],
     externalSquad: null,
     deletedAt: null,
+    ...options.planOverrides,
   };
   const record = (type: string, _category: string, _message: string, metadata: Record<string, unknown> = {}) => {
     emitted.push({ type, metadata });
@@ -160,6 +170,7 @@ function world(options: {
     gatewayDataWrites,
     paymentReads,
     emitted,
+    syncJobs,
   };
 }
 
@@ -292,5 +303,102 @@ describe('an upgrade adds the paid remainder of the old plan', () => {
     await w.complete();
 
     assert.equal(writtenTerm(w.subscriptionUpdates[0]), 36);
+  });
+});
+
+/**
+ * THE NEW ALLOWANCE STARTS AT ZERO (owner, 04.12.2026).
+ *
+ * "он должен сбросить траффик и обновить на новый, если безлимит 1 части то
+ * там сбрасывать нечего, а если второй так же имеет лимитный то он сбрасывает
+ * и повышает лимиты". A plan change bought an allowance, not the remainder of
+ * the old plan's one, so the counters of both parts start over — on the same
+ * UPDATE job a renewal carries its own reset on, so the processor makes the
+ * separate call after the new limits are on the panel.
+ */
+describe('a paid plan change asks the sync job to start the traffic over', () => {
+  beforeEach(() => {
+    mock.timers.enable({ apis: ['Date'], now: new Date('2026-09-24T12:00:00.000Z') });
+  });
+  afterEach(() => {
+    mock.timers.reset();
+  });
+
+  const SECOND_PART = {
+    internalSquads: ['squad-bypass'],
+    trafficLimit: 50,
+    primaryLabel: 'Обычные',
+    serverLabel: 'Обход',
+    shownInApp: 'secondary',
+  };
+
+  it('on a plan of one part, asks for the first part — the only one that has a limit', async () => {
+    const w = world({ expiresInDays: 20 });
+
+    await w.complete();
+
+    const payload = w.syncJobs[0]!['payload'] as Record<string, unknown>;
+    assert.equal(payload['source'], 'PAYMENT_COMPLETION');
+    assert.equal(payload['resetTraffic'], 'primary');
+  });
+
+  it('on a subscription of two parts, asks for both — 200/50 onto 400/200', async () => {
+    const w = world({
+      expiresInDays: 20,
+      subscriptionOverrides: {
+        // The plan it is on issued exactly these: INHERITED, so the new plan's
+        // numbers are what get written, with nothing carried above them.
+        planSnapshot: { id: 'plan-basic', trafficLimit: 200, deviceLimit: 3 },
+        trafficLimit: 200,
+        secondPart: SECOND_PART,
+        secondTrafficLimit: 50,
+      },
+      planOverrides: { trafficLimit: 400, secondPart: { ...SECOND_PART, trafficLimit: 200 } },
+    });
+
+    await w.complete();
+
+    const payload = w.syncJobs[0]!['payload'] as Record<string, unknown>;
+    assert.equal(payload['resetTraffic'], 'both');
+    const written = w.subscriptionUpdates[0]!;
+    assert.equal(written['trafficLimit'], 400, 'the new limits are written by the same change');
+    assert.equal(written['secondTrafficLimit'], 200);
+  });
+
+  it('asks for the second part alone when the new plan leaves the first one unlimited', async () => {
+    const w = world({
+      expiresInDays: 20,
+      subscriptionOverrides: {
+        trafficLimit: 200,
+        secondPart: SECOND_PART,
+        secondTrafficLimit: 50,
+      },
+      planOverrides: { trafficLimit: null, secondPart: { ...SECOND_PART, trafficLimit: 200 } },
+    });
+
+    await w.complete();
+
+    const payload = w.syncJobs[0]!['payload'] as Record<string, unknown>;
+    assert.equal(payload['resetTraffic'], 'secondary', 'the unlimited part has nothing to count');
+  });
+
+  it('asks for both when the row was cut off, even onto a plan that counts nothing', async () => {
+    // LIMITED is Remnawave saying the profile was cut off; a counter above a
+    // limit that just became unlimited would keep it cut off.
+    const w = world({
+      expiresInDays: 20,
+      subscriptionOverrides: {
+        trafficLimit: 200,
+        status: SubscriptionStatus.LIMITED,
+        secondPart: SECOND_PART,
+        secondTrafficLimit: 50,
+      },
+      planOverrides: { trafficLimit: null, secondPart: { ...SECOND_PART, trafficLimit: null } },
+    });
+
+    await w.complete();
+
+    const payload = w.syncJobs[0]!['payload'] as Record<string, unknown>;
+    assert.equal(payload['resetTraffic'], 'both');
   });
 });

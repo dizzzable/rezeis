@@ -155,6 +155,7 @@ import {
   paymentStillPaidSql,
 } from '../utils/add-on-not-applied.util';
 import { PROFILE_SYNC_MAX_ATTEMPTS } from '../../profile-sync/profile-sync.constants';
+import { planChangeTrafficResetParts } from '../../profile-sync/traffic-reset-parts.util';
 import {
   describeLatePlanMigrationRenewal,
   describeLatePlanMigrationRenewals,
@@ -4621,6 +4622,29 @@ export class PaymentSubscriptionMutationService {
           });
         }
       }
+      // ── THE NEW ALLOWANCE STARTS AT ZERO ──────────────────────────────────
+      //
+      // The change already wrote the new plan's limits; the counters of the
+      // period they replace are still where the old plan left them. A customer
+      // who spent 190 of 200 GB and bought the 400/200 plan must not begin it
+      // with 10 GB of the 400 — the plan change bought an allowance, not the
+      // remainder of the old one (owner, 04.12.2026). The flag goes on the same
+      // UPDATE job as a renewal's, so the processor makes the separate reset
+      // after the PATCH lands, per part.
+      //
+      // WHICH parts: those the new plan left something to count, read off the
+      // row as the change left it — and a subscription no profile is linked to
+      // yet asks for none, its CREATE starts at zero (`traffic-reset-parts`
+      // `.util.ts`). The status passed is the one the row had BEFORE this
+      // update wrote ACTIVE over it: a LIMITED row was cut off, and its
+      // counters have to clear for the profile to pass traffic again.
+      const resetTraffic = planChangeTrafficResetParts({
+        remnawaveId: upgradedSubscription.remnawaveId,
+        status: currentSubscription.status,
+        trafficLimitGb: upgradedSubscription.trafficLimit,
+        secondPart: upgradedSubscription.secondPart,
+        secondTrafficLimitGb: upgradedSubscription.secondTrafficLimit,
+      });
       const syncJob = await transactionClient.profileSyncJob.create({
         data: {
           subscriptionId: upgradedSubscription.id,
@@ -4638,6 +4662,7 @@ export class PaymentSubscriptionMutationService {
           payload: {
             source: 'PAYMENT_COMPLETION',
             paymentId: input.transaction.paymentId,
+            ...(resetTraffic === null ? {} : { resetTraffic }),
           },
         },
       });
