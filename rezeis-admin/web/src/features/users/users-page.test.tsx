@@ -49,13 +49,16 @@ describe('UsersPage paging', () => {
     // 250 customers — more than the one page the list used to stop at. The
     // second request has to name the offset, and the row the first page cut
     // off has to appear.
-    vi.spyOn(api, 'get').mockImplementation(async (_url: string, config?: { params?: Record<string, unknown> }) => {
+    vi.spyOn(api, 'get').mockImplementation((async (
+      _url: string,
+      config?: { params?: Record<string, unknown> },
+    ) => {
       const offset = Number(config?.params?.offset ?? 0)
       const items = Array.from({ length: offset === 0 ? 100 : 100 }, (_, index) =>
         userRow(offset + index),
       )
-      return { data: { items, total: 250 } } as never
-    })
+      return { data: { items, total: 250 } }
+    }) as unknown as typeof api.get)
 
     renderWithProviders(<UsersPage />)
 
