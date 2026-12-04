@@ -9,12 +9,18 @@ import {
   DEFAULT_PLATFORM_BRANDING,
   DEFAULT_PLATFORM_ENTRY,
   ENTRY_DENSITIES,
+  ENTRY_FORMATS,
   ENTRY_PANEL_WIDTHS,
   ENTRY_SHEETS,
+  ENTRY_SIDES,
+  ENTRY_VISUALS,
   PlatformBrandingInterface,
   type EntryDensity,
+  type EntryFormat,
   type EntryPanelWidth,
   type EntrySheet,
+  type EntrySide,
+  type EntryVisual,
   type PlatformEntrySettings,
 } from '../interfaces/platform-branding.interface';
 
@@ -92,6 +98,14 @@ export function readPlatformEntry(value: unknown): PlatformEntrySettings {
     sheet: readOneOf(record['sheet'], ENTRY_SHEETS, DEFAULT_PLATFORM_ENTRY.sheet),
     width: readOneOf(record['width'], ENTRY_PANEL_WIDTHS, DEFAULT_PLATFORM_ENTRY.width),
     density: readOneOf(record['density'], ENTRY_DENSITIES, DEFAULT_PLATFORM_ENTRY.density),
+    format: readOneOf(record['format'], ENTRY_FORMATS, DEFAULT_PLATFORM_ENTRY.format),
+    side: readOneOf(record['side'], ENTRY_SIDES, DEFAULT_PLATFORM_ENTRY.side),
+    visual: readOneOf(record['visual'], ENTRY_VISUALS, DEFAULT_PLATFORM_ENTRY.visual),
+    mediaUrl: readMediaUrl(record['mediaUrl']),
+    // Whole percent inside the range the DTO allows; anything else is the
+    // shipped value rather than a scrim of 300 % that hides the whole pane.
+    mediaScrim: readIntInRange(record['mediaScrim'], 0, 80, DEFAULT_PLATFORM_ENTRY.mediaScrim),
+    showMarkers: readBooleanOr(record['showMarkers'], DEFAULT_PLATFORM_ENTRY.showMarkers),
   };
 }
 
@@ -182,6 +196,15 @@ function mergePlatformEntry(
       patch.showProviders !== undefined ? patch.showProviders : current.showProviders,
     showSupport: patch.showSupport !== undefined ? patch.showSupport : current.showSupport,
     sheet: patch.sheet !== undefined ? patch.sheet : current.sheet,
+    format: patch.format !== undefined ? patch.format : current.format,
+    side: patch.side !== undefined ? patch.side : current.side,
+    visual: patch.visual !== undefined ? patch.visual : current.visual,
+    mediaUrl: patch.mediaUrl !== undefined ? readMediaUrl(patch.mediaUrl) : current.mediaUrl,
+    mediaScrim:
+      patch.mediaScrim !== undefined
+        ? readIntInRange(patch.mediaScrim, 0, 80, current.mediaScrim)
+        : current.mediaScrim,
+    showMarkers: patch.showMarkers !== undefined ? patch.showMarkers : current.showMarkers,
     width: patch.width !== undefined ? patch.width : current.width,
     density: patch.density !== undefined ? patch.density : current.density,
   };
@@ -218,4 +241,22 @@ export interface PlatformEntryPatch {
   readonly sheet?: EntrySheet;
   readonly width?: EntryPanelWidth;
   readonly density?: EntryDensity;
+  readonly format?: EntryFormat;
+  readonly side?: EntrySide;
+  readonly visual?: EntryVisual;
+  readonly mediaUrl?: string | null;
+  readonly mediaScrim?: number;
+  readonly showMarkers?: boolean;
+}
+
+/** https: or a data:image|video payload, or 
+ull: nothing else may become a source. */
+function readMediaUrl(value: unknown): string | null {
+  const url = readNullableString(value);
+  return url !== null && /^(https:\/\/|data:(image|video)\/)/i.test(url) ? url : null;
+}
+
+/** A whole number inside [min, max]; anything else falls back — a scrim has no meaning at 300 %. */
+function readIntInRange(value: unknown, min: number, max: number, fallback: number): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : fallback;
 }

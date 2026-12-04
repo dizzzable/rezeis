@@ -18,11 +18,17 @@ import {
 
 import {
   ENTRY_DENSITIES,
+  ENTRY_FORMATS,
   ENTRY_PANEL_WIDTHS,
   ENTRY_SHEETS,
+  ENTRY_SIDES,
+  ENTRY_VISUALS,
   type EntryDensity,
+  type EntryFormat,
   type EntryPanelWidth,
   type EntrySheet,
+  type EntrySide,
+  type EntryVisual,
 } from '../interfaces/platform-branding.interface';
 
 /**
@@ -83,6 +89,45 @@ export class PlatformEntrySettingsDto {
   @IsOptional()
   @IsIn(ENTRY_DENSITIES)
   public density?: EntryDensity;
+
+  /** `classic` — the centred sheet on every screen; `split` — two panes on desktop. */
+  @IsOptional()
+  @IsIn(ENTRY_FORMATS)
+  public format?: EntryFormat;
+
+  @IsOptional()
+  @IsIn(ENTRY_SIDES)
+  public side?: EntrySide;
+
+  /** What stands opposite the form in `split`; the planets are the cabinet's own toolkit. */
+  @IsOptional()
+  @IsIn(ENTRY_VISUALS)
+  public visual?: EntryVisual;
+
+  /**
+   * Where the media visual comes from. `null` clears it. Only https and
+   * data:image/video can become an `<img>`/`<video>` source on the cabinet.
+   */
+  @IsOptional()
+  @ValidateIf((_o: object, value: unknown): boolean => value !== null)
+  @IsString()
+  @MaxLength(2048)
+  @Matches(/^(https:\/\/|data:(image|video)\/)/i, {
+    message: 'mediaUrl must be an https:// URL or a data:image/data:video payload',
+  })
+  public mediaUrl?: string | null;
+
+  /** How far the media is darkened under the copy, in percent: 0–80. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(80)
+  public mediaScrim?: number;
+
+  /** Draw the planet's country markers; off leaves it bare. */
+  @IsOptional()
+  @IsBoolean()
+  public showMarkers?: boolean;
 }
 
 /**

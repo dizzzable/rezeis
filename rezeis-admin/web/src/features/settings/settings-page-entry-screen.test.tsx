@@ -35,8 +35,6 @@ function grant(tokens: readonly string[]): void {
   })
 }
 
-const SECTIONS = { entry: undefined as Record<string, unknown> | undefined }
-
 function settingsWithEntry(entry: Record<string, unknown> | undefined) {
   return { platformBranding: { projectName: 'Rezeis', entry } }
 }
@@ -107,6 +105,13 @@ describe('Settings → Branding: the entry screen', () => {
       sheet: 'none',
       width: 'wide',
       density: 'compact',
+      // The desktop pair and its visual: classic unless the operator says so.
+      format: 'classic',
+      side: 'left',
+      visual: 'none',
+      mediaUrl: null,
+      mediaScrim: 35,
+      showMarkers: true,
     })
   })
 

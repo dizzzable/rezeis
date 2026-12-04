@@ -53,6 +53,8 @@ interface BrandingSettings {
  * save, and the server merges it key by key, so an older SPA that never knew the
  * section cannot reset it.
  */
+type EntryVisual = 'none' | 'globe' | 'globe-mesh' | 'dither' | 'media' | 'brand' | 'effect'
+
 interface EntryScreenSettings {
   readonly showLogo?: boolean
   readonly showSubtitle?: boolean
@@ -66,6 +68,16 @@ interface EntryScreenSettings {
   readonly sheet?: 'glass' | 'none'
   readonly width?: 'narrow' | 'medium' | 'wide'
   readonly density?: 'compact' | 'regular'
+  /** `classic` — the centred sheet; `split` — the form beside a visual, from `lg` up. */
+  readonly format?: 'classic' | 'split'
+  readonly side?: 'left' | 'right'
+  /** What stands opposite the form: the cabinet's own planets, media, the mark, an effect. */
+  readonly visual?: 'none' | 'globe' | 'globe-mesh' | 'dither' | 'media' | 'brand' | 'effect'
+  readonly mediaUrl?: string | null
+  /** How far the media is darkened under the copy, in percent: 0–80. */
+  readonly mediaScrim?: number
+  /** Draw the planet's country markers; off leaves it bare. */
+  readonly showMarkers?: boolean
 }
 
 /**
@@ -615,6 +627,12 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
   const [entrySheet, setEntrySheet] = useState<'glass' | 'none'>(entry.sheet ?? 'glass')
   const [entryWidth, setEntryWidth] = useState<'narrow' | 'medium' | 'wide'>(entry.width ?? 'medium')
   const [entryDensity, setEntryDensity] = useState<'compact' | 'regular'>(entry.density ?? 'regular')
+  const [entryFormat, setEntryFormat] = useState<'classic' | 'split'>(entry.format ?? 'classic')
+  const [entrySide, setEntrySide] = useState<'left' | 'right'>(entry.side ?? 'left')
+  const [entryVisual, setEntryVisual] = useState<EntryVisual>((entry.visual as EntryVisual) ?? 'none')
+  const [entryMediaUrl, setEntryMediaUrl] = useState(entry.mediaUrl ?? '')
+  const [entryMediaScrim, setEntryMediaScrim] = useState(entry.mediaScrim ?? 35)
+  const [entryShowMarkers, setEntryShowMarkers] = useState(entry.showMarkers ?? true)
 
   const mutation = useMutation({
     mutationFn: (data: BrandingSettings) => api.patch('/admin/settings/platform', { platformBranding: data }),
@@ -644,6 +662,12 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
         sheet: entrySheet,
         width: entryWidth,
         density: entryDensity,
+        format: entryFormat,
+        side: entrySide,
+        visual: entryFormat === 'split' ? entryVisual : 'none',
+        mediaUrl: entryMediaUrl.trim() === '' ? null : entryMediaUrl.trim(),
+        mediaScrim: entryMediaScrim,
+        showMarkers: entryShowMarkers,
       },
     })
   }
@@ -887,8 +911,123 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
             </div>
           </div>
 
+          {/* ── Формат для ПК (owner, 05.12.2026) ─────────────────────────
+              «Классический» — одна плитка по центру на любом экране.
+              «Две панели» — форма с одной стороны, витрина с другой, от 1024 px;
+              на телефоне остаётся классический вид и витрина не грузится. */}
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="settings-entry-format">{t('settingsPage.entry.format', { defaultValue: 'Формат на ПК' })}</Label>
+              <Select
+                value={entryFormat}
+                onValueChange={(v) => setEntryFormat(v === 'split' ? 'split' : 'classic')}
+                disabled={!canEdit}
+              >
+                <SelectTrigger id="settings-entry-format" className="w-full" aria-label={t('settingsPage.entry.format', { defaultValue: 'Формат на ПК' })}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="classic">{t('settingsPage.entry.formatClassic', { defaultValue: 'Классический — плитка по центру' })}</SelectItem>
+                  <SelectItem value="split">{t('settingsPage.entry.formatSplit', { defaultValue: 'Две панели — форма и витрина' })}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="settings-entry-side">{t('settingsPage.entry.side', { defaultValue: 'Сторона формы' })}</Label>
+              <Select
+                value={entrySide}
+                onValueChange={(v) => setEntrySide(v === 'right' ? 'right' : 'left')}
+                disabled={!canEdit || entryFormat !== 'split'}
+              >
+                <SelectTrigger id="settings-entry-side" className="w-full" aria-label={t('settingsPage.entry.side', { defaultValue: 'Сторона формы' })}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="left">{t('settingsPage.entry.sideLeft', { defaultValue: 'Слева' })}</SelectItem>
+                  <SelectItem value="right">{t('settingsPage.entry.sideRight', { defaultValue: 'Справа' })}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="settings-entry-visual">{t('settingsPage.entry.visual', { defaultValue: 'Вторая сторона' })}</Label>
+              <Select
+                value={entryVisual}
+                onValueChange={(v) => setEntryVisual(v as EntryVisual)}
+                disabled={!canEdit || entryFormat !== 'split'}
+              >
+                <SelectTrigger id="settings-entry-visual" className="w-full" aria-label={t('settingsPage.entry.visual', { defaultValue: 'Вторая сторона' })}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">{t('settingsPage.entry.visualNone', { defaultValue: 'Ничего — только фон' })}</SelectItem>
+                  <SelectItem value="globe">{t('settingsPage.entry.visualGlobe', { defaultValue: 'Планета (география)' })}</SelectItem>
+                  <SelectItem value="globe-mesh">{t('settingsPage.entry.visualGlobeMesh', { defaultValue: 'Планета-сетка' })}</SelectItem>
+                  <SelectItem value="dither">{t('settingsPage.entry.visualDither', { defaultValue: 'Планета (дизеринг)' })}</SelectItem>
+                  <SelectItem value="media">{t('settingsPage.entry.visualMedia', { defaultValue: 'Своё фото или клип' })}</SelectItem>
+                  <SelectItem value="brand">{t('settingsPage.entry.visualBrand', { defaultValue: 'Знак и слоган' })}</SelectItem>
+                  <SelectItem value="effect">{t('settingsPage.entry.visualEffect', { defaultValue: 'Эффект из брендинга' })}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="pr-3">
+                <Label htmlFor="settings-entry-markers">{t('settingsPage.entry.showMarkers', { defaultValue: 'Маркеры стран' })}</Label>
+                <p className="text-xs text-muted-foreground">
+                  {t('settingsPage.entry.showMarkersHint', {
+                    defaultValue: 'Выключено — планета без отметок: до входа не видно, в каких странах серверы.',
+                  })}
+                </p>
+              </div>
+              <Switch
+                id="settings-entry-markers"
+                checked={entryShowMarkers}
+                onCheckedChange={setEntryShowMarkers}
+                disabled={!canEdit || entryFormat !== 'split'}
+                aria-label={t('settingsPage.entry.showMarkers', { defaultValue: 'Маркеры стран' })}
+              />
+            </div>
+          </div>
+
+          {entryFormat === 'split' && entryVisual === 'media' && (
+            <div className="grid gap-4 md:grid-cols-[1fr_180px]">
+              <div className="space-y-2">
+                <Label htmlFor="settings-entry-media">{t('settingsPage.entry.mediaUrl', { defaultValue: 'Ссылка на фото или клип' })}</Label>
+                <Input
+                  id="settings-entry-media"
+                  value={entryMediaUrl}
+                  onChange={(e) => setEntryMediaUrl(e.target.value)}
+                  placeholder="https://…"
+                  disabled={!canEdit}
+                />
+                <p className="text-xs text-muted-foreground">
+                  {t('settingsPage.entry.mediaUrlHint', {
+                    defaultValue: 'https-ссылка на картинку или mp4/webm. Клип играет без звука и с паузой при «уменьшить движение».',
+                  })}
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="settings-entry-scrim">{t('settingsPage.entry.mediaScrim', { defaultValue: 'Затемнение, %' })}</Label>
+                <Input
+                  id="settings-entry-scrim"
+                  type="number"
+                  min={0}
+                  max={80}
+                  value={entryMediaScrim}
+                  onChange={(e) => {
+                    const next = Number.parseInt(e.target.value, 10)
+                    setEntryMediaScrim(Number.isFinite(next) ? Math.min(80, Math.max(0, next)) : 0)
+                  }}
+                  disabled={!canEdit}
+                />
+              </div>
+            </div>
+          )}
+
           <EntryScreenPreview
             caption={t('settingsPage.entry.previewLabel', { defaultValue: 'Так это выглядит' })}
+            format={entryFormat}
+            side={entrySide}
+            visual={entryVisual}
             showLogo={entryShowLogo}
             showSubtitle={entryShowSubtitle}
             showCreateAccount={entryShowCreateAccount}
@@ -923,6 +1062,9 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
  */
 function EntryScreenPreview({
   caption,
+  format = 'classic',
+  side = 'left',
+  visual = 'none',
   showLogo,
   showSubtitle,
   showCreateAccount,
@@ -933,6 +1075,9 @@ function EntryScreenPreview({
   density,
 }: {
   readonly caption: string
+  readonly format?: 'classic' | 'split'
+  readonly side?: 'left' | 'right'
+  readonly visual?: EntryVisual
   readonly showLogo: boolean
   readonly showSubtitle: boolean
   readonly showCreateAccount: boolean
@@ -944,39 +1089,95 @@ function EntryScreenPreview({
 }) {
   const column = width === 'narrow' ? 'w-[190px]' : width === 'wide' ? 'w-[290px]' : 'w-[240px]'
   const rhythm = density === 'compact' ? 'space-y-1.5 p-3' : 'space-y-2 p-4'
-  return (
-    <div className="rounded-lg border bg-muted/40 p-4">
-      <p className="mb-3 text-xs font-medium text-muted-foreground">{caption}</p>
-      <div className="flex justify-center">
-        <div className={`flex flex-col items-center gap-2 ${column}`}>
-          {showLogo && <div className="h-6 w-6 rounded-md bg-primary/70" aria-hidden />}
-          <div
-            className={`w-full ${rhythm} ${sheet === 'glass' ? 'rounded-xl border bg-card/80 shadow-sm' : ''}`}
-            data-testid="entry-screen-preview-sheet"
-            data-sheet={sheet}
-          >
-            <div className="mx-auto h-2 w-2/3 rounded bg-foreground/70" aria-hidden />
-            {showSubtitle && <div className="mx-auto h-1.5 w-3/4 rounded bg-foreground/30" aria-hidden />}
-            <div className="h-5 rounded-md border bg-muted" aria-hidden />
-            <div className="h-5 rounded-md border bg-muted" aria-hidden />
-            <div className="h-6 rounded-full bg-primary" aria-hidden />
-            <div className="flex gap-1.5">
-              <div className="h-4 flex-1 rounded-full border bg-muted" aria-hidden />
-              {showCreateAccount && <div className="h-4 flex-1 rounded-full border bg-muted" aria-hidden />}
+  const sheetSketch = (
+    <div className={`flex flex-col items-center gap-2 ${column}`}>
+      {showLogo && <div className="h-6 w-6 rounded-md bg-primary/70" aria-hidden />}
+      <div
+        className={`w-full ${rhythm} ${sheet === 'glass' ? 'rounded-xl border bg-card/80 shadow-sm' : ''}`}
+        data-testid="entry-screen-preview-sheet"
+        data-sheet={sheet}
+      >
+        <div className="mx-auto h-2 w-2/3 rounded bg-foreground/70" aria-hidden />
+        {showSubtitle && <div className="mx-auto h-1.5 w-3/4 rounded bg-foreground/30" aria-hidden />}
+        <div className="h-5 rounded-md border bg-muted" aria-hidden />
+        <div className="h-5 rounded-md border bg-muted" aria-hidden />
+        <div className="h-6 rounded-full bg-primary" aria-hidden />
+        <div className="flex gap-1.5">
+          <div className="h-4 flex-1 rounded-full border bg-muted" aria-hidden />
+          {showCreateAccount && <div className="h-4 flex-1 rounded-full border bg-muted" aria-hidden />}
+        </div>
+        {showProviders && (
+          <div className="space-y-1.5">
+            <div className="mx-auto h-1.5 w-2/3 rounded bg-foreground/20" aria-hidden />
+            <div className="flex justify-center gap-1.5">
+              <div className="h-5 w-5 rounded-full border bg-muted" aria-hidden />
+              <div className="h-5 w-5 rounded-full border bg-muted" aria-hidden />
             </div>
-            {showProviders && (
-              <div className="space-y-1.5">
-                <div className="mx-auto h-1.5 w-2/3 rounded bg-foreground/20" aria-hidden />
-                <div className="flex justify-center gap-1.5">
-                  <div className="h-5 w-5 rounded-full border bg-muted" aria-hidden />
-                  <div className="h-5 w-5 rounded-full border bg-muted" aria-hidden />
-                </div>
-              </div>
+          </div>
+        )}
+        {showSupport && <div className="mx-auto h-4 w-2/3 rounded-full border" aria-hidden />}
+      </div>
+    </div>
+  )
+
+  // The desktop pair: the same sheet sketch on one side, a stand-in for the
+  // chosen visual on the other. The stand-in says WHICH visual it is, because
+  // the panel cannot render the cabinet's WebGL planet or play the operator's
+  // clip — and a silent grey box would read as "nothing was chosen".
+  if (format === 'split') {
+    const visualLabel =
+      visual === 'globe'
+        ? 'Планета'
+        : visual === 'globe-mesh'
+          ? 'Планета-сетка'
+          : visual === 'dither'
+            ? 'Дизеринг'
+            : visual === 'media'
+              ? 'Фото или клип'
+              : visual === 'brand'
+                ? 'Знак и слоган'
+                : visual === 'effect'
+                  ? 'Эффект темы'
+                  : 'Только фон'
+    return (
+      <div className="rounded-lg border bg-muted/40 p-4">
+        <p className="mb-3 text-xs font-medium text-muted-foreground">{caption}</p>
+        <div
+          className={`flex items-center gap-4 ${side === 'right' ? 'flex-row-reverse' : ''}`}
+          data-testid="entry-screen-preview-split"
+          data-side={side}
+          data-visual={visual}
+        >
+          <div className="flex justify-center">{sheetSketch}</div>
+          <div
+            className={`flex h-[200px] flex-1 items-center justify-center rounded-xl border ${
+              visual === 'none' ? 'border-dashed' : 'bg-card/60'
+            }`}
+            aria-hidden
+          >
+            {visual === 'globe' || visual === 'globe-mesh' || visual === 'dither' ? (
+              <div
+                className="h-24 w-24 rounded-full border border-primary/50"
+                // The token is a WHOLE colour here, so it is mixed, never wrapped
+                // in `hsl()` — the rule `theme-tokens.test.ts` enforces.
+                style={{
+                  background:
+                    'radial-gradient(circle at 30% 30%, color-mix(in oklab, var(--primary) 22%, transparent), transparent 70%)',
+                }}
+              />
+            ) : (
+              <span className="text-xs text-muted-foreground">{visualLabel}</span>
             )}
-            {showSupport && <div className="mx-auto h-4 w-2/3 rounded-full border" aria-hidden />}
           </div>
         </div>
       </div>
+    )
+  }
+
+  return (
+    <div className="rounded-lg border bg-muted/40 p-4">
+      <p className="mb-3 text-xs font-medium text-muted-foreground">{caption}</p>
+      <div className="flex justify-center">{sheetSketch}</div>
     </div>
   )
 }

@@ -55,6 +55,40 @@ describe('reading the entry section', () => {
     assert.equal(readPlatformBranding({ entry: { title: '  Вход  ' } }).entry.title, 'Вход');
     assert.equal(readPlatformBranding({ entry: { title: '   ' } }).entry.title, null);
   });
+
+  it('reads the desktop pair, and keeps the classic screen when it cannot', () => {
+    const entry = readPlatformBranding({
+      entry: { format: 'split', side: 'right', visual: 'dither', showMarkers: false },
+    }).entry;
+    assert.equal(entry.format, 'split');
+    assert.equal(entry.side, 'right');
+    assert.equal(entry.visual, 'dither');
+    assert.equal(entry.showMarkers, false);
+
+    // Anything else is the shipped classic screen, not a crash on the login route.
+    const refused = readPlatformBranding({
+      entry: { format: 'panels', side: 'middle', visual: 'video' },
+    }).entry;
+    assert.equal(refused.format, 'classic');
+    assert.equal(refused.side, 'left');
+    assert.equal(refused.visual, 'none');
+  });
+
+  it('keeps a media source only when a browser may load it, and the scrim in range', () => {
+    const ok = readPlatformBranding({
+      entry: { visual: 'media', mediaUrl: ' https://cdn.example/a.webp ', mediaScrim: 60 },
+    }).entry;
+    assert.equal(ok.mediaUrl, 'https://cdn.example/a.webp');
+    assert.equal(ok.mediaScrim, 60);
+
+    const script = readPlatformBranding({
+      entry: { visual: 'media', mediaUrl: 'javascript:alert(1)' },
+    }).entry;
+    assert.equal(script.mediaUrl, null, 'a script URL reached the cabinet');
+
+    assert.equal(readPlatformBranding({ entry: { mediaScrim: 300 } }).entry.mediaScrim, 35);
+    assert.equal(readPlatformBranding({ entry: { mediaScrim: 12.5 } }).entry.mediaScrim, 35);
+  });
 });
 
 describe('merging a patch into the entry section', () => {

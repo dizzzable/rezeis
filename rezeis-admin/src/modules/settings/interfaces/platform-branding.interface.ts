@@ -95,6 +95,22 @@ export type EntryDensity = (typeof ENTRY_DENSITIES)[number];
 export const ENTRY_SHEETS = ['glass', 'none'] as const;
 export type EntrySheet = (typeof ENTRY_SHEETS)[number];
 
+/** `classic` is the single centred sheet; `split` puts the form beside a visual. */
+export const ENTRY_FORMATS = ['classic', 'split'] as const;
+export type EntryFormat = (typeof ENTRY_FORMATS)[number];
+
+/** Which side the form takes in `split`; the visual takes the other. */
+export const ENTRY_SIDES = ['left', 'right'] as const;
+export type EntrySide = (typeof ENTRY_SIDES)[number];
+
+/**
+ * What stands opposite the form in `split`. The three planets are the cabinet's
+ * existing globe toolkit (`components/reactbits/originkit`), the same one the
+ * Servers tab configures — not a second engine.
+ */
+export const ENTRY_VISUALS = ['none', 'globe', 'globe-mesh', 'dither', 'media', 'brand', 'effect'] as const;
+export type EntryVisual = (typeof ENTRY_VISUALS)[number];
+
 export interface PlatformEntrySettings {
   /** The brand mark above the sheet. */
   readonly showLogo: boolean;
@@ -121,6 +137,20 @@ export interface PlatformEntrySettings {
   readonly sheet: EntrySheet;
   readonly width: EntryPanelWidth;
   readonly density: EntryDensity;
+  /**
+   * The desktop format. `classic` — the one centred sheet, on every screen;
+   * `split` — the form on one side and the visual on the other, from `lg` up
+   * (the phone keeps the classic one either way, and never loads the visual).
+   */
+  readonly format: EntryFormat;
+  readonly side: EntrySide;
+  readonly visual: EntryVisual;
+  /** Where the media visual comes from; `null` with `visual: 'media'` shows nothing. */
+  readonly mediaUrl: string | null;
+  /** How far the media is darkened under the copy, in percent: 0–80. */
+  readonly mediaScrim: number;
+  /** Draw the servers' country markers on the planet; off leaves a bare planet. */
+  readonly showMarkers: boolean;
 }
 
 export const DEFAULT_PLATFORM_ENTRY: PlatformEntrySettings = {
@@ -134,6 +164,15 @@ export const DEFAULT_PLATFORM_ENTRY: PlatformEntrySettings = {
   sheet: 'glass',
   width: 'medium',
   density: 'regular',
+  // The classic centred screen until an operator asks for the split one: the
+  // desktop pair is the richer layout, and an install that never opened the
+  // section must not acquire a second pane — or a WebGL canvas — by itself.
+  format: 'classic',
+  side: 'left',
+  visual: 'none',
+  mediaUrl: null,
+  mediaScrim: 35,
+  showMarkers: true,
 };
 
 export const DEFAULT_PLATFORM_BRANDING: PlatformBrandingInterface = {
