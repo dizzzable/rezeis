@@ -98,6 +98,64 @@ export async function transitionFraudSignal(
   return res.data;
 }
 
+/**
+ * The statuses a BULK transition may write. `OPEN` is excluded for the same
+ * reason the server refuses it: there is no reopen workflow, and moving closed
+ * rows back to OPEN would resurrect them into the queue.
+ */
+export type FraudBulkTransitionStatus = Exclude<FraudStatus, 'OPEN'>;
+
+/**
+ * The selection subset a bulk transition may use — the same fields the signal
+ * list filters by, so "everything under this filter" means exactly what the
+ * operator is looking at. `status` is the CURRENT status of the rows to move,
+ * not the target (`{ code, status: 'OPEN' }` = "every open signal of this
+ * detector").
+ */
+export interface FraudSignalBulkFilter {
+  status?: FraudStatus;
+  severity?: FraudSeverity;
+  code?: string;
+}
+
+export interface BulkTransitionFraudSignalsParams {
+  status: FraudBulkTransitionStatus;
+  /** One note for the whole batch; stored on every row it touches. */
+  note?: string;
+  /** Explicit rows (max 5 000 server-side). */
+  ids?: string[];
+  /** Selection by the list endpoint's own filters. */
+  filter?: FraudSignalBulkFilter;
+  /** Explicit licence for an EMPTY filter: every signal. */
+  all?: boolean;
+}
+
+export interface BulkTransitionFraudSignalsResult {
+  /** Rows eligible under the selection at the moment of the write. */
+  matched: number;
+  /** Rows the database actually changed (already-target rows excluded). */
+  updated: number;
+}
+
+/**
+ * Moves many signals to one status with ONE server-side `updateMany`.
+ *
+ * Replaces the per-row `transitionFraudSignal` loop the SPA used to run: that
+ * produced one request, one failure point and one operator card per row, which
+ * on a 4 823-row backlog was neither fast nor reviewable. The server also
+ * refuses an empty selection, so a forgotten `ids`/`filter` cannot silently
+ * dismiss the whole queue.
+ */
+export async function bulkTransitionFraudSignals(
+  params: BulkTransitionFraudSignalsParams,
+): Promise<BulkTransitionFraudSignalsResult> {
+  const res = await api.post<BulkTransitionFraudSignalsResult>(
+    `${BASE}/signals/bulk-transition`,
+    params,
+  );
+  return res.data;
+}
+
 export async function runFraudDetectors(): Promise<{ ok: true; processed: number }> {
   const res = await api.post<{ ok: true; processed: number }>(`${BASE}/detectors/run`);
   return res.data;

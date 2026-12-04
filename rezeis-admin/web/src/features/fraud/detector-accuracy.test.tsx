@@ -4,10 +4,18 @@ import userEvent from '@testing-library/user-event'
 
 import { renderWithProviders } from '@/test/test-utils'
 import { DetectorAccuracyPanel } from './detector-accuracy'
-import { getDetectorAccuracy, type DetectorAccuracyReport } from './fraud-api'
+import {
+  bulkTransitionFraudSignals,
+  getDetectorAccuracy,
+  type DetectorAccuracyReport,
+} from './fraud-api'
+import { usePermissionStore } from '@/features/rbac/use-permission-store'
 
 vi.mock('./fraud-api', () => ({
   getDetectorAccuracy: vi.fn(),
+  // The panel's one write (dismiss-all for a code); the factory REPLACES the
+  // module, so a missing export is `undefined` at call time, not a type error.
+  bulkTransitionFraudSignals: vi.fn(),
 }))
 
 /**
@@ -86,6 +94,7 @@ describe('DetectorAccuracyPanel', () => {
   afterEach(() => {
     cleanup()
     vi.clearAllMocks()
+    usePermissionStore.getState().reset()
   })
 
   it('lists each detector with its counts and rate', async () => {
@@ -173,13 +182,95 @@ describe('DetectorAccuracyPanel', () => {
     ).toBeInTheDocument()
   })
 
-  // Read-only is a property of the surface, not an accident of what it happens
-  // to render today. The window selector is the only control it may have.
-  it('offers no control that could change a signal', async () => {
+  // The panel's one write is gated, and a reader without the grant must not
+  // even see the control — the server would answer 403 and the button would
+  // look broken.
+  it('offers no write control to a reader without fraud_signals:resolve', async () => {
     renderWithProviders(<DetectorAccuracyPanel />)
     await screen.findByText('SUBSCRIPTION_SHARING_IP')
 
-    expect(screen.queryAllByRole('button')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: 'Dismiss all open' })).toBeNull()
+    // The window selector remains the only control such a reader gets.
     expect(screen.getAllByRole('combobox')).toHaveLength(1)
+  })
+})
+
+// ── Dismiss-all for a code (the panel's one write) ──────────────────────────
+
+/**
+ * The report tells an operator a code is noisy; clearing that code's OPEN
+ * backlog one row at a time is what made a noisy detector's queue
+ * un-clearable. The action therefore goes by CODE and CURRENT STATUS, not by
+ * the ids of the rows on screen — a backlog that fits on one page is not the
+ * case this exists for.
+ */
+function grantResolve(): void {
+  usePermissionStore.setState({
+    loaded: true,
+    loading: false,
+    granted: new Set(['fraud_signals:resolve']),
+    mustChangePassword: false,
+    // 'ADMIN', not 'DEV': DEV short-circuits every permission check to true,
+    // which would make the gate test above vacuous.
+    role: 'ADMIN',
+    rbacRoleId: 'role-1',
+    error: null,
+  })
+}
+
+describe('DetectorAccuracyPanel — dismiss all open', () => {
+  beforeEach(() => {
+    grantResolve()
+    vi.mocked(getDetectorAccuracy).mockResolvedValue(report([NOISY, CLEAN, SPARSE]))
+    vi.mocked(bulkTransitionFraudSignals).mockResolvedValue({ matched: 40, updated: 40 })
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+    usePermissionStore.getState().reset()
+  })
+
+  it('shows the action to a role that may resolve signals', async () => {
+    renderWithProviders(<DetectorAccuracyPanel />)
+    await screen.findByText('SUBSCRIPTION_SHARING_IP')
+
+    expect(screen.getAllByRole('button', { name: 'Dismiss all open' })).toHaveLength(3)
+  })
+
+  it('confirms with the table’s own open count before writing', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<DetectorAccuracyPanel />)
+
+    const row = (await screen.findByText('SUBSCRIPTION_SHARING_IP')).closest('tr')
+    expect(row).not.toBeNull()
+    await user.click(within(row as HTMLElement).getByRole('button', { name: 'Dismiss all open' }))
+
+    // 40 is the row's `open` in the fixture — the number the operator can check
+    // against the table cell behind the dialog.
+    expect(
+      await screen.findByText(/40 open signal\(s\) for this code/),
+    ).toBeInTheDocument()
+    expect(bulkTransitionFraudSignals).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+
+    await waitFor(() => {
+      expect(bulkTransitionFraudSignals).toHaveBeenCalledWith({
+        status: 'DISMISSED',
+        filter: { code: 'SUBSCRIPTION_SHARING_IP', status: 'OPEN' },
+      })
+    })
+  })
+
+  it('does not offer the action for a code with no open signals', async () => {
+    vi.mocked(getDetectorAccuracy).mockResolvedValue(report([{ ...CLEAN, open: 0 }]))
+    renderWithProviders(<DetectorAccuracyPanel />)
+
+    const row = (await screen.findByText('PROMO_ABUSE')).closest('tr')
+    expect(row).not.toBeNull()
+    expect(
+      within(row as HTMLElement).getByRole('button', { name: 'Dismiss all open' }),
+    ).toBeDisabled()
   })
 })

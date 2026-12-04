@@ -6,6 +6,7 @@ import { renderWithProviders } from '@/test/test-utils'
 import FraudSignalsPage from './fraud-page'
 import {
   FRAUD_DETECTOR_CODES,
+  bulkTransitionFraudSignals,
   enforceDropConnections,
   getDetectorAccuracy,
   getFraudStats,
@@ -17,6 +18,14 @@ import {
   type FraudSignal,
   type ListFraudSignalsParams,
 } from './fraud-api'
+import { usePermissionStore } from '@/features/rbac/use-permission-store'
+import { toast } from 'sonner'
+
+// sonner renders into a portal that only exists in the real app shell, so a
+// toast assertion has to read the call, not the DOM.
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
+}))
 
 vi.mock('./fraud-api', () => ({
   listFraudSignals: vi.fn(),
@@ -25,6 +34,8 @@ vi.mock('./fraud-api', () => ({
   getFraudTopOffenders: vi.fn(),
   enforceDropConnections: vi.fn(),
   transitionFraudSignal: vi.fn(),
+  // The queue's batch write, which replaced the per-row transition loop.
+  bulkTransitionFraudSignals: vi.fn(),
   runFraudDetectors: vi.fn(),
   // The suppression panel the page now renders. Mocked here as well because the
   // factory REPLACES the module: a missing export is `undefined` at call time,
@@ -300,5 +311,224 @@ describe('FraudSignalsPage — detector code filter', () => {
     })
     expect(await screen.findByText('Subscription sharing — concurrent IPs')).toBeInTheDocument()
     expect(screen.getByText('Node traffic critical — legacy row')).toBeInTheDocument()
+  })
+})
+
+// ── Bulk transition (the panel's batch write) ───────────────────────────────
+
+/**
+ * The queue reached 4 823 open signals, so "clear them one by one" is not a
+ * workflow. What these specs pin down is the PAYLOAD the selection produces:
+ * the accidental whole-table write is prevented server-side (a request naming
+ * no selection is 400), and the client half is that ticking rows sends `ids`
+ * and "all matching the filter" sends the filter — never the other way round.
+ */
+
+const BULK_SIGNALS: FraudSignal[] = [
+  { ...sharingSignal, id: 'sig-1', status: 'OPEN' },
+  {
+    ...sharingSignal,
+    id: 'sig-2',
+    code: 'PROMO_ABUSE',
+    severity: 'MEDIUM',
+    status: 'OPEN',
+    title: 'Promocode abuse — second signal',
+    metadata: {},
+  },
+]
+
+/**
+ * Grant exactly `fraud_signals:resolve`.
+ *
+ * Role is 'ADMIN', NOT 'DEV': `hasPermission` short-circuits to true for DEV,
+ * which would make the "no control without the grant" case identical to the
+ * granted one and every assertion vacuous.
+ */
+function grantFraudResolve(): void {
+  usePermissionStore.setState({
+    loaded: true,
+    loading: false,
+    granted: new Set(['fraud_signals:resolve']),
+    mustChangePassword: false,
+    role: 'ADMIN',
+    rbacRoleId: 'role-1',
+    error: null,
+  })
+}
+
+describe('FraudSignalsPage — bulk transition', () => {
+  beforeEach(() => {
+    // Serve the list FROM the outgoing filter, so "select all matching the
+    // filter" cannot pass against a page that never sent it.
+    vi.mocked(listFraudSignals).mockImplementation(
+      async (params: ListFraudSignalsParams = {}) => ({
+        items: BULK_SIGNALS.filter(
+          (s) =>
+            (!params.severity || s.severity === params.severity) &&
+            (!params.status || s.status === params.status),
+        ),
+        nextCursor: null,
+      }),
+    )
+    vi.mocked(getFraudStats).mockResolvedValue({
+      open: 2,
+      acknowledged: 0,
+      resolved: 0,
+      dismissed: 0,
+      bySeverity: { LOW: 0, MEDIUM: 1, HIGH: 1 },
+    })
+    vi.mocked(getFraudTrend).mockResolvedValue([])
+    vi.mocked(getFraudTopOffenders).mockResolvedValue([])
+    vi.mocked(getDetectorAccuracy).mockResolvedValue({
+      windowDays: 30,
+      since: '2026-05-19T12:00:00.000Z',
+      until: '2026-06-18T12:00:00.000Z',
+      minAdjudicatedForRate: 10,
+      rows: [],
+    })
+    vi.mocked(runFraudDetectors).mockResolvedValue({ ok: true, processed: 0 })
+    vi.mocked(bulkTransitionFraudSignals).mockResolvedValue({ matched: 2, updated: 2 })
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+    usePermissionStore.getState().reset()
+  })
+
+  it('sends the ticked row ids and the one batch note after confirmation', async () => {
+    grantFraudResolve()
+    const user = userEvent.setup()
+    renderWithProviders(<FraudSignalsPage />)
+
+    await screen.findByText('Subscription sharing — concurrent IPs')
+    const rowBoxes = screen.getAllByRole('checkbox', { name: 'Select signal' })
+    expect(rowBoxes).toHaveLength(2)
+    for (const box of rowBoxes) await user.click(box)
+
+    await user.type(
+      screen.getByLabelText('Note for the whole batch (optional)'),
+      'sweep from the incident call',
+    )
+    await user.click(screen.getByRole('button', { name: 'Dismiss (false positive)' }))
+
+    // Nothing is written until the confirmation is accepted.
+    expect(bulkTransitionFraudSignals).not.toHaveBeenCalled()
+    expect(
+      await screen.findByText('Apply "Dismiss (false positive)" to the 2 selected signal(s)?'),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+
+    await waitFor(() => {
+      expect(bulkTransitionFraudSignals).toHaveBeenCalledWith({
+        status: 'DISMISSED',
+        note: 'sweep from the incident call',
+        ids: ['sig-1', 'sig-2'],
+      })
+    })
+  })
+
+  it('cancelling the confirmation writes nothing and keeps the selection', async () => {
+    grantFraudResolve()
+    const user = userEvent.setup()
+    renderWithProviders(<FraudSignalsPage />)
+
+    await screen.findByText('Subscription sharing — concurrent IPs')
+    await user.click(screen.getAllByRole('checkbox', { name: 'Select signal' })[0])
+    await user.click(screen.getByRole('button', { name: 'Acknowledge' }))
+    await screen.findByText(/Apply "Acknowledge" to the 1 selected signal\(s\)\?/)
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(bulkTransitionFraudSignals).not.toHaveBeenCalled()
+    expect(screen.getByText('1 selected')).toBeInTheDocument()
+  })
+
+  it('sends the applied filter when the operator selects everything under it', async () => {
+    grantFraudResolve()
+    const user = userEvent.setup()
+    renderWithProviders(<FraudSignalsPage />)
+
+    await screen.findByText('Subscription sharing — concurrent IPs')
+
+    // A severity chip is a filter too, and needs no Radix Select to drive.
+    await user.click(screen.getByRole('button', { name: 'High' }))
+    await waitFor(() => {
+      expect(screen.queryByText('Promocode abuse — second signal')).toBeNull()
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Select all matching the filter' }))
+    expect(screen.getByText('Selected: all matching the filter')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Resolve' }))
+    expect(
+      await screen.findByText(/every signal matching this filter: Severity: High/),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+
+    await waitFor(() => {
+      expect(bulkTransitionFraudSignals).toHaveBeenCalledWith({
+        status: 'RESOLVED',
+        filter: { severity: 'HIGH' },
+      })
+    })
+  })
+
+  it('refetches the list and the counters after a successful batch', async () => {
+    grantFraudResolve()
+    const user = userEvent.setup()
+    renderWithProviders(<FraudSignalsPage />)
+
+    await screen.findByText('Subscription sharing — concurrent IPs')
+    const listCallsBefore = vi.mocked(listFraudSignals).mock.calls.length
+    const statsCallsBefore = vi.mocked(getFraudStats).mock.calls.length
+
+    await user.click(screen.getAllByRole('checkbox', { name: 'Select signal' })[0])
+    await user.click(screen.getByRole('button', { name: 'Acknowledge' }))
+    await user.click(await screen.findByRole('button', { name: 'Apply' }))
+
+    await waitFor(() => {
+      expect(vi.mocked(listFraudSignals).mock.calls.length).toBeGreaterThan(listCallsBefore)
+      expect(vi.mocked(getFraudStats).mock.calls.length).toBeGreaterThan(statsCallsBefore)
+    })
+    // The toast reports what the server changed, not the page count.
+    await waitFor(() => {
+      expect(toast.success).toHaveBeenCalledWith('2 signals updated')
+    })
+  })
+
+  it('surfaces the server’s refusal instead of silently writing nothing', async () => {
+    grantFraudResolve()
+    vi.mocked(bulkTransitionFraudSignals).mockRejectedValue(
+      new Error('Too many signals in one bulk transition (5001); the limit is 5000. Use a filter instead.'),
+    )
+    const user = userEvent.setup()
+    renderWithProviders(<FraudSignalsPage />)
+
+    await screen.findByText('Subscription sharing — concurrent IPs')
+    await user.click(screen.getAllByRole('checkbox', { name: 'Select signal' })[0])
+    await user.click(screen.getByRole('button', { name: 'Acknowledge' }))
+    await user.click(await screen.findByRole('button', { name: 'Apply' }))
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        'Update failed: Too many signals in one bulk transition (5001); the limit is 5000. Use a filter instead.',
+      )
+    })
+  })
+
+  it('offers no batch controls at all without fraud_signals:resolve', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<FraudSignalsPage />)
+
+    await screen.findByText('Subscription sharing — concurrent IPs')
+    // The checklist itself is harmless and stays; the write controls do not.
+    await user.click(screen.getAllByRole('checkbox', { name: 'Select signal' })[0])
+
+    expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resolve' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Dismiss (false positive)' })).toBeNull()
+    expect(screen.queryByLabelText('Note for the whole batch (optional)')).toBeNull()
   })
 })

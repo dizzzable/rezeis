@@ -25,17 +25,30 @@
  * carries a link here, gated on the same `fraud_signals:view` so it only
  * appears to somebody who can actually follow it.
  *
- * STRICTLY READ-ONLY. There is no mutation in this file and none behind the
- * endpoint — the service issues `groupBy` and nothing else. Looking at your own
- * dismissal rate must not be an action on any signal.
+ * STRICTLY READ-ONLY? NO LONGER — and the exception is deliberately narrow.
+ * The REPORT is still read-only: nothing here transitions a signal to shape a
+ * number, and the endpoint behind it is `groupBy` only. What the panel gained is
+ * the ONE bulk action its own numbers point at: "dismiss all open" for a code
+ * whose false-positive rate says the detector is noisy. Clearing those rows one
+ * by one is what made a noisy detector's backlog un-clearable, and the operator
+ * reading this table is exactly the person who has decided the code is wrong.
+ *
+ * The action goes through the same `POST /signals/bulk-transition` as the
+ * queue's selection, with `filter: { code, status: 'OPEN' }` — never an id list,
+ * because the report does not carry ids and "the open ones I can see" would be
+ * wrong for any code whose backlog does not fit on one page. It is gated on
+ * `fraud_signals:resolve`, like every other verdict, and the confirmation
+ * states the count from this very table before anything moves.
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Gauge } from 'lucide-react';
+import { toast } from 'sonner';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import {
   Card,
   CardContent,
@@ -65,7 +78,16 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import { getDetectorAccuracy, type DetectorAccuracyRow } from './fraud-api';
+import { useHasPermission } from '@/features/rbac/permission-gate';
+import {
+  BulkTransitionConfirmDialog,
+  type BulkTransitionRequest,
+} from './bulk-transition-dialog';
+import {
+  bulkTransitionFraudSignals,
+  getDetectorAccuracy,
+  type DetectorAccuracyRow,
+} from './fraud-api';
 
 const WINDOW_OPTIONS = [7, 30, 90] as const;
 
@@ -85,12 +107,55 @@ function rateVariant(rate: number): 'destructive' | 'warning' | 'secondary' {
 
 export function DetectorAccuracyPanel() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  // Same gate as the queue's bulk panel: the server answers 403 for anybody
+  // without `fraud_signals:resolve`, so the control is not offered either.
+  const canResolve = useHasPermission('fraud_signals', 'resolve');
   const [days, setDays] = useState<number>(30);
+  const [dismissTarget, setDismissTarget] = useState<DetectorAccuracyRow | null>(null);
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['admin', 'fraud', 'detector-accuracy', days],
     queryFn: () => getDetectorAccuracy(days),
   });
+
+  const dismissAllMutation = useMutation({
+    mutationFn: (target: DetectorAccuracyRow) =>
+      // By CODE and CURRENT status, never by row ids: the report carries no ids,
+      // and "the open rows on this page" would leave the rest of the backlog
+      // behind for a code whose whole problem is that the backlog is large.
+      bulkTransitionFraudSignals({
+        status: 'DISMISSED',
+        filter: { code: target.code, status: 'OPEN' },
+      }),
+    onSuccess: (result) => {
+      toast.success(
+        t('fraudPage.bulk.done', {
+          defaultValue: '{{count}} signals updated',
+          count: result.updated,
+        }),
+      );
+      setDismissTarget(null);
+      // The accuracy report, the queue and its counters all moved.
+      queryClient.invalidateQueries({ queryKey: ['admin', 'fraud'] });
+    },
+    onError: (err) =>
+      toast.error(t('fraudPage.toast.updateFailed', { message: (err as Error).message })),
+  });
+
+  const dismissRequest: BulkTransitionRequest | null = dismissTarget
+    ? {
+        status: 'DISMISSED',
+        description: t('fraudPage.accuracy.dismissAllConfirm', {
+          defaultValue:
+            'Dismiss every open signal raised by {{code}} as a false positive? ' +
+            '{{count}} open signal(s) for this code; the action covers all of them, ' +
+            'not just the rows shown.',
+          code: dismissTarget.code,
+          count: dismissTarget.open,
+        }),
+      }
+    : null;
 
   return (
     // Its own provider, like `fraud-version-info.tsx` and the dashboard health
@@ -163,6 +228,13 @@ export function DetectorAccuracyPanel() {
                     <TableHead className="w-32 text-right">
                       {t('fraudPage.accuracy.columns.falsePositiveRate')}
                     </TableHead>
+                    {canResolve && (
+                      <TableHead className="w-40 text-right">
+                        {t('fraudPage.accuracy.columns.actions', {
+                          defaultValue: 'Actions',
+                        })}
+                      </TableHead>
+                    )}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -171,6 +243,8 @@ export function DetectorAccuracyPanel() {
                       key={row.code}
                       row={row}
                       minAdjudicated={data.minAdjudicatedForRate}
+                      canResolve={canResolve}
+                      onDismissAll={setDismissTarget}
                     />
                   ))}
                 </TableBody>
@@ -183,6 +257,14 @@ export function DetectorAccuracyPanel() {
         )}
       </CardContent>
     </Card>
+    <BulkTransitionConfirmDialog
+      request={dismissRequest}
+      pending={dismissAllMutation.isPending}
+      onCancel={() => setDismissTarget(null)}
+      onConfirm={() => {
+        if (dismissTarget !== null) dismissAllMutation.mutate(dismissTarget);
+      }}
+    />
     </TooltipProvider>
   );
 }
@@ -190,9 +272,13 @@ export function DetectorAccuracyPanel() {
 function AccuracyRow({
   row,
   minAdjudicated,
+  canResolve,
+  onDismissAll,
 }: {
   row: DetectorAccuracyRow;
   minAdjudicated: number;
+  canResolve: boolean;
+  onDismissAll: (row: DetectorAccuracyRow) => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -247,6 +333,37 @@ function AccuracyRow({
           </Tooltip>
         )}
       </TableCell>
+      {canResolve && (
+        <TableCell className="text-right">
+          {/* Disabled at zero OPEN rows: nothing to dismiss, and an enabled
+              button that always answers "0 updated" teaches the operator that
+              the control is unreliable. The count in the tooltip is the table's
+              own `open`, which is also what the confirmation restates. */}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 text-xs"
+                  disabled={row.open === 0}
+                  onClick={() => onDismissAll(row)}
+                >
+                  {t('fraudPage.accuracy.dismissAllOpen', {
+                    defaultValue: 'Dismiss all open',
+                  })}
+                </Button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>
+              {t('fraudPage.accuracy.dismissAllOpenHint', {
+                defaultValue: 'Open signals for this detector: {{count}}',
+                count: row.open,
+              })}
+            </TooltipContent>
+          </Tooltip>
+        </TableCell>
+      )}
     </TableRow>
   );
 }

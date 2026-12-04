@@ -24,6 +24,7 @@ import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.inter
 import { extractRequestMetadata } from '../../auth/utils/request-metadata.util';
 import { RequirePermission } from '../../rbac/decorators/require-permission.decorator';
 import { RbacGuard } from '../../rbac/guards/rbac.guard';
+import { BulkTransitionFraudSignalsDto } from '../dto/bulk-transition-fraud-signals.dto';
 import {
   CreateFraudExemptionDto,
   ListFraudExemptionsQueryDto,
@@ -33,6 +34,7 @@ import { ListFraudSignalsQueryDto } from '../dto/list-fraud-signals.dto';
 import { TransitionFraudSignalDto } from '../dto/transition-fraud-signal.dto';
 import { DetectorAccuracyReport } from '../interfaces/detector-accuracy.interface';
 import {
+  BulkTransitionFraudSignalsResult,
   FraudSignalInterface,
   ListFraudSignalsResult,
 } from '../interfaces/fraud-signal.interface';
@@ -140,6 +142,42 @@ export class AdminFraudController {
       status: dto.status,
       note: dto.note ?? null,
       adminId: admin.id,
+    });
+  }
+
+  /**
+   * The queue's own scale control: one status change for a selection.
+   *
+   * `resolve`, exactly like the single-row transition it batch-replaces, and
+   * not `enforce` — this moves rows, it does not drop a customer's
+   * connections. `ids` (up to 5 000), a `filter` (status/severity/code, the
+   * same fields the list endpoint filters by), or `all: true` for "everything";
+   * a request naming none of the three is refused, so a forgotten selection
+   * cannot silently clear the queue.
+   */
+  @Post('signals/bulk-transition')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('fraud_signals', 'resolve')
+  @ApiOperation({
+    summary: 'Acknowledge / resolve / dismiss many fraud signals in one write',
+    description:
+      'Selects rows by `ids`, by the same status/severity/code filter the list ' +
+      'endpoint uses, or with `all: true` for every signal. Rows already in the ' +
+      'target status are left untouched. Emits one aggregate `fraud.signal_transitioned` ' +
+      'event for the whole batch and returns the matched/updated counts.',
+  })
+  @ApiOkResponse({ description: 'How many rows matched the selection and how many changed' })
+  public bulkTransition(
+    @Body() dto: BulkTransitionFraudSignalsDto,
+    @CurrentAdmin() admin: CurrentAdminInterface,
+  ): Promise<BulkTransitionFraudSignalsResult> {
+    return this.antiFraudService.transitionStatusBulk({
+      status: dto.status,
+      note: dto.note ?? null,
+      adminId: admin.id,
+      ids: dto.ids,
+      filter: dto.filter,
+      all: dto.all,
     });
   }
 

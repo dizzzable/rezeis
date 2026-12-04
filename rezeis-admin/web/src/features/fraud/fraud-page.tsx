@@ -98,8 +98,10 @@ import {
   type FraudStatus,
   type FraudSeverity,
   type FraudSharingOffender,
+  type FraudSignalBulkFilter,
   type ListFraudSignalsParams,
   FRAUD_DETECTOR_CODES,
+  bulkTransitionFraudSignals,
   enforceDropConnections,
   getFraudStats,
   getFraudTopOffenders,
@@ -108,6 +110,11 @@ import {
   runFraudDetectors,
   transitionFraudSignal,
 } from './fraud-api';
+import {
+  BulkTransitionConfirmDialog,
+  type BulkTransitionRequest,
+} from './bulk-transition-dialog';
+import { useHasPermission } from '@/features/rbac/permission-gate';
 
 const STATS_KEY = ['admin', 'fraud', 'stats'] as const;
 
@@ -168,6 +175,9 @@ function statusVariant(s: FraudStatus): 'destructive' | 'warning' | 'success' | 
 export default function FraudSignalsPage() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  // A UX hint, not the boundary: the server re-checks `fraud_signals:resolve`
+  // on `/signals/bulk-transition` and answers 403 for anybody without it.
+  const canResolve = useHasPermission('fraud_signals', 'resolve');
 
   const [statusFilter, setStatusFilter] = useState<FraudStatus | ''>('');
   const [severityFilter, setSeverityFilter] = useState<FraudSeverity | ''>('');
@@ -182,6 +192,18 @@ export default function FraudSignalsPage() {
   const [transitionTarget, setTransitionTarget] = useState<FraudSignal | null>(null);
   const [enforceTarget, setEnforceTarget] = useState<FraudSignal | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  /**
+   * What the batch means. `ids` is "the rows I ticked"; `filter` is "everything
+   * under the filter I am looking through" — the only shape that can clear a
+   * 4 823-row backlog, because the operator cannot tick an unrendered page.
+   * The mode is explicit rather than inferred from "selected is empty", so a
+   * filter-wide selection stays visible as such after the rows are cleared.
+   */
+  const [selectionMode, setSelectionMode] = useState<'ids' | 'filter'>('ids');
+  /** One note for the whole batch, stored on every row it moves. */
+  const [bulkNote, setBulkNote] = useState('');
+  const [bulkConfirmStatus, setBulkConfirmStatus] =
+    useState<BulkTransitionRequest['status'] | null>(null);
 
   const params: ListFraudSignalsParams = { limit: 50 };
   if (statusFilter) params.status = statusFilter;
@@ -226,7 +248,66 @@ export default function FraudSignalsPage() {
     .map((s) => s.id);
   const allSelected = selectableIds.length > 0 && selectableIds.every((id) => selected.has(id));
 
+  /**
+   * The selection a filter-wide batch sends.
+   *
+   * Built from the SAME three values the list request is built from, and
+   * nothing else: the operator selects "all of these", and the batch must be
+   * the set they are looking at. Paging is deliberately absent — "all under
+   * this filter" has to mean more than one page, which is the entire reason
+   * the mode exists.
+   */
+  const activeBulkFilter: FraudSignalBulkFilter = {};
+  if (statusFilter) activeBulkFilter.status = statusFilter;
+  if (severityFilter) activeBulkFilter.severity = severityFilter;
+  if (codeFilter) activeBulkFilter.code = codeFilter;
+  const hasActiveFilter = Object.keys(activeBulkFilter).length > 0;
+
+  /** The filter in words, so the confirmation names what it will sweep. */
+  function describeBulkFilter(): string {
+    const parts: string[] = [];
+    if (activeBulkFilter.status) {
+      parts.push(
+        `${t('fraudPage.filters.statusPlaceholder')}: ${String(
+          t(`fraudPage.statuses.${activeBulkFilter.status}`),
+        )}`,
+      );
+    }
+    if (activeBulkFilter.severity) {
+      parts.push(
+        `${t('fraudPage.filters.severityPlaceholder')}: ${String(
+          t(`fraudPage.severities.${activeBulkFilter.severity}`),
+        )}`,
+      );
+    }
+    if (activeBulkFilter.code) {
+      parts.push(`${t('fraudPage.filters.codePlaceholder')}: ${activeBulkFilter.code}`);
+    }
+    return parts.join(' · ');
+  }
+
+  const bulkStatusLabels: Readonly<Record<BulkTransitionRequest['status'], string>> = {
+    ACKNOWLEDGED: t('fraudPage.bulk.acknowledge', { defaultValue: 'Acknowledge' }),
+    RESOLVED: t('fraudPage.bulk.resolve', { defaultValue: 'Resolve' }),
+    DISMISSED: t('fraudPage.bulk.dismiss', {
+      defaultValue: 'Dismiss (false positive)',
+    }),
+  };
+
+  const selectionIsFilter = selectionMode === 'filter' && hasActiveFilter;
+  const selectedIds = [...selected];
+  const hasSelection = selectionIsFilter ? hasActiveFilter : selectedIds.length > 0;
+
+  function clearSelection(): void {
+    setSelectionMode('ids');
+    setSelected(new Set());
+  }
+
   function toggleSelect(id: string): void {
+    // Ticking a row is a narrower intent than "all under the filter": drop out
+    // of filter mode so the batch cannot silently keep covering rows the
+    // operator is no longer looking at.
+    setSelectionMode('ids');
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -236,27 +317,72 @@ export default function FraudSignalsPage() {
   }
 
   function toggleSelectAll(): void {
+    setSelectionMode('ids');
     setSelected((prev) => {
       if (selectableIds.every((id) => prev.has(id))) return new Set();
       return new Set(selectableIds);
     });
   }
 
+  function selectAllByFilter(): void {
+    setSelectionMode('filter');
+    // The ids of the rendered page are irrelevant in filter mode; clearing them
+    // keeps the header checkbox honest about what is selected.
+    setSelected(new Set());
+  }
+
   const bulkMutation = useMutation({
-    mutationFn: async (status: 'ACKNOWLEDGED' | 'DISMISSED') => {
-      const ids = [...selected];
-      for (const id of ids) {
-        await transitionFraudSignal(id, { status });
-      }
-      return ids.length;
+    mutationFn: (status: BulkTransitionRequest['status']) => {
+      const note = bulkNote.trim();
+      return bulkTransitionFraudSignals({
+        status,
+        ...(note ? { note } : {}),
+        ...(selectionIsFilter ? { filter: activeBulkFilter } : { ids: selectedIds }),
+      });
     },
-    onSuccess: (count) => {
-      toast.success(t('fraudPage.bulk.done', { count }));
-      setSelected(new Set());
+    onSuccess: (data) => {
+      // `updated`, not the page count: a filter-wide batch has to report what
+      // the server actually moved, including rows on pages never rendered.
+      toast.success(
+        t('fraudPage.bulk.done', {
+          defaultValue: '{{count}} signals updated',
+          count: data.updated,
+        }),
+      );
+      setBulkConfirmStatus(null);
+      setBulkNote('');
+      clearSelection();
+      // Signals AND counters (and the accuracy table, which is derived from
+      // the same verdicts) live under this prefix.
       queryClient.invalidateQueries({ queryKey: ['admin', 'fraud'] });
     },
-    onError: (err) => toast.error(t('fraudPage.toast.updateFailed', { message: (err as Error).message })),
+    onError: (err) =>
+      toast.error(t('fraudPage.toast.updateFailed', { message: (err as Error).message })),
   });
+
+  const bulkConfirmRequest: BulkTransitionRequest | null =
+    bulkConfirmStatus === null
+      ? null
+      : {
+          status: bulkConfirmStatus,
+          note: bulkNote.trim() || null,
+          description: selectionIsFilter
+            ? `${t('fraudPage.bulk.confirmFilter', {
+                defaultValue:
+                  'Apply "{{action}}" to every signal matching this filter: {{filter}}.',
+                action: bulkStatusLabels[bulkConfirmStatus],
+                filter: describeBulkFilter(),
+              })} ${t('fraudPage.bulk.confirmFilterScope', {
+                defaultValue:
+                  '{{count}} signal(s) on this page; the action covers the whole filter, not just this page.',
+                count: items.length,
+              })}`
+            : t('fraudPage.bulk.confirmSelected', {
+                defaultValue: 'Apply "{{action}}" to the {{count}} selected signal(s)?',
+                action: bulkStatusLabels[bulkConfirmStatus],
+                count: selectedIds.length,
+              }),
+        };
 
   function clearFilters(): void {
     setStatusFilter('');
@@ -266,7 +392,9 @@ export default function FraudSignalsPage() {
     setCustomCodeDraft('');
     setCursor(undefined);
     setCursorStack([]);
-    setSelected(new Set());
+    // A filter-wide selection refers to the OLD filter; keeping it would make
+    // the next batch sweep rows the operator is no longer looking at.
+    clearSelection();
   }
 
   /** Every code change resets paging and selection, like the other filters. */
@@ -274,7 +402,7 @@ export default function FraudSignalsPage() {
     setCodeFilter(code);
     setCursor(undefined);
     setCursorStack([]);
-    setSelected(new Set());
+    clearSelection();
   }
 
   function nextPage(): void {
@@ -386,6 +514,7 @@ export default function FraudSignalsPage() {
               setStatusFilter(v === 'all' ? '' : (v as FraudStatus));
               setCursor(undefined);
               setCursorStack([]);
+              clearSelection();
             }}
           >
             <SelectTrigger>
@@ -405,6 +534,7 @@ export default function FraudSignalsPage() {
               setSeverityFilter(v === 'all' ? '' : (v as FraudSeverity));
               setCursor(undefined);
               setCursorStack([]);
+              clearSelection();
             }}
           >
             <SelectTrigger>
@@ -509,52 +639,116 @@ export default function FraudSignalsPage() {
         </CardContent>
       </Card>
 
-      {/* Severity quick-chips + bulk actions */}
-      <div className="flex items-center justify-between flex-wrap gap-2">
-        <div className="flex items-center gap-1.5">
-          {(['', 'HIGH', 'MEDIUM', 'LOW'] as const).map((sev) => (
-            <Button
-              key={sev || 'all'}
-              size="sm"
-              variant={severityFilter === sev ? 'default' : 'outline'}
-              className="h-7 text-xs"
-              onClick={() => {
-                setSeverityFilter(sev);
-                setCursor(undefined);
-                setCursorStack([]);
-                setSelected(new Set());
-              }}
-            >
-              {sev === '' ? t('fraudPage.filters.allSeverities') : t(`fraudPage.severities.${sev}`)}
-            </Button>
-          ))}
-        </div>
-        {selected.size > 0 && (
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">
-              {t('fraudPage.bulk.selected', { count: selected.size })}
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 text-xs"
-              disabled={bulkMutation.isPending}
-              onClick={() => bulkMutation.mutate('ACKNOWLEDGED')}
-            >
-              {t('fraudPage.bulk.acknowledge')}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 text-xs"
-              disabled={bulkMutation.isPending}
-              onClick={() => bulkMutation.mutate('DISMISSED')}
-            >
-              {t('fraudPage.bulk.dismiss')}
-            </Button>
-          </div>
-        )}
+      {/* Severity quick-chips */}
+      <div className="flex items-center gap-1.5 flex-wrap">
+        {(['', 'HIGH', 'MEDIUM', 'LOW'] as const).map((sev) => (
+          <Button
+            key={sev || 'all'}
+            size="sm"
+            variant={severityFilter === sev ? 'default' : 'outline'}
+            className="h-7 text-xs"
+            onClick={() => {
+              setSeverityFilter(sev);
+              setCursor(undefined);
+              setCursorStack([]);
+              clearSelection();
+            }}
+          >
+            {sev === '' ? t('fraudPage.filters.allSeverities') : t(`fraudPage.severities.${sev}`)}
+          </Button>
+        ))}
       </div>
+
+      {/* Bulk actions, directly above the table they act on.
+          Hidden WITHOUT `fraud_signals:resolve` rather than rendered disabled:
+          the server answers 403 for that role, and a control that can only
+          fail is worse than one that is not offered. Rendered when a filter is
+          active even with nothing ticked, because that is where "select all
+          matching the filter" has to be reachable from — an operator cannot
+          tick rows on a page they have not scrolled to. */}
+      {canResolve && (hasSelection || hasActiveFilter) && (
+        <Card>
+          <CardContent className="space-y-3 pt-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium">
+                {selectionIsFilter
+                  ? t('fraudPage.bulk.selectedByFilter', {
+                      defaultValue: 'Selected: all matching the filter',
+                    })
+                  : hasSelection
+                    ? t('fraudPage.bulk.selected', {
+                        defaultValue: '{{count}} selected',
+                        count: selectedIds.length,
+                      })
+                    : t('fraudPage.bulk.noneSelected', {
+                        defaultValue: 'Nothing selected yet',
+                      })}
+              </span>
+              {selectionIsFilter && (
+                <Badge variant="secondary" className="font-mono text-[10px]">
+                  {describeBulkFilter()}
+                </Badge>
+              )}
+              {selectionIsFilter && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 text-xs"
+                  onClick={clearSelection}
+                >
+                  {t('fraudPage.bulk.clearSelection', { defaultValue: 'Clear selection' })}
+                </Button>
+              )}
+              {hasActiveFilter && !selectionIsFilter && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs"
+                  onClick={selectAllByFilter}
+                >
+                  {t('fraudPage.bulk.selectAllByFilter', {
+                    defaultValue: 'Select all matching the filter',
+                  })}
+                </Button>
+              )}
+            </div>
+            <Textarea
+              value={bulkNote}
+              onChange={(e) => setBulkNote(e.target.value)}
+              // Matches the DTO's `@MaxLength(1000)`: an over-long note is
+              // impossible to type rather than a 400 after the confirmation.
+              maxLength={1000}
+              rows={2}
+              aria-label={t('fraudPage.bulk.noteLabel', {
+                defaultValue: 'Note for the whole batch (optional)',
+              })}
+              placeholder={t('fraudPage.bulk.notePlaceholder', {
+                defaultValue: 'Why are you closing this whole batch?',
+              })}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              {(['ACKNOWLEDGED', 'RESOLVED', 'DISMISSED'] as const).map((status) => (
+                <Button
+                  key={status}
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs"
+                  disabled={!hasSelection || bulkMutation.isPending}
+                  onClick={() => setBulkConfirmStatus(status)}
+                >
+                  {bulkStatusLabels[status]}
+                </Button>
+              ))}
+              <span className="text-xs text-muted-foreground">
+                {t('fraudPage.bulk.confirmHint', {
+                  defaultValue:
+                    'You will be asked to confirm what the batch covers before it runs.',
+                })}
+              </span>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Table */}
       <Card>
@@ -645,6 +839,15 @@ export default function FraudSignalsPage() {
       <EnforceDialog
         signal={enforceTarget}
         onClose={() => setEnforceTarget(null)}
+      />
+
+      <BulkTransitionConfirmDialog
+        request={bulkConfirmRequest}
+        pending={bulkMutation.isPending}
+        onCancel={() => setBulkConfirmStatus(null)}
+        onConfirm={() => {
+          if (bulkConfirmStatus !== null) bulkMutation.mutate(bulkConfirmStatus);
+        }}
       />
     </div>
   );

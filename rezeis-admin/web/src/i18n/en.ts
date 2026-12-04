@@ -3951,10 +3951,14 @@ export const en = {
     accuracy: {
       title: 'Detector accuracy',
       subtitle:
-        'How often each detector was dismissed as a false positive by an operator. Read-only — check this before changing a threshold.',
+        'How often each detector was dismissed as a false positive by an operator. Check this before changing a threshold — "Dismiss all open" clears a code’s backlog in one action.',
       window: 'Last {{count}} days',
       empty: 'No detector raised a signal in the last {{count}} days.',
       loadFailed: 'Could not load the detector accuracy report.',
+      dismissAllOpen: 'Dismiss all open',
+      dismissAllOpenHint: 'Open signals for this detector: {{count}}',
+      dismissAllConfirm:
+        'Dismiss every open signal raised by {{code}} as a false positive? {{count}} open signal(s) for this code; the action covers all of them, not just the rows shown.',
       columns: {
         code: 'Detector',
         opened: 'Opened',
@@ -3975,8 +3979,24 @@ export const en = {
     },
     bulk: {
       selected: '{{count}} selected',
-      acknowledge: 'Acknowledge selected',
-      dismiss: 'Dismiss selected',
+      selectedByFilter: 'Selected: all matching the filter',
+      noneSelected: 'Nothing selected yet',
+      selectAllByFilter: 'Select all matching the filter',
+      clearSelection: 'Clear selection',
+      noteLabel: 'Note for the whole batch (optional)',
+      notePlaceholder: 'Why are you closing this whole batch?',
+      acknowledge: 'Acknowledge',
+      resolve: 'Resolve',
+      dismiss: 'Dismiss (false positive)',
+      confirmHint:
+        'You will be asked to confirm what the batch covers before it runs.',
+      confirmTitle: 'Confirm the bulk action',
+      confirmSelected: 'Apply "{{action}}" to the {{count}} selected signal(s)?',
+      confirmFilter: 'Apply "{{action}}" to every signal matching this filter: {{filter}}.',
+      confirmFilterScope:
+        '{{count}} signal(s) on this page; the action covers the whole filter, not just this page.',
+      cancel: 'Cancel',
+      confirm: 'Apply',
       done: '{{count}} signals updated',
       selectAll: 'Select all',
       selectRow: 'Select signal',

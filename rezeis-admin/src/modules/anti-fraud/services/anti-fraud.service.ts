@@ -30,6 +30,9 @@ import { OperationalAlert, RemnawaveDetectors } from '../detectors/remnawave-det
 import { SharingDetectors } from '../detectors/sharing-detectors';
 import { SubscriptionUaDetectors } from '../detectors/subscription-ua-detectors';
 import {
+  BULK_TRANSITION_MAX_IDS,
+  BulkTransitionFraudSignalsInput,
+  BulkTransitionFraudSignalsResult,
   FraudSignalAction,
   FraudSignalCandidate,
   FraudSignalInterface,
@@ -560,6 +563,120 @@ export class AntiFraudService {
       },
     );
     return mapSignal(updated);
+  }
+
+  /**
+   * Moves MANY signals to one status in a single database write.
+   *
+   * WHY IT EXISTS. `transitionStatus` is one row per HTTP request, and the
+   * queue reached 4 823 open signals. The operator-facing alternative was the
+   * SPA looping that endpoint once per selected row — thousands of round-trips,
+   * thousands of `fraud.signal_transitioned` cards in the Telegram topic, and a
+   * batch that half-applied when one request in the middle failed. Here the
+   * rows move in ONE `updateMany` and the operator channel gets ONE summary
+   * event, whatever the size of the batch.
+   *
+   * THE `where` IS THE WHOLE GUARANTEE, so it is built once and used for both
+   * the count and the write:
+   *
+   *   • `status: { not: target }` — a row already in the target status is not
+   *     "updated" again. Re-stamping `resolvedAt` on 4 800 dismissals somebody
+   *     already dismissed would corrupt the audit trail the accuracy report
+   *     reads, and would make `updated` count work that did not happen.
+   *   • a filter's `status` (the CURRENT status, e.g. `OPEN` for "dismiss every
+   *     open signal of this detector") is intersected with that, never
+   *     substituted for it. `equals` + `not` on the same enum column is valid
+   *     Prisma and matches nothing when the two are the same value, which is
+   *     the honest answer to "move these OPEN rows to OPEN".
+   *   • `ids` narrow the selection. Passing both `ids` and a `filter` is an
+   *     intersection, not a union: a stale selection can never widen a batch
+   *     past the filter the operator confirmed.
+   *
+   * WHAT MAY BE OMITTED. A request with none of `ids`, a non-empty `filter`,
+   * and `all: true` is refused with 400 — "everything" must be asked for out
+   * loud, because the failure mode of a request that forgot its selection is
+   * silently dismissing the entire queue. `all: true` is the licence that makes
+   * an empty filter mean "all signals", which is exactly the 4 823-row sweep
+   * this exists for.
+   *
+   * `OPEN` is refused as a target, same as the single-row method: it would
+   * resurrect closed rows and there is no "reopen" workflow behind it.
+   */
+  public async transitionStatusBulk(
+    input: BulkTransitionFraudSignalsInput,
+  ): Promise<BulkTransitionFraudSignalsResult> {
+    const target = input.status as FraudSignalStatus;
+    if (target === FraudSignalStatus.OPEN) {
+      throw new BadRequestException('Cannot transition back to OPEN');
+    }
+    if (input.ids !== undefined && input.ids.length > BULK_TRANSITION_MAX_IDS) {
+      throw new BadRequestException(
+        `Too many signals in one bulk transition (${input.ids.length}); ` +
+          `the limit is ${BULK_TRANSITION_MAX_IDS}. Use a filter instead.`,
+      );
+    }
+    const filter = input.filter;
+    const hasFilter = isSelectionFilter(filter);
+    if (input.ids === undefined && !hasFilter && input.all !== true) {
+      throw new BadRequestException(
+        'Refusing an empty bulk selection: pass ids, a filter, or all:true to mean every signal',
+      );
+    }
+
+    const where: Prisma.FraudSignalWhereInput = {
+      // The filter's status is the CURRENT status (what the operator sees) and
+      // describes a different thing from the target, so both are applied.
+      status:
+        filter?.status !== undefined
+          ? { equals: filter.status, not: target }
+          : { not: target },
+      severity: filter?.severity,
+      code: filter?.code,
+    };
+    if (input.ids !== undefined) where.id = { in: [...input.ids] };
+
+    // Two statements, not one per row: the count tells the caller how many rows
+    // were eligible at the moment of the write, `updateMany` reports what
+    // actually changed. Both are needed because `updated: 0` alone cannot say
+    // whether the filter matched nothing or a concurrent operator got there
+    // first.
+    const matched = await this.prismaService.fraudSignal.count({ where });
+    const result = await this.prismaService.fraudSignal.updateMany({
+      where,
+      data: {
+        status: target,
+        resolvedAt:
+          target === FraudSignalStatus.RESOLVED || target === FraudSignalStatus.DISMISSED
+            ? new Date()
+            : null,
+        resolvedBy: input.adminId,
+        resolutionNote: input.note,
+      },
+    });
+
+    // ONE event for the whole batch. The per-row history the operator may need
+    // is already on the rows (`resolvedBy`, `resolvedAt`, `resolutionNote`); a
+    // card per row would be 4 823 notifications for one decision, and the
+    // operator topic is the channel that genuinely gets read.
+    //
+    // Emitted even for a zero-row batch on purpose: "I pressed Dismiss and
+    // nothing changed" is information, and a silent no-op is indistinguishable
+    // from a broken button.
+    this.systemEventsService.info(
+      EVENT_TYPES.FRAUD_SIGNAL_TRANSITIONED,
+      'FRAUD',
+      `${result.count} fraud signal(s) → ${target} (bulk)`,
+      {
+        bulk: true,
+        count: result.count,
+        status: target,
+        filter: input.filter ?? null,
+        ids: input.ids?.length ?? null,
+        adminId: input.adminId,
+      },
+    );
+
+    return { matched, updated: result.count };
   }
 
   /**
@@ -2015,6 +2132,25 @@ function signalKey(code: string, fingerprint: string): string {
 /** OPEN and ACKNOWLEDGED are both "somebody's live problem". */
 function isLiveStatus(status: FraudSignalStatus): boolean {
   return status === FraudSignalStatus.OPEN || status === FraudSignalStatus.ACKNOWLEDGED;
+}
+
+/**
+ * True when a bulk-transition filter actually selects something.
+ *
+ * An `{}` that survived DTO validation is not a selection — it is a request
+ * that forgot to send one, and treating it as "all signals" is precisely the
+ * silent whole-table write `transitionStatusBulk` refuses. `all: true` is the
+ * only spelling of that intent.
+ */
+function isSelectionFilter(
+  filter: BulkTransitionFraudSignalsInput['filter'],
+): boolean {
+  if (filter === undefined || filter === null) return false;
+  return (
+    filter.status !== undefined ||
+    filter.severity !== undefined ||
+    filter.code !== undefined
+  );
 }
 
 /**
