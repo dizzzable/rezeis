@@ -106,6 +106,7 @@ export function readPlatformEntry(value: unknown): PlatformEntrySettings {
     // shipped value rather than a scrim of 300 % that hides the whole pane.
     mediaScrim: readIntInRange(record['mediaScrim'], 0, 80, DEFAULT_PLATFORM_ENTRY.mediaScrim),
     showMarkers: readBooleanOr(record['showMarkers'], DEFAULT_PLATFORM_ENTRY.showMarkers),
+    showRoutes: readBooleanOr(record['showRoutes'], DEFAULT_PLATFORM_ENTRY.showRoutes),
   };
 }
 
@@ -205,6 +206,7 @@ function mergePlatformEntry(
         ? readIntInRange(patch.mediaScrim, 0, 80, current.mediaScrim)
         : current.mediaScrim,
     showMarkers: patch.showMarkers !== undefined ? patch.showMarkers : current.showMarkers,
+    showRoutes: patch.showRoutes !== undefined ? patch.showRoutes : current.showRoutes,
     width: patch.width !== undefined ? patch.width : current.width,
     density: patch.density !== undefined ? patch.density : current.density,
   };
@@ -247,6 +249,7 @@ export interface PlatformEntryPatch {
   readonly mediaUrl?: string | null;
   readonly mediaScrim?: number;
   readonly showMarkers?: boolean;
+  readonly showRoutes?: boolean;
 }
 
 /** https: or a data:image|video payload, or 

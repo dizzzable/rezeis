@@ -151,6 +151,11 @@ export interface PlatformEntrySettings {
   readonly mediaScrim: number;
   /** Draw the servers' country markers on the planet; off leaves a bare planet. */
   readonly showMarkers: boolean;
+  /**
+   * Draw each marker's country name and the travelling routes between them.
+   * Needs showMarkers: without markers there is nothing to name or connect.
+   */
+  readonly showRoutes: boolean;
 }
 
 export const DEFAULT_PLATFORM_ENTRY: PlatformEntrySettings = {
@@ -173,6 +178,9 @@ export const DEFAULT_PLATFORM_ENTRY: PlatformEntrySettings = {
   mediaUrl: null,
   mediaScrim: 35,
   showMarkers: true,
+  // OFF: the routes are an extra flourish, and an install that never opened
+  // the section must not start animating a second scene on its own.
+  showRoutes: false,
 };
 
 export const DEFAULT_PLATFORM_BRANDING: PlatformBrandingInterface = {

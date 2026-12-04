@@ -1074,6 +1074,8 @@ export const en = {
       visualEffect: 'Branding effect',
       showMarkers: 'Country markers',
       showMarkersHint: 'Off leaves the planet bare: before sign-in nobody sees which countries the servers sit in.',
+      showRoutes: 'Country names and routes',
+      showRoutesHint: 'The country name sits over each marker, and a lit route travels between them. Needs the markers.',
       mediaUrl: 'Link to the photo or clip',
       mediaUrlHint: 'An https link to an image or an mp4/webm. The clip plays muted, and pauses under «reduce motion».',
       mediaScrim: 'Dimming, %',

@@ -112,6 +112,7 @@ describe('Settings → Branding: the entry screen', () => {
       mediaUrl: null,
       mediaScrim: 35,
       showMarkers: true,
+      showRoutes: false,
     })
   })
 

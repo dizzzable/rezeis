@@ -78,6 +78,8 @@ interface EntryScreenSettings {
   readonly mediaScrim?: number
   /** Draw the planet's country markers; off leaves it bare. */
   readonly showMarkers?: boolean
+  /** Country names beside the markers, and the routes between them. */
+  readonly showRoutes?: boolean
 }
 
 /**
@@ -633,6 +635,7 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
   const [entryMediaUrl, setEntryMediaUrl] = useState(entry.mediaUrl ?? '')
   const [entryMediaScrim, setEntryMediaScrim] = useState(entry.mediaScrim ?? 35)
   const [entryShowMarkers, setEntryShowMarkers] = useState(entry.showMarkers ?? true)
+  const [entryShowRoutes, setEntryShowRoutes] = useState(entry.showRoutes ?? false)
 
   const mutation = useMutation({
     mutationFn: (data: BrandingSettings) => api.patch('/admin/settings/platform', { platformBranding: data }),
@@ -668,6 +671,7 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
         mediaUrl: entryMediaUrl.trim() === '' ? null : entryMediaUrl.trim(),
         mediaScrim: entryMediaScrim,
         showMarkers: entryShowMarkers,
+        showRoutes: entryShowRoutes,
       },
     })
   }
@@ -984,6 +988,23 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
                 onCheckedChange={setEntryShowMarkers}
                 disabled={!canEdit || entryFormat !== 'split'}
                 aria-label={t('settingsPage.entry.showMarkers', { defaultValue: 'Маркеры стран' })}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="pr-3">
+                <Label htmlFor="settings-entry-routes">{t('settingsPage.entry.showRoutes', { defaultValue: 'Названия стран и маршруты' })}</Label>
+                <p className="text-xs text-muted-foreground">
+                  {t('settingsPage.entry.showRoutesHint', {
+                    defaultValue: 'Над каждой отметкой — название страны, между ними идут светящиеся пути. Нужны маркеры.',
+                  })}
+                </p>
+              </div>
+              <Switch
+                id="settings-entry-routes"
+                checked={entryShowRoutes}
+                onCheckedChange={setEntryShowRoutes}
+                disabled={!canEdit || entryFormat !== 'split' || !entryShowMarkers}
+                aria-label={t('settingsPage.entry.showRoutes', { defaultValue: 'Названия стран и маршруты' })}
               />
             </div>
           </div>

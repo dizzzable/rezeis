@@ -128,6 +128,11 @@ export class PlatformEntrySettingsDto {
   @IsOptional()
   @IsBoolean()
   public showMarkers?: boolean;
+
+  /** Country names beside the markers and the travelling routes between them. */
+  @IsOptional()
+  @IsBoolean()
+  public showRoutes?: boolean;
 }
 
 /**
