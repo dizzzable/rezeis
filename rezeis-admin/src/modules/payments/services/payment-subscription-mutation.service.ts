@@ -110,6 +110,7 @@ import {
   consumePaidTrialClaim,
   countCommittedTrialClaimUnits,
 } from '../../subscriptions/services/trial-claim-ledger.util';
+import { isConvertibleTrial } from '../../subscriptions/services/subscription-quote.service';
 import {
   describeLifetimeLineRefund,
   describeLifetimeRenewalNotApplied,
@@ -133,6 +134,7 @@ import {
   CONVERSION_WITHHELD_AT_KEY,
   isTrialConversionSnapshot,
   isWithheldConversion,
+  TRIAL_CONVERSION_SNAPSHOT_KEY,
   TRIAL_CONVERTED_BY_KEY,
   WITHHELD_FOR_LIFETIME_SUBSCRIPTION,
   WITHHELD_REASON_KEY,
@@ -381,6 +383,36 @@ export class PaymentSubscriptionMutationService {
     const purchasedPlan = await this.getRequiredPlan(transaction);
     const selectedDurationDays = readSelectedDurationDays(transaction);
 
+    // ── A NEW INVOICE DRAFTED BEFORE THE TRIAL IT NOW MEETS ──────────────
+    //
+    // The checkout refuses NEW and ADDITIONAL while the buyer holds a
+    // convertible trial (`TRIAL_UPGRADE_REQUIRED`, `isConvertibleTrial`): what
+    // they buy converts that trial instead of creating another subscription.
+    // An invoice drafted when there was no trial never met that guard, and the
+    // trial can be issued while the provider is still taking the money. As
+    // NEW it then wrote a SECOND subscription and a second Remnawave profile
+    // beside the trial: the cabinet kept showing the trial, the paid plan sat
+    // on a row the customer never saw, and when the trial's hours ran out the
+    // VPN went dark although the plan was paid for.
+    //
+    // So the payment is fulfilled as the conversion it would have been drafted
+    // as — the type moves to UPGRADE, it names the trial, and its snapshot
+    // carries the conversion mark (see
+    // `rewriteNewPaymentAsTrialConversion`). The standard UPGRADE branch below
+    // clears `isTrial`, applies the paid plan and restarts the term from the
+    // payment, and it alone decides the race: a trial another payment
+    // converted first is withheld there, never applied twice.
+    //
+    // ADDITIONAL is deliberately not rewritten: the guard closes it too, but
+    // an additional purchase normally acts on the subscription it names, and
+    // the invoice already open is what this fixes. RENEW and UPGRADE are
+    // untouched.
+    const trialConvertedOnNew =
+      transaction.purchaseType === PurchaseType.NEW
+        ? await this.rewriteNewPaymentAsTrialConversion(transaction, purchasedPlan)
+        : null;
+    if (trialConvertedOnNew !== null) transaction = trialConvertedOnNew;
+
     let result: {
       readonly subscription: Subscription;
       readonly syncJob: ProfileSyncJob;
@@ -471,6 +503,21 @@ export class PaymentSubscriptionMutationService {
       }
       default:
         throw new NotFoundException('Unsupported purchase type');
+    }
+
+    // The provider subscription this payment signed up (`readProviderSubscriptionTerms`)
+    // renews the subscription its money delivered. A purchase that CREATES one
+    // binds it in the same write (`createSubscriptionFromPayment`); a
+    // conversion creates nothing, so the trial it just converted is named here
+    // — the row was written unbound, and nothing else would bind it until the
+    // sweep's next look at the provider (`ProviderSubscriptionService.resolveSubscriptionId`
+    // is the fallback, not the intent). Only a row still unbound is touched,
+    // exactly as the creation path does it.
+    if (trialConvertedOnNew !== null && readProviderSubscriptionTerms(transaction.planSnapshot) !== null) {
+      await this.prismaService.providerSubscription.updateMany({
+        where: { firstTransactionId: transaction.id, subscriptionId: null },
+        data: { subscriptionId: result.subscription.id },
+      });
     }
 
     // ── MONEY TAKEN FROM SOMEBODY WE ARE REFUSING TO SERVE ────────────────
@@ -616,6 +663,61 @@ export class PaymentSubscriptionMutationService {
     await this.consumePurchaseDiscount(transaction.userId, purchasedPlan.id);
 
     return { syncJobs: [result.syncJob] };
+  }
+
+  /**
+   * The row of a NEW payment that met a convertible trial after it was drafted,
+   * rewritten into the conversion it would have been drafted as — or `null`
+   * when there is nothing to convert.
+   *
+   * See "A NEW INVOICE DRAFTED BEFORE THE TRIAL IT NOW MEETS" in
+   * {@link applyCompletedTransaction}: ONE row update, before the type switch,
+   * so the standard UPGRADE branch does the conversion and all of its rules
+   * (including a trial another payment converted first — withheld there).
+   *
+   * The trial is read the way the checkout guard reads it: the newest
+   * non-DELETED subscription that `isConvertibleTrial` accepts, as
+   * `SubscriptionQuoteService.buildContext` orders them. Nothing is locked
+   * here on purpose — the row lock the UPGRADE branch takes is the one that
+   * decides, and taking one now would only make a deadlock with it possible.
+   *
+   * A paid trial (`PlanAvailability.TRIAL`) is a NEW purchase of its own, not a
+   * conversion; the persisted snapshot decides, as it does at creation, so a
+   * catalog edit cannot turn one into the other.
+   */
+  private async rewriteNewPaymentAsTrialConversion(
+    transaction: Transaction,
+    purchasedPlan: Plan,
+  ): Promise<Transaction | null> {
+    const checkoutAvailability = readPersistedPlanAvailability(transaction.planSnapshot);
+    if ((checkoutAvailability ?? purchasedPlan.availability) === PlanAvailability.TRIAL) {
+      return null;
+    }
+    const trials = await this.prismaService.subscription.findMany({
+      where: {
+        userId: transaction.userId,
+        isTrial: true,
+        status: { not: SubscriptionStatus.DELETED },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, isTrial: true, status: true },
+    });
+    const trial = trials.find(isConvertibleTrial);
+    if (trial === undefined) return null;
+    return this.prismaService.transaction.update({
+      where: { id: transaction.id },
+      data: {
+        purchaseType: PurchaseType.UPGRADE,
+        subscriptionId: trial.id,
+        // The mark fulfilment reads to tell a conversion from a change of a
+        // paid plan (`trial-conversion.util.ts`), and what withholds a second
+        // payment converting the same trial.
+        planSnapshot: {
+          ...readJsonObject(transaction.planSnapshot),
+          [TRIAL_CONVERSION_SNAPSHOT_KEY]: true,
+        } as Prisma.InputJsonValue,
+      },
+    });
   }
 
   /**

@@ -43,6 +43,9 @@ async function completePurchase(options: { readonly blocked: boolean }): Promise
 
   const prisma = {
     transactionItem: { findMany: async () => [] },
+    // Asked before the type switch: whether the buyer holds a trial this NEW
+    // payment should convert instead of creating a second subscription.
+    subscription: { findMany: async () => [] },
     plan: {
       findUnique: async () => ({
         id: 'plan-1',

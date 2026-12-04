@@ -225,6 +225,7 @@ jobs:
           test/provider-subscriptions-postgres.spec.ts
           test/user-full-deletion-postgres.spec.ts
           test/payments-withheld-conversion-postgres.spec.ts
+          test/trial-new-after-draft-postgres.spec.ts
           test/plan-change-keeps-limits-above-plan-postgres.spec.ts
           test/upgrade-paid-remainder-postgres.spec.ts
           test/renewal-priced-before-upgrade-postgres.spec.ts
