@@ -80,6 +80,10 @@ interface EntryScreenSettings {
   readonly showMarkers?: boolean
   /** Country names beside the markers, and the routes between them. */
   readonly showRoutes?: boolean
+  /** `#rrggbb` for the names over the planet; `null` follows the markers. */
+  readonly labelColor?: string | null
+  /** `#rrggbb` for the routes; `null` follows the markers. */
+  readonly routeColor?: string | null
 }
 
 /**
@@ -636,6 +640,10 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
   const [entryMediaScrim, setEntryMediaScrim] = useState(entry.mediaScrim ?? 35)
   const [entryShowMarkers, setEntryShowMarkers] = useState(entry.showMarkers ?? true)
   const [entryShowRoutes, setEntryShowRoutes] = useState(entry.showRoutes ?? false)
+  // An empty string means «как у маркеров» — a colour input cannot express
+  // "unset", so the absence travels as an empty value and becomes null on save.
+  const [entryLabelColor, setEntryLabelColor] = useState(entry.labelColor ?? '')
+  const [entryRouteColor, setEntryRouteColor] = useState(entry.routeColor ?? '')
 
   const mutation = useMutation({
     mutationFn: (data: BrandingSettings) => api.patch('/admin/settings/platform', { platformBranding: data }),
@@ -672,6 +680,8 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
         mediaScrim: entryMediaScrim,
         showMarkers: entryShowMarkers,
         showRoutes: entryShowRoutes,
+        labelColor: entryLabelColor === '' ? null : entryLabelColor,
+        routeColor: entryRouteColor === '' ? null : entryRouteColor,
       },
     })
   }
@@ -1006,6 +1016,66 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
                 disabled={!canEdit || entryFormat !== 'split' || !entryShowMarkers}
                 aria-label={t('settingsPage.entry.showRoutes', { defaultValue: 'Названия стран и маршруты' })}
               />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="pr-3">
+                <Label htmlFor="settings-entry-label-color">{t('settingsPage.entry.labelColor', { defaultValue: 'Цвет названий' })}</Label>
+                <p className="text-xs text-muted-foreground">
+                  {t('settingsPage.entry.labelColorHint', {
+                    defaultValue: 'Пусто — как у маркеров планеты.',
+                  })}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  id="settings-entry-label-color"
+                  type="color"
+                  value={/^#[0-9a-fA-F]{6}$/.test(entryLabelColor) ? entryLabelColor : '#ffffff'}
+                  onChange={(e) => setEntryLabelColor(e.target.value)}
+                  className="h-8 w-12 cursor-pointer rounded border bg-transparent"
+                  disabled={!canEdit || entryFormat !== 'split' || !entryShowRoutes}
+                  aria-label={t('settingsPage.entry.labelColor', { defaultValue: 'Цвет названий' })}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setEntryLabelColor('')}
+                  disabled={!canEdit || entryLabelColor === ''}
+                >
+                  {t('settingsPage.entry.colorAuto', { defaultValue: 'Авто' })}
+                </Button>
+              </div>
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="pr-3">
+                <Label htmlFor="settings-entry-route-color">{t('settingsPage.entry.routeColor', { defaultValue: 'Цвет маршрутов' })}</Label>
+                <p className="text-xs text-muted-foreground">
+                  {t('settingsPage.entry.routeColorHint', {
+                    defaultValue: 'Пусто — как у маркеров планеты.',
+                  })}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  id="settings-entry-route-color"
+                  type="color"
+                  value={/^#[0-9a-fA-F]{6}$/.test(entryRouteColor) ? entryRouteColor : '#ffffff'}
+                  onChange={(e) => setEntryRouteColor(e.target.value)}
+                  className="h-8 w-12 cursor-pointer rounded border bg-transparent"
+                  disabled={!canEdit || entryFormat !== 'split' || !entryShowRoutes}
+                  aria-label={t('settingsPage.entry.routeColor', { defaultValue: 'Цвет маршрутов' })}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setEntryRouteColor('')}
+                  disabled={!canEdit || entryRouteColor === ''}
+                >
+                  {t('settingsPage.entry.colorAuto', { defaultValue: 'Авто' })}
+                </Button>
+              </div>
             </div>
           </div>
 

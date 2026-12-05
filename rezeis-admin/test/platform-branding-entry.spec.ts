@@ -74,6 +74,21 @@ describe('reading the entry section', () => {
     assert.equal(refused.visual, 'none');
   });
 
+  it('keeps a colour only as #rrggbb, and an unset one as null', () => {
+    const set = readPlatformBranding({
+      entry: { labelColor: '#FFD166', routeColor: '#00ff00' },
+    }).entry;
+    assert.equal(set.labelColor, '#ffd166', 'stored colours are normalised');
+    assert.equal(set.routeColor, '#00ff00');
+
+    const refused = readPlatformBranding({
+      entry: { labelColor: 'red', routeColor: '#12345' },
+    }).entry;
+    assert.equal(refused.labelColor, null, 'a name of a colour reached three.js');
+    assert.equal(refused.routeColor, null, 'a malformed hex reached three.js');
+
+    assert.equal(readPlatformBranding({}).entry.labelColor, null);
+  });
   it('keeps a media source only when a browser may load it, and the scrim in range', () => {
     const ok = readPlatformBranding({
       entry: { visual: 'media', mediaUrl: ' https://cdn.example/a.webp ', mediaScrim: 60 },

@@ -156,6 +156,15 @@ export interface PlatformEntrySettings {
    * Needs showMarkers: without markers there is nothing to name or connect.
    */
   readonly showRoutes: boolean;
+  /**
+   * Colour of the names over the planet, #rrggbb. 
+ull — the marker colour,
+   * which is what an install that never set one keeps.
+   */
+  readonly labelColor: string | null;
+  /** Colour of the travelling routes; 
+ull — the marker colour. */
+  readonly routeColor: string | null;
 }
 
 export const DEFAULT_PLATFORM_ENTRY: PlatformEntrySettings = {
@@ -181,6 +190,8 @@ export const DEFAULT_PLATFORM_ENTRY: PlatformEntrySettings = {
   // OFF: the routes are an extra flourish, and an install that never opened
   // the section must not start animating a second scene on its own.
   showRoutes: false,
+  labelColor: null,
+  routeColor: null,
 };
 
 export const DEFAULT_PLATFORM_BRANDING: PlatformBrandingInterface = {

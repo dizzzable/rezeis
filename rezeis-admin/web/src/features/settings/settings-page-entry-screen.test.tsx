@@ -113,6 +113,9 @@ describe('Settings → Branding: the entry screen', () => {
       mediaScrim: 35,
       showMarkers: true,
       showRoutes: false,
+      // Unset colours travel as null: «как у маркеров», not a white of their own.
+      labelColor: null,
+      routeColor: null,
     })
   })
 

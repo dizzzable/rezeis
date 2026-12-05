@@ -133,6 +133,20 @@ export class PlatformEntrySettingsDto {
   @IsOptional()
   @IsBoolean()
   public showRoutes?: boolean;
+
+  /** #rrggbb colour of the names over the planet; 
+ull follows the markers. */
+  @IsOptional()
+  @ValidateIf((_o: object, value: unknown): boolean => value !== null)
+  @Matches(/^#[0-9a-fA-F]{6}$/, { message: 'labelColor must be a #rrggbb colour' })
+  public labelColor?: string | null;
+
+  /** #rrggbb colour of the routes; 
+ull follows the markers. */
+  @IsOptional()
+  @ValidateIf((_o: object, value: unknown): boolean => value !== null)
+  @Matches(/^#[0-9a-fA-F]{6}$/, { message: 'routeColor must be a #rrggbb colour' })
+  public routeColor?: string | null;
 }
 
 /**

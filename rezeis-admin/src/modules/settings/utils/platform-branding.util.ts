@@ -107,6 +107,8 @@ export function readPlatformEntry(value: unknown): PlatformEntrySettings {
     mediaScrim: readIntInRange(record['mediaScrim'], 0, 80, DEFAULT_PLATFORM_ENTRY.mediaScrim),
     showMarkers: readBooleanOr(record['showMarkers'], DEFAULT_PLATFORM_ENTRY.showMarkers),
     showRoutes: readBooleanOr(record['showRoutes'], DEFAULT_PLATFORM_ENTRY.showRoutes),
+    labelColor: readHexColor(record['labelColor']),
+    routeColor: readHexColor(record['routeColor']),
   };
 }
 
@@ -207,6 +209,8 @@ function mergePlatformEntry(
         : current.mediaScrim,
     showMarkers: patch.showMarkers !== undefined ? patch.showMarkers : current.showMarkers,
     showRoutes: patch.showRoutes !== undefined ? patch.showRoutes : current.showRoutes,
+    labelColor: patch.labelColor !== undefined ? readHexColor(patch.labelColor) : current.labelColor,
+    routeColor: patch.routeColor !== undefined ? readHexColor(patch.routeColor) : current.routeColor,
     width: patch.width !== undefined ? patch.width : current.width,
     density: patch.density !== undefined ? patch.density : current.density,
   };
@@ -250,6 +254,8 @@ export interface PlatformEntryPatch {
   readonly mediaScrim?: number;
   readonly showMarkers?: boolean;
   readonly showRoutes?: boolean;
+  readonly labelColor?: string | null;
+  readonly routeColor?: string | null;
 }
 
 /** https: or a data:image|video payload, or 
@@ -262,4 +268,11 @@ function readMediaUrl(value: unknown): string | null {
 /** A whole number inside [min, max]; anything else falls back — a scrim has no meaning at 300 %. */
 function readIntInRange(value: unknown, min: number, max: number, fallback: number): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : fallback;
+}
+
+/** #rrggbb or 
+ull: a colour a WebGL material can actually be given. */
+function readHexColor(value: unknown): string | null {
+  const text = readNullableString(value);
+  return text !== null && /^#[0-9a-fA-F]{6}$/.test(text) ? text.toLowerCase() : null;
 }
