@@ -4,6 +4,7 @@ import { Job } from 'bullmq';
 
 import { ADD_ON_EXPIRY_NOTICE_QUEUE, ADD_ON_EXPIRY_NOTICE_TICK_JOB } from './addon-expiry-notice.constants';
 import { AddOnExpiryNoticeService } from './services/addon-expiry-notice.service';
+import { processorWorkerRoleOptions } from '../../common/runtime/process-role.util';
 
 /**
  * Concurrency 1, and only ever one job to run: the pass's id is fixed (see
@@ -11,7 +12,7 @@ import { AddOnExpiryNoticeService } from './services/addon-expiry-notice.service
  * (`attempts: 1`) — the next cron queues a fresh one, and every notice the
  * failed pass decided is already recorded.
  */
-@Processor(ADD_ON_EXPIRY_NOTICE_QUEUE, { concurrency: 1 })
+@Processor(ADD_ON_EXPIRY_NOTICE_QUEUE, { ...processorWorkerRoleOptions(), concurrency: 1 })
 export class AddOnExpiryNoticeProcessor extends WorkerHost {
   private readonly logger = new Logger(AddOnExpiryNoticeProcessor.name);
 

@@ -175,6 +175,18 @@ function readNodeSnapshot(value: unknown): NodeSnapshotEntry[] {
 }
 
 /**
+ * A stored byte counter as a JS number. The columns are Prisma `BigInt`
+ * (remnawave samples carry 64-bit traffic), and JSON cannot hold one — the
+ * readback must narrow it. `null` when the column was not written by the
+ * version that collected this sample.
+ */
+function toSafeNumber(value: bigint | number | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  const asNumber = typeof value === 'bigint' ? Number(value) : value;
+  return Number.isFinite(asNumber) ? asNumber : null;
+}
+
+/**
  * A node's country as an ISO 3166 alpha-2 code, or `''` when it has none.
  * Remnawave's own placeholder for "no country" is `XX`, and `ZZ` is the
  * standard's "unknown region" — both are no country, not a country to draw.
@@ -517,23 +529,124 @@ export class RemnawaveMetricsCollectorService {
   }
 
   /**
-   * Returns per-node traffic snapshots for the last N hours.
+   * Node traffic and panel CPU/RAM over one window, from the stored samples.
+   *
+   * The collector has written one sample every five minutes since long before
+   * anything read them back: per-node `trafficUsedBytes` (cumulative since the
+   * node's last traffic reset) and the panel's own `memoryUsed` / `memoryTotal`
+   * / `cpuCores`. This is the reader — the dashboard's capacity card.
+   *
+   * Points are bucket-aligned exactly like the online chart: a five-minute
+   * bucket for 24 hours, an hour for seven days, each bucket represented by its
+   * LAST sample. Traffic is cumulative, so the last sample of a bucket is the
+   * honest reading of it — a maximum would invent a spike on a counter that
+   * only grows, and a mean would hold a counter still.
+   *
+   * A bucket with no sample keeps `null` rather than repeating its neighbour:
+   * joining across an outage would draw a panel that was down all night as a
+   * calm one.
+   *
+   * `deltaBytes` is what the window actually spent on a node — last minus
+   * first. `null` when the counter fell (the operator reset the node's traffic
+   * inside the window), because a negative delta is not a spend and a number
+   * there would be a lie; the card says "reset" instead.
    */
-  public async getNodeTrafficTrend(hours = 24): Promise<NodeTrafficTrendPoint[]> {
-    const since = new Date(Date.now() - hours * 60 * 60 * 1000);
+  public async getNodeUsageTrend(range: OnlineRange): Promise<NodeUsageTrend> {
+    const window = onlineWindow(range, Date.now());
     const samples = await this.prismaService.remnawaveMetricSample.findMany({
-      where: { createdAt: { gte: since } },
-      select: {
-        nodesSnapshot: true,
-        createdAt: true,
-      },
+      where: { createdAt: { gte: new Date(window.start) } },
+      select: { createdAt: true, nodesSnapshot: true, memoryUsed: true, memoryTotal: true, cpuCores: true },
       orderBy: { createdAt: 'asc' },
     });
 
-    return samples.map((s) => ({
-      time: s.createdAt.toISOString(),
-      nodes: s.nodesSnapshot as unknown as NodeSnapshotEntry[],
-    }));
+    // The last sample per bucket, in bucket order.
+    const perBucket = new Map<number, (typeof samples)[number]>();
+    for (const sample of samples) {
+      const at = Math.min(sample.createdAt.getTime(), window.end);
+      if (at < window.start) continue;
+      const bucket = window.start + Math.floor((at - window.start) / window.bucketMs) * window.bucketMs;
+      perBucket.set(bucket, sample);
+    }
+    const buckets: number[] = [];
+    for (let bucket = window.start; bucket <= window.end; bucket += window.bucketMs) buckets.push(bucket);
+
+    const points: NodeUsageTrendPoint[] = buckets.map((bucket) => {
+      const sample = perBucket.get(bucket);
+      return {
+        time: new Date(bucket).toISOString(),
+        memoryUsedBytes: sample === undefined ? null : toSafeNumber(sample.memoryUsed),
+        memoryTotalBytes: sample === undefined ? null : toSafeNumber(sample.memoryTotal),
+      };
+    });
+
+    // Read the node lists in bucket order, so series align with `points`.
+    interface Column {
+      uuid: string;
+      name: string;
+      countryCode: string;
+      values: (number | null)[];
+      usedBytes: number | null;
+      deltaBytes: number | null;
+      resetInWindow: boolean;
+    }
+    const columns = new Map<string, Column>();
+    buckets.forEach((bucket, index) => {
+      const sample = perBucket.get(bucket);
+      // A failed node read stored JSON null: this bucket has no picture, and
+      // every series stays empty at it rather than borrowing the next one.
+      const snapshot = sample === undefined ? [] : readNodeSnapshot(sample.nodesSnapshot);
+      const seen = new Set<string>();
+      for (const node of snapshot) {
+        seen.add(node.uuid);
+        let column = columns.get(node.uuid);
+        if (column === undefined) {
+          column = {
+            uuid: node.uuid,
+            name: node.name,
+            countryCode: normalizeCountryCode(node.countryCode),
+            values: new Array<number | null>(buckets.length).fill(null),
+            usedBytes: null,
+            deltaBytes: null,
+            resetInWindow: false,
+          };
+          columns.set(node.uuid, column);
+        }
+        column.name = column.name || node.name;
+        column.countryCode = column.countryCode || normalizeCountryCode(node.countryCode);
+        column.values[index] = node.trafficUsedBytes;
+      }
+      // A node that was not in this bucket's list keeps null at it.
+      for (const [uuid, column] of columns) {
+        if (!seen.has(uuid)) column.values[index] = null;
+      }
+    });
+
+    const nodes: NodeUsageSeries[] = [...columns.values()]
+      .map((column) => {
+        const readable = column.values.filter((value): value is number => value !== null);
+        const first = readable[0];
+        const last = readable[readable.length - 1];
+        const reset = first !== undefined && last !== undefined && last < first;
+        return {
+          uuid: column.uuid,
+          name: column.name,
+          countryCode: column.countryCode,
+          values: column.values,
+          usedBytes: last ?? null,
+          deltaBytes: first === undefined || last === undefined || reset ? null : last - first,
+          resetInWindow: reset,
+        };
+      })
+      .sort((a, b) => (b.usedBytes ?? -1) - (a.usedBytes ?? -1) || a.name.localeCompare(b.name));
+
+    return {
+      range,
+      generatedAt: new Date(window.end).toISOString(),
+      bucketMinutes: window.bucketMs / MINUTE_MS,
+      points,
+      nodes,
+      sampleCount: samples.length,
+    };
   }
 
   /**
@@ -692,9 +805,40 @@ export interface OnlineDistribution {
   readonly countries: readonly OnlineDistributionCountry[];
 }
 
-export interface NodeTrafficTrendPoint {
+/**
+ * One bucket of the capacity card: the panel's own memory reading at that
+ * moment, or `null` when nothing was sampled in the bucket.
+ */
+export interface NodeUsageTrendPoint {
   readonly time: string;
-  readonly nodes: readonly NodeSnapshotEntry[];
+  readonly memoryUsedBytes: number | null;
+  readonly memoryTotalBytes: number | null;
+}
+
+/** One node's cumulative traffic counter, one value per bucket of the window. */
+export interface NodeUsageSeries {
+  readonly uuid: string;
+  readonly name: string;
+  /** ISO alpha-2, or `''` when the node has no country. */
+  readonly countryCode: string;
+  /** Cumulative `trafficUsedBytes` at each bucket; `null` where the node was not read. */
+  readonly values: readonly (number | null)[];
+  /** The counter at the last readable bucket. */
+  readonly usedBytes: number | null;
+  /** What the window spent on the node; `null` when the counter fell (a reset) or was never read. */
+  readonly deltaBytes: number | null;
+  /** The counter fell inside the window — the node's traffic was reset. */
+  readonly resetInWindow: boolean;
+}
+
+/** `GET metrics/node-usage` — node traffic and panel CPU/RAM from the stored samples. */
+export interface NodeUsageTrend {
+  readonly range: OnlineRange;
+  readonly generatedAt: string;
+  readonly bucketMinutes: number;
+  readonly points: readonly NodeUsageTrendPoint[];
+  readonly nodes: readonly NodeUsageSeries[];
+  readonly sampleCount: number;
 }
 
 export interface GeoDistribution {

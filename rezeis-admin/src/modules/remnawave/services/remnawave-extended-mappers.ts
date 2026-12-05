@@ -7,7 +7,10 @@
  */
 import {
   RemnawaveHwidTopUserInterface,
+  RemnawaveInfraBillRecordInterface,
   RemnawaveInfraBillingNodeInterface,
+  RemnawaveInfraBillingNodeRecordInterface,
+  RemnawaveInfraBillingNodesInterface,
   RemnawaveInfraProviderInterface,
   RemnawaveNodePluginInterface,
   RemnawaveSnippetInterface,
@@ -113,6 +116,69 @@ function mapInfraBillingNode(raw: unknown): RemnawaveInfraBillingNodeInterface {
     nodeUuid: toNullableString(details['nodeUuid']),
     name: toString(n['name']),
     countryCode: toNullableString(details['countryCode']),
+  };
+}
+
+/**
+ * `GET /api/infra-billing/nodes` → one per-node billing line.
+ *
+ * Reads the flat row every contract from 3.2 through 3.4.4 declares. The
+ * provider is nested (`provider.name`) and the node may be `null` once the
+ * node it referenced is deleted; `name` is the panel's label for the line and
+ * falls back to the node's name when it is blank.
+ */
+export function mapInfraBillingNodeRecord(raw: unknown): RemnawaveInfraBillingNodeRecordInterface {
+  const n = (raw ?? {}) as Record<string, unknown>;
+  const provider = (n['provider'] ?? {}) as Record<string, unknown>;
+  const node = (n['node'] ?? {}) as Record<string, unknown>;
+  const label = toNullableString(n['name']);
+  return {
+    uuid: toString(n['uuid']),
+    nodeUuid: toNullableString(n['nodeUuid']),
+    name: label ?? toNullableString(node['name']) ?? '',
+    providerUuid: toString(n['providerUuid'] ?? provider['uuid']),
+    providerName: toString(provider['name']),
+    countryCode: toNullableString(node['countryCode']),
+    nextBillingAt: toNullableString(n['nextBillingAt']),
+  };
+}
+
+/** `GET /api/infra-billing/nodes` → the lines plus the panel's own month tally. */
+export function mapInfraBillingNodes(raw: unknown): RemnawaveInfraBillingNodesInterface {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const nodes = Array.isArray(r['billingNodes']) ? r['billingNodes'] : [];
+  const stats = (r['stats'] ?? null) as Record<string, unknown> | null;
+  const mapped = nodes.map(mapInfraBillingNodeRecord);
+  return {
+    nodes: mapped,
+    // The soonest charge the panel expects across the lines, or `null` when it
+    // named none — the table's own "upcoming" hint.
+    nextBillingAt:
+      mapped
+        .map((node) => node.nextBillingAt)
+        .filter((value): value is string => value !== null && !Number.isNaN(Date.parse(value)))
+        .sort()[0] ?? null,
+    stats:
+      stats === null
+        ? null
+        : {
+            upcomingNodesCount: toNumber(stats['upcomingNodesCount']),
+            currentMonthPayments: toNumber(stats['currentMonthPayments']),
+            totalSpent: toNumber(stats['totalSpent']),
+          },
+  };
+}
+
+/** `GET /api/infra-billing/history` → one bill record. Amount is currency-less. */
+export function mapInfraBillRecord(raw: unknown): RemnawaveInfraBillRecordInterface {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const provider = (r['provider'] ?? {}) as Record<string, unknown>;
+  return {
+    uuid: toString(r['uuid']),
+    providerUuid: toString(r['providerUuid'] ?? provider['uuid']),
+    providerName: toString(provider['name']),
+    amount: toNumber(r['amount']),
+    billedAt: toNullableString(r['billedAt']),
   };
 }
 

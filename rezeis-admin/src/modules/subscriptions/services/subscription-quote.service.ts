@@ -460,7 +460,13 @@ export class SubscriptionQuoteService {
     const selectedDuration =
       selectedPlan === null || input.durationDays === undefined
         ? null
-        : (selectedPlan.durations.find((duration) => duration.days === input.durationDays) ?? null);
+        : // A retired term is not purchasable, so it is not selectable either —
+          // the same rule the catalog applies to its card. Without this the
+          // panel could quote (and the cabinet then buy) a term an operator had
+          // switched off.
+          (selectedPlan.durations.find(
+            (duration) => duration.days === input.durationDays && duration.isActive,
+          ) ?? null);
     if (selectedPlan !== null && input.durationDays === undefined) {
       quoteWarnings.push(DURATION_SELECTION_REQUIRED);
     } else if (
@@ -1264,7 +1270,7 @@ function mapQuotePlan(plan: PlanRecord): SubscriptionQuotePlanInterface {
     internalSquads: [...plan.internalSquads],
     externalSquad: plan.externalSquad,
     trialSettings: readTrialSettings(plan.trialSettings),
-    durations: plan.durations.map(mapQuoteDuration),
+    durations: plan.durations.filter((duration) => duration.isActive).map(mapQuoteDuration),
   };
 }
 

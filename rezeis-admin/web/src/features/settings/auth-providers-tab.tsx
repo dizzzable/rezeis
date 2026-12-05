@@ -64,6 +64,21 @@ const PROVIDER_META: Record<AuthProviderIconType, { color: string }> = {
   GENERIC_OAUTH2: { color: 'text-emerald-500' },
 }
 
+/**
+ * Providers whose sign-in flow actually exists end to end.
+ *
+ * Mirrors `IMPLEMENTED_SIGN_IN_PROVIDERS` in
+ * `src/modules/oauth/services/oauth-config.service.ts`. The six cards stay
+ * configurable — the credentials are real and an operator may want to prepare
+ * them — but enabling one that cannot sign anybody in was a trap: the login
+ * page showed a button that navigated to `/api/admin/oauth/<type>/authorize`,
+ * which is not a registered route.
+ *
+ * Telegram is excluded for a concrete reason: the Login Widget needs the bot's
+ * USERNAME in `data-telegram-login`, and only the bot TOKEN is stored here.
+ */
+const IMPLEMENTED_SIGN_IN_PROVIDERS: ReadonlySet<string> = new Set(['GITHUB'])
+
 interface AuthProvidersTabProps {
   /**
    * When true, renders without the page-level header because the parent
@@ -320,6 +335,7 @@ function ProviderCard({ provider, canEdit }: { provider: ProviderConfig; canEdit
   const providerType = provider.type as AuthProviderIconType
   const meta = PROVIDER_META[providerType] ?? PROVIDER_META.GENERIC_OAUTH2
   const Icon = getAuthProviderIcon(providerType)
+  const signInImplemented = IMPLEMENTED_SIGN_IN_PROVIDERS.has(provider.type)
 
   const toggleMutation = useMutation({
     mutationFn: async (enabled: boolean) => {
@@ -373,11 +389,19 @@ function ProviderCard({ provider, canEdit }: { provider: ProviderConfig; canEdit
             <Badge variant={provider.isEnabled ? 'success' : 'secondary'}>
               {provider.isEnabled ? t('authProviders.enabled') : t('authProviders.disabled')}
             </Badge>
+            {!signInImplemented ? (
+              <Badge variant="warning" title={t('authProviders.signInUnavailableHint')}>
+                {t('authProviders.signInUnavailable')}
+              </Badge>
+            ) : null}
             {canEdit ? (
               <Switch
                 checked={provider.isEnabled}
                 onCheckedChange={(checked) => toggleMutation.mutate(checked)}
-                disabled={toggleMutation.isPending}
+                // Enabling a provider with no authorize route would put a dead
+                // button on the sign-in page; the switch is refused until the
+                // adapter ships.
+                disabled={toggleMutation.isPending || !signInImplemented}
                 aria-label={t('authProviders.toggleAria', { name: provider.displayName })}
               />
             ) : null}
@@ -386,6 +410,11 @@ function ProviderCard({ provider, canEdit }: { provider: ProviderConfig; canEdit
 
         <CollapsibleContent className="collapsible-animate overflow-hidden">
           <CardContent className="space-y-4 border-t pt-4">
+            {!signInImplemented ? (
+              <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-200">
+                {t('authProviders.signInUnavailableHint')}
+              </p>
+            ) : null}
             <form className="space-y-4" onSubmit={form.handleSubmit((values) => saveMutation.mutate(values))}>
             {/* Client ID */}
             <div className="space-y-1.5">

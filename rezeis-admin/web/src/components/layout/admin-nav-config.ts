@@ -284,7 +284,7 @@ export const HUB_TABS = {
   // на странице пользователей. Здесь остаётся то, что закрывает доступ в саму
   // панель, включая бывшего администратора.
   '/admins': ['admins', 'roles', 'ip-allowlist', 'webhooks', 'blocked-ips'],
-  '/audit': ['audit', 'system-events', 'user-events', 'system-logs'],
+  '/audit': ['audit', 'login-attempts', 'system-events', 'user-events', 'system-logs'],
   '/settings/panel': [
     'api-tokens',
     'appearance',

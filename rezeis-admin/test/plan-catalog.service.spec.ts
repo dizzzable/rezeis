@@ -152,6 +152,105 @@ describe('PlanCatalogService', () => {
   });
 
   /**
+   * ── A RETIRED TERM IS NOT FOR SALE ──────────────────────────────────────
+   *
+   * `PlanDuration.isActive` is written by the plan editor now, so the catalog
+   * has to honour it: a term switched off leaves the card — and its prices leave
+   * `displayPrices`, which is what the "from X" line is computed from. The row
+   * keeps its prices, which is the whole point of retiring instead of deleting.
+   */
+  it('drops a retired duration from the card and from the display prices', async () => {
+    const prismaService = {
+      paymentGateway: {
+        findMany: async () => [
+          { id: 'gateway-1', type: PaymentGatewayType.YOOKASSA, currency: Currency.USD, isActive: true, orderIndex: 1 },
+        ],
+      },
+      plan: {
+        findMany: async () => {
+          const record = createPlanRecord({ id: 'plan-all', availability: PlanAvailability.ALL });
+          return [
+            {
+              ...record,
+              durations: [
+                // The first one is retired, the second is on sale: the card
+                // must show one term, the one an operator left on.
+                {
+                  ...record.durations[0],
+                  id: 'retired-duration',
+                  days: 7,
+                  isActive: false,
+                  prices: [
+                    {
+                      id: 'retired-price',
+                      planDurationId: 'retired-duration',
+                      currency: Currency.USD,
+                      price: { toString: (): string => '1.99' },
+                    },
+                  ],
+                },
+                { ...record.durations[0], id: 'live-duration', days: 30 },
+              ],
+            },
+          ];
+        },
+      },
+      user: { findUnique: async () => null },
+      subscription: { findFirst: async () => null },
+      referral: { findFirst: async () => null },
+      partner: { findUnique: async () => null },
+      userPendingDiscount: { findMany: async () => [] },
+    };
+
+    const service = new PlanCatalogService(
+      prismaService as never,
+      new PricingService(),
+      { loadConfig: async () => ({ enabled: false, percent: 0, defaultCurrency: 'RUB' }) } as never,
+    );
+    const actual = await service.getCatalogPlans({ channel: PurchaseChannel.WEB });
+
+    assert.deepStrictEqual(
+      actual[0]?.durations.map((duration) => duration.id),
+      ['live-duration'],
+    );
+    // The retired term's price is out of the "от X" line too. One entry per
+    // price row, so the surviving term appears once per currency it is priced
+    // in — what matters is that the retired one's `1.99` is nowhere.
+    assert.deepStrictEqual(
+      [...new Set(actual[0]?.displayPrices.map((price) => price.days))],
+      [30],
+    );
+    assert.deepStrictEqual(
+      actual[0]?.displayPrices.some((price) => price.price === '1.99'),
+      false,
+    );
+  });
+
+  it('keeps every duration when all of them are on sale', async () => {
+    // Anti-vacuity for the filter above: a catalog that dropped durations for
+    // some other reason would pass the test above by accident.
+    const prismaService = {
+      paymentGateway: { findMany: async () => [] },
+      plan: {
+        findMany: async () => [createPlanRecord({ id: 'plan-all', availability: PlanAvailability.ALL })],
+      },
+      user: { findUnique: async () => null },
+      subscription: { findFirst: async () => null },
+      referral: { findFirst: async () => null },
+      partner: { findUnique: async () => null },
+      userPendingDiscount: { findMany: async () => [] },
+    };
+    const service = new PlanCatalogService(
+      prismaService as never,
+      new PricingService(),
+      { loadConfig: async () => ({ enabled: false, percent: 0, defaultCurrency: 'RUB' }) } as never,
+    );
+
+    const actual = await service.getCatalogPlans({ channel: PurchaseChannel.WEB });
+    assert.equal(actual[0]?.durations.length, 1);
+  });
+
+  /**
    * The reported bug, at the layer above quoting.
    *
    * A paid-trial draft holds a RESERVED claim and the quota counter treats
@@ -292,6 +391,7 @@ describe('PlanCatalogService', () => {
         'isTrial',
         'name',
         'orderIndex',
+        'secondPart',
         'tag',
         'trafficLimit',
         'trafficLimitStrategy',
@@ -309,6 +409,77 @@ describe('PlanCatalogService', () => {
       );
     }
   });
+
+  it('publishes the second part of a plan without its squad identifiers', async () => {
+    /*
+     * A subscription of two parts counts its traffic twice, and the card that
+     * showed only the first allowance was telling the buyer half of what they
+     * get. The part's own servers, captions and limit are what the cabinet
+     * needs — and nothing else: `internalSquads` on the stored part are the
+     * operator's Remnawave identifiers, and this payload is PUBLIC.
+     */
+    const squad = '8f1c0a3e-0000-4000-8000-0000000000aa';
+    const prismaService = {
+      paymentGateway: { findMany: async () => [] },
+      plan: {
+        findMany: async () => [
+          createPlanRecord({
+            id: 'plan-two-parts',
+            availability: PlanAvailability.ALL,
+            secondPart: {
+              internalSquads: [squad],
+              trafficLimit: 200,
+              primaryLabel: 'Обычные',
+              serverLabel: 'Обход',
+              shownInApp: 'primary',
+            },
+          }),
+        ],
+      },
+      user: { findUnique: async () => null },
+      subscription: { findFirst: async () => null },
+      referral: { findFirst: async () => null },
+      partner: { findUnique: async () => null },
+      userPendingDiscount: { findMany: async () => [] },
+    };
+
+    const service = new PlanCatalogService(prismaService as never, new PricingService(), {
+      loadConfig: async () => ({ enabled: false, percent: 0, defaultCurrency: 'RUB' }),
+    } as never);
+    const actual = await service.getCatalogPlans({ channel: PurchaseChannel.WEB });
+
+    assert.deepStrictEqual(actual[0]?.secondPart, {
+      trafficLimit: 200,
+      primaryLabel: 'Обычные',
+      serverLabel: 'Обход',
+      shownInApp: 'primary',
+    });
+    assert.ok(
+      !JSON.stringify(actual).includes(squad),
+      'the second part\'s squad identifier reached the public catalog payload',
+    );
+  });
+
+  it('sends no second part for a plan of one part', async () => {
+    const prismaService = {
+      paymentGateway: { findMany: async () => [] },
+      plan: {
+        findMany: async () => [createPlanRecord({ id: 'plan-one-part', availability: PlanAvailability.ALL })],
+      },
+      user: { findUnique: async () => null },
+      subscription: { findFirst: async () => null },
+      referral: { findFirst: async () => null },
+      partner: { findUnique: async () => null },
+      userPendingDiscount: { findMany: async () => [] },
+    };
+
+    const service = new PlanCatalogService(prismaService as never, new PricingService(), {
+      loadConfig: async () => ({ enabled: false, percent: 0, defaultCurrency: 'RUB' }),
+    } as never);
+    const actual = await service.getCatalogPlans({ channel: PurchaseChannel.WEB });
+
+    assert.equal(actual[0]?.secondPart, null);
+  });
 });
 
 function createPlanRecord(input: {
@@ -318,6 +489,14 @@ function createPlanRecord(input: {
   /** Set by the leak guard below. Every other case leaves the plan squadless. */
   readonly internalSquads?: readonly string[];
   readonly externalSquad?: string | null;
+  /** The plan's second part as stored (one squad at least, or `readPlanSecondPart` refuses it). */
+  readonly secondPart?: {
+    readonly internalSquads: readonly string[];
+    readonly trafficLimit: number | null;
+    readonly primaryLabel: string;
+    readonly serverLabel: string;
+    readonly shownInApp: 'primary' | 'secondary';
+  } | null;
 }) {
   return {
     id: input.id,
@@ -335,6 +514,7 @@ function createPlanRecord(input: {
     trafficLimitStrategy: 'NO_RESET',
     internalSquads: [...(input.internalSquads ?? [])],
     externalSquad: input.externalSquad ?? null,
+    secondPart: input.secondPart ?? null,
     upgradeToPlanIds: [],
     replacementPlanIds: [],
     allowedUserIds: [...(input.allowedUserIds ?? [])],
@@ -345,6 +525,11 @@ function createPlanRecord(input: {
         id: `${input.id}-duration-1`,
         planId: input.id,
         days: 30,
+        // The term is on sale. `PlanDuration.isActive` is NOT NULL with a
+        // default of true, and the catalog now drops a retired term — see the
+        // "retired duration" case below.
+        isActive: true,
+        cashbackPoints: null,
         prices: [
           {
             id: `${input.id}-price-1`,

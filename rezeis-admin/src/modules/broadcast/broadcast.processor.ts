@@ -14,6 +14,7 @@ import {
   type BroadcastRetryJobData,
   type BroadcastStartJobData,
 } from './services/broadcast-queue.service';
+import { processorWorkerRoleOptions } from '../../common/runtime/process-role.util';
 
 /**
  * BullMQ processor for all broadcast operations.
@@ -27,7 +28,7 @@ import {
  *
  * Concurrency 2: allows parallel broadcasts without overwhelming Telegram.
  */
-@Processor(BROADCAST_DELIVERY_QUEUE, { concurrency: 2 })
+@Processor(BROADCAST_DELIVERY_QUEUE, { ...processorWorkerRoleOptions(), concurrency: 2 })
 export class BroadcastProcessor extends WorkerHost {
   private readonly logger = new Logger(BroadcastProcessor.name);
 
@@ -115,6 +116,15 @@ export class BroadcastProcessor extends WorkerHost {
     });
     await job.updateProgress({ sent: result.sent, failed: result.failed, total: messageIds.length });
 
+    // The email leg's ATTEMPTS go onto the broadcast itself, so the list can
+    // show «писем: отправлено N из M» without anyone reading the event feed.
+    // Deliveries are not recorded here: the mail worker writes `emailSent` when
+    // SMTP accepts a letter, which this process cannot know. Recorded after the
+    // rows are settled and BEFORE the unresolved throw below: on a re-run the
+    // delivery service counts a recipient's letter once only, so the retry adds
+    // nothing.
+    await this.broadcastDeliveryService.recordEmailAttempts(broadcastId, result.emailAttempted);
+
     // Emit progress for realtime dashboard
     this.systemEventsService.info(
       EVENT_TYPES.BROADCAST_BATCH_COMPLETED,
@@ -154,6 +164,11 @@ export class BroadcastProcessor extends WorkerHost {
       isFinalAttempt: isFinalProcessorAttempt(job),
     });
     await job.updateProgress({ sent: result.sent, failed: result.failed, total: messageIds.length });
+    // Same rule as an ordinary batch: the operator's "retry failed" re-reads
+    // recipients whose letter the queue already has, so the delivery service
+    // reports no new attempt for them and nothing is added here. Deliveries are
+    // written by the mail worker (`Broadcast.emailSent`).
+    await this.broadcastDeliveryService.recordEmailAttempts(broadcastId, result.emailAttempted);
     if (result.unresolved > 0) {
       throw new Error(
         `Broadcast ${broadcastId}: ${result.unresolved} message(s) unresolved on retry`,

@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -262,11 +263,31 @@ export class OAuthLoginService {
 
   /**
    * Links an OAuth identity to an existing admin (manual linking from settings).
+   *
+   * This method had no caller at all before the linking screen existed, and the
+   * shape it was written in silently allowed one thing it must not: the
+   * upsert's `update` branch reassigns `adminUserId`, so an identity already
+   * linked to admin A could be claimed by admin B. The check below refuses that
+   * and says so; a row that is already this admin's is simply refreshed.
    */
   public async linkProvider(
     adminUserId: string,
     profile: OAuthUserProfile,
   ): Promise<void> {
+    const existing = await this.prismaService.adminOAuthLink.findUnique({
+      where: {
+        providerType_providerUserId: {
+          providerType: profile.providerType,
+          providerUserId: profile.providerId,
+        },
+      },
+      select: { adminUserId: true },
+    });
+    if (existing !== null && existing.adminUserId !== adminUserId) {
+      throw new ConflictException(
+        'This identity is already linked to another administrator',
+      );
+    }
     await this.prismaService.adminOAuthLink.upsert({
       where: {
         providerType_providerUserId: {
@@ -289,6 +310,7 @@ export class OAuthLoginService {
         profileData: JSON.parse(JSON.stringify(profile.rawProfile)),
       },
     });
+    await this.recordLinkAudit(adminUserId, 'admin.oauth.linked', profile.providerType);
   }
 
   /**
@@ -298,8 +320,30 @@ export class OAuthLoginService {
     adminUserId: string,
     providerType: AuthProviderType,
   ): Promise<void> {
-    await this.prismaService.adminOAuthLink.deleteMany({
+    const { count } = await this.prismaService.adminOAuthLink.deleteMany({
       where: { adminUserId, providerType },
+    });
+    if (count > 0) {
+      await this.recordLinkAudit(adminUserId, 'admin.oauth.unlinked', providerType);
+    }
+  }
+
+  /**
+   * One audit row per link/unlink. Revoking a sign-in identity is exactly the
+   * kind of event the audit page has to be able to show; before this the two
+   * routes wrote nothing anywhere.
+   */
+  private async recordLinkAudit(
+    adminUserId: string,
+    action: string,
+    providerType: AuthProviderType,
+  ): Promise<void> {
+    await this.prismaService.adminAuditLog.create({
+      data: {
+        action,
+        metadata: { providerType },
+        adminUser: { connect: { id: adminUserId } },
+      },
     });
   }
 

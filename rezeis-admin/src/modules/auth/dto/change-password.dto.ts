@@ -1,5 +1,7 @@
 import { IsString, MaxLength, MinLength } from 'class-validator';
 
+import { passwordPolicy } from '../utils/password-policy.util';
+
 /**
  * Body for `POST /admin/auth/password`. Used by the standard "change my
  * password" flow inside the panel and by the force-password-change screen
@@ -12,12 +14,14 @@ export class ChangeAdminPasswordDto {
   public currentPassword!: string;
 
   /**
-   * New password. The string is checked against a basic length policy
-   * here; richer entropy rules (mixed case, digits, etc.) live in
-   * `LoginPolicyUtil` and are applied by the service.
+   * New password. The length is checked here and the full policy
+   * (`password-policy.util.ts`: dictionary, login/email repetition) is applied
+   * by `AdminAuthService.changePassword`.
    */
   @IsString()
-  @MinLength(8, { message: 'Password must be at least 8 characters' })
-  @MaxLength(128)
+  @MinLength(passwordPolicy.minLength, {
+    message: `Password must be at least ${passwordPolicy.minLength} characters`,
+  })
+  @MaxLength(passwordPolicy.maxLength)
   public newPassword!: string;
 }

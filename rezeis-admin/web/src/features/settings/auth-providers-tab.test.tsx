@@ -71,6 +71,24 @@ describe('AuthProvidersTab RBAC gating', () => {
     expect(putSpy).not.toHaveBeenCalled()
   })
 
+  it('refuses to enable a provider whose sign-in flow does not exist', async () => {
+    // A1: only GitHub has a registered authorize/callback pair. Enabling a card
+    // without one put a button on the sign-in page that navigated to a 404.
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: [{ ...providerConfig(), type: 'YANDEX', displayName: 'Yandex' }],
+    })
+    grantPermissions([
+      { resource: 'auth_providers', action: 'view' },
+      { resource: 'auth_providers', action: 'edit' },
+    ])
+
+    renderWithProviders(<AuthProvidersTab />)
+
+    expect(await screen.findByText('Yandex')).toBeInTheDocument()
+    expect(screen.getByText('Sign-in not implemented')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Toggle Yandex' })).toBeDisabled()
+  })
+
   it('submits normalized OAuth provider settings after validation passes', async () => {
     const user = userEvent.setup()
     vi.spyOn(api, 'get').mockResolvedValue({ data: [providerConfig()] })

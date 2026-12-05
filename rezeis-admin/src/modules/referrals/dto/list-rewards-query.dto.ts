@@ -27,6 +27,18 @@ export class ListRewardsQueryDto {
   @IsBooleanString()
   public issued?: 'true' | 'false';
 
+  /**
+   * Revoked rows are excluded unless asked for.
+   *
+   * `revoked: 'true'` is the only way to see one: the revocation is the audit
+   * trail of a reward that was called back (`revokeReason` carries why), and the
+   * operator's «Отозвано» filter needs it. Absent and 'false' both mean "live
+   * rows only", which is what every existing caller already gets.
+   */
+  @IsOptional()
+  @IsBooleanString()
+  public revoked?: 'true' | 'false';
+
   @IsOptional()
   @Type((): NumberConstructor => Number)
   @IsInt()

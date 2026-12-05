@@ -5,6 +5,7 @@ import { Job } from 'bullmq';
 import { WebhookDeliveryJobInterface } from './interfaces/webhook-job.interface';
 import { WebhookDispatcherService } from './services/webhook-dispatcher.service';
 import { WEBHOOK_DELIVERY_QUEUE } from './webhooks.constants';
+import { processorWorkerRoleOptions } from '../../common/runtime/process-role.util';
 
 /**
  * BullMQ worker for the webhook delivery queue. Each job is a single
@@ -13,7 +14,7 @@ import { WEBHOOK_DELIVERY_QUEUE } from './webhooks.constants';
  * scheduling lives in the dispatcher so unit tests don't need a Redis
  * instance.
  */
-@Processor(WEBHOOK_DELIVERY_QUEUE, { concurrency: 5 })
+@Processor(WEBHOOK_DELIVERY_QUEUE, { ...processorWorkerRoleOptions(), concurrency: 5 })
 export class WebhookProcessor extends WorkerHost {
   private readonly logger = new Logger(WebhookProcessor.name);
 

@@ -464,6 +464,7 @@ function buildSearchResult() {
       email: 'user@example.com',
       role: UserRole.USER,
       language: Locale.EN,
+      themeMode: null,
       personalDiscount: 0,
       purchaseDiscount: 0,
       points: 0,

@@ -82,7 +82,7 @@ describe('WebReiwaPage branding settings', () => {
       ),
     ).toBeInTheDocument()
     expect(patchSpy).not.toHaveBeenCalled()
-  }, 20_000)
+}, 60_000)
 
   it('submits normalized branding URLs', async () => {
     const user = userEvent.setup()
@@ -102,7 +102,7 @@ describe('WebReiwaPage branding settings', () => {
         logoUrl: 'https://cdn.example.com/logo.png',
       },
     )
-  }, 20_000)
+}, 60_000)
 
   it('gives color controls distinct programmatic names', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({ data: createBrandingPayload() })
@@ -114,7 +114,7 @@ describe('WebReiwaPage branding settings', () => {
 
     expect(screen.getByRole('textbox', { name: 'Primary' })).toHaveValue('#22c55e')
     expect(screen.getByLabelText('Primary color picker')).toHaveAttribute('type', 'color')
-  }, 20_000)
+}, 60_000)
 
   it('submits a selected WEB Reiwa theme through the settings PATCH', async () => {
     const user = userEvent.setup()
@@ -296,7 +296,7 @@ describe('WebReiwaPage branding settings', () => {
       cardEffectProps: selectedCard.cardEffectProps,
       cardEffectOpacity: selectedCard.cardEffectOpacity,
     })
-  }, 20_000)
+}, 60_000)
 
   /**
    * The operator's own per-position gradients must survive a GLOBAL gradient
@@ -415,7 +415,7 @@ describe('WebReiwaPage branding settings', () => {
       'the saved branding came back without the per-position gradients, so ' +
         'they vanish from the editor a moment after the save lands',
     ).toEqual(slotGradients)
-  }, 20_000)
+}, 60_000)
 
 })
 

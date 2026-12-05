@@ -95,9 +95,9 @@
 | Переменная | Назначение | Прод |
 |---|---|---|
 | `BACKUP_AUTO_ENABLED` | Автобэкап по расписанию. | `true` |
-| `BACKUP_INTERVAL_HOURS` / `BACKUP_TIME` / `BACKUP_MAX_KEEP` | Период / время / сколько хранить. | дефолты |
-| `BACKUP_COMPRESSION` / `BACKUP_INCLUDE_LOGS` | Сжатие / включать логи. | `true` / `false` |
+| `BACKUP_INTERVAL_HOURS` / `BACKUP_MAX_KEEP` | Интервал по умолчанию и сколько копий хранить (значения со страницы «Бэкапы → Настройки» важнее). | дефолты |
 | `BACKUP_LOCATION` | Папка бэкапов (в томе `rezeis-data`). | `/app/data/backups` |
+| `RUID_SKIP_PRE_MIGRATION_BACKUP` | Не писать дамп `pre-migration.sql.gz` перед миграциями при старте. | не задана (дамп пишется) |
 
 > Доставка бэкапов в Telegram настраивается **в самой панели**
 > (Настройки → Системные уведомления), а не через `.env`.

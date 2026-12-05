@@ -539,3 +539,72 @@ describe('the operator’s switch in the dashboard’s audit timeline', () => {
     expect(screen.queryByText('payments.autopay.yookassa_disabled')).not.toBeInTheDocument()
   })
 })
+
+describe('each saved ЮKassa method, one switch and one «Unbind»', () => {
+  it('lists every saved method with its own switch state', async () => {
+    grant([VIEW, EDIT])
+    serve()
+    renderSection()
+
+    await screen.findByText('Autopay on: •••• 4242, СБП')
+    // The panel used to show only the aggregate; a customer asking to stop ONE
+    // card was told to go and do it in the cabinet.
+    expect(document.querySelectorAll('[data-autopay-method]')).toHaveLength(3)
+    expect(
+      document.querySelector('[data-autopay-method="pm-off"]'),
+    ).toHaveTextContent(/•••• 1111/)
+    expect(
+      within(document.querySelector('[data-autopay-method="pm-off"]') as HTMLElement).getByRole('button', {
+        name: 'Turn autopay on',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('switches one method only, through the cabinet’s own endpoint', async () => {
+    grant([VIEW, EDIT])
+    serve()
+    const patchSpy = vi
+      .spyOn(api, 'patch')
+      .mockResolvedValue({ data: { id: 'pm-card', autopayEnabled: false } })
+    const user = renderSection()
+
+    await screen.findByText('Autopay on: •••• 4242, СБП')
+    const card = document.querySelector('[data-autopay-method="pm-card"]') as HTMLElement
+    await user.click(within(card).getByRole('button', { name: 'Turn autopay off' }))
+
+    await waitFor(() =>
+      expect(patchSpy).toHaveBeenCalledWith(`${BASE}/methods/pm-card`, { autopayEnabled: false }),
+    )
+    expect(toastMock.success).toHaveBeenCalledWith('Autopay turned off: •••• 4242')
+  })
+
+  it('unbinds one method after a confirmation that says what the customer will see', async () => {
+    grant([VIEW, EDIT])
+    serve()
+    const deleteSpy = vi.spyOn(api, 'delete').mockResolvedValue({ data: { unbound: true, id: 'pm-sbp' } })
+    const user = renderSection()
+
+    await screen.findByText('Autopay on: •••• 4242, СБП')
+    const sbp = document.querySelector('[data-autopay-method="pm-sbp"]') as HTMLElement
+    await user.click(within(sbp).getByRole('button', { name: 'Unbind' }))
+
+    // Nothing is sent until the operator confirms.
+    expect(deleteSpy).not.toHaveBeenCalled()
+    expect(await screen.findByText('Unbind this payment method?')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Yes, unbind it' }))
+
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith(`${BASE}/methods/pm-sbp`))
+    expect(toastMock.success).toHaveBeenCalledWith('Payment method unbound: СБП')
+  })
+
+  it('offers neither switch nor unbind without payments:edit', async () => {
+    grant([VIEW])
+    serve()
+    renderSection()
+
+    await screen.findByText('Autopay on: •••• 4242, СБП')
+    expect(screen.queryByRole('button', { name: 'Unbind' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Turn autopay off' })).not.toBeInTheDocument()
+    expect(screen.getByText('Turning autopay off needs the payments:edit permission.')).toBeInTheDocument()
+  })
+})

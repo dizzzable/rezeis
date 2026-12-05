@@ -220,6 +220,12 @@ export class PanelDevicesClient {
     const ceiling = Math.max(1, Math.min(Math.trunc(limit), PANEL_TOP_DEVICE_USERS_CEILING));
     const users: PanelHwidTopUser[] = [];
     let total = 0;
+    // Whether the panel ever told us how many rows it holds — the same guard
+    // `listAllDevices` carries. Without it `total` starts at 0, so on an answer
+    // whose count is renamed or absent the very first full page satisfied
+    // `users.length >= total` and the walk returned `complete: true` after one
+    // page of a fifteen-thousand-row fleet, at full confidence.
+    let totalKnown = false;
 
     while (users.length < ceiling) {
       const query = {
@@ -248,7 +254,10 @@ export class PanelDevicesClient {
       );
       if (page.kind !== 'ok') return page;
 
-      total = typeof page.data.total === 'number' ? page.data.total : total;
+      if (typeof page.data.total === 'number') {
+        total = page.data.total;
+        totalKnown = true;
+      }
       users.push(...page.data.users);
 
       // A short page is the end of the list on any build that honours `size`,
@@ -257,16 +266,18 @@ export class PanelDevicesClient {
       if (page.data.users.length === 0 || page.data.users.length < query.size) {
         return { kind: 'ok', data: { users, total, complete: true } };
       }
-      if (users.length >= total) {
+      // Only an answer we actually read can end the walk this way.
+      if (totalKnown && users.length >= total) {
         return { kind: 'ok', data: { users, total, complete: true } };
       }
     }
 
-    const complete = users.length >= total;
+    const complete = totalKnown && users.length >= total;
     if (!complete) {
       this.logger.warn(
-        `Remnawave HWID top users: stopped at the ${users.length}-row ceiling with ${total} ` +
-          'reported — device-overage detection is INCOMPLETE for this run, not clean',
+        `Remnawave HWID top users: stopped at the ${users.length}-row ceiling with ` +
+          `${totalKnown ? `${total} reported` : 'no row count read from the panel'} ` +
+          '— device-overage detection is INCOMPLETE for this run, not clean',
       );
     }
     return { kind: 'ok', data: { users, total, complete } };

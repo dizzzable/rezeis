@@ -24,6 +24,7 @@ import {
   CreateBroadcastDraftDto,
   EditBroadcastDto,
   SendBroadcastDto,
+  SendTestBroadcastDto,
   UpdateBroadcastDraftDto,
 } from '../dto/broadcast-payload.dto';
 import {
@@ -203,11 +204,15 @@ export class AdminBroadcastController {
 
   @Post(':broadcastId/test')
   @RequirePermission('broadcasts', 'run')
-  @ApiOperation({ summary: 'Send a preview of a draft to the bot developer (BOT_DEV_ID) only' })
+  @ApiOperation({
+    summary:
+      'Send a preview of a draft — to the bot developer (BOT_DEV_ID), or to an explicit Telegram id',
+  })
   public async sendTestBroadcast(
     @Param('broadcastId') broadcastId: string,
+    @Body() dto: SendTestBroadcastDto,
     @CurrentAdmin() currentAdmin: CurrentAdminInterface,
-  ): Promise<{ ok: true; draftRemoved: boolean; message: string }> {
+  ): Promise<{ ok: true; draftRemoved: boolean; message: string; addressed: boolean }> {
     const broadcast = await this.broadcastService.getBroadcast(broadcastId);
     // Same widening as cancel and updateDraft: a pending send is still a send
     // that has not happened, and previewing it is exactly what an operator does
@@ -215,14 +220,23 @@ export class AdminBroadcastController {
     if (broadcast.status !== 'DRAFT' && broadcast.status !== 'SCHEDULED') {
       throw new BadRequestException('Only draft broadcasts can be test-sent');
     }
-    const result = await this.broadcastDeliveryService.sendTestToDev(broadcastId);
+    // A client that posts no body at all (older SPA, curl) is still the
+    // developer-default path, never a crash on `dto.telegramId`.
+    const addressed = typeof dto?.telegramId === 'string' && dto.telegramId.trim().length > 0;
+    const result = await this.broadcastDeliveryService.sendTestToDev(broadcastId, {
+      ...(addressed ? { telegramId: dto.telegramId?.trim() } : {}),
+    });
     if (!result.ok) {
       throw new BadRequestException(
         result.reason === 'relay-disabled'
-          ? 'No test target: configure the bot relay (REIWA_URL / WEBHOOK_SECRET_HEADER) or set a user role to DEV'
+          ? addressed
+            ? 'No test target: the bot relay is not configured (REIWA_URL / WEBHOOK_SECRET_HEADER), so the preview cannot reach a Telegram account'
+            : 'No test target: configure the bot relay (REIWA_URL / WEBHOOK_SECRET_HEADER) or set a user role to DEV'
           : result.reason === 'empty'
             ? 'Draft has no content to preview'
-            : 'Test send failed',
+            : addressed
+              ? 'The preview did not reach the given Telegram account'
+              : 'Test send failed',
       );
     }
     // Clean up the preview shell so test runs do not accumulate orphan DRAFT
@@ -261,7 +275,12 @@ export class AdminBroadcastController {
     // unconditionally after a test send, so a run-only caller — who leaves the
     // shell behind by design — got a second row on the next save, and could
     // delete neither of them.
-    return { ok: true, draftRemoved, message: 'Test preview sent to developer' };
+    return {
+      ok: true,
+      draftRemoved,
+      message: addressed ? 'Test preview sent to the given Telegram account' : 'Test preview sent to developer',
+      addressed,
+    };
   }
 
   // ── CANCEL ──────────────────────────────────────────────────────────────
@@ -417,6 +436,8 @@ export class AdminBroadcastController {
   ): Promise<{
     batches: number;
     totalMessages: number;
+    /** Cabinet-feed rows removed with the same recall (0 for a feed-less send). */
+    feedRowsRemoved: number;
     /** See the edit handler: narrowed to what a recall can actually answer. */
     channel: 'deleted' | 'no-post' | 'unaddressable' | 'failed';
     message: string;
@@ -448,9 +469,19 @@ export class AdminBroadcastController {
     // leaving the post up on the channel is the version of this that is hardest
     // to explain — and the channel is usually the reason a recall is wanted.
     const channel = await this.broadcastDeliveryService.deleteChannelPost(broadcastId);
+    // ── THE CABINET FEED IS A SEPARATE COPY ──────────────────────────────
+    //
+    // `deleteBatch` removes the Telegram messages; the in-app feed lives in
+    // `user_notification_events`, and nothing touched it. So after a recall the
+    // post was gone from Telegram and still sitting in every cabinet, which
+    // also made the dialog's «сообщения убираются из чатов» the whole truth and
+    // not the thing the subscriber sees. Removed synchronously: it is one
+    // indexed DELETE, and the operator's answer can count it.
+    const feedRowsRemoved = await this.broadcastService.deleteBroadcastFeedRows(broadcastId);
     return {
       batches,
       totalMessages: sentMessages.length,
+      feedRowsRemoved,
       channel,
       // `batches === 0` is a real outcome now: a broadcast whose only remaining
       // copy is the channel one has no recipient messages to enqueue.

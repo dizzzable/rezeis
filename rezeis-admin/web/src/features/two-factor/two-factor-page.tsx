@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
@@ -11,7 +11,9 @@ import {
   KeyRound,
   Cpu,
   CloudCog,
+  Link2,
   Trash2,
+  Unlink,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -205,7 +207,209 @@ export default function TwoFactorPage(): JSX.Element {
 
       <PasskeySection />
 
+      <LinkedOAuthSection />
+
     </div>
+  )
+}
+
+// ── Linked OAuth identities ─────────────────────────────────────────────────
+
+interface LinkedOAuthProvider {
+  readonly id: string
+  readonly providerType: string
+  readonly providerUserId: string
+  readonly providerEmail: string | null
+  readonly providerName: string | null
+  readonly linkedAt: string
+  readonly lastUsedAt: string | null
+}
+
+/** The `oauth_linked=` value the linking callback redirects with, if present. */
+function readOAuthLinkedFromHash(): string | null {
+  if (typeof window === 'undefined' || !window.location.hash) return null
+  const code = new URLSearchParams(window.location.hash.slice(1)).get('oauth_linked')
+  return code !== null && code.length > 0 ? code : null
+}
+
+function clearOAuthLinkedFromHash(): void {
+  if (typeof window === 'undefined') return
+  const params = new URLSearchParams(window.location.hash.slice(1))
+  if (!params.has('oauth_linked')) return
+  params.delete('oauth_linked')
+  const rest = params.toString()
+  const { pathname, search } = window.location
+  window.history.replaceState({}, '', `${pathname}${search}${rest.length > 0 ? `#${rest}` : ''}`)
+}
+
+/**
+ * Self-service list of the OAuth identities bound to the caller.
+ *
+ * The read and delete routes existed (`GET`/`DELETE /admin/oauth/links`) and the
+ * SPA called neither, so a compromised GitHub/Telegram link could not be
+ * revoked from the panel at all — the same screen already owns passkeys, and
+ * the asymmetry was the point.
+ *
+ * Linking is a redirect: the server checks the current password, signs a
+ * 5-minute state naming this admin, and only the provider's own callback can
+ * name the identity. Nothing here accepts a provider id from the browser.
+ */
+export function LinkedOAuthSection(): JSX.Element {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [password, setPassword] = useState('')
+
+  const { data: links, isLoading } = useQuery({
+    queryKey: ['admin-oauth-links'],
+    queryFn: async () => {
+      const res = await api.get('/admin/oauth/links')
+      return expectArray<LinkedOAuthProvider>(res.data)
+    },
+    staleTime: 30_000,
+  })
+
+  // The linking callback lands here through the SPA root, so the first paint
+  // after the redirect is enough to report it once and drop the fragment.
+  useEffect(() => {
+    const code = readOAuthLinkedFromHash()
+    if (code === null) return
+    clearOAuthLinkedFromHash()
+    toast.success(t('twoFactorPage.linkedOAuth.toasts.linked', { provider: code }))
+    void queryClient.invalidateQueries({ queryKey: ['admin-oauth-links'] })
+  }, [queryClient, t])
+
+  const linkMutation = useMutation({
+    mutationFn: async (currentPassword: string) => {
+      const res = await api.post<{ url: string }>(
+        '/admin/oauth/links/GITHUB/authorize',
+        { password: currentPassword },
+        // Carries the current password, so its 401 is a verdict on THAT and
+        // must not tear the session down.
+        { submitsCredential: true },
+      )
+      return res.data
+    },
+    onSuccess: ({ url }) => {
+      window.location.href = url
+    },
+    onError: () => toast.error(t('twoFactorPage.linkedOAuth.toasts.linkFailed')),
+  })
+
+  const unlinkMutation = useMutation({
+    mutationFn: async (providerType: string) => {
+      await api.delete(`/admin/oauth/links/${providerType}`)
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-oauth-links'] })
+      toast.success(t('twoFactorPage.linkedOAuth.toasts.unlinked'))
+    },
+    onError: () => toast.error(t('twoFactorPage.linkedOAuth.toasts.unlinkFailed')),
+  })
+
+  return (
+    <>
+      <Card>
+        <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
+          <div className="flex items-center gap-2">
+            <Link2 className="h-5 w-5" />
+            <div>
+              <CardTitle>{t('twoFactorPage.linkedOAuth.title')}</CardTitle>
+              <CardDescription>{t('twoFactorPage.linkedOAuth.description')}</CardDescription>
+            </div>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setPassword('')
+              setDialogOpen(true)
+            }}
+            disabled={linkMutation.isPending}
+          >
+            {t('twoFactorPage.linkedOAuth.linkButton')}
+          </Button>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {isLoading ? (
+            <Skeleton className="h-16 w-full" />
+          ) : links && links.length > 0 ? (
+            <div className="space-y-2">
+              {links.map((link) => (
+                <div
+                  key={link.id}
+                  className="flex items-start justify-between gap-3 rounded-md border bg-background/40 px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">{link.providerType}</p>
+                    <p className="truncate text-[11px] text-muted-foreground">
+                      {link.providerName ?? link.providerEmail ?? link.providerUserId}
+                      {' · '}
+                      {t('twoFactorPage.linkedOAuth.linkedAt', {
+                        date: new Date(link.linkedAt).toLocaleDateString(activeLocale()),
+                      })}
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 text-destructive hover:text-destructive"
+                    onClick={() => unlinkMutation.mutate(link.providerType)}
+                    disabled={unlinkMutation.isPending}
+                    aria-label={t('twoFactorPage.linkedOAuth.unlinkAria', { provider: link.providerType })}
+                  >
+                    <Unlink className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">{t('twoFactorPage.linkedOAuth.empty')}</p>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('twoFactorPage.linkedOAuth.dialog.title')}</DialogTitle>
+            <DialogDescription>{t('twoFactorPage.linkedOAuth.dialog.description')}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="oauth-link-password">{t('twoFactorPage.linkedOAuth.dialog.passwordLabel')}</Label>
+            <Input
+              id="oauth-link-password"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              maxLength={128}
+            />
+            <p className="text-[11px] text-muted-foreground">
+              {t('twoFactorPage.linkedOAuth.dialog.passwordHint')}
+            </p>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setDialogOpen(false)
+                setPassword('')
+              }}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              onClick={() => linkMutation.mutate(password)}
+              disabled={linkMutation.isPending || password.length === 0}
+            >
+              {linkMutation.isPending && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+              {t('twoFactorPage.linkedOAuth.dialog.confirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }
 
@@ -406,7 +610,7 @@ function ChangePasswordSection(): JSX.Element {
 
   const canSubmit =
     currentPassword.length >= 1 &&
-    newPassword.length >= 8 &&
+    newPassword.length >= 10 &&
     newPassword === confirmPassword &&
     !mutation.isPending
 

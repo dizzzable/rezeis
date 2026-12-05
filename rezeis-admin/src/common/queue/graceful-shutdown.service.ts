@@ -15,9 +15,11 @@ import { IMPORT_QUEUE } from '../../modules/imports/imports.constants';
  *   3. Active workers finish their current job (BullMQ handles this internally)
  *   4. No new jobs are picked up after shutdown starts
  *
- * The 30s timeout in docker-compose `stop_grace_period` gives workers
- * time to finish. If a job takes longer, Docker sends SIGKILL and BullMQ
- * marks the job as stalled (auto-retried on next startup).
+ * `stop_grace_period: 60s` in docker-compose gives workers time to finish. If a
+ * job takes longer, Docker sends SIGKILL and BullMQ marks the job as stalled
+ * (auto-retried on next startup). The production compose used to set no
+ * `stop_grace_period` at all, so the real budget was Docker's 10 s default —
+ * less than one `pg_dump` of a database worth backing up.
  */
 @Injectable()
 export class GracefulShutdownService implements OnApplicationShutdown {

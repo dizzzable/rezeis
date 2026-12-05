@@ -210,6 +210,10 @@ export const en = {
       eventLoopLagTooltip: 'Event loop delay — indicates process load',
       processUptime: 'Process uptime',
       nodeVersion: 'Node.js',
+      worker: 'Worker',
+      workerLastTick: 'alive, last tick {{seconds}} s ago',
+      workerMissing: 'no signal',
+      workerDown: 'not answering, last tick {{seconds}} s ago',
       status: {
         normal: 'All good',
         warning: 'Attention',

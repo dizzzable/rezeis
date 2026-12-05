@@ -12,6 +12,7 @@ import { ModuleRef } from '@nestjs/core';
 import { Prisma, UserRole } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import type { RequestMetadataInterface } from '../../auth/interfaces/request-metadata.interface';
 import { AdminPermissionInputDto } from '../dto/upsert-admin-role.dto';
 import {
   AdminPermissionInterface,
@@ -139,6 +140,18 @@ interface PermissionCacheEntry {
   readonly grantedAll: boolean;
   readonly granted: ReadonlySet<string>;
   readonly expiresAt: number;
+}
+
+/**
+ * Who performed a role mutation, and from where.
+ *
+ * Optional on the service inputs on purpose: the boot seed and specs call
+ * `createRole`/`updateRole`/`deleteRole` without a request, and a missing actor
+ * must mean "write no audit row", never "invent one".
+ */
+export interface RoleMutationAuditInterface {
+  readonly actor: { readonly id: string; readonly login: string };
+  readonly requestMetadata: RequestMetadataInterface;
 }
 
 function cacheKey(adminId: string, roleId: string | null, legacyRole: UserRole): string {
@@ -355,6 +368,8 @@ export class RbacService implements OnModuleInit {
      * exists to close.
      */
     readonly actorPermissions: ReadonlySet<string>;
+    /** Who/where — omitted by the boot seed and by specs. */
+    readonly audit?: RoleMutationAuditInterface;
   }): Promise<AdminRoleInterface> {
     this.assertPermissionsValid(input.permissions);
     this.assertNameNotReserved(input.name);
@@ -384,10 +399,22 @@ export class RbacService implements OnModuleInit {
             skipDuplicates: true,
           });
         }
-        return tx.adminRole.findUniqueOrThrow({
+        const createdRole = await tx.adminRole.findUniqueOrThrow({
           where: { id: role.id },
           include: ROLE_INCLUDE,
         });
+        // The matrix an operator can hand out is exactly the kind of change the
+        // audit page exists for — and this module wrote no audit row at all
+        // until here, while `admin-admins.controller.ts` audited assigning the
+        // same role to one account.
+        await recordRoleAudit(tx, input.audit, {
+          action: 'admin.role.created',
+          roleId: createdRole.id,
+          roleName: createdRole.name,
+          added: catalogGrants(createdRole.permissions).map((p) => permissionToToken(p.resource, p.action)),
+          removed: [],
+        });
+        return createdRole;
       });
     } catch (error) {
       // Two admins creating the same name at the same moment: both pass the
@@ -412,8 +439,10 @@ export class RbacService implements OnModuleInit {
       readonly permissions: readonly AdminPermissionInputDto[];
       /** See `createRole` - the acting admin's effective grant set. */
       readonly actorPermissions: ReadonlySet<string>;
-    },
-  ): Promise<AdminRoleInterface> {
+    /** See `createRole` - who/where, omitted by non-request callers. */
+    readonly audit?: RoleMutationAuditInterface;
+  },
+): Promise<AdminRoleInterface> {
     this.assertPermissionsValid(input.permissions);
     this.assertGrantsWithinActor(input.permissions, input.actorPermissions);
     const { updated, before } = await this.prismaService.$transaction(async (tx) => {
@@ -471,18 +500,34 @@ export class RbacService implements OnModuleInit {
           });
         }
       }
+      const updatedRole = await tx.adminRole.findUniqueOrThrow({
+        where: { id },
+        include: ROLE_INCLUDE,
+      });
+      const beforeTokens = new Set(
+        catalogGrants(existing.permissions).map((p) => permissionToToken(p.resource, p.action)),
+      );
+      const afterTokens = new Set(
+        catalogGrants(updatedRole.permissions).map((p) => permissionToToken(p.resource, p.action)),
+      );
+      // What the save actually changed, as `resource:action` tokens. The
+      // service already computes both sets for the realtime revocation below;
+      // the audit row records the same diff so the page can answer "who took
+      // `payments:refund` away and when", which a bare "role updated" cannot.
+      await recordRoleAudit(tx, input.audit, {
+        action: 'admin.role.updated',
+        roleId: updatedRole.id,
+        roleName: updatedRole.name,
+        added: [...afterTokens].filter((token) => !beforeTokens.has(token)).sort(),
+        removed: [...beforeTokens].filter((token) => !afterTokens.has(token)).sort(),
+      });
       return {
-        updated: await tx.adminRole.findUniqueOrThrow({
-          where: { id },
-          include: ROLE_INCLUDE,
-        }),
+        updated: updatedRole,
         // What the holders effectively held: a retired pair granted nothing
         // (`catalogGrants`), so dropping it on this save is not a narrowing.
         // Counted, the first unchanged save of such a role after the update
         // would sign out every holder of it.
-        before: new Set(
-          catalogGrants(existing.permissions).map((p) => permissionToToken(p.resource, p.action)),
-        ),
+        before: beforeTokens,
       };
     });
     this.invalidateAllCache();
@@ -526,10 +571,13 @@ export class RbacService implements OnModuleInit {
     return mapRole(updated);
   }
 
-  public async deleteRole(id: string): Promise<void> {
+  public async deleteRole(
+    id: string,
+    audit?: RoleMutationAuditInterface,
+  ): Promise<void> {
     const role = await this.prismaService.adminRole.findUnique({
       where: { id },
-      select: { id: true, isSystem: true, _count: { select: { admins: true } } },
+      select: { id: true, name: true, isSystem: true, _count: { select: { admins: true } } },
     });
     if (!role) throw new NotFoundException('Role not found');
     if (role.isSystem) throw new ForbiddenException('System roles cannot be deleted');
@@ -538,6 +586,13 @@ export class RbacService implements OnModuleInit {
     }
     await this.prismaService.adminRole.delete({ where: { id } });
     this.invalidateAllCache();
+    await recordRoleAudit(this.prismaService, audit, {
+      action: 'admin.role.deleted',
+      roleId: role.id,
+      roleName: role.name,
+      added: [],
+      removed: [],
+    });
   }
 
   // ── Permission resolution (used by the guard) ──────────────────────────
@@ -838,6 +893,56 @@ export class RbacService implements OnModuleInit {
  */
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2002';
+}
+
+/** The slice of Prisma the role audit writer needs; transaction or client. */
+type RoleAuditDatabase = {
+  readonly adminAuditLog?: {
+    create: (args: {
+      readonly data: Prisma.AdminAuditLogCreateInput;
+    }) => PromiseLike<unknown>;
+  };
+};
+
+interface RoleAuditEntry {
+  readonly action: string;
+  readonly roleId: string;
+  readonly roleName: string;
+  readonly added: readonly string[];
+  readonly removed: readonly string[];
+}
+
+/**
+ * Writes the "role matrix changed" audit row.
+ *
+ * Silent when no actor was supplied (boot seed, specs) and when the database
+ * handle is a test double without the delegate — a missing row must never turn
+ * a completed role save into a 500.
+ */
+async function recordRoleAudit(
+  database: RoleAuditDatabase,
+  audit: RoleMutationAuditInterface | undefined,
+  entry: RoleAuditEntry,
+): Promise<void> {
+  if (!audit) return;
+  const delegate = database.adminAuditLog;
+  if (!delegate) return;
+  await delegate.create({
+    data: {
+      action: entry.action,
+      ipAddress: audit.requestMetadata.remoteAddress,
+      userAgent: audit.requestMetadata.userAgent,
+      metadata: {
+        requestId: audit.requestMetadata.requestId,
+        actorLogin: audit.actor.login,
+        roleId: entry.roleId,
+        roleName: entry.roleName,
+        added: [...entry.added],
+        removed: [...entry.removed],
+      },
+      adminUser: { connect: { id: audit.actor.id } },
+    },
+  });
 }
 
 function mapRole(role: RoleWithCounts): AdminRoleInterface {

@@ -19,6 +19,7 @@ import { AdminJwtPayloadInterface } from '../interfaces/admin-jwt-payload.interf
 import { CurrentAdminInterface } from '../interfaces/current-admin.interface';
 import { RequestMetadataInterface } from '../interfaces/request-metadata.interface';
 import { loginPolicy } from '../utils/login-policy.util';
+import { passwordPolicy } from '../utils/password-policy.util';
 import { PasswordHashService } from './password-hash.service';
 
 const adminUserProfileSelect = Prisma.validator<Prisma.AdminUserSelect>()({
@@ -261,6 +262,10 @@ export class AdminAuthService {
     const normalizedLogin: string = loginPolicy.normalizeLogin(input.login);
     const normalizedEmail: string | null = normalizeOptionalEmail(input.email);
     const normalizedName: string | null = normalizeName(input.name);
+    assertPasswordAcceptable({
+      password: input.password,
+      identifiers: [normalizedLogin, normalizedEmail],
+    });
     const createdAdmin: AdminUserProfileRecord = await this.prismaService.$transaction(
       async (transactionClient): Promise<AdminUserProfileRecord> => {
         const existingAdminsCount: number = await transactionClient.adminUser.count();
@@ -584,6 +589,10 @@ export class AdminAuthService {
     if (input.currentPassword === input.newPassword) {
       throw new BadRequestException('New password must differ from the current one');
     }
+    assertPasswordAcceptable({
+      password: input.newPassword,
+      identifiers: [adminUser.login, adminUser.loginNormalized, adminUser.email],
+    });
     const newPasswordHash: string = await this.passwordHashService.hashPassword({
       plainTextPassword: input.newPassword,
       audience: 'admin',
@@ -632,6 +641,103 @@ export class AdminAuthService {
     await this.prismaService.adminAuditLog.create({
       data: buildAuditLogData(input),
     });
+  }
+
+  /**
+   * Server-side sign-out.
+   *
+   * The SPA's "sign out" used to be a localStorage delete and nothing else: the
+   * JWT stayed valid for its full 24 hours, so a copy of it taken before the
+   * click kept working after the operator believed they were gone. There is no
+   * admin session table to delete one row from, so the durable revocation is
+   * the same one a password change uses — `tokenVersion++`, which
+   * `AdminJwtStrategy.validate` compares on every request.
+   *
+   * Consequence, stated rather than discovered: this signs the admin out of
+   * EVERY device, not only the one that clicked. Without a session table that
+   * is the strongest revocation available, and it is the correct default for a
+   * panel with money surfaces. "Sign out of this device only" would need the
+   * session model that is out of scope here.
+   */
+  public async logout(input: {
+    readonly adminId: string;
+    readonly requestMetadata: RequestMetadataInterface;
+  }): Promise<void> {
+    const admin = await this.prismaService.adminUser.findUnique({
+      where: { id: input.adminId },
+      select: { id: true, loginNormalized: true, email: true },
+    });
+    if (!admin) {
+      throw new UnauthorizedException('Admin not found');
+    }
+    await this.prismaService.$transaction(async (transactionClient) => {
+      await transactionClient.adminUser.update({
+        where: { id: admin.id },
+        data: { tokenVersion: { increment: 1 } },
+      });
+      await transactionClient.adminAuditLog.create({
+        data: buildAuditLogData({
+          adminUserId: admin.id,
+          action: 'admin.logout',
+          login: admin.loginNormalized,
+          email: admin.email,
+          requestMetadata: input.requestMetadata,
+        }),
+      });
+    });
+    this.revokeRealtimeSessions(admin.id, 'admin_logout');
+  }
+
+  /**
+   * "Sign out everywhere else" — the cabinet has had this for its customers
+   * since `POST /auth/sessions/revoke-others`; the panel had no equivalent.
+   *
+   * Implementation is the same durable bump as `logout`, except the caller is
+   * handed a fresh token bound to the NEW `tokenVersion`, so their own tab
+   * survives. Order matters: the bump commits first, the token is signed from
+   * the updated row, then sockets are dropped.
+   */
+  public async revokeOtherSessions(input: {
+    readonly adminId: string;
+    readonly requestMetadata: RequestMetadataInterface;
+  }): Promise<LoginAdminResult> {
+    const updated: AdminUserProfileRecord = await this.prismaService.$transaction(
+      async (transactionClient): Promise<AdminUserProfileRecord> => {
+        const admin = await transactionClient.adminUser.findUnique({
+          where: { id: input.adminId },
+          select: { id: true, loginNormalized: true, email: true, isActive: true },
+        });
+        if (!admin) {
+          throw new UnauthorizedException('Admin not found');
+        }
+        if (!admin.isActive) {
+          throw new ForbiddenException('Admin user is inactive');
+        }
+        const bumped = await transactionClient.adminUser.update({
+          where: { id: admin.id },
+          data: { tokenVersion: { increment: 1 } },
+          select: adminUserProfileSelect,
+        });
+        await transactionClient.adminAuditLog.create({
+          data: buildAuditLogData({
+            adminUserId: admin.id,
+            action: 'admin.sessions.revoked',
+            login: admin.loginNormalized,
+            email: admin.email,
+            requestMetadata: input.requestMetadata,
+          }),
+        });
+        return bumped;
+      },
+    );
+    this.revokeRealtimeSessions(updated.id, 'admin_sessions_revoked');
+    const accessToken: string = await this.jwtService.signAsync(buildAdminJwtPayload(updated));
+    return {
+      accessToken,
+      tokenType: 'Bearer',
+      expiresIn: this.authConfiguration.jwtExpiresIn,
+      admin: mapCurrentAdmin(updated),
+    };
   }
 }
 
@@ -697,6 +803,21 @@ function normalizeOptionalEmail(email?: string): string | null {
   }
   const normalizedEmail: string = email.trim().toLowerCase();
   return normalizedEmail.length > 0 ? normalizedEmail : null;
+}
+
+/**
+ * Applies the shared admin password policy (see `password-policy.util.ts`) to
+ * every mint site in this service. Throws the first violation as a 400 so the
+ * SPA's form error shows the actionable sentence rather than a list.
+ */
+export function assertPasswordAcceptable(input: {
+  readonly password: string;
+  readonly identifiers?: readonly (string | null | undefined)[];
+}): void {
+  const violations = passwordPolicy.validate(input);
+  if (violations.length > 0) {
+    throw new BadRequestException(violations[0]);
+  }
 }
 
 function normalizeName(name?: string): string | null {

@@ -1,4 +1,17 @@
-import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  Req,
+  StreamableFile,
+  UseGuards,
+} from '@nestjs/common';
 import { Request } from 'express';
 
 import { CurrentAdmin } from '../../auth/decorators/current-admin.decorator';
@@ -19,6 +32,14 @@ import {
   WithheldRefundRecordResultInterface,
 } from '../services/payment-refund.service';
 import { PaymentsTransactionsService } from '../services/payments-transactions.service';
+import {
+  PlategaRefundRecheckResultInterface,
+  PlategaRefundStatusService,
+} from '../services/platega-refund-status.service';
+import {
+  PaymentPendingExpiryService,
+  PaymentRecheckResultInterface,
+} from '../services/payment-pending-expiry.service';
 
 @Controller('admin/payments/transactions')
 @UseGuards(AdminJwtAuthGuard, RbacGuard)
@@ -26,6 +47,8 @@ export class AdminPaymentTransactionsController {
   public constructor(
     private readonly paymentsTransactionsService: PaymentsTransactionsService,
     private readonly paymentRefundService: PaymentRefundService,
+    private readonly paymentPendingExpiryService: PaymentPendingExpiryService,
+    private readonly plategaRefundStatusService: PlategaRefundStatusService,
   ) {}
 
   @Get()
@@ -45,6 +68,27 @@ export class AdminPaymentTransactionsController {
   }
 
   /**
+   * The list as CSV, with the same filters (`payments:export`).
+   *
+   * Promised by the permission catalog since the panel had no export at all:
+   * the Finance role carried `payments:export` and the catalogue line said the
+   * right "has no effect yet" — a dead grant. Streamed from Postgres page by
+   * page, so a year's ledger does not have to fit in memory.
+   */
+  @Get('export.csv')
+  @RequirePermission('payments', 'export')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="payments.csv"')
+  public async exportTransactionsCsv(
+    @Query() query: ListTransactionsQueryDto,
+  ): Promise<StreamableFile> {
+    return new StreamableFile(await this.paymentsTransactionsService.streamTransactionsCsv(query), {
+      type: 'text/csv; charset=utf-8',
+      disposition: 'attachment; filename="payments.csv"',
+    });
+  }
+
+  /**
    * Whether this transaction can be refunded (and how much is left). Read-only,
    * so it rides on `payments:view` — the panel calls it to decide whether to
    * offer the refund control at all.
@@ -55,6 +99,47 @@ export class AdminPaymentTransactionsController {
     @Param('transactionId') transactionId: string,
   ): Promise<RefundEligibilityInterface> {
     return this.paymentRefundService.getEligibility(transactionId);
+  }
+
+  /**
+   * «Перепросить статус» for a payment still waiting for money: asks the
+   * provider now, the same way the five-minute sweep asks, and applies its
+   * answer — a payment it calls paid is fulfilled, one it calls dead is
+   * cancelled.
+   *
+   * `payments:edit`, not `payments:refund`: asking moves no money of its own;
+   * whatever the provider answers then runs its normal path (fulfilment or a
+   * cancellation on the provider's authority, which the sweep would have made
+   * on its next tick anyway).
+   */
+  @Post(':transactionId/recheck')
+  @RequirePermission('payments', 'edit')
+  @HttpCode(HttpStatus.OK)
+  public async recheckTransaction(
+    @Param('transactionId') transactionId: string,
+  ): Promise<PaymentRecheckResultInterface> {
+    return this.paymentPendingExpiryService.recheckPendingPayment(transactionId);
+  }
+
+  /**
+   * «Перепросить у провайдера» for a refund the panel issued at Platega.
+   *
+   * A full Platega refund is booked as money back at once, and a decline of one
+   * sends no callback at all, so the panel asks instead (`PlategaRefundStatusService`):
+   * twice an hour for a refund still waiting, and here on an operator's demand —
+   * the button sits where the watch booked that decline.
+   *
+   * `payments:edit`, as the payment's own «Перепросить статус»: asking moves no
+   * money. Whatever the answer says then runs its normal path, which the
+   * scheduled pass would have run on its next tick anyway.
+   */
+  @Post(':transactionId/refund-recheck')
+  @RequirePermission('payments', 'edit')
+  @HttpCode(HttpStatus.OK)
+  public async recheckRefund(
+    @Param('transactionId') transactionId: string,
+  ): Promise<PlategaRefundRecheckResultInterface> {
+    return this.plategaRefundStatusService.recheckRefund(transactionId);
   }
 
   /**

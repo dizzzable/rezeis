@@ -40,6 +40,11 @@ export const en = {
       refresh: 'Refresh',
       empty: 'No active sessions on this node (or the panel is still computing).',
       online: 'Online: {{users}} users · {{ips}} IPs',
+      // A session arrives with a numeric id only. The name is fetched in a
+      // separate call; when the profile cannot be read, the id is shown rather
+      // than an invented name.
+      unnamed: 'Profile not read',
+      openProfile: 'Open profile',
     },
     tabs: {
       overview: 'Overview',
@@ -74,6 +79,22 @@ export const en = {
       },
       bandwidth: {
         title: 'Bandwidth',
+      },
+      usage: {
+        title: 'Capacity and traffic',
+        description: 'Stored samples: one every {{bucket}} min, {{samples}} in this window.',
+        range: 'Window',
+        range24h: '24 h',
+        range7d: '7 days',
+        memory: 'Panel memory',
+        memoryUsed: 'Memory used',
+        memoryEmpty: 'No memory readings in the stored samples.',
+        nodes: 'Traffic by node',
+        nodesEmpty: 'No node list in the stored samples.',
+        used: 'used {{value}}',
+        spent: 'window +{{value}}',
+        reset: 'reset in window',
+        empty: 'No samples in this window yet — the collector has stored none.',
       },
     },
     infra: {
@@ -133,6 +154,9 @@ export const en = {
       statusOnline: 'Online',
       statusOffline: 'Offline',
       rowActionsLabel: 'Row actions',
+      multiplierHint: 'Traffic consumption multiplier set for this node in the panel',
+      trafficNotTracked: 'Traffic not tracked',
+      notifyAt: 'Notify at {{percent}}%',
       toasts: {
         enabled: 'Node enabled',
         enableFailed: 'Failed to enable node',
@@ -160,9 +184,17 @@ export const en = {
       statusDisabled: 'Disabled',
       statusHidden: 'Hidden',
       statusActive: 'Active',
+      // The cabinet's server-list section heading is the host tag
+      // `REZEIS:SEPARATOR` — previously settable only in Remnawave's own UI.
+      separatorBadge: 'Separator',
+      separatorMake: 'Make this a server-list separator',
+      separatorRemove: 'Remove separator',
       toasts: {
         reordered: 'Host order updated',
         reorderFailed: 'Failed to reorder hosts',
+        separatorAdded: 'Host marked as a separator',
+        separatorRemoved: 'Separator removed',
+        separatorFailed: 'Failed to change the host tag',
       },
     },
     squads: {
@@ -279,6 +311,18 @@ export const en = {
         // The panel identity, which is a UUID only on 2.x — 3.x names the user
         // by its numeric id and has no uuid to show here.
         uuid: 'Profile identifier',
+        subscriptionUrl: 'Subscription link',
+        shortUuid: 'Short UUID',
+      },
+      revoke: {
+        button: 'Regenerate link',
+        hint: 'The old link stops working in every client of this profile.',
+        warning:
+          'Regeneration cannot be undone: the panel discards the old short UUID, so every link and device of this profile stops working at once. The old value cannot be restored.',
+        confirm: 'Yes, regenerate',
+        cancel: 'Cancel',
+        done: 'Link regenerated',
+        failed: 'Failed to regenerate the link',
       },
       hwid: {
         platforms: 'Platforms',
@@ -326,6 +370,29 @@ export const en = {
         title: 'Per-node billing',
         description: 'Per-node billing lines and individual bill records are not wired into this screen yet. The figures above are the panel’s own per-provider lifetime totals.',
       },
+      // The panel does not split amounts by node: `/api/infra-billing/nodes`
+      // carries the provider and the next charge date only. Amounts live on
+      // the bill records and are printed without a currency.
+      nodes: {
+        title: 'Per-node billing',
+        description: '{{count}} nodes billed',
+        unavailable: 'The per-node billing could not be loaded from the panel — this is not the same as having none.',
+        empty: 'No node is attached to a billing provider.',
+        node: 'Node',
+        provider: 'Provider',
+        nextBilling: 'Next charge',
+        stats: 'Upcoming: {{upcoming}} · this month: {{month}} · spent in total: {{total}} (no currency — the panel sends none).',
+      },
+      records: {
+        title: 'Bill records',
+        description: '{{count}} records',
+        unavailable: 'The bill records could not be loaded from the panel — this is not the same as having none.',
+        empty: 'No bill records.',
+        when: 'Date',
+        provider: 'Provider',
+        amount: 'Amount',
+        amountNote: 'Amounts are unlabelled: Remnawave sends no currency with them.',
+      },
     },
     settings: {
       subtitle: 'Read-only Remnawave settings mirror and node plugins inventory.',
@@ -362,6 +429,32 @@ export const en = {
         randomizeHosts: 'Randomize hosts',
         on: 'On',
         off: 'Off',
+      },
+      // These four facts used to live in `.env.example`, the README and the
+      // logs only, so an empty event feed could not be told apart from a wrong
+      // secret or an unconfigured receiver.
+      webhook: {
+        title: 'Panel webhook',
+        subtitle: 'Remnawave event receiver: address, signing secret and delivery.',
+        unavailable: 'The webhook state could not be read.',
+        retry: 'Retry',
+        receiver: 'Receiver address',
+        receiverHint: 'Point Remnawave at this address in its webhooks section, and put the panel secret into REMNAWAVE_WEBHOOK_SECRET.',
+        secret: 'Signing secret',
+        secretSet: 'configured',
+        secretMissing: 'not configured',
+        lastEvent: 'Last event',
+        never: 'Nothing delivered yet',
+        eventsLastDay: 'Events in the last day',
+        rejected: 'Rejected since start',
+        rejectedNone: 'none',
+        rejectedCount: '{{count}} · last at {{at}}',
+        failClosed:
+          'Production without a secret refuses EVERY incoming webhook: the event feed cannot fill until REMNAWAVE_WEBHOOK_SECRET is set.',
+        rejectedHint:
+          'The panel is calling, but the signature does not match or is missing. Check its WEBHOOK_SECRET_HEADER against REMNAWAVE_WEBHOOK_SECRET.',
+        deliveryHint:
+          'The refusal counter lives since the last process start; the daily count is read from the database. Delivery freshness is also visible in “Connection help”.',
       },
       plugins: {
         title: 'Node plugins',

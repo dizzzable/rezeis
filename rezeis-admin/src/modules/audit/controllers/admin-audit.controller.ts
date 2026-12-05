@@ -81,6 +81,11 @@ export class AdminAuditController {
     const txt = await this.auditService.exportEventsTxt({
       systemOnly: query.systemOnly === 'true',
       kind: query.kind,
+      q: query.q,
+      actorId: query.actorId,
+      targetType: query.targetType,
+      from: query.from,
+      to: query.to,
     });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const scope = query.systemOnly === 'true' ? 'system-events' : 'events';

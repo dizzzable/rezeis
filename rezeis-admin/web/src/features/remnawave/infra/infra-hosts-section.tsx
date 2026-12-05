@@ -28,17 +28,18 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { Eye, EyeOff, GripVertical, Loader2 } from 'lucide-react'
+import { Eye, EyeOff, GripVertical, Loader2, Tag } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { cn, truncate } from '@/lib/utils'
 
 import { remnawaveApi, type RemnawaveHost, type RemnawaveNode } from '../remnawave-api'
 import { NodeFlag } from '../remnawave-flags'
 import { KEYS } from '../remnawave-query-keys'
-import { stripCountryPrefix } from '../remnawave-utils'
+import { REZEIS_SEPARATOR_TAG, stripCountryPrefix } from '../remnawave-utils'
 import { StatusDot } from '../shared/status-dot'
 
 export function InfraHostsSection() {
@@ -92,6 +93,24 @@ export function InfraHostsSection() {
     },
   })
 
+  // `REZEIS:SEPARATOR` is what the cabinet reads to draw a section heading in
+  // the subscriber's server list. Until now it could only be typed in
+  // Remnawave's own UI; the panel writes it through the same host PATCH used
+  // for any other tag.
+  const separatorMutation = useMutation({
+    mutationFn: ({ uuid, enabled }: { readonly uuid: string; readonly enabled: boolean }) =>
+      remnawaveApi.setHostTag(uuid, REZEIS_SEPARATOR_TAG, enabled),
+    onSuccess: (_result, variables) => {
+      void queryClient.invalidateQueries({ queryKey: KEYS.hosts })
+      toast.success(
+        variables.enabled
+          ? t('remnaWavePage.hosts.toasts.separatorAdded')
+          : t('remnaWavePage.hosts.toasts.separatorRemoved'),
+      )
+    },
+    onError: () => toast.error(t('remnaWavePage.hosts.toasts.separatorFailed')),
+  })
+
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -141,6 +160,12 @@ export function InfraHostsSection() {
                   key={host.uuid}
                   host={host}
                   countryCode={resolveHostCountry(host)}
+                  separatorPending={
+                    separatorMutation.isPending && separatorMutation.variables?.uuid === host.uuid
+                  }
+                  onToggleSeparator={(enabled) =>
+                    separatorMutation.mutate({ uuid: host.uuid, enabled })
+                  }
                 />
               ))}
             </ul>
@@ -154,9 +179,16 @@ export function InfraHostsSection() {
 interface SortableHostRowProps {
   readonly host: RemnawaveHost
   readonly countryCode: string
+  readonly separatorPending: boolean
+  readonly onToggleSeparator: (enabled: boolean) => void
 }
 
-function SortableHostRow({ host, countryCode }: SortableHostRowProps) {
+function SortableHostRow({
+  host,
+  countryCode,
+  separatorPending,
+  onToggleSeparator,
+}: SortableHostRowProps) {
   const { t } = useTranslation()
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: host.uuid })
   const style = {
@@ -170,6 +202,7 @@ function SortableHostRow({ host, countryCode }: SortableHostRowProps) {
     : host.isHidden
       ? t('remnaWavePage.hosts.statusHidden')
       : t('remnaWavePage.hosts.statusActive')
+  const isSeparator = (host.tags ?? []).includes(REZEIS_SEPARATOR_TAG)
 
   return (
     <li
@@ -217,6 +250,37 @@ function SortableHostRow({ host, countryCode }: SortableHostRowProps) {
           </div>
         ) : null}
       </div>
+
+      {isSeparator ? (
+        <Badge variant="outline" className="shrink-0 px-1.5 text-[10px] font-normal">
+          {t('remnaWavePage.hosts.separatorBadge')}
+        </Badge>
+      ) : null}
+
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="h-7 w-7 shrink-0"
+        disabled={separatorPending}
+        aria-label={
+          isSeparator
+            ? t('remnaWavePage.hosts.separatorRemove')
+            : t('remnaWavePage.hosts.separatorMake')
+        }
+        title={
+          isSeparator
+            ? t('remnaWavePage.hosts.separatorRemove')
+            : t('remnaWavePage.hosts.separatorMake')
+        }
+        onClick={() => onToggleSeparator(!isSeparator)}
+      >
+        {separatorPending ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+        ) : (
+          <Tag className={cn('h-3.5 w-3.5', isSeparator ? 'text-primary' : 'text-muted-foreground/60')} aria-hidden />
+        )}
+      </Button>
 
       <StatusDot status={status} label={statusLabel} className="shrink-0" />
 

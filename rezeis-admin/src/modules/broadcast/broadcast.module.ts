@@ -11,6 +11,7 @@ import { SettingsModule } from '../settings/settings.module';
 import { BROADCAST_DELIVERY_QUEUE } from './broadcast.constants';
 import { BroadcastProcessor } from './broadcast.processor';
 import { AdminBroadcastController } from './controllers/admin-broadcast.controller';
+import { PublicBroadcastController } from './controllers/public-broadcast.controller';
 import { BroadcastDeliveryService } from './services/broadcast-delivery.service';
 import { BroadcastMediaUploadService } from './services/broadcast-media-upload.service';
 import { BroadcastQueueService } from './services/broadcast-queue.service';
@@ -35,7 +36,7 @@ import { BroadcastService } from './services/broadcast.service';
     ConnectAudienceModule,
     BullModule.registerQueue({ name: BROADCAST_DELIVERY_QUEUE }),
   ],
-  controllers: [AdminBroadcastController],
+  controllers: [AdminBroadcastController, PublicBroadcastController],
   providers: [
     BroadcastService,
     BroadcastDeliveryService,

@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
-import { LogOut, Menu, Palette, Search } from 'lucide-react'
+import { LogOut, Menu, Palette, Search, ShieldOff } from 'lucide-react'
+import { toast } from 'sonner'
 
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -11,6 +12,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { logoutApi, revokeOtherSessionsApi } from '@/features/auth/auth-api'
 import { useAuth } from '@/features/auth/auth-provider'
 import { cn } from '@/lib/utils'
 import { useGlassStore } from '@/lib/theme/glass-store'
@@ -36,7 +38,7 @@ interface AdminTopbarProps {
  */
 export function AdminTopbar({ onOpenMobileSidebar, onOpenSearch }: AdminTopbarProps) {
   const { t } = useTranslation()
-  const { logout, admin } = useAuth()
+  const { logout, login, admin } = useAuth()
   const navigate = useNavigate()
 
   const glassEnabled = useGlassStore((s) => s.glassEnabled)
@@ -46,8 +48,25 @@ export function AdminTopbar({ onOpenMobileSidebar, onOpenSearch }: AdminTopbarPr
   const adminInitials = admin?.login ? admin.login.slice(0, 2).toUpperCase() : 'AD'
 
   function handleLogout(): void {
+    // Best-effort and deliberately not awaited: clearing the client is the part
+    // the operator asked for, and a failed revocation must not leave them on a
+    // screen they believe they left. The server-side bump is what closes the
+    // 24-hour window a copied token would otherwise keep.
+    void logoutApi().catch(() => undefined)
     logout()
     navigate('/sign-in')
+  }
+
+  async function handleRevokeOtherSessions(): Promise<void> {
+    try {
+      const response = await revokeOtherSessionsApi()
+      // This tab got a token bound to the new `tokenVersion`; adopt it so the
+      // operator is not signed out of the device they used to revoke.
+      login(response.accessToken)
+      toast.success(t('adminShell.signOutAllSuccess'))
+    } catch {
+      toast.error(t('adminShell.signOutAllFailed'))
+    }
   }
 
   return (
@@ -153,6 +172,10 @@ export function AdminTopbar({ onOpenMobileSidebar, onOpenSearch }: AdminTopbarPr
             <DropdownMenuItem onClick={() => navigate('/settings/panel')}>
               <Palette className="mr-2 h-4 w-4" />
               {t('panelSettings.title')}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void handleRevokeOtherSessions()}>
+              <ShieldOff className="mr-2 h-4 w-4" />
+              {t('adminShell.signOutAll')}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={handleLogout}>
               <LogOut className="mr-2 h-4 w-4" />

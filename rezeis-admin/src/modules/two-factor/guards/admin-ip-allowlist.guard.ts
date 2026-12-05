@@ -140,7 +140,15 @@ function isAdminApiPath(path: string): boolean {
   return path.toLowerCase().startsWith(ADMIN_API_PATH_PREFIX);
 }
 
-function extractClientIp(request: Request): string | null {
+/**
+ * The client address the allowlist is asked about, from the same place the
+ * guard reads it.
+ *
+ * Exported so `GET /admin/ip-allowlist` can report the operator's own address
+ * to the page that edits the list: it is the ONE address that must be on the
+ * list before the first row is saved, and the page had no way to know it.
+ */
+export function extractClientIp(request: Request): string | null {
   if (typeof request.ip === 'string' && request.ip.length > 0) {
     return request.ip.replace(/^::ffff:/, '');
   }

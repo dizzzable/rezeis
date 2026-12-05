@@ -96,6 +96,19 @@ export class EmailDeliveryService {
    *   - BullMQ processor
    *   - Test email endpoint
    */
+  /**
+   * Whether SMTP is configured and switched on — without sending anything.
+   *
+   * `send()` answers `void` and returns quietly when mail is disabled, so a
+   * caller counting letters could not tell "queued" from "the channel is off".
+   * A broadcast used to report N letters sent with SMTP off; this is the
+   * question it asks first now.
+   */
+  public async isEnabled(): Promise<boolean> {
+    const config = await this.resolveSmtpConfig();
+    return config.enabled && typeof config.host === 'string' && config.host.length > 0;
+  }
+
   public async sendImmediate(payload: SendEmailPayload): Promise<{ success: boolean; error?: string }> {
     const config = await this.resolveSmtpConfig();
     if (!config.enabled || !config.host) {
@@ -136,13 +149,53 @@ export class EmailDeliveryService {
         // A pinned `Date`, when the caller orders its letters by it; otherwise
         // nodemailer's own, taken as it builds the message.
         ...(payload.date === undefined ? {} : { date: payload.date }),
+        // Caller-built headers only — the unsubscribe declaration is the one
+        // use, and it carries a signed URL this panel minted.
+        ...(payload.headers === undefined ? {} : { headers: { ...payload.headers } }),
       });
       this.logger.log(`Email sent: to=${payload.to} template=${payload.templateType}`);
+      // AFTER the mail server accepted it, and only then. This is the fact a
+      // broadcast's «писем: отправлено N из M» is made of; recording it at
+      // `send()` time would say "sent" the moment the queue took the job, which
+      // is the exact claim the counter exists to stop making.
+      await this.recordBroadcastLetterDelivered(payload.broadcastId);
       return { success: true };
     } catch (err) {
       const message = (err as Error).message;
       this.logger.warn(`Email send failed: to=${payload.to} error=${message}`);
       return { success: false, error: message };
+    }
+  }
+
+  /**
+   * Record on the broadcast that one of its letters was ACCEPTED by SMTP.
+   *
+   * ── Why this lives in the mail path and not in the broadcast batch ────────
+   *
+   * A broadcast batch calls `send()`, which only enqueues. Whether the letter
+   * went out is decided later, by the worker, by whether `transporter.sendMail`
+   * resolved — and a batch that counted its own enqueue as a delivery is
+   * exactly the defect this counter removes. So the increment happens HERE, at
+   * the one moment the evidence exists, which also covers the synchronous
+   * fallback `send()` uses when no queue is wired.
+   *
+   * Never throws: the letter has already left, and a bookkeeping write must not
+   * turn a delivered message into a failed job that is retried and sent again.
+   * A missing column (a deployment mid-migration) is warned about, not fatal.
+   */
+  private async recordBroadcastLetterDelivered(broadcastId: string | undefined): Promise<void> {
+    if (broadcastId === undefined || broadcastId.length === 0) return;
+    try {
+      await this.prismaService.broadcast.update({
+        where: { id: broadcastId },
+        data: { emailSent: { increment: 1 } },
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Broadcast ${broadcastId}: delivered letter not counted: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
     }
   }
 
@@ -160,28 +213,47 @@ export class EmailDeliveryService {
     /** Optional heading override (defaults to a generic confirmation copy). */
     readonly heading?: string;
     readonly intro?: string;
+    /**
+     * The recipient's language. Was absent, and every code letter went out in
+     * Russian to every customer — the one transactional email the panel sends
+     * that ignored the language the person had already chosen everywhere else.
+     */
+    readonly locale?: 'ru' | 'en';
   }): Promise<{ success: boolean; error?: string }> {
     const minutes = Math.max(1, Math.round((input.expiresAt.getTime() - Date.now()) / 60_000));
-    const heading = escapeEmailHtml(input.heading ?? 'Код подтверждения');
+    const en = input.locale === 'en';
+    const heading = escapeEmailHtml(
+      input.heading ?? (en ? 'Confirmation code' : 'Код подтверждения'),
+    );
     const intro = escapeEmailHtml(
-      input.intro ?? 'Используйте этот код, чтобы подтвердить действие в вашем аккаунте.',
+      input.intro ??
+        (en
+          ? 'Use this code to confirm the action on your account.'
+          : 'Используйте этот код, чтобы подтвердить действие в вашем аккаунте.'),
     );
     const code = escapeEmailHtml(input.code);
+    const validity = en
+      ? `The code is valid for ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}. Do not share it with anyone.`
+      : `Код действует ${minutes} мин. Никому его не сообщайте.`;
+    const ignore = en
+      ? 'If you did not request this, simply ignore this email.'
+      : 'Если вы не запрашивали это действие — просто проигнорируйте письмо.';
     const rawHtml = `
       <h2 style="margin:0 0 12px 0;color:#111827;font-size:20px;">${heading}</h2>
       <p style="margin:0 0 20px 0;color:#374151;">${intro}</p>
       <div style="margin:0 0 20px 0;padding:18px 12px;background:#f3f4f6;border-radius:10px;text-align:center;">
         <span style="font-size:30px;font-weight:700;letter-spacing:8px;color:#111827;font-family:'Courier New',monospace;">${code}</span>
       </div>
-      <p style="margin:0 0 8px 0;color:#6b7280;font-size:13px;">Код действует ${minutes} мин. Никому его не сообщайте.</p>
-      <p style="margin:0;color:#9ca3af;font-size:12px;">Если вы не запрашивали это действие — просто проигнорируйте письмо.</p>
+      <p style="margin:0 0 8px 0;color:#6b7280;font-size:13px;">${validity}</p>
+      <p style="margin:0;color:#9ca3af;font-size:12px;">${ignore}</p>
     `;
     return this.sendImmediate({
       to: input.to,
-      subject: `${input.code} — код подтверждения`,
+      subject: en ? `${input.code} — confirmation code` : `${input.code} — код подтверждения`,
       templateType: '__verification_code__',
       variables: {},
       rawHtml,
+      ...(input.locale === undefined ? {} : { locale: input.locale }),
     });
   }
 

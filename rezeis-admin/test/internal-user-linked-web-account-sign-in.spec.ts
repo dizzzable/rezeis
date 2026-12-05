@@ -309,6 +309,7 @@ function createExpectedSession(): InternalUserSessionInterface {
     email: 'user@example.com',
     role: UserRole.USER,
     language: 'EN',
+    themeMode: null,
     personalDiscount: 0,
     purchaseDiscount: 0,
     points: 0,

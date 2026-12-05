@@ -174,6 +174,18 @@ export const SUBSCRIBER_MUTABLE_NOTIFICATION_TYPES = [
   'connect_help',
   'addon_ends_in_3_days',
   'addon_ended',
+  // «Рассылки» — the operator's own broadcasts, as a channel a person can
+  // stop. A broadcast is the one message that reaches EVERY customer, and it
+  // arrives on every surface at once (Telegram DM, web-push, the cabinet feed,
+  // and — since the email leg exists — the inbox). Without a switch here the
+  // only way out was the «Отписаться» link in the letter, which silenced the
+  // inbox alone; the Telegram DM and the push kept coming.
+  //
+  // The cabinet feed row is still written, for the same reason the expiry
+  // switches do not hide their event: the switch says "stop pushing this at
+  // me", not "hide it". `BroadcastDeliveryService` reads it before every
+  // recipient's email and Telegram legs.
+  'broadcast',
 ] as const;
 
 /**

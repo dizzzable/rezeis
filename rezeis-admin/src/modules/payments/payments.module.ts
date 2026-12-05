@@ -36,6 +36,7 @@ import { PaymentAutoRetryService } from './services/payment-auto-retry.service';
 import { AntilopayKeyCheckService } from './services/antilopay-key-check.service';
 import { AntilopayStatusService } from './services/antilopay-status.service';
 import { PlategaStatusService } from './services/platega-status.service';
+import { PlategaRefundStatusService } from './services/platega-refund-status.service';
 import { CasheraRefundStatusService } from './services/cashera-refund-status.service';
 import { CasheraStatusService } from './services/cashera-status.service';
 import { RefundedDaysWithdrawalService } from './services/refunded-days-withdrawal.service';
@@ -145,6 +146,7 @@ import { YookassaPaymentVerificationService } from './services/yookassa-payment-
     PaymentPendingExpiryService,
     AntilopayStatusService,
     PlategaStatusService,
+    PlategaRefundStatusService,
     CasheraRefundStatusService,
     CasheraStatusService,
     RefundedDaysWithdrawalService,

@@ -611,6 +611,47 @@ export class RemnawaveWebhookService {
   /** `undefined` until first asked; `null` when this runtime has no queue. */
   private profileSyncQueue?: ProfileSyncQueueService | null;
 
+  /**
+   * Refusals since this process started, and when the last one happened.
+   *
+   * The refusal path writes a log line and nothing else (see
+   * `logRejectedSignature`), so "the feed is empty" and "the panel is being
+   * refused" looked identical from the UI. This pair is what
+   * `getWebhookHealth` reports as "since the last restart" — deliberately NOT
+   * stored: a refusal is a transport fact, not an event, and a table for it
+   * would be a second source of truth about the same log line.
+   */
+  private rejectedSinceStart = 0;
+  private lastRejectedAt: string | null = null;
+
+  /** `GET /admin/remnawave/webhook/health` — what the operator cannot otherwise see. */
+  public async getWebhookHealth(): Promise<WebhookHealthInterface> {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const [last, lastDayCount] = await Promise.all([
+      this.prismaService.remnawaveWebhookEvent.findFirst({
+        orderBy: { createdAt: 'desc' },
+        select: { eventType: true, createdAt: true },
+      }),
+      this.prismaService.remnawaveWebhookEvent.count({
+        where: { createdAt: { gte: since } },
+      }),
+    ]);
+    const secretConfigured = Boolean(this.configuration.webhookSecret);
+    return {
+      receiverPath: WEBHOOK_RECEIVER_PATH,
+      secretConfigured,
+      // Fail-closed: production refuses every payload without a secret. Said in
+      // the answer so an operator reading "0 events" knows whether the panel is
+      // silent or being turned away.
+      failClosed: !secretConfigured && process.env.NODE_ENV === 'production',
+      lastEventAt: last === null ? null : last.createdAt.toISOString(),
+      lastEventType: last === null ? null : last.eventType,
+      eventsLastDay: lastDayCount,
+      rejectedSinceStart: this.rejectedSinceStart,
+      lastRejectedAt: this.lastRejectedAt,
+    };
+  }
+
   private resolveProfileSyncQueue(): ProfileSyncQueueService | null {
     if (this.profileSyncQueue !== undefined) return this.profileSyncQueue;
     try {
@@ -664,6 +705,8 @@ export class RemnawaveWebhookService {
    * ≠ the panel's `WEBHOOK_SECRET_HEADER`).
    */
   public logRejectedSignature(hadSignature: boolean, sourceIp: string | null): void {
+    this.rejectedSinceStart += 1;
+    this.lastRejectedAt = new Date().toISOString();
     this.logger.warn(
       hadSignature
         ? `Remnawave webhook rejected: signature mismatch (check REMNAWAVE_WEBHOOK_SECRET matches the panel's WEBHOOK_SECRET_HEADER). sourceIp=${sourceIp ?? 'unknown'}`
@@ -2166,6 +2209,32 @@ export interface WebhookEventSummary {
   readonly payload: Record<string, unknown>;
   readonly createdAt: string;
   readonly isProcessed: boolean;
+}
+
+/**
+ * Where the panel has to point its webhook, as this deployment serves it. The
+ * global prefix (`/api`) is applied by Nest and is not part of the route
+ * controller's path — the operator pastes the whole thing into Remnawave.
+ */
+export const WEBHOOK_RECEIVER_PATH = '/api/webhook/remnawave';
+
+/**
+ * What the admin panel can say about the webhook without reading logs:
+ * whether a secret is configured, whether a delivery ever arrived, and how
+ * many payloads this process refused. The receiver address is served too —
+ * until now it lived only in the README and in `.env.example`.
+ */
+export interface WebhookHealthInterface {
+  readonly receiverPath: string;
+  readonly secretConfigured: boolean;
+  /** Production without a secret refuses every payload — the feed cannot fill. */
+  readonly failClosed: boolean;
+  readonly lastEventAt: string | null;
+  readonly lastEventType: string | null;
+  readonly eventsLastDay: number;
+  /** Refusals since this process started; not persisted (see the field's note). */
+  readonly rejectedSinceStart: number;
+  readonly lastRejectedAt: string | null;
 }
 
 /**

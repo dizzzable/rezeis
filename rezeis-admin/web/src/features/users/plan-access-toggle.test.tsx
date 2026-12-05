@@ -214,7 +214,13 @@ describe('the plan-access toggle reflects the allow-list the server keeps', () =
 
     await user.click(toggle)
 
-    expect(harness.posts).toEqual([`/admin/users/${TELEGRAM_ID}/plan-access/plan-granted`])
+    // The card now also asks the server what this subscriber may do
+    // (`/admin/subscriptions/action-policy`, the quote panel), so the log is
+    // filtered to the grant itself: exactly one, and nothing else that touches
+    // plan access.
+    expect(harness.posts.filter((url) => url.includes('/plan-access/'))).toEqual([
+      `/admin/users/${TELEGRAM_ID}/plan-access/plan-granted`,
+    ])
     await waitFor(() => {
       expect(
         screen.getByRole('switch', { name: toggleLabel('Inner Circle') }),

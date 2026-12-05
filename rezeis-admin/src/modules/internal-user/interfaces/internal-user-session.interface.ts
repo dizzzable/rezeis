@@ -44,6 +44,13 @@ export interface InternalUserSessionInterface {
   readonly email: string | null;
   readonly role: UserRole;
   readonly language: Locale;
+  /**
+   * The subscriber's own light/dark choice for the cabinet, or `null` when it
+   * was never made. Written by `PATCH /internal/user/theme-mode`; the cabinet
+   * keeps a per-browser copy as well, so an older panel simply reads back
+   * `undefined` there and nothing changes.
+   */
+  readonly themeMode: 'light' | 'dark' | null;
   readonly personalDiscount: number;
   readonly purchaseDiscount: number;
   readonly points: number;

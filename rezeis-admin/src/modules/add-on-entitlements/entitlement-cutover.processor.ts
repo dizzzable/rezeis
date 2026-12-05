@@ -4,6 +4,7 @@ import { Job } from 'bullmq';
 
 import { ADD_ON_CUTOVER_QUEUE, ADD_ON_CUTOVER_TICK_JOB } from './add-on-cutover.constants';
 import { EntitlementCutoverJobService } from './services/entitlement-cutover-job.service';
+import { processorWorkerRoleOptions } from '../../common/runtime/process-role.util';
 
 /**
  * Concurrency 1, and only ever one job to run: the tick's id is fixed, so a
@@ -12,7 +13,7 @@ import { EntitlementCutoverJobService } from './services/entitlement-cutover-job
  * a fresh one, and everything the failed one finished is already committed
  * per subscription.
  */
-@Processor(ADD_ON_CUTOVER_QUEUE, { concurrency: 1 })
+@Processor(ADD_ON_CUTOVER_QUEUE, { ...processorWorkerRoleOptions(), concurrency: 1 })
 export class EntitlementCutoverProcessor extends WorkerHost {
   private readonly logger = new Logger(EntitlementCutoverProcessor.name);
 

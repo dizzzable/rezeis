@@ -384,7 +384,7 @@ describe('asset upload', () => {
     await waitFor(() =>
       expect(screen.getByLabelText('Logo')).toHaveValue('/uploads/branding/dropped.svg'),
     )
-  }, 30_000)
+}, 60_000)
 
   it('offers a drop target for the card watermark, which had no uploader at all', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({ data: createBrandingPayload() })

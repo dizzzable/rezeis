@@ -77,6 +77,19 @@ export interface PromocodeActivationInterface {
   readonly expiresAt: string | null;
   /** Whether the parent promocode is still enabled. */
   readonly promocodeIsActive: boolean;
+  /**
+   * WHO redeemed it, when the read carried the customer.
+   *
+   * The operator's «Активации» drawer on a promocode card lists redemptions of
+   * one code, so a bare `userId` would leave the operator resolving every
+   * customer by hand. `null` on the activation result the customer's own
+   * redemption returns: that caller already knows who they are.
+   */
+  readonly user: {
+    readonly telegramId: string | null;
+    readonly username: string | null;
+    readonly name: string | null;
+  } | null;
 }
 
 /**

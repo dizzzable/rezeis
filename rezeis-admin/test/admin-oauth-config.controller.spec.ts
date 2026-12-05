@@ -97,7 +97,11 @@ describe('OAuthConfigController RBAC', () => {
       Reflect.getMetadata(GUARDS_METADATA, OAuthLinksController),
       [AdminJwtAuthGuard],
     );
-    assertRouteHandlers(OAuthLinksController, ['getLinkedProviders', 'unlinkProvider']);
+    assertRouteHandlers(OAuthLinksController, [
+      'getLinkedProviders',
+      'startLinkAuthorization',
+      'unlinkProvider',
+    ]);
 
     const listLinksRoute = 'GET admin/oauth/links (read own linked providers)';
     assertRoute(
@@ -109,6 +113,20 @@ describe('OAuthConfigController RBAC', () => {
       OAuthLinksController,
       OAuthLinksController.prototype.getLinkedProviders,
       listLinksRoute,
+    );
+
+    // Account linking acts on the CALLING admin's own account (and re-auths
+    // with their password), so it is self-service like the other two.
+    const startLinkRoute = 'POST admin/oauth/links/:type/authorize (start own link)';
+    assertRoute(
+      OAuthLinksController.prototype.startLinkAuthorization,
+      { method: RequestMethod.POST, path: ':type/authorize' },
+      startLinkRoute,
+    );
+    assertRouteUngated(
+      OAuthLinksController,
+      OAuthLinksController.prototype.startLinkAuthorization,
+      startLinkRoute,
     );
 
     const unlinkRoute = 'DELETE admin/oauth/links/:type (unlink own provider)';
@@ -133,7 +151,11 @@ describe('OAuthConfigController RBAC', () => {
     // class-level decorator left both handlers' own metadata `undefined`, both
     // per-route assertions passed, and this line was the only thing in the file
     // standing between the controller and an equally inert gate.
-    assertEveryRouteGuarded(OAuthLinksController, ['getLinkedProviders', 'unlinkProvider']);
+    assertEveryRouteGuarded(OAuthLinksController, [
+      'getLinkedProviders',
+      'startLinkAuthorization',
+      'unlinkProvider',
+    ]);
   });
 
   it('declares auth_providers permissions without granting default non-superadmin roles', () => {

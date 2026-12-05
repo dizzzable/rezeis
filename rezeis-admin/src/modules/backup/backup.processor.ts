@@ -7,6 +7,7 @@ import { CustomEmojiService } from '../custom-emoji/services/custom-emoji.servic
 import { isFinalFailedAttempt, isFinalProcessorAttempt } from './backup-delivery-retry.util';
 import { BACKUP_QUEUE, BACKUP_JOBS } from './backup.constants';
 import { BackupService } from './services/backup.service';
+import { processorWorkerRoleOptions } from '../../common/runtime/process-role.util';
 
 export interface BackupCreateJobData {
   readonly recordId: string;
@@ -62,7 +63,7 @@ export class BackupDeliveryRetryError extends Error {
  *
  * Concurrency 1: only one backup/restore at a time to avoid DB contention.
  */
-@Processor(BACKUP_QUEUE, { concurrency: 1 })
+@Processor(BACKUP_QUEUE, { ...processorWorkerRoleOptions(), concurrency: 1 })
 export class BackupProcessor extends WorkerHost {
   private readonly logger = new Logger(BackupProcessor.name);
 
@@ -80,6 +81,8 @@ export class BackupProcessor extends WorkerHost {
         return this.handleCreate(job as Job<BackupCreateJobData>);
       case BACKUP_JOBS.RESTORE:
         return this.handleRestore(job as Job<BackupRestoreJobData>);
+      case BACKUP_JOBS.RESTORE_ASSETS:
+        return this.handleRestoreAssets(job as Job<BackupRestoreJobData>);
       case BACKUP_JOBS.DELIVER_TELEGRAM:
         return this.handleDeliverTelegram(job as Job<BackupDeliverTelegramJobData>);
       default:
@@ -115,10 +118,57 @@ export class BackupProcessor extends WorkerHost {
     return result;
   }
 
+  /**
+   * Restore the uploads volume only (an ASSETS archive, or the companion of a
+   * FULL one). No database is touched: the archive holds two directories of
+   * files and no SQL.
+   */
+  private async handleRestoreAssets(job: Job<BackupRestoreJobData>): Promise<{
+    readonly files: number;
+    readonly missingAssetReferences: { readonly total: number; readonly byFeature: Record<string, number> };
+  }> {
+    const { filename, initiatedBy, allowForeignArchive } = job.data;
+    this.logger.log(`Starting assets restore from: ${filename}`);
+
+    await job.updateProgress({ stage: 'restoring-assets', percent: 20 });
+    const { files } = await this.backupService.runRestoreAssets(filename, {
+      allowForeignArchive: allowForeignArchive === true,
+    });
+
+    await job.updateProgress({ stage: 'checking-asset-references', percent: 85 });
+    const missingAssetReferences = await this.backupService.countMissingAssetReferences();
+
+    await job.updateProgress({ stage: 'completed', percent: 100 });
+
+    this.systemEventsService.emit({
+      type: EVENT_TYPES.SYSTEM_RESTORE_COMPLETED,
+      category: 'SYSTEM',
+      severity: missingAssetReferences.total > 0 ? 'WARNING' : 'INFO',
+      message:
+        `Assets restored from ${filename} (${files} files)` +
+        (missingAssetReferences.total > 0
+          ? `, ${missingAssetReferences.total} database references still point at missing files`
+          : ''),
+      metadata: {
+        filename,
+        initiatedBy,
+        scope: 'ASSETS',
+        restoredFiles: files,
+        missingAssetReferences,
+        allowForeignArchive: allowForeignArchive === true,
+      },
+      adminId: initiatedBy,
+    });
+
+    return { files, missingAssetReferences };
+  }
+
   private async handleRestore(job: Job<BackupRestoreJobData>): Promise<{
     success: boolean;
     migrationsApplied: boolean;
     customEmojiAssets: { recoveredEmojiCount: number; skippedPacks: number } | null;
+    assetsRestored: { readonly files: number } | null;
+    missingAssetReferences: { readonly total: number; readonly byFeature: Record<string, number> };
   }> {
     const { filename, initiatedBy, allowForeignArchive } = job.data;
     this.logger.log(`Starting restore from: ${filename}`);
@@ -135,9 +185,10 @@ export class BackupProcessor extends WorkerHost {
     await job.updateProgress({ stage: 'migrating', percent: 70 });
     const migrationsApplied = await this.backupService.runMigrateDeploy();
 
-    // SQL backups intentionally don't include the uploads volume. Recreate
-    // custom emoji files from their Telegram source after the restored DB is
-    // current. A missing/deleted source must never invalidate the DB restore.
+    // A DB-only backup does not include the uploads volume (FULL does, and its
+    // companion is restored below). Recreate custom emoji files from their
+    // Telegram source after the restored DB is current — a missing/deleted
+    // source must never invalidate the DB restore.
     await job.updateProgress({ stage: 'recovering-custom-emoji-assets', percent: 85 });
     const customEmojiAssets = await this.customEmojiService.rehydrateMissingAssets().catch((err: unknown) => {
       this.logger.warn(
@@ -147,6 +198,27 @@ export class BackupProcessor extends WorkerHost {
       );
       return null;
     });
+
+    // A FULL dump owns a companion `…assets.tar.gz`; restore it now that the
+    // database is in place. A DB-only record, or a FULL one taken before assets
+    // were included, simply has none — and a failure here must never mark the
+    // database restore as failed, because the rows are already committed.
+    await job.updateProgress({ stage: 'restoring-assets', percent: 90 });
+    const assetsRestored = await this.backupService
+      .restoreCompanionAssets(filename, allowForeignArchive === true)
+      .catch((err: unknown) => {
+        this.logger.warn(
+          `Assets companion restore failed after a successful database restore: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+        return null;
+      });
+
+    // The report the restore used to lack: rows pointing at files that were
+    // never restored. `null` for a DB backup, a number for a FULL one.
+    await job.updateProgress({ stage: 'checking-asset-references', percent: 95 });
+    const missingAssetReferences = await this.backupService.countMissingAssetReferences();
 
     await job.updateProgress({ stage: 'completed', percent: 100 });
 
@@ -175,6 +247,8 @@ export class BackupProcessor extends WorkerHost {
         success,
         migrationsApplied,
         customEmojiAssets,
+        assetsRestored,
+        missingAssetReferences,
         allowForeignArchive: allowForeignArchive === true,
         // The card prints no message, so the instruction travels as its note.
         ...(migrationsApplied
@@ -188,7 +262,7 @@ export class BackupProcessor extends WorkerHost {
       adminId: initiatedBy,
     });
 
-    return { success, migrationsApplied, customEmojiAssets };
+    return { success, migrationsApplied, customEmojiAssets, assetsRestored, missingAssetReferences };
   }
 
   /**
@@ -287,6 +361,30 @@ export class BackupProcessor extends WorkerHost {
               'Причина — в «💬 Сообщение» ниже.'
             : 'Причина — в «💬 Сообщение» ниже. Устраните её и запустите восстановление ещё раз или ' +
               'выберите другой бэкап на странице «Бэкапы» («Восстановить»).',
+        },
+        adminId: initiatedBy ?? null,
+      });
+      return;
+    }
+    if (job.name === BACKUP_JOBS.RESTORE_ASSETS) {
+      const { filename, initiatedBy } = (job.data ?? {}) as Partial<BackupRestoreJobData>;
+      this.systemEventsService.emit({
+        type: EVENT_TYPES.SYSTEM_ERROR,
+        category: 'SYSTEM',
+        severity: 'ERROR',
+        message: `Assets restore from ${filename ?? 'an unknown archive'} failed: ${error.message}`,
+        metadata: {
+          jobId: job.id,
+          jobName: job.name,
+          filename,
+          initiatedBy,
+          error: error.message,
+          reason: 'restore_assets_failed',
+          why:
+            `Файлы из «${filename ?? 'без имени'}» не восстановлены. База данных не затрагивалась — ` +
+            'это отдельный архив файлов.',
+          nextSteps:
+            'Причина — в «💬 Сообщение» ниже. Устраните её и запустите восстановление файлов ещё раз.',
         },
         adminId: initiatedBy ?? null,
       });

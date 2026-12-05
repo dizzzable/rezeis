@@ -3,6 +3,7 @@ import { Optional } from '@nestjs/common';
 import { PaymentGatewayType } from '@prisma/client';
 import { Job } from 'bullmq';
 
+import { processorWorkerRoleOptions } from '../../../common/runtime/process-role.util';
 import {
   ANTILOPAY_PAYMENT_CHECK_JOB,
   PAYMENT_RECONCILIATION_CONCURRENCY,
@@ -14,7 +15,7 @@ import { AntilopayStatusService } from '../services/antilopay-status.service';
 import { PaymentReconciliationService } from '../services/payment-reconciliation.service';
 import { ProviderSubscriptionService } from '../services/provider-subscription.service';
 
-@Processor(PAYMENT_RECONCILIATION_QUEUE, { concurrency: PAYMENT_RECONCILIATION_CONCURRENCY })
+@Processor(PAYMENT_RECONCILIATION_QUEUE, { ...processorWorkerRoleOptions(), concurrency: PAYMENT_RECONCILIATION_CONCURRENCY })
 export class PaymentReconciliationProcessor extends WorkerHost {
   public constructor(
     private readonly paymentReconciliationService: PaymentReconciliationService,

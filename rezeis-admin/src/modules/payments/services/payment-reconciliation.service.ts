@@ -1684,6 +1684,14 @@ export class PaymentReconciliationService implements OnModuleDestroy {
     const refundId = typeof payload['refundId'] === 'string' && payload['refundId'].length > 0 ? payload['refundId'] : null;
     const reported = payload['refundedAmount'];
     const refundAmount = payload['refundAmount'];
+    // Platega's own decline of a partial refund carries no such field; the
+    // watch that ended a silent full-refund decline does (`PlategaRefundStatusService`),
+    // and the card says the panel had to go and ask.
+    const watchedHours = payload['refundCheckedHours'];
+    const checkedHours =
+      typeof watchedHours === 'number' && Number.isFinite(watchedHours) && watchedHours > 0
+        ? Math.round(watchedHours)
+        : null;
     const commit = await this.prismaService.$transaction(async (tx) => {
       const live = await lockTransactionRefundLedger(tx, transaction.id);
       const ledger = readRefundLedger(live);
@@ -1734,11 +1742,15 @@ export class PaymentReconciliationService implements OnModuleDestroy {
         refundAmount: typeof refundAmount === 'number' ? String(refundAmount) : null,
         refundedAmountTotal: commit.total.toFixed(2),
         purchaseCanceled: commit.purchaseCanceled || commit.reversedInFull,
-        note: commit.reversedInFull
-          ? 'Деньги клиенту не вернулись, а панель уже провела платёж как возвращённый полностью и отменила покупку. Верните остаток в кабинете провайдера или восстановите покупку вручную.'
-          : commit.purchaseCanceled
-            ? 'Деньги клиенту не вернулись. Покупка уже отменена вместе с возвратом: восстановите её вручную или повторите возврат.'
-            : 'Деньги клиенту не вернулись. Повторите возврат.',
+        note:
+          (checkedHours === null
+            ? ''
+            : `Сторож Platega: возврат ждал подтверждения ${checkedHours} ч и не подтверждён — платёж у провайдера так и не стал возвращённым. `) +
+          (commit.reversedInFull
+            ? 'Деньги клиенту не вернулись, а панель уже провела платёж как возвращённый полностью и отменила покупку. Верните остаток в кабинете провайдера или восстановите покупку вручную.'
+            : commit.purchaseCanceled
+              ? 'Деньги клиенту не вернулись. Покупка уже отменена вместе с возвратом: восстановите её вручную или повторите возврат.'
+              : 'Деньги клиенту не вернулись. Повторите возврат.'),
       },
     );
   }

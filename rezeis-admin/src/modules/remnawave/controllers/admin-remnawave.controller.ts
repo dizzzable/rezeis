@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, RawBodyRequest, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query, RawBodyRequest, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 
 import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
@@ -8,6 +8,8 @@ import { RemnawaveConfigProfileInterface } from '../interfaces/remnawave-config-
 import {
   RemnawaveHealthInterface,
   RemnawaveHwidTopUserInterface,
+  RemnawaveInfraBillRecordInterface,
+  RemnawaveInfraBillingNodesInterface,
   RemnawaveInfraProviderInterface,
   RemnawaveNodePluginInterface,
   RemnawaveSnippetInterface,
@@ -33,8 +35,10 @@ import {
 } from '../interfaces/remnawave-system-stats.interface';
 import { RemnawaveApiService, type RemnawaveNodeUserIps, type RemnawaveUserNodeIps, type RemnawaveDropConnectionsInput } from '../services/remnawave-api.service';
 import { OnlineRangeQueryDto } from '../dto/online-range-query.dto';
+import { isNumericPanelIdentity } from '../services/stale-panel-link';
 import {
   GeoDistribution,
+  NodeUsageTrend,
   OnlineDistribution,
   OnlineOverview,
   RemnawaveMetricsCollectorService,
@@ -43,6 +47,7 @@ import { RemnawaveCapabilities, RemnawaveVersionService } from '../services/remn
 import {
   RemnawaveWebhookService,
   WebhookEventSummary,
+  WebhookHealthInterface,
 } from '../services/remnawave-webhook.service';
 import { Public } from '../../../common/decorators/public.decorator';
 
@@ -152,6 +157,18 @@ export class AdminRemnawaveController {
     return this.metricsCollector.getGeoDistribution();
   }
 
+  /**
+   * Node traffic and panel CPU/RAM over the same windows as the online card.
+   *
+   * The collector has stored one sample every five minutes since long before
+   * anything read them back — `trafficUsedBytes` per node and the panel's own
+   * memory figures. This is the reader the dashboard's capacity card uses.
+   */
+  @Get('metrics/node-usage')
+  public async getNodeUsageTrend(@Query() query: OnlineRangeQueryDto): Promise<NodeUsageTrend> {
+    return this.metricsCollector.getNodeUsageTrend(query.range ?? '24h');
+  }
+
   // ── Nodes ──────────────────────────────────────────────────────────────────
 
   @Get('nodes')
@@ -250,6 +267,20 @@ export class AdminRemnawaveController {
     return this.remnawaveApiService.getRemnawaveHealth();
   }
 
+  // ── Webhook health ─────────────────────────────────────────────────────────
+
+  /**
+   * What the operator could previously learn only from `.env` and the logs:
+   * the address the panel must point at, whether a signing secret is
+   * configured, whether delivery ever worked, and how many payloads this
+   * process refused. Without it "no events" and "every event is being refused"
+   * look identical on every screen.
+   */
+  @Get('webhook/health')
+  public async getWebhookHealth(): Promise<WebhookHealthInterface> {
+    return this.webhookService.getWebhookHealth();
+  }
+
   // ── Subscription request history ───────────────────────────────────────────
 
   // `GET subscription-request-history/stats` used to sit here. It returned a
@@ -301,6 +332,26 @@ export class AdminRemnawaveController {
     return this.remnawaveApiService.getInfraProviders();
   }
 
+  /**
+   * Per-node billing lines — which provider bills which node, and when the next
+   * charge is due. `null` = the panel did not answer, which the Costs tab shows
+   * as such rather than as "no nodes".
+   */
+  @Get('infra/billing-nodes')
+  public async getInfraBillingNodes(): Promise<RemnawaveInfraBillingNodesInterface | null> {
+    return this.remnawaveApiService.getInfraBillingNodes();
+  }
+
+  /** Bill records. `null` = the panel did not answer; `[]` = it has none. */
+  @Get('infra/billing-history')
+  public async getInfraBillingHistory(
+    @Query('limit') limit?: string,
+  ): Promise<readonly RemnawaveInfraBillRecordInterface[] | null> {
+    const parsed = typeof limit === 'string' ? Number.parseInt(limit, 10) : Number.NaN;
+    const size = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 500) : 50;
+    return this.remnawaveApiService.getInfraBillingHistory(size);
+  }
+
   // ── Settings (read-only) ───────────────────────────────────────────────────
 
   @Get('node-plugins')
@@ -316,13 +367,52 @@ export class AdminRemnawaveController {
     @Query('username') username?: string,
     @Query('email') email?: string,
     @Query('subscriptionUuid') subscriptionUuid?: string,
+    @Query('panelId') panelId?: string,
   ): Promise<RemnawaveUserSummaryInterface | null> {
     return this.remnawaveApiService.resolveRemnawaveUser({
       telegramId,
       username,
       email,
       subscriptionUuid,
+      panelId,
     });
+  }
+
+  /**
+   * Names behind the numeric ids the Live tab is handed (`connections/*` says
+   * `userId` and nothing else). `ids` is a comma-separated list; the adapter
+   * reads at most `LIVE_SESSION_NAME_LIMIT` distinct decimal ids and answers
+   * only what resolved, so a profile it could not read keeps its id in the UI
+   * rather than borrowing a name.
+   */
+  @Get('users/by-panel-ids')
+  public async resolveRemnawaveUsersByPanelIds(
+    @Query('ids') ids?: string,
+  ): Promise<readonly RemnawaveUserSummaryInterface[]> {
+    const parsed = typeof ids === 'string' ? ids.split(',') : [];
+    return this.remnawaveApiService.resolveRemnawaveUsersByPanelIds(parsed);
+  }
+
+  /**
+   * Rotates the profile's subscription link — the same destructive verb the
+   * subscriber's cabinet has had since it could wipe its own devices
+   * (`POST /api/v1/devices/subscription/:id/regenerate`), and which the panel
+   * side until now reached only through the internal subscriber route.
+   *
+   * Addresses the profile by its numeric panel id, the id the admin surface
+   * already has at hand. A non-decimal id names no 3.x profile, so it is
+   * refused before the adapter builds a path from it. There is NO "undo": the
+   * panel discards the old short uuid and every link already handed out dies.
+   */
+  @Post('users/:panelId/revoke')
+  @RequirePermission('remnawave', 'edit')
+  public async revokeUserSubscription(
+    @Param('panelId') panelId: string,
+  ): Promise<{ readonly subscriptionUrl: string | null }> {
+    if (!isNumericPanelIdentity(panelId)) {
+      throw new BadRequestException('panelId must be the panel numeric user id');
+    }
+    return this.remnawaveApiService.regeneratePanelUserSubscription(panelId);
   }
 
   // ── Hosts (mutations beyond CRUD) ─────────────────────────────────────────
@@ -332,6 +422,23 @@ export class AdminRemnawaveController {
   public async reorderHosts(@Body() body: { readonly uuids: readonly string[] }): Promise<{ ok: true }> {
     await this.remnawaveApiService.reorderHosts(body?.uuids ?? []);
     return { ok: true };
+  }
+
+  /**
+   * Adds or removes ONE tag on a host — this is how `REZEIS:SEPARATOR` is set
+   * from the panel instead of by typing the tag in Remnawave's own UI. The
+   * adapter reads the host's current tags first, because the panel's PATCH
+   * replaces the whole array; `null` means no host carries that uuid.
+   */
+  @Post('hosts/:uuid/tags')
+  @RequirePermission('remnawave', 'edit')
+  public async setHostTag(
+    @Param('uuid') uuid: string,
+    @Body() body: { readonly tag?: string; readonly enabled?: boolean },
+  ): Promise<{ readonly tags: readonly string[] } | null> {
+    const tag = typeof body?.tag === 'string' ? body.tag.trim() : '';
+    if (tag.length === 0) throw new BadRequestException('tag is required');
+    return this.remnawaveApiService.setHostTag(uuid, tag, body?.enabled === true);
   }
 
   // ── Live (active sessions / source IPs) ─────────────────────────────────────

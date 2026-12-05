@@ -20,11 +20,12 @@
  * hand out the same one. That case is said out loud and handed to the list,
  * rather than resolved by picking whichever row came back first.
  */
-import type { ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useState, type ReactNode } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
-import { Receipt, User } from 'lucide-react'
+import { Loader2, Receipt, RefreshCw, User } from 'lucide-react'
+import { toast } from 'sonner'
 
 import { api } from '@/lib/api'
 import { expectArray } from '@/lib/api-utils'
@@ -41,6 +42,8 @@ import { useHasPermission } from '@/features/rbac'
 import { PermissionRequiredNotice } from './permission-required-notice'
 import { paymentsRoutePermissions, useRouteAccess } from './payments-route-permissions'
 import { ProviderRefundSection } from './provider-refund'
+import { RefundPaymentAction } from './refund-payment'
+import { RefundDeclinedCard } from './refund-watch'
 import { WebhookReplayControl } from './webhook-replay-control'
 import { DelayGrantBadge } from './delay-grant'
 import { WithheldBadge, WithheldConversionSection } from './withheld-conversion'
@@ -50,6 +53,8 @@ import {
   gatewayLabel,
   formatPaymentAmount,
   importSourceName,
+  isRefunded,
+  manualReviewReasonKey,
   mergeEvents,
   readTransactionsList,
   resolvePayment,
@@ -107,6 +112,17 @@ export function PaymentDetailsSheet({ reference, seed, onClose, onShowMatches }:
             )}
             {transaction?.conversionWithheld ? <WithheldBadge mark={transaction.conversionWithheld} /> : null}
             {transaction?.delayGrant ? <DelayGrantBadge grant={transaction.delayGrant} /> : null}
+            {transaction !== undefined && isRefunded(transaction) ? (
+              <Badge variant="secondary">{t('paymentsPage.refund.badge')}</Badge>
+            ) : null}
+            {transaction?.refund?.declinedAt ? (
+              <Badge variant="warning" title={t('paymentsPage.refund.watch.badgeHint')}>
+                {t('paymentsPage.refund.watch.badge')}
+              </Badge>
+            ) : null}
+            {transaction?.manualReview ? (
+              <Badge variant="warning">{t('paymentsPage.manualReview.badge')}</Badge>
+            ) : null}
           </SheetTitle>
           <SheetDescription className="break-all font-mono text-xs">
             {transaction !== undefined ? formatAmount(transaction) : (reference ?? '')}
@@ -164,6 +180,12 @@ function PaymentDetailsBody({ transaction }: { readonly transaction: Transaction
       {transaction.conversionWithheld ? (
         <WithheldConversionSection transaction={transaction} mark={transaction.conversionWithheld} />
       ) : null}
+      {/* A payment waiting for an operator: without this the row looks like an
+          ordinary pending one and nobody knows why it never expires. */}
+      {transaction.manualReview ? <ManualReviewSection review={transaction.manualReview} /> : null}
+      {/* A payment still waiting for money: the provider can be asked now
+          instead of waiting for the five-minute sweep. */}
+      {transaction.status === 'PENDING' ? <RecheckButton transactionId={transaction.id} /> : null}
       <section aria-labelledby="payment-details-ids" className="space-y-3">
         <h3 id="payment-details-ids" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           {t('paymentsPage.details.idsTitle')}
@@ -213,8 +235,22 @@ function PaymentDetailsBody({ transaction }: { readonly transaction: Transaction
         </dl>
       </section>
 
+      {/* «Вернуть» — the refund the panel issues itself. The dialog decides
+          whether this gateway and payment allow it; the section simply offers
+          it where the operator holds `payments:refund` and no refund took the
+          money back yet. */}
+      {!isRefunded(transaction) ? <RefundSection transaction={transaction} /> : null}
+
       {/* «Отметить возврат» for a refund made at the provider; renders its own separator, or nothing. */}
       <ProviderRefundSection transaction={transaction} />
+
+      {/* The refunds the panel knows of, once money went back. */}
+      {transaction.refund ? <RefundJournal transaction={transaction} /> : null}
+
+      {/* A refund the provider declined — or, at Platega, one the watch found
+          had never gone through: the purchase may already be undone, so the
+          operator is told, with the provider's last word and a re-ask. */}
+      <RefundDeclinedCard transaction={transaction} />
 
       <Separator />
 
@@ -467,6 +503,172 @@ function PaymentWebhookEvents({ transaction }: { readonly transaction: Transacti
 function formatAmount(transaction: TransactionRow): string {
   const amount = formatPaymentAmount(transaction.amount, transaction.currency, activeLocale())
   return transaction.paymentAsset ? `${amount} (${transaction.paymentAsset})` : amount
+}
+
+/**
+ * «Вернуть» on the payment's own page.
+ *
+ * Rendered only where the operator holds `payments:refund`; the button itself
+ * refuses again for a payment the gateway cannot refund, and says why in the
+ * dialog (the server's `refund-eligibility` answer).
+ */
+function RefundSection({ transaction }: { readonly transaction: TransactionRow }) {
+  const { t } = useTranslation()
+  const canRefund = useHasPermission('payments', 'refund')
+  if (!canRefund) return null
+  return (
+    <>
+      <Separator />
+      <section aria-labelledby="payment-details-refund" className="space-y-2">
+        <h3
+          id="payment-details-refund"
+          className="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+        >
+          {t('paymentsPage.refund.sectionTitle')}
+        </h3>
+        <p className="text-muted-foreground">
+          {t('paymentsPage.refund.sectionHint', { gateway: gatewayLabel(transaction.gatewayType, t) })}
+        </p>
+        <RefundPaymentAction
+          transactionId={transaction.id}
+          amount={String(transaction.amount ?? '')}
+          currency={transaction.currency}
+          texts="paymentsPage.refund"
+          size="section"
+        />
+      </section>
+    </>
+  )
+}
+
+/**
+ * The refunds recorded against a payment: when the money went back, what the
+ * panel records as given back, and each refund by the provider's own id.
+ *
+ * The list used to show nothing at all: a refunded payment and an abandoned
+ * checkout were the same CANCELED badge, and the journal lived in
+ * `gatewayData`, read by analytics only.
+ */
+function RefundJournal({ transaction }: { readonly transaction: TransactionRow }) {
+  const { t } = useTranslation()
+  const refund = transaction.refund
+  if (refund === null || refund === undefined) return null
+  return (
+    <>
+      <Separator />
+      <section aria-labelledby="payment-details-refunds" className="space-y-2">
+        <h3
+          id="payment-details-refunds"
+          className="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+        >
+          {t('paymentsPage.refund.journalTitle')}
+        </h3>
+        <dl className="grid grid-cols-[minmax(0,10rem)_1fr] gap-x-3 gap-y-1.5">
+          <Fact term={t('paymentsPage.refund.journalAt')}>{formatInstant(refund.refundedAt)}</Fact>
+          {refund.refundedTotal !== null ? (
+            <Fact term={t('paymentsPage.refund.journalTotal')}>
+              {formatPaymentAmount(refund.refundedTotal, transaction.currency, activeLocale())}
+            </Fact>
+          ) : null}
+        </dl>
+        {refund.refunds.length > 0 ? (
+          <ul className="space-y-1 text-xs">
+            {refund.refunds.map((entry) => (
+              <li key={`${entry.refundId}:${entry.at}`} className="flex flex-wrap items-center gap-2">
+                <CopyableId value={entry.refundId} label={t('paymentsPage.refund.journalRefundId')} maxLength={20} />
+                <span className="tabular-nums">
+                  {formatPaymentAmount(entry.amount, transaction.currency, activeLocale())}
+                </span>
+                {entry.at ? <span className="text-muted-foreground">{formatInstant(entry.at)}</span> : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </section>
+    </>
+  )
+}
+
+/**
+ * Why the payment is on an operator's desk, in the operator's language: the
+ * provider reported money that does not match the invoice, or it refused to
+ * confirm a completion the notification claimed.
+ */
+function ManualReviewSection({ review }: { readonly review: NonNullable<TransactionRow['manualReview']> }) {
+  const { t } = useTranslation()
+  return (
+    <>
+      <Separator />
+      <div
+        role="status"
+        data-manual-review=""
+        className="space-y-1 rounded-md border border-warning/50 bg-warning/10 p-3 text-xs"
+      >
+        <p className="font-medium">{t(manualReviewReasonKey(review))}</p>
+        <p className="text-muted-foreground">{t('paymentsPage.manualReview.explain')}</p>
+        <dl className="grid grid-cols-[minmax(0,10rem)_1fr] gap-x-3 gap-y-1 text-muted-foreground">
+          {review.amountMismatchAt ? (
+            <Fact term={t('paymentsPage.manualReview.at')}>{formatInstant(review.amountMismatchAt)}</Fact>
+          ) : null}
+          {review.notifiedAmount ? (
+            <Fact term={t('paymentsPage.manualReview.notifiedAmount')}>{review.notifiedAmount}</Fact>
+          ) : null}
+          {review.providerStatus ? (
+            <Fact term={t('paymentsPage.manualReview.providerStatus')}>{review.providerStatus}</Fact>
+          ) : null}
+          {review.providerVerificationReason ? (
+            <Fact term={t('paymentsPage.manualReview.verificationReason')}>
+              {review.providerVerificationReason}
+            </Fact>
+          ) : null}
+        </dl>
+      </div>
+    </>
+  )
+}
+
+/** What `POST …/recheck` answers (`PaymentRecheckResultInterface`). */
+interface RecheckResult {
+  readonly outcome: 'COMPLETED' | 'CANCELED' | 'AWAITING_CHARGE' | 'STILL_PENDING' | 'UNVERIFIED'
+  readonly status: string
+  readonly providerStatus: string | null
+}
+
+/**
+ * «Перепросить статус»: ask the provider now instead of waiting for the
+ * five-minute sweep — the answer to "the customer says they paid and we still
+ * show PENDING". Only the four gateways the sweep itself can ask are offered;
+ * the server refuses the rest by name, and the refusal is shown as it is.
+ */
+function RecheckButton({ transactionId }: { readonly transactionId: string }) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const canRecheck = useHasPermission('payments', 'edit')
+  const recheck = useMutation({
+    mutationFn: async () =>
+      (await api.post(`/admin/payments/transactions/${encodeURIComponent(transactionId)}/recheck`))
+        .data as RecheckResult,
+    onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: adminQueryKeys.payments.all })
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
+      toast.success(t(`paymentsPage.recheck.outcome.${result.outcome}`))
+    },
+    onError: (error) => toast.error(getErrorMessage(error, t('paymentsPage.recheck.failed'))),
+  })
+  if (!canRecheck) return null
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border p-3">
+      <Button size="sm" variant="outline" disabled={recheck.isPending} onClick={() => recheck.mutate()}>
+        {recheck.isPending ? (
+          <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+        ) : (
+          <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+        )}
+        {t('paymentsPage.recheck.action')}
+      </Button>
+      <p className="text-xs text-muted-foreground">{t('paymentsPage.recheck.hint')}</p>
+    </div>
+  )
 }
 
 function DeliveryText({ transaction }: { readonly transaction: TransactionRow }) {

@@ -41,7 +41,7 @@
  * `custom_emoji` entities. Inline-button captions cannot, and are previewed by
  * `EmojiFieldOverlay` in `buttonLabel` mode instead.
  */
-import { useMemo, type JSX } from 'react'
+import { useMemo, type CSSProperties, type JSX, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@/lib/utils'
@@ -58,9 +58,18 @@ import { renderEmojiField, type EmojiFieldPart } from './emoji-field-render'
 export function RenderedCopyPreview({
   value,
   className,
+  /**
+   * Draw the HTML subset the compose screen promises (`<b>`, `<i>`, `<u>`,
+   * `<s>`, `<code>`, `<blockquote>`, `<a href>`, `<br>`) instead of printing
+   * the tags. The broadcast preview needs it: the copy arrives formatted in
+   * Telegram and used to show `<b>жирный</b>` literally on the screen the
+   * operator checks before pressing send.
+   */
+  renderHtml = false,
 }: {
   readonly value: string
   readonly className?: string
+  readonly renderHtml?: boolean
 }): JSX.Element | null {
   const catalog = useEmojiCatalog()
 
@@ -97,7 +106,7 @@ export function RenderedCopyPreview({
       */}
       {catalog.ready
         ? parts.map((part, index) => (
-            <PreviewPart key={`${index}-${partKey(part)}`} part={part} art={catalog.art} />
+            <PreviewPart key={`${index}-${partKey(part)}`} part={part} art={catalog.art} renderHtml={renderHtml} />
           ))
         : value}
     </div>
@@ -111,13 +120,17 @@ function partKey(part: EmojiFieldPart): string {
 function PreviewPart({
   part,
   art,
+  renderHtml,
 }: {
   readonly part: EmojiFieldPart
   readonly art: ReadonlyMap<string, EmojiArt>
+  readonly renderHtml: boolean
 }): JSX.Element {
   const { t } = useTranslation()
 
-  if (part.kind === 'text') return <>{part.text}</>
+  if (part.kind === 'text') {
+    return renderHtml ? <TelegramHtml text={part.text} /> : <>{part.text}</>
+  }
 
   if (part.kind === 'image') {
     // Deliverability was already settled by `renderEmojiField`; the lookup here
@@ -150,4 +163,101 @@ function PreviewPart({
       {part.token}
     </span>
   )
+}
+
+// ── The HTML subset Telegram renders ────────────────────────────────────────
+
+/**
+ * Aliases collapse onto one style key: `<strong>` is `<b>`, `<em>` is `<i>`,
+ * and so on — the same equivalence the server's email sanitiser keeps.
+ */
+const TAG_ALIAS: Readonly<Record<string, string>> = {
+  strong: 'b',
+  em: 'i',
+  ins: 'u',
+  strike: 's',
+  del: 's',
+}
+
+const TAG_STYLES: Readonly<Record<string, CSSProperties>> = {
+  b: { fontWeight: 600 },
+  i: { fontStyle: 'italic' },
+  u: { textDecoration: 'underline' },
+  s: { textDecoration: 'line-through' },
+  code: { fontFamily: 'ui-monospace, monospace', fontSize: '0.9em' },
+  pre: { fontFamily: 'ui-monospace, monospace', whiteSpace: 'pre-wrap' },
+  blockquote: { borderLeft: '3px solid currentColor', paddingLeft: 8, opacity: 0.9 },
+  a: { textDecoration: 'underline' },
+}
+
+/**
+ * One tag, or `<br>`, or an anchor's opening / closing.
+ *
+ * Deliberately a MATCHER and not a parser: every hit only changes the style of
+ * the plain text between hits, so nothing is ever handed to
+ * `dangerouslySetInnerHTML` and an attribute cannot break out. A tag this list
+ * does not know is left as the characters the operator typed — which is what
+ * Telegram does with it too (refuses the message, or prints it plainly when
+ * the mode is not HTML).
+ */
+const PREVIEW_TAG =
+  /<(\/?)(b|strong|i|em|u|ins|s|strike|del|code|pre|blockquote)\s*\/?>|<br\s*\/?>|<a\s+href\s*=\s*(?:"[^"]*"|'[^']*')\s*>|<\/a>/gi
+
+function TelegramHtml({ text }: { readonly text: string }): JSX.Element {
+  return <>{renderTelegramHtml(text)}</>
+}
+
+/**
+ * The tokenizer, exported for its own spec: the component's props also route
+ * through the emoji renderer, and a broken tag here must be distinguishable
+ * from a part that never reached it.
+ */
+export function renderTelegramHtml(text: string): ReactNode[] {
+  const nodes: ReactNode[] = []
+  const open: string[] = []
+  let last = 0
+  let key = 0
+
+  const pushText = (plain: string): void => {
+    if (plain.length === 0) return
+    let node: ReactNode = plain
+    for (const tag of [...open].reverse()) {
+      node = (
+        <span key={`${tag}-${key}`} style={TAG_STYLES[tag]}>
+          {node}
+        </span>
+      )
+    }
+    nodes.push(<span key={`t-${key++}`}>{node}</span>)
+  }
+
+  for (const match of text.matchAll(PREVIEW_TAG)) {
+    const index = match.index ?? 0
+    pushText(text.slice(last, index))
+    last = index + match[0].length
+    const whole = match[0]
+    if (/^<br/i.test(whole)) {
+      nodes.push('\n')
+      continue
+    }
+    if (/^<\/a>/i.test(whole)) {
+      const at = open.lastIndexOf('a')
+      if (at >= 0) open.splice(at, 1)
+      continue
+    }
+    if (/^<a\s/i.test(whole)) {
+      open.push('a')
+      continue
+    }
+    const name = TAG_ALIAS[(match[2] ?? '').toLowerCase()] ?? (match[2] ?? '').toLowerCase()
+    if (name.length === 0) continue
+    if (match[1] === '/') {
+      const at = open.lastIndexOf(name)
+      if (at >= 0) open.splice(at, 1)
+    } else if (name !== 'br') {
+      open.push(name)
+    }
+  }
+  pushText(text.slice(last))
+  return nodes
 }

@@ -544,5 +544,130 @@ export const en = {
         PAYMENT_WITHHELD_REFUND_IN_PROGRESS: 'This payment’s refund is already being recorded. Refresh the page in a minute.',
       },
     },
+    // The CSV export of the list (`payments:export`, which the Finance role has
+    // always carried and no screen ever used).
+    export: {
+      action: 'Download CSV',
+      started: 'The file is ready — the browser starts saving it',
+      failed: 'Could not export the payments',
+    },
+    // «Refund» — the refund the panel issues itself. The same words are in
+    // `userDetailPanel.refund` (the user card's bundle): one dialog on two
+    // pages, and a test holds them equal.
+    refund: {
+      badge: 'Refunded',
+      badgeHint: 'The money went back to the customer: a refund or a chargeback. An abandoned canceled checkout is not marked this way.',
+      sectionTitle: 'Return the money',
+      sectionHint:
+        'A refund through {{gateway}}: the panel sends it itself. If you already refunded the money in the provider’s dashboard, close this dialog and press “Record refund” below.',
+      action: 'Refund',
+      title: 'Refund this payment',
+      description: 'The payment of {{amount}} {{currency}} will be returned to the customer through the payment system. This cannot be undone.',
+      checking: 'Checking whether it can be refunded…',
+      checkFailed: 'Could not check whether the payment can be refunded',
+      amountLabel: 'Refund amount (up to {{max}} {{currency}})',
+      partialHint: 'Leave the field empty to return everything left. A partial refund does not take back partner earnings, cashback or the tax income.',
+      wholeCancelsPurchase: 'A full refund cancels the purchase: a new subscription is switched off, a renewal loses the days it bought, an add-on ends.',
+      cancelPurchaseLabel: 'Cancel the purchase',
+      cancelPurchaseHint: 'A new subscription is switched off, a renewal loses the days it bought, an add-on ends. Without the tick the customer keeps everything bought — for a compensation, say.',
+      partialUnsupported: 'This provider refunds this payment only in full.',
+      providerFee: 'Provider fee for the refund: {{amount}} {{currency}}',
+      manualControl: 'The provider took the refund for manual review: the money moves when it decides',
+      confirm: 'Refund the money',
+      submitting: 'Sending…',
+      requested: 'The refund was sent to the payment system',
+      failed: 'Could not issue the refund',
+      reasons: {
+        default: 'This payment cannot be refunded',
+        PAYMENT_REFUND_UNSUPPORTED_GATEWAY:
+          'The panel does not refund through this gateway itself. If you refunded the payment at the provider, close this dialog and press “Record refund” beside it.',
+        PAYMENT_REFUND_NOT_COMPLETED: 'The payment is not completed — there is nothing to refund',
+        PAYMENT_REFUND_NOT_FULFILLED: 'The payment was never delivered to the customer',
+        PAYMENT_REFUND_MISSING_PROVIDER_ID: 'The payment has no provider-side id',
+        PAYMENT_REFUND_ALREADY_REFUNDED: 'The payment is already refunded in full',
+        PAYMENT_REFUND_PROVIDER_UNAVAILABLE: 'The provider did not answer. Try again later.',
+        PAYMENT_REFUND_PROVIDER_BLOCKED: 'The provider does not allow this payment to be refunded.',
+        PAYMENT_REFUND_PROVIDER_INSUFFICIENT_FUNDS: 'Your provider balance has not enough money for this refund.',
+        PAYMENT_REFUND_SUBSCRIPTION_CHECKOUT:
+          'An autopay charge is not refunded by this button: refund it in the provider’s dashboard, then press “Record refund” beside it.',
+      },
+      journalTitle: 'Refunds of this payment',
+      journalAt: 'The money went back',
+      journalTotal: 'Refunded in total',
+      journalRefundId: 'Provider’s refund id',
+      // The refund watch: Platega books a full refund as money back at once and
+      // sends no decline for one at all, so the panel asks the provider itself.
+      watch: {
+        badge: 'Refund not confirmed',
+        badgeHint: 'The provider declined the refund or never confirmed it: the customer did not get the money, while the purchase is already undone.',
+        declinedTitle: 'The provider did not confirm the refund',
+        declinedExplain:
+          'The refund was booked as done straight away and the provider never confirmed it: the customer did not get the money, though the purchase is already undone. The panel watches this refund and asks the provider twice an hour. Return the money in the provider’s dashboard or restore the purchase by hand — the panel does not do either on its own, so the payment’s history is never rewritten silently.',
+        declinedAt: 'Closed at',
+        providerStatus: 'The provider’s last answer',
+        checkedAt: 'Asked at',
+        recheck: 'Re-ask the provider',
+        recheckHint: 'The panel asks the payment system right now — the same question the refund watch asks.',
+        failed: 'Could not re-ask the provider about the refund',
+        needEdit: 'An operator holding payments:edit can re-ask the provider.',
+        outcome: {
+          CONFIRMED: 'The provider confirmed the refund: the customer has the money and the purchase is undone',
+          WAITING: 'The provider has not confirmed the refund yet — the watch keeps asking',
+          DECLINED: 'The provider did not confirm the refund: it is booked as declined and the operator has a card',
+          UNREACHABLE: 'The provider gave no answer: the refund is left as it was, try again later',
+          NOT_WATCHED: 'The watch does not follow this refund: there is nothing to re-ask',
+        },
+      },
+    },
+    // A payment waiting for an operator: the provider reported money that does
+    // not match the invoice, or refused to confirm a completion.
+    manualReview: {
+      badge: 'Needs review',
+      explain:
+        'This payment will not be expired on a timeout until a person settles it: the panel is waiting for that decision. Check the sum with the provider, then deliver the purchase or return the money.',
+      at: 'Noticed at',
+      notifiedAmount: 'The provider’s sum',
+      providerStatus: 'Provider status',
+      verificationReason: 'Why it was not confirmed',
+      reasons: {
+        AMOUNT_MISMATCH: 'The wrong sum was paid — the money arrived, the delivery is held',
+        PROVIDER_NOT_CONFIRMED: 'The provider did not confirm the payment: the notice says “paid”, the provider itself says otherwise',
+        OTHER: 'The payment needs an operator’s review',
+      },
+    },
+    // «Re-ask the status»: ask the provider now instead of waiting for the
+    // five-minute sweep.
+    recheck: {
+      action: 'Re-ask the status',
+      hint: 'The panel asks the payment system right now — the same question the automatic reconciliation asks every five minutes.',
+      failed: 'Could not re-ask the payment system',
+      outcome: {
+        COMPLETED: 'The provider confirmed the payment: it is completed and the purchase was delivered',
+        CANCELED: 'The provider calls the payment closed: it was canceled',
+        AWAITING_CHARGE: 'The provider waits for the subscription’s first charge: the payment was canceled as abandoned',
+        STILL_PENDING: 'The provider still calls the payment open — it stays pending',
+        UNVERIFIED: 'The provider gave no answer: the payment is left as it was, try again later',
+      },
+    },
+    // Merged over the core `paymentsPage.webhooks` — the tab gained filters, a
+    // pager and the raw-body reveal.
+    webhooks: {
+      filterStatus: 'Event status',
+      filterGateway: 'Gateway',
+      filterFrom: 'From date',
+      filterTo: 'To date',
+      page: 'Events {{from}}–{{to}}',
+      payloadAction: 'Show payload',
+      payloadTitle: 'Show the notification’s payload?',
+      payloadAuditNotice:
+        'The payload is the payment system’s own message and may carry the payer’s data. Reading it is written to the audit log with your id.',
+      payloadEvent: '{{gateway}} · {{providerEventId}}',
+      payloadHash: 'Payload hash: {{hash}}',
+      payloadConfirm: 'Show it and write the audit entry',
+      payloadFailed: 'Could not read the notification',
+      payloadRawShown: 'The raw body is shown as the provider sent it.',
+      payloadRedactedOnly:
+        'The panel did not keep the raw body — what is shown is what remained after secrets were cut out.',
+    },
   },
 } as const

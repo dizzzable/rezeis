@@ -23,8 +23,22 @@ const quotePlanSchema = z.object({
   durations: z.array(quoteDurationSchema),
 })
 
+/**
+ * The channel a purchase is priced for — `enum PurchaseChannel` from the
+ * schema, which has exactly these two members.
+ *
+ * This said `['WEB','TELEGRAM','MINI_APP']`. `MINI_APP` is not a member of the
+ * server's enum, so the panel could type a channel the API's own
+ * `@IsEnum(PurchaseChannel)` would answer 400 to — and this file, being
+ * unreachable, could not be caught doing it.
+ */
+const purchaseChannelSchema = z.enum(['WEB', 'TELEGRAM'])
+
 const quotePriceSchema = z.object({
-  gatewayType: z.enum(['TELEGRAM_STARS', 'YOOKASSA', 'PLATEGA', 'HELEKET', 'CRYPTOMUS', 'MULENPAY']),
+  // `PaymentGatewayType` rather than a list copied here: the server types the
+  // field with the Prisma enum and a second copy drifts silently the moment a
+  // gateway is added.
+  gatewayType: z.string(),
   currency: z.string(),
   originalPrice: z.string(),
   price: z.string(),
@@ -34,7 +48,7 @@ const quotePriceSchema = z.object({
 
 const actionPolicySchema = z.object({
   userId: z.string(),
-  channel: z.enum(['WEB', 'TELEGRAM', 'MINI_APP']),
+  channel: purchaseChannelSchema,
   actions: z.object({
     NEW: z.boolean(),
     ADDITIONAL: z.boolean(),
@@ -52,7 +66,7 @@ const actionPolicySchema = z.object({
 const quoteSchema = z.object({
   userId: z.string(),
   purchaseType: z.enum(['NEW', 'ADDITIONAL', 'RENEW', 'UPGRADE', 'TRIAL']),
-  channel: z.enum(['WEB', 'TELEGRAM', 'MINI_APP']),
+  channel: purchaseChannelSchema,
   isEligible: z.boolean(),
   selectedSubscriptionId: z.string().nullable(),
   selectedPlan: quotePlanSchema.nullable(),

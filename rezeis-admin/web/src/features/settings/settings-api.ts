@@ -214,6 +214,8 @@ interface PlatformSettingsPayload {
 interface CreateApiTokenPayload {
   readonly name: string
   readonly description?: string
+  /** Lifetime in days; the server clamps to its supported window. */
+  readonly expiresInDays?: number
 }
 
 export const settingsApi = {

@@ -19,8 +19,11 @@ import { AcceptInternalUserRulesDto } from '../dto/accept-internal-user-rules.dt
 import { CompleteWebAccountEmailVerificationDto } from '../dto/complete-web-account-email-verification.dto';
 import { InternalBootstrapUserDto } from '../dto/internal-bootstrap-user.dto';
 import { InternalByTelegramQueryDto } from '../dto/internal-by-telegram-query.dto';
+import { InternalTransactionListQueryDto } from '../dto/internal-transaction-list-query.dto';
+import { InternalNotificationListQueryDto } from '../dto/internal-notification-list-query.dto';
 import { InternalSurfaceSeenDto } from '../dto/internal-surface-seen.dto';
 import { InternalUpdateLanguageDto } from '../dto/internal-update-language.dto';
+import { InternalUpdateThemeModeDto } from '../dto/internal-update-theme-mode.dto';
 import { IssueWebAccountEmailVerificationChallengeDto } from '../dto/issue-web-account-email-verification-challenge.dto';
 import { InternalUserSessionQueryDto } from '../dto/internal-user-session-query.dto';
 import { ReportDeviceSignalsDto } from '../dto/report-device-signals.dto';
@@ -30,7 +33,8 @@ import { InternalWebAccountEmailVerificationChallengeInterface } from '../interf
 import {
   InternalUserAddOnEntitlementInterface,
   InternalUserNotificationInterface,
-  InternalUserTransactionInterface,
+  InternalUserNotificationsPageInterface,
+  InternalUserTransactionsPageInterface,
 } from '../interfaces/internal-user-notification.interface';
 import { InternalPartnerStatusInterface } from '../interfaces/internal-partner-status.interface';
 import { InternalUserPlanInterface } from '../interfaces/internal-user-plan.interface';
@@ -255,12 +259,34 @@ export class InternalUserController {
     );
   }
 
-  /** Notifications feed used by the dashboard panel and the bot's activity command. */
+  /**
+   * The subscriber's own light/dark choice, so it follows the account to a
+   * second device instead of living in one browser's `localStorage`.
+   */
+  @Patch('theme-mode')
+  public async updateThemeMode(
+    @Body() body: InternalUpdateThemeModeDto,
+  ): Promise<InternalUserSessionInterface> {
+    return this.internalUserEdgeService.updateThemeMode(
+      requireUserReference(body),
+      body.themeMode,
+    );
+  }
+
+  /**
+   * Notifications feed used by the dashboard panel and the bot's activity
+   * command. Paged: the cabinet sends `page`/`limit` and gets `total` back, so
+   * «показать ещё» has somewhere to go.
+   */
   @Get('notifications')
   public async listNotifications(
-    @Query() query: InternalByTelegramQueryDto,
-  ): Promise<{ notifications: readonly InternalUserNotificationInterface[] }> {
-    return this.internalUserEdgeService.listNotifications(requireUserReference(query));
+    @Query() query: InternalNotificationListQueryDto,
+  ): Promise<InternalUserNotificationsPageInterface> {
+    return this.internalUserEdgeService.listNotifications({
+      reference: requireUserReference(query),
+      page: query.page,
+      limit: query.limit,
+    });
   }
 
   @Get('notifications/unread-count')
@@ -311,9 +337,16 @@ export class InternalUserController {
   /** Transaction history shown on the activity / settings page. */
   @Get('transactions')
   public async listTransactions(
-    @Query() query: InternalByTelegramQueryDto,
-  ): Promise<{ transactions: readonly InternalUserTransactionInterface[] }> {
-    return this.internalUserEdgeService.listTransactions(requireUserReference(query));
+    @Query() query: InternalTransactionListQueryDto,
+  ): Promise<InternalUserTransactionsPageInterface> {
+    // Paging is passed only when it was asked for: an absent `page` means «the
+    // first page», not «page undefined» — the service's own default says it.
+    return this.internalUserEdgeService.listTransactions({
+      reference: requireUserReference(query),
+      ...(query.page === undefined ? {} : { page: query.page }),
+      ...(query.limit === undefined ? {} : { limit: query.limit }),
+      ...(query.status === undefined ? {} : { status: query.status }),
+    });
   }
 
   /** Durable add-on entitlement history ("My add-ons") for the user. */

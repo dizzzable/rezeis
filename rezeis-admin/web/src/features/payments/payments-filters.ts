@@ -43,6 +43,14 @@ export interface PaymentsFilters {
   readonly status: string
   readonly gatewayType: string
   readonly purchaseType: string
+  /**
+   * `'true'` — only the payments money was given back for (a refund or a
+   * chargeback). Empty is "no such narrowing": the mark lives on the payment,
+   * not in its status, so this cannot be a status option.
+   */
+  readonly refunded: string
+  /** `'true'` — only the payments waiting for an operator (underpaid, frozen, unconfirmed). */
+  readonly needsReview: string
   /** A calendar day, `YYYY-MM-DD`, in the operator's own time zone. */
   readonly dateFrom: string
   readonly dateTo: string
@@ -58,6 +66,8 @@ const FILTER_KEYS = [
   'status',
   'gatewayType',
   'purchaseType',
+  'refunded',
+  'needsReview',
   'dateFrom',
   'dateTo',
   'page',
@@ -71,6 +81,8 @@ export const EMPTY_PAYMENTS_FILTERS: PaymentsFilters = {
   status: '',
   gatewayType: '',
   purchaseType: '',
+  refunded: '',
+  needsReview: '',
   dateFrom: '',
   dateTo: '',
   page: '',
@@ -87,6 +99,8 @@ export function filtersFromSearchParams(params: URLSearchParams): PaymentsFilter
     status: read('status'),
     gatewayType: read('gatewayType'),
     purchaseType: read('purchaseType'),
+    refunded: read('refunded'),
+    needsReview: read('needsReview'),
     dateFrom: read('dateFrom'),
     dateTo: read('dateTo'),
     page: read('page'),
@@ -138,6 +152,8 @@ export function filtersToApiParams(filters: PaymentsFilters, limit: number): URL
   if (filters.status !== '') params.set('status', filters.status)
   if (filters.gatewayType !== '') params.set('gatewayType', filters.gatewayType)
   if (filters.purchaseType !== '') params.set('purchaseType', filters.purchaseType)
+  if (filters.refunded === 'true') params.set('refunded', 'true')
+  if (filters.needsReview === 'true') params.set('needsReview', 'true')
   if (filters.dateFrom !== '') params.set('dateFrom', dayToInstant(filters.dateFrom, 'start'))
   if (filters.dateTo !== '') params.set('dateTo', dayToInstant(filters.dateTo, 'end'))
   return params

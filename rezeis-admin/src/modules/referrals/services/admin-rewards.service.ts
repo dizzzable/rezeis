@@ -99,9 +99,16 @@ export class AdminRewardsService {
   // ── Read ────────────────────────────────────────────────────────────────
 
   public async list(query: ListRewardsQueryDto): Promise<AdminReferralRewardsListInterface> {
+    // ── REVOKED ROWS ARE HIDDEN UNLESS ASKED FOR ──────────────────────────
+    //
+    // The default stays `revokedAt: null`: a revoked reward pays nothing, so
+    // listing it beside live ones would invite an operator to issue it again.
+    // `revoked: 'true'` is the audit view — who called a reward back and why —
+    // and it is the only view in which the revocation is visible at all.
     const where: Prisma.ReferralRewardWhereInput = {
-      revokedAt: null,
+      revokedAt: query.revoked === 'true' ? { not: null } : null,
     };
+
     if (query.userId !== undefined) where.userId = query.userId;
     if (query.referralId !== undefined) where.referralId = query.referralId;
     if (query.type !== undefined) where.type = query.type;
@@ -463,6 +470,8 @@ function mapReward(record: RewardRecord): AdminReferralRewardInterface {
     isIssued: record.isIssued,
     issuedAt: record.issuedAt?.toISOString() ?? null,
     issuedBy: record.issuedBy,
+    revokedAt: record.revokedAt?.toISOString() ?? null,
+    revokeReason: record.revokeReason,
     createdAt: record.createdAt.toISOString(),
   };
 }

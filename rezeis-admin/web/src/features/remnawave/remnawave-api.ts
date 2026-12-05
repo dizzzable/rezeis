@@ -435,6 +435,8 @@ async function getNodePlugins(): Promise<RemnawaveNodePlugin[]> {
 
 export interface RemnawaveUserSummary {
   uuid: string
+  /** The panel's numeric id on 3.x — what a live session reports as `userId`. */
+  panelId: number | null
   shortUuid: string | null
   username: string
   status: string | null
@@ -450,13 +452,56 @@ export interface RemnawaveUserSummary {
   subscriptionUrl: string | null
 }
 
-async function resolveUser(query: { telegramId?: string; username?: string; email?: string; subscriptionUuid?: string }): Promise<RemnawaveUserSummary | null> {
+async function resolveUser(query: { telegramId?: string; username?: string; email?: string; subscriptionUuid?: string; panelId?: string }): Promise<RemnawaveUserSummary | null> {
   const search = new URLSearchParams()
   if (query.telegramId) search.set('telegramId', query.telegramId)
   if (query.username) search.set('username', query.username)
   if (query.email) search.set('email', query.email)
   if (query.subscriptionUuid) search.set('subscriptionUuid', query.subscriptionUuid)
+  if (query.panelId) search.set('panelId', query.panelId)
   const res = await api.get<RemnawaveUserSummary | null>(`/admin/remnawave/users/resolve?${search.toString()}`)
+  return res.data
+}
+
+/**
+ * Names behind the numeric ids a live session carries.
+ *
+ * One call for the whole visible list: the panel has no by-ids route, so the
+ * server walks the ids it is given (bounded, see `LIVE_SESSION_NAME_LIMIT`).
+ * A profile it could not read is simply absent — the UI keeps showing its id.
+ */
+async function resolveUsersByPanelIds(ids: readonly string[]): Promise<RemnawaveUserSummary[]> {
+  if (ids.length === 0) return []
+  const search = new URLSearchParams({ ids: ids.join(',') })
+  const res = await api.get(`/admin/remnawave/users/by-panel-ids?${search.toString()}`)
+  return expectArray<RemnawaveUserSummary>(res.data)
+}
+
+/**
+ * Rotates the profile's subscription link — the operator-side twin of the
+ * subscriber's own "regenerate" action. DESTRUCTIVE and irreversible: every
+ * link already handed out stops working the instant this returns.
+ */
+async function revokeUserSubscription(panelId: string): Promise<{ subscriptionUrl: string | null }> {
+  const res = await api.post<{ subscriptionUrl: string | null }>(
+    `/admin/remnawave/users/${encodeURIComponent(panelId)}/revoke`,
+  )
+  return res.data
+}
+
+/**
+ * Adds or removes one host tag. The server reads the host's current tags first
+ * because the panel's PATCH replaces the whole array.
+ */
+async function setHostTag(
+  uuid: string,
+  tag: string,
+  enabled: boolean,
+): Promise<{ tags: string[] } | null> {
+  const res = await api.post<{ tags: string[] } | null>(
+    `/admin/remnawave/hosts/${encodeURIComponent(uuid)}/tags`,
+    { tag, enabled },
+  )
   return res.data
 }
 
@@ -474,6 +519,120 @@ export interface RemnawaveGeoDistribution {
 async function getGeoDistribution(): Promise<RemnawaveGeoDistribution[]> {
   const res = await api.get("/admin/remnawave/metrics/geo-distribution");
   return expectArray<RemnawaveGeoDistribution>(res.data);
+}
+
+// ── Node traffic + panel CPU/RAM history (stored samples) ────────────────────
+
+/** The two windows the capacity card offers — mirrors `ONLINE_RANGES` server-side. */
+export type RemnawaveRange = '24h' | '7d'
+
+export interface RemnawaveNodeUsagePoint {
+  time: string
+  /** `null` when nothing was sampled in the bucket — the chart breaks there. */
+  memoryUsedBytes: number | null
+  memoryTotalBytes: number | null
+}
+
+export interface RemnawaveNodeUsageSeries {
+  uuid: string
+  name: string
+  countryCode: string
+  /** Cumulative `trafficUsedBytes` per bucket; `null` where the node was not read. */
+  values: (number | null)[]
+  usedBytes: number | null
+  /** What the window spent on this node; `null` when the counter fell (a reset). */
+  deltaBytes: number | null
+  resetInWindow: boolean
+}
+
+export interface RemnawaveNodeUsageTrend {
+  range: RemnawaveRange
+  generatedAt: string
+  bucketMinutes: number
+  points: RemnawaveNodeUsagePoint[]
+  nodes: RemnawaveNodeUsageSeries[]
+  sampleCount: number
+}
+
+async function getNodeUsageTrend(range: RemnawaveRange): Promise<RemnawaveNodeUsageTrend> {
+  const res = await api.get<RemnawaveNodeUsageTrend>(
+    `/admin/remnawave/metrics/node-usage?range=${encodeURIComponent(range)}`,
+  )
+  return res.data
+}
+
+// ── Webhook health ───────────────────────────────────────────────────────────
+
+/**
+ * What the operator could previously read only in `.env` and the logs: the
+ * address the panel must point at, whether a signing secret is set, whether any
+ * delivery ever arrived, and how many payloads this process refused.
+ */
+export interface RemnawaveWebhookHealth {
+  receiverPath: string
+  secretConfigured: boolean
+  /** Production without a secret refuses every payload — the feed cannot fill. */
+  failClosed: boolean
+  lastEventAt: string | null
+  lastEventType: string | null
+  eventsLastDay: number
+  rejectedSinceStart: number
+  lastRejectedAt: string | null
+}
+
+async function getWebhookHealth(): Promise<RemnawaveWebhookHealth> {
+  const res = await api.get<RemnawaveWebhookHealth>('/admin/remnawave/webhook/health')
+  return res.data
+}
+
+// ── Per-node billing ─────────────────────────────────────────────────────────
+
+/** One node a provider bills for, and when its next charge is due. No amount — see the provider note. */
+export interface RemnawaveInfraBillingNodeRecord {
+  uuid: string
+  nodeUuid: string | null
+  name: string
+  providerUuid: string
+  providerName: string
+  countryCode: string | null
+  nextBillingAt: string | null
+}
+
+export interface RemnawaveInfraBillingNodes {
+  nodes: RemnawaveInfraBillingNodeRecord[]
+  nextBillingAt: string | null
+  stats: {
+    upcomingNodesCount: number
+    currentMonthPayments: number
+    totalSpent: number
+  } | null
+}
+
+/** `null` = the panel did not answer (not "no nodes"). */
+async function getInfraBillingNodes(): Promise<RemnawaveInfraBillingNodes | null> {
+  const res = await api.get<RemnawaveInfraBillingNodes | null>(
+    '/admin/remnawave/infra/billing-nodes',
+  )
+  return res.data
+}
+
+/** One bill record. The amount carries NO currency — the panel sends none. */
+export interface RemnawaveInfraBillRecord {
+  uuid: string
+  providerUuid: string
+  providerName: string
+  amount: number
+  billedAt: string | null
+}
+
+/** `null` = the panel did not answer; `[]` = it has no records. */
+async function getInfraBillingHistory(limit = 50): Promise<RemnawaveInfraBillRecord[] | null> {
+  const res = await api.get<RemnawaveInfraBillRecord[] | null>(
+    `/admin/remnawave/infra/billing-history?limit=${limit}`,
+  )
+  // `null` is the panel staying silent; anything else must really be an array
+  // before the UI maps over it — the array contract test enforces exactly this.
+  return res.data === null ? null : expectArray<RemnawaveInfraBillRecord>(res.data)
 }
 
 // ── Expired-profile cleanup policy (panel-managed; stored in Settings) ────────
@@ -703,8 +862,15 @@ export const remnawaveApi = {
   getHwidTopUsers,
   getSubscriptionRequestHistory,
   getInfraProviders,
+  getInfraBillingNodes,
+  getInfraBillingHistory,
   getNodePlugins,
   resolveUser,
+  resolveUsersByPanelIds,
+  revokeUserSubscription,
+  setHostTag,
+  getNodeUsageTrend,
+  getWebhookHealth,
   getGeoDistribution,
   getCleanupSettings,
   updateCleanupSettings,

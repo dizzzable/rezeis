@@ -5,6 +5,7 @@ import { Job } from 'bullmq';
 import { AutomationExecutorService } from './automation-executor.service';
 import { AutomationJobData } from './automation-queue.service';
 import { AUTOMATION_QUEUE } from './automations.constants';
+import { processorWorkerRoleOptions } from '../../common/runtime/process-role.util';
 
 /**
  * BullMQ processor wrapper around `AutomationExecutorService.executeJob`.
@@ -14,7 +15,7 @@ import { AUTOMATION_QUEUE } from './automations.constants';
  * so live operator clicks bypass the queue entirely (acceptable: manual runs
  * are user-initiated and the round-trip should feel instantaneous).
  */
-@Processor(AUTOMATION_QUEUE)
+@Processor(AUTOMATION_QUEUE, { ...processorWorkerRoleOptions() })
 export class AutomationProcessor extends WorkerHost {
   private readonly logger = new Logger(AutomationProcessor.name);
 

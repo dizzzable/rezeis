@@ -1,6 +1,7 @@
 import { PaymentGatewayType, PurchaseType, TransactionStatus } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsInt,
@@ -52,6 +53,30 @@ const NO_CONTROL_CHARACTERS = /^\P{Cc}*$/u;
 
 const trimString = ({ value }: { value: unknown }): unknown =>
   typeof value === 'string' ? value.trim() : value;
+
+/**
+ * A query flag, read the way it was meant.
+ *
+ * `@Type(() => Boolean)` is plain `Boolean(string)` on a query string: every
+ * non-empty value became `true`, `'false'` and `'0'` included. Both flags here
+ * NARROW the list, so an inverted one would HIDE the very rows the operator
+ * asked for. A valueless `?refunded=` asserts nothing and is treated as
+ * absence; any other value is passed through for `@IsBoolean()` to reject.
+ */
+function FlagFromQuery(): PropertyDecorator {
+  return Transform(({ value }: { value: unknown }): unknown => {
+    if (value === undefined || value === null || value === '') {
+      return undefined;
+    }
+    if (value === true || value === 'true' || value === '1') {
+      return true;
+    }
+    if (value === false || value === 'false' || value === '0') {
+      return false;
+    }
+    return value;
+  });
+}
 
 export class ListTransactionsQueryDto {
   @IsOptional()
@@ -118,6 +143,35 @@ export class ListTransactionsQueryDto {
   @IsOptional()
   @IsDateString()
   public dateTo?: string;
+
+  /**
+   * Only the payments money was given back for (a refund or a chargeback).
+   *
+   * The status cannot answer it: a refunded payment is CANCELED, exactly like
+   * an abandoned checkout. The mark is `gatewayData.refundReversedAt`, which
+   * the refund reversal stamps; the filter reads it as "the text there is not
+   * empty", because PostgreSQL's `<> ''` is NULL — and so false — on a row
+   * where the key is absent, which is what a payment nobody refunded is.
+   *
+   * `REFUNDED` in `status` is NOT this filter: current code never writes that
+   * status (older rows may carry it), so the two may be combined by an operator
+   * looking for very old refunds.
+   */
+  @IsOptional()
+  @FlagFromQuery()
+  @IsBoolean()
+  public refunded?: boolean;
+
+  /**
+   * Only the payments waiting for an operator: an invoice the provider
+   * reported as paid for the wrong sum (or frozen), or a completion it refused
+   * to confirm. Such rows are exempt from the expiry sweep, so they never go
+   * away on their own — the queue is `gatewayData.paymentNeedsManualReview`.
+   */
+  @IsOptional()
+  @FlagFromQuery()
+  @IsBoolean()
+  public needsReview?: boolean;
 
   @IsOptional()
   @Type((): NumberConstructor => Number)

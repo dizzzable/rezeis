@@ -225,6 +225,27 @@ describe('top users are walked, not sampled', () => {
 
     assert.equal(outcome.kind, 'unreadable');
   });
+
+  it('does not call a walk complete on a row count it never read', async () => {
+    // Same defect `listAllDevices` was fixed for: `total` starts at 0 and is
+    // only assigned when the field is a number, so a panel that renamed or
+    // dropped it left the counter at zero — and the very first full page then
+    // satisfied "we hold at least as many as the panel reports". The walk
+    // returned one page of a fifteen-thousand-row fleet flagged complete, at
+    // full confidence, and the overage detector called everyone else clean.
+    const page = Array.from({ length: 100 }, (_, index) => ({
+      id: index + 1,
+      username: `rz_sub_${index + 1}`,
+      devicesCount: 9,
+    }));
+    const { client, calls } = clientOver([ok({ response: { users: page } })]);
+
+    const outcome = await client.listTopUsersByDeviceCount();
+
+    assert.equal(outcome.kind === 'ok' ? outcome.data.complete : null, false);
+    // And it kept walking rather than stopping on the invented count.
+    assert.ok(calls.length > 1);
+  });
 });
 
 describe('the whole device inventory is walked', () => {

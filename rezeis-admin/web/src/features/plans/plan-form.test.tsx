@@ -523,6 +523,69 @@ function planOption(): Plan {
   }
 }
 
+describe('PlanForm retired durations', () => {
+  /**
+   * `PlanDuration.isActive` existed as a column and was read twice (the catalog
+   * and the paid-remainder conversion), and nothing in the panel could write
+   * it: a term could only be deleted, which takes its prices and its history
+   * with it. The switch is the writer.
+   */
+  it('retires a term without deleting its prices, and submits the flag', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    vi.spyOn(api, 'get').mockResolvedValue({ data: [] })
+
+    renderWithProviders(
+      <PlanForm plan={editedPlan()} onSubmit={onSubmit} isLoading={false} />,
+    )
+
+    const toggle = screen.getByRole('switch', { name: 'Duration 1 is on sale' })
+    expect(toggle).toBeChecked()
+    expect(screen.getByText('On sale')).toBeInTheDocument()
+
+    await user.click(toggle)
+    expect(toggle).not.toBeChecked()
+    expect(screen.getByText('Retired')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Update plan' }))
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          durations: [expect.objectContaining({ days: 30, isActive: false })],
+        }),
+      )
+    })
+    // The prices are still on the row: retiring is not deleting.
+    expect(screen.getByRole('spinbutton', { name: 'Duration 1 price 1 amount' })).toHaveValue(299)
+  })
+
+  it('opens a retired term with the switch off, as the server stored it', () => {
+    vi.spyOn(api, 'get').mockResolvedValue({ data: [] })
+
+    renderWithProviders(
+      <PlanForm
+        plan={editedPlan({
+          durations: [
+            {
+              id: 'duration-1',
+              days: 30,
+              isActive: false,
+              cashbackPoints: null,
+              prices: [{ id: 'price-1', currency: 'RUB', price: '299' }],
+            },
+          ],
+        })}
+        onSubmit={vi.fn()}
+        isLoading={false}
+      />,
+    )
+
+    expect(screen.getByRole('switch', { name: 'Duration 1 is on sale' })).not.toBeChecked()
+    expect(screen.getByText('Retired')).toBeInTheDocument()
+  })
+})
+
 describe('a squad the panel no longer knows', () => {
   /**
    * Reproduced against a live Remnawave 3.3.2: a PATCH carrying a well-formed

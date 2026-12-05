@@ -6,6 +6,7 @@ import { ImportStatus, Prisma, SubscriptionStatus, SyncAction, SyncJobStatus } f
 import { Job } from 'bullmq';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { processorWorkerRoleOptions } from '../../common/runtime/process-role.util';
 import { EVENT_TYPES, SystemEventsService } from '../../common/services/system-events.service';
 import { followChangedResetRules } from '../add-on-entitlements/services/reset-rule-follow';
 import { SubscriptionTermService } from '../add-on-entitlements/services/subscription-term.service';
@@ -45,7 +46,7 @@ const IMPORT_RESET_RULE_FOLLOW_LIMIT = 2_000;
  * Concurrency 1: imports are heavy DB operations, running one at a time
  * prevents lock contention and keeps progress reporting accurate.
  */
-@Processor(IMPORT_QUEUE, { concurrency: 1 })
+@Processor(IMPORT_QUEUE, { ...processorWorkerRoleOptions(), concurrency: 1 })
 export class ImportProcessor extends WorkerHost {
   private readonly logger = new Logger(ImportProcessor.name);
 

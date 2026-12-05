@@ -97,6 +97,8 @@ const NO_RBAC_ROLE = '__legacy__'
 interface Admin {
   readonly id: string
   readonly username: string
+  /** Optional address, used for OAuth auto-linking and the audit search. */
+  readonly email: string | null
   readonly name: string | null
   readonly role: AdminRole
   readonly isActive: boolean
@@ -149,8 +151,9 @@ const adminSchema = z.object({
     .min(3)
     .max(64)
     .regex(/^[A-Za-z0-9._-]+$/),
-  password: z.string().min(8).max(128),
+  password: z.string().min(10).max(128),
   role: z.enum(['DEV', 'ADMIN']),
+  email: z.string().max(320).email().or(z.literal('')).optional(),
   name: z.string().max(120).optional(),
   rbacRoleId: z.string().optional(),
   mustChangePassword: z.boolean().optional(),
@@ -158,9 +161,10 @@ const adminSchema = z.object({
 type AdminFormValues = z.infer<typeof adminSchema>
 
 const editAdminSchema = z.object({
-  password: z.string().min(8).max(128).optional().or(z.literal('')),
+  password: z.string().min(10).max(128).optional().or(z.literal('')),
   role: z.enum(['DEV', 'ADMIN']).optional(),
   isActive: z.boolean().optional(),
+  email: z.string().max(320).email().or(z.literal('')).optional(),
   name: z.string().max(120).optional(),
   rbacRoleId: z.string().optional(),
   mustChangePassword: z.boolean().optional(),
@@ -177,6 +181,7 @@ interface CreateAdminPayload {
   username: string
   password: string
   role: AdminRole
+  email?: string | null
   name?: string
   rbacRoleId?: string | null
   mustChangePassword?: boolean
@@ -186,6 +191,7 @@ interface UpdateAdminPayload {
   password?: string
   role?: AdminRole
   isActive?: boolean
+  email?: string | null
   name?: string
   rbacRoleId?: string | null
   mustChangePassword?: boolean
@@ -223,7 +229,7 @@ function CreateAdminDialog({
   const rolesQuery = useRolesList()
   const form = useForm<AdminFormValues>({
     resolver: zodResolver(adminSchema),
-    defaultValues: { username: '', password: '', role: 'ADMIN', name: '', rbacRoleId: NO_RBAC_ROLE, mustChangePassword: false },
+    defaultValues: { username: '', password: '', role: 'ADMIN', email: '', name: '', rbacRoleId: NO_RBAC_ROLE, mustChangePassword: false },
   })
 
   const mutation = useMutation({
@@ -232,7 +238,7 @@ function CreateAdminDialog({
       toast.success(t('adminsPage.toast.created'))
       void queryClient.invalidateQueries({ queryKey: ['admins'] })
       onOpenChange(false)
-      form.reset({ username: '', password: '', role: 'ADMIN', name: '', rbacRoleId: NO_RBAC_ROLE, mustChangePassword: false })
+      form.reset({ username: '', password: '', role: 'ADMIN', email: '', name: '', rbacRoleId: NO_RBAC_ROLE, mustChangePassword: false })
     },
     onError: (err: unknown) => {
       const message =
@@ -242,10 +248,12 @@ function CreateAdminDialog({
   })
 
   function submit(values: AdminFormValues): void {
+    const email = values.email?.trim() ?? ''
     mutation.mutate({
       username: values.username,
       password: values.password,
       role: values.role,
+      email: email.length > 0 ? email : null,
       name: values.name,
       rbacRoleId: values.rbacRoleId && values.rbacRoleId !== NO_RBAC_ROLE ? values.rbacRoleId : null,
       mustChangePassword: values.mustChangePassword ?? false,
@@ -270,6 +278,25 @@ function CreateAdminDialog({
                   <FormControl>
                     <Input placeholder="admin_user" autoComplete="off" {...field} />
                   </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="email"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('adminsPage.fields.email')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="email"
+                      placeholder={t('adminsPage.fields.emailPlaceholder')}
+                      autoComplete="off"
+                      {...field}
+                    />
+                  </FormControl>
+                  <p className="text-xs text-muted-foreground">{t('adminsPage.fields.emailHint')}</p>
                   <FormMessage />
                 </FormItem>
               )}
@@ -419,6 +446,7 @@ function EditAdminDialog({
       password: '',
       role: admin.role,
       isActive: admin.isActive,
+      email: admin.email ?? '',
       name: admin.name ?? '',
       rbacRoleId: admin.rbacRoleId ?? NO_RBAC_ROLE,
       mustChangePassword: admin.mustChangePassword,
@@ -431,6 +459,7 @@ function EditAdminDialog({
         password: '',
         role: admin.role,
         isActive: admin.isActive,
+        email: admin.email ?? '',
         name: admin.name ?? '',
         rbacRoleId: admin.rbacRoleId ?? NO_RBAC_ROLE,
         mustChangePassword: admin.mustChangePassword,
@@ -466,6 +495,10 @@ function EditAdminDialog({
     }
     if (typeof values.name === 'string' && values.name !== (admin.name ?? '')) {
       payload.name = values.name
+    }
+    if (typeof values.email === 'string' && values.email.trim() !== (admin.email ?? '')) {
+      // An empty string clears the address server-side; a value sets it.
+      payload.email = values.email.trim()
     }
     const nextRbacRoleId =
       values.rbacRoleId && values.rbacRoleId !== NO_RBAC_ROLE ? values.rbacRoleId : null
@@ -509,6 +542,20 @@ function EditAdminDialog({
 
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5">
+            <FormField
+              control={form.control}
+              name="email"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('adminsPage.fields.email')}</FormLabel>
+                  <FormControl>
+                    <Input type="email" placeholder={t('adminsPage.fields.emailPlaceholder')} {...field} />
+                  </FormControl>
+                  <p className="text-xs text-muted-foreground">{t('adminsPage.fields.emailHint')}</p>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
             <FormField
               control={form.control}
               name="name"
@@ -855,7 +902,9 @@ function AdminsListTab() {
                         </Avatar>
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium">{admin.username}</p>
-                          {admin.name ? (
+                          {admin.email ? (
+                            <p className="truncate text-xs text-muted-foreground">{admin.email}</p>
+                          ) : admin.name ? (
                             <p className="truncate text-xs text-muted-foreground">{admin.name}</p>
                           ) : null}
                         </div>

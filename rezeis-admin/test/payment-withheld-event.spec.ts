@@ -155,6 +155,16 @@ async function emitThrough(
     trialConvertedByPaymentId: 'payment-1',
     note: 'Верните деньги у платёжного провайдера (PLATEGA), затем отметьте это в панели: «Платежи» → «Транзакции» → этот платёж → «Отметить возврат».',
   });
+  // Let every consumer run before reading `reached`. The automation bridge and
+  // the out-of-band hooks are dispatched on a `setImmediate` turn, and a timer
+  // scheduled in the same breath can win that race when the machine is loaded —
+  // the full suite once read `automations: []` for the `payment.completed`
+  // control exactly that way. Waiting for check-phase turns first puts the
+  // order back where the app has it; the short timer after them is for the
+  // consumers that are genuinely later (the relay/queue card and the audit
+  // write).
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setTimeout(resolve, 50));
   unsubscribe();
   return reached;

@@ -340,4 +340,134 @@ describe('PromocodeLifecycleService', () => {
       },
     });
   });
+
+  /**
+   * ── «ДОСТУПЕН: ТОЛЬКО ИЗ СПИСКА» NEEDS A LIST ───────────────────────────
+   *
+   * `PromocodeAvailability.ALLOWED` gates activation on
+   * `record.allowedTelegramIds.some(...)`, and `[].some(...)` is `false`. The
+   * panel offered the option with no field to say WHO, so an operator could
+   * create a campaign that refused every customer — including their own test
+   * account — with no error anywhere.
+   */
+  it('refuses to create an ALLOWED promocode with an empty allow list', async () => {
+    const service = createService({
+      promocode: { create: async () => assert.fail('must not reach the database') },
+    });
+
+    await assert.rejects(
+      service.create({
+        code: 'NOBODY',
+        availability: PromocodeAvailability.ALLOWED,
+        rewardType: PromocodeRewardType.DURATION,
+        reward: 7,
+        allowedTelegramIds: [],
+      }),
+      (error: unknown) =>
+        error instanceof BadRequestException &&
+        /at least one allowed Telegram id/.test(error.message),
+    );
+  });
+
+  it('creates an ALLOWED promocode when the list names somebody', async () => {
+    let createArgs: { data: { allowedTelegramIds: unknown } } | undefined;
+    const service = createService({
+      promocode: {
+        create: async (args: { data: { allowedTelegramIds: unknown } }) => {
+          createArgs = args;
+          return createRecord({ availability: PromocodeAvailability.ALLOWED });
+        },
+      },
+    });
+
+    await service.create({
+      code: 'SOMEONE',
+      availability: PromocodeAvailability.ALLOWED,
+      rewardType: PromocodeRewardType.DURATION,
+      reward: 7,
+      allowedTelegramIds: ['123456789'],
+    });
+
+    assert.deepStrictEqual(createArgs?.data.allowedTelegramIds, [BigInt('123456789')]);
+  });
+
+  it('refuses a PATCH that would leave an ALLOWED promocode without its list', async () => {
+    const service = createService({
+      promocode: {
+        findFirst: async () =>
+          createRecord({
+            availability: PromocodeAvailability.ALLOWED,
+            allowedTelegramIds: [BigInt('123456789')],
+          }),
+      },
+    });
+
+    // Emptying the list while the code stays ALLOWED: the state after the
+    // PATCH is one nobody can redeem.
+    await assert.rejects(
+      service.update('promo-1', { allowedTelegramIds: [] }),
+      BadRequestException,
+    );
+    // Moving it to ALLOWED with no list at all — the state before has ids, but
+    // the request never sends them.
+    await assert.rejects(
+      service.update('promo-1', { availability: PromocodeAvailability.ALLOWED, allowedTelegramIds: [] }),
+      BadRequestException,
+    );
+  });
+
+  it('does not judge a legacy broken row when the PATCH touches neither field', async () => {
+    // A row already stored as ALLOWED with no ids must stay editable — turning
+    // it off is how an operator notices it.
+    let updateArgs: { data: Record<string, unknown> } | undefined;
+    const service = createService({
+      promocode: {
+        findFirst: async () =>
+          createRecord({ availability: PromocodeAvailability.ALLOWED, allowedTelegramIds: [] }),
+        update: async (args: { data: Record<string, unknown> }) => {
+          updateArgs = args;
+          return createRecord();
+        },
+      },
+    });
+
+    await service.update('promo-1', { isActive: false });
+    assert.equal(updateArgs?.data['isActive'], false);
+  });
+
+  it('narrows the activation history by customer, by code, or by both', async () => {
+    // One query answers the user card ("what has this customer redeemed") and
+    // the promocode card's drawer ("who redeemed this code").
+    const calls: Array<Record<string, unknown>> = [];
+    const service = createService({
+      promocodeActivation: {
+        count: async (args: { where: Record<string, unknown> }) => {
+          calls.push(args.where);
+          return 0;
+        },
+        findMany: async (args: { where: Record<string, unknown> }) => {
+          calls.push(args.where);
+          return [];
+        },
+      },
+    });
+
+    await service.listActivations({ userId: 'user-1', limit: 10, offset: 0 });
+    await service.listActivations({ promocodeId: 'promo-1', limit: 10, offset: 0 });
+    await service.listActivations({
+      userId: 'user-1',
+      promocodeId: 'promo-1',
+      limit: 10,
+      offset: 0,
+    });
+
+    assert.deepStrictEqual(calls, [
+      { userId: 'user-1' },
+      { userId: 'user-1' },
+      { promocodeId: 'promo-1' },
+      { promocodeId: 'promo-1' },
+      { userId: 'user-1', promocodeId: 'promo-1' },
+      { userId: 'user-1', promocodeId: 'promo-1' },
+    ]);
+  });
 });

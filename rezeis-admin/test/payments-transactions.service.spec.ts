@@ -681,7 +681,7 @@ function createService(input: {
     transactionCountCalls,
     transactionCreateCalls,
   };
-  const prismaService = {
+  const transactionDatabase = {
     transaction: {
       findMany: async (args: Record<string, unknown>) => {
         if (args.include) {
@@ -712,6 +712,21 @@ function createService(input: {
         });
       },
     },
+  };
+  // The plain draft path now finds-then-creates under the buyer's row lock
+  // (`createDraftInternal`: `$transaction` + `SELECT … FOR UPDATE` on `users`),
+  // so the mock has to model the transaction Prisma opens and answer the lock's
+  // query with a row — the seed user. The SAME `transaction` recorder is handed
+  // to the service outside and inside the transaction, so a create made there
+  // is still what `transactionCreateCalls` observes.
+  const transactionClient = {
+    $queryRaw: async () => [{ id: 'user-1' }],
+    ...transactionDatabase,
+  };
+  const prismaService = {
+    ...transactionDatabase,
+    $transaction: async <T>(callback: (client: typeof transactionClient) => Promise<T>): Promise<T> =>
+      callback(transactionClient),
     user: {
       findMany: async (args: unknown) => {
         userFindManyCalls.push(args);

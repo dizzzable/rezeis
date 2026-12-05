@@ -22,13 +22,29 @@ import {
   ApiTokensService,
 } from '../services/api-tokens.service';
 
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+
+import {
+  API_TOKEN_TTL_DAYS_MAX,
+  API_TOKEN_TTL_DAYS_MIN,
+} from '../../auth/constants/api-token-auth.constants';
 
 class CreateApiTokenDto {
   @IsString()
   @MinLength(1)
   @MaxLength(80)
   public name!: string;
+
+  /**
+   * Optional lifetime in days. Omitted means the historical 180; the server
+   * clamps into `API_TOKEN_TTL_DAYS_MIN`..`API_TOKEN_TTL_DAYS_MAX` regardless,
+   * so a hand-written request cannot ask for a 20-year credential.
+   */
+  @IsOptional()
+  @IsInt()
+  @Min(API_TOKEN_TTL_DAYS_MIN)
+  @Max(API_TOKEN_TTL_DAYS_MAX)
+  public expiresInDays?: number;
 }
 
 @ApiTags('admin/api-tokens')
@@ -55,6 +71,8 @@ export class AdminApiTokensController {
     return this.apiTokensService.create({
       name: dto.name,
       createdBy: admin.id,
+      ttlDays: dto.expiresInDays,
+      audit: { id: admin.id, login: admin.login },
     });
   }
 
@@ -62,7 +80,10 @@ export class AdminApiTokensController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @RequirePermission('api_tokens', 'delete')
   @ApiOperation({ summary: 'Revoke (delete) an API token' })
-  public async delete(@Param('tokenId') tokenId: string): Promise<void> {
-    await this.apiTokensService.delete(tokenId);
+  public async delete(
+    @Param('tokenId') tokenId: string,
+    @CurrentAdmin() admin: CurrentAdminInterface,
+  ): Promise<void> {
+    await this.apiTokensService.delete(tokenId, { id: admin.id, login: admin.login });
   }
 }

@@ -28,6 +28,11 @@ services:
     container_name: rezeis
     hostname: rezeis
     restart: unless-stopped
+    # Long enough for an in-flight `pg_dump` / `psql` to finish on SIGTERM.
+    # Docker's default is 10 s and then SIGKILL: a backup interrupted that way
+    # leaves a partial file and a record stuck at size 0 (see
+    # `GracefulShutdownService`). 60 s matches the wait reiwa-bot already uses.
+    stop_grace_period: 60s
     env_file:
       - .env
     environment:
@@ -91,6 +96,9 @@ services:
     container_name: rezeis-worker
     hostname: rezeis-worker
     restart: unless-stopped
+    # The worker is where a running `pg_dump`/`psql` actually executes. Docker's
+    # 10 s default reaches SIGKILL long before a gigabyte dump finishes.
+    stop_grace_period: 60s
     env_file:
       - .env
     environment:

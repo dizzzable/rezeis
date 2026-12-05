@@ -30,6 +30,20 @@ export interface BroadcastInterface {
   readonly successCount: number;
   readonly failedCount: number;
   /**
+   * The email leg's own tally: addresses the letter was handed to SMTP for, and
+   * how many of those sends the mail server accepted.
+   *
+   * `emailAttempted` counts recipients the email leg was actually called for —
+   * verified address, subscriber switch on, SMTP on — so `0` on a broadcast with
+   * `payload.emailEnabled` says the channel never fired (typically SMTP off),
+   * which is exactly the state that used to look identical to "all letters
+   * sent". `emailSent` is written one letter at a time by the mail worker when
+   * SMTP accepts it, so it can trail the attempts by the few seconds a letter
+   * spends in the queue — it is delivery, not enqueue.
+   */
+  readonly emailAttempted: number;
+  readonly emailSent: number;
+  /**
    * Recipients still awaiting dispatch, COUNTED rather than derived.
    *
    * The panel used to compute it as `total - success - failed`, which assumes

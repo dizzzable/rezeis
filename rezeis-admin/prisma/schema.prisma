@@ -1535,6 +1535,11 @@ model User {
   name                           String    @default("") @map("name")
   role                           UserRole  @default(USER) @map("role")
   language                       Locale    @default(EN) @map("language")
+  /// The subscriber's own light/dark choice, when the operator allows one
+  /// (`themeModePolicy: 'user-selectable'`). `NULL` = never chosen: the
+  /// cabinet's per-browser copy is the only record, as it was before this
+  /// column. Written by `PATCH /internal/user/theme-mode` from the cabinet.
+  themeMode                      String?   @map("theme_mode")
   personalDiscount               Int       @default(0) @map("personal_discount")
   purchaseDiscount               Int       @default(0) @map("purchase_discount")
   points                         Int       @default(0) @map("points")
@@ -2970,6 +2975,15 @@ model Broadcast {
   totalCount       Int               @default(0) @map("total_count")
   successCount     Int               @default(0) @map("success_count")
   failedCount      Int               @default(0) @map("failed_count")
+  /// The email leg's own tally, independent of the Telegram counters above.
+  /// `email_attempted` is written per delivery batch (recipients with a verified
+  /// address the letter was handed to the mail path for); `email_sent` is
+  /// written by the mail worker, one per letter SMTP ACCEPTED — never by the
+  /// batch, whose `send()` only enqueues. Together they are the
+  /// «писем: отправлено N из M» line: the panel had no way to tell fifty letters
+  /// queued from zero, so a broadcast with SMTP off still looked delivered.
+  emailAttempted   Int               @default(0) @map("email_attempted")
+  emailSent        Int               @default(0) @map("email_sent")
   /// Admin user id (cuid) who created the draft.
   createdBy        String?           @map("created_by")
   /// When a scheduled send is due; null for an immediate one.

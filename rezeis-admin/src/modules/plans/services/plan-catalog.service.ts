@@ -13,9 +13,11 @@ import {
   PlanCatalogPlanInterface,
   PlanCatalogPriceInterface,
   PlanCatalogQueryContextInterface,
+  PlanCatalogSecondPartInterface,
 } from '../interfaces/plan-catalog.interface';
 import { isGatewayAvailableForChannel } from '../utils/purchase-gateway-policy.util';
 import { PLAN_INCLUDE, PlanRecord } from '../utils/plan-record.util';
+import { readPlanSecondPart } from '../utils/plan-second-part.util';
 import { getSupportedPaymentAssets } from '../utils/supported-payment-assets.util';
 import { readTrialSettings } from '../utils/trial-settings.util';
 import {
@@ -255,51 +257,64 @@ export class PlanCatalogService {
       trafficLimit: plan.trafficLimit,
       deviceLimit: plan.deviceLimit,
       trafficLimitStrategy: plan.trafficLimitStrategy,
+      // The second part's TRAFFIC AND CAPTIONS only — `readPlanSecondPart`
+      // reads the stored part, and `mapCatalogSecondPart` drops its squads.
+      secondPart: mapCatalogSecondPart(readPlanSecondPart(plan.secondPart)),
       // `plan.internalSquads` and `plan.externalSquad` are deliberately NOT
       // copied — see the note on `PlanCatalogPlanInterface`. The key set of
       // this object is pinned by a test, so adding a field here is a decision
       // someone has to make on purpose rather than by autocomplete.
       isTrial: plan.availability === PlanAvailability.TRIAL,
       trialFree: readTrialSettings(plan.trialSettings).free,
-      durations: plan.durations.map((duration) => {
-        const prices = isFreeTrial
-          ? []
-          : gateways
-              .map((gateway) =>
-                this.mapCatalogPrice({
-                  gateway,
-                  durationPrices: duration.prices,
-                  userContext,
-                  planId: plan.id,
-                }),
-              )
-              .filter((value): value is PlanCatalogPriceInterface => value !== null);
-        return {
-          id: duration.id,
-          days: duration.days,
-          prices,
-          cashbackPoints: this.resolveCashbackPoints({
-            plan,
-            duration,
+      // ── A RETIRED TERM IS NOT FOR SALE ──────────────────────────────────
+      //
+      // `PlanDuration.isActive` is written by the plan editor now, so it has to
+      // mean something here: a term switched off leaves the card and the
+      // cabinet's picker while its prices stay in the row — which is the whole
+      // reason for a flag instead of a delete.
+      durations: plan.durations
+        .filter((duration) => duration.isActive)
+        .map((duration) => {
+          const prices = isFreeTrial
+            ? []
+            : gateways
+                .map((gateway) =>
+                  this.mapCatalogPrice({
+                    gateway,
+                    durationPrices: duration.prices,
+                    userContext,
+                    planId: plan.id,
+                  }),
+                )
+                .filter((value): value is PlanCatalogPriceInterface => value !== null);
+          return {
+            id: duration.id,
+            days: duration.days,
             prices,
-            userContext,
-            cashback: input.cashback,
-          }),
-        };
-      }),
+            cashbackPoints: this.resolveCashbackPoints({
+              plan,
+              duration,
+              prices,
+              userContext,
+              cashback: input.cashback,
+            }),
+          };
+        }),
       // Gateway-independent display prices: every configured duration price,
       // so the catalog card shows "от X" even with no active gateway. Checkout
       // still relies on the gateway-aware `durations[].prices` above. Free
       // trials carry no price (claimed, not bought).
       displayPrices: isFreeTrial
         ? []
-        : plan.durations.flatMap((duration) =>
-            duration.prices.map((price) => ({
-              currency: price.currency,
-              price: price.price.toString(),
-              days: duration.days,
-            })),
-          ),
+        : plan.durations
+            .filter((duration) => duration.isActive)
+            .flatMap((duration) =>
+              duration.prices.map((price) => ({
+                currency: price.currency,
+                price: price.price.toString(),
+                days: duration.days,
+              })),
+            ),
     };
   }
 
@@ -395,4 +410,24 @@ export class PlanCatalogService {
       supportedPaymentAssets: getSupportedPaymentAssets(input.gateway.type),
     };
   }
+}
+
+/**
+ * A plan's second part, narrowed to what a customer may see.
+ *
+ * The stored part also carries `internalSquads` — the operator's own Remnawave
+ * squad identifiers — and this shape goes out on the PUBLIC catalog. Copying
+ * the part wholesale would put them back in the open, which is exactly what the
+ * first part's note above forbids; so the projection is explicit and by field.
+ */
+function mapCatalogSecondPart(
+  part: ReturnType<typeof readPlanSecondPart>,
+): PlanCatalogSecondPartInterface | null {
+  if (part === null) return null;
+  return {
+    trafficLimit: part.trafficLimit,
+    primaryLabel: part.primaryLabel,
+    serverLabel: part.serverLabel,
+    shownInApp: part.shownInApp,
+  };
 }

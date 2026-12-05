@@ -157,9 +157,15 @@ export function PlanForm({ plan, onSubmit, isLoading }: Props) {
   const [cashbackPercent, setCashbackPercent] = useState(initialDraft.cashbackPercent)
 
   const [durations, setDurations] = useState<
-    { days: string; cashbackPoints: string; prices: { currency: string; price: string }[] }[]
+    {
+      days: string
+      isActive: boolean
+      cashbackPoints: string
+      prices: { currency: string; price: string }[]
+    }[]
   >(initialDraft.durations.map((d) => ({
     days: d.days,
+    isActive: d.isActive,
     cashbackPoints: d.cashbackPoints,
     prices: d.prices.map((p) => ({ currency: p.currency, price: p.price })),
   })))
@@ -249,7 +255,12 @@ export function PlanForm({ plan, onSubmit, isLoading }: Props) {
   const addDuration = () => {
     setDurations([
       ...durations,
-      { days: '30', cashbackPoints: '', prices: [{ currency: 'RUB', price: '0' }] },
+      {
+        days: '30',
+        isActive: true,
+        cashbackPoints: '',
+        prices: [{ currency: 'RUB', price: '0' }],
+      },
     ])
   }
 
@@ -750,6 +761,27 @@ export function PlanForm({ plan, onSubmit, isLoading }: Props) {
                     <FieldError message={formErrors[`durations.${dIdx}.cashbackPoints`]} />
                   </div>
                 )}
+              </div>
+              {/* A term on sale or retired. Retiring keeps its prices and the
+                  history of everyone who bought it — the catalog stops offering
+                  it and the cabinet stops listing it — where deleting the row
+                  would take both and could not be undone. */}
+              <div className="flex items-center gap-2">
+                <Switch
+                  id={`duration-active-${dIdx}`}
+                  checked={duration.isActive}
+                  onCheckedChange={(checked) => {
+                    const updated = [...durations]
+                    updated[dIdx] = { ...updated[dIdx], isActive: checked }
+                    setDurations(updated)
+                  }}
+                  aria-label={t('planForm.durationActiveAria', { index: dIdx + 1 })}
+                />
+                <Label htmlFor={`duration-active-${dIdx}`} className="text-xs">
+                  {duration.isActive
+                    ? t('planForm.durationActive')
+                    : t('planForm.durationRetired')}
+                </Label>
               </div>
               {durations.length > 1 ? (
                 <Button
@@ -1258,12 +1290,22 @@ function createInitialPlanDraft(plan?: PlanInput): PlanFormDraft {
     cashbackPercent: integerFieldValue(plan?.cashbackPercent),
     durations: plan?.durations?.map((duration) => ({
       days: duration.days.toString(),
+      // A plan from an API that predates the field has every term on sale —
+      // the column's own default, which is what the mapper always sent.
+      isActive: duration.isActive ?? true,
       cashbackPoints: integerFieldValue(duration.cashbackPoints),
       prices: duration.prices.map((price) => ({
         currency: price.currency,
         price: price.price.toString(),
       })),
-    })) ?? [{ days: '30', cashbackPoints: '', prices: [{ currency: 'RUB', price: '299' }] }],
+    })) ?? [
+      {
+        days: '30',
+        isActive: true,
+        cashbackPoints: '',
+        prices: [{ currency: 'RUB', price: '299' }],
+      },
+    ],
   }
 }
 

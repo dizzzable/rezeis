@@ -35,15 +35,18 @@ function buildService(prisma: unknown): InternalUserEdgeService {
 
 describe('InternalUserEdgeService activity feed', () => {
   it('lists recent notifications for the resolved Telegram user', async () => {
-    const state = createState({ userId: 'user-1' });
+    // `unreadCount` is also what the double's `count()` answers, and the feed
+    // now reports `total` from that same count.
+    const state = createState({ userId: 'user-1', unreadCount: 1 });
     const service = buildService(createPrismaDouble(state));
 
-    const result = await service.listNotifications('12345');
+    const result = await service.listNotifications({ reference: '12345' });
 
     assert.deepStrictEqual(state.userFindCalls, [{ where: { telegramId: BigInt(12345) }, select: { id: true } }]);
     assert.deepStrictEqual(state.notificationFindManyCalls, [
-      { where: { userId: 'user-1' }, orderBy: { createdAt: 'desc' }, take: 50 },
+      { where: { userId: 'user-1' }, orderBy: { createdAt: 'desc' }, skip: 0, take: 50 },
     ]);
+    assert.deepStrictEqual(state.notificationCountCalls, [{ where: { userId: 'user-1' } }]);
     assert.deepStrictEqual(result, {
       notifications: [
         {
@@ -54,7 +57,37 @@ describe('InternalUserEdgeService activity feed', () => {
           createdAt: '2026-04-20T00:00:00.000Z',
         },
       ],
+      total: 1,
+      page: 1,
+      limit: 50,
     });
+  });
+
+  it('pages the notification feed instead of stopping after fifty rows', async () => {
+    const state = createState({ userId: 'user-1', unreadCount: 120 });
+    const service = buildService(createPrismaDouble(state));
+
+    const result = await service.listNotifications({ reference: '12345', page: 3, limit: 20 });
+
+    assert.deepStrictEqual(state.notificationFindManyCalls, [
+      { where: { userId: 'user-1' }, orderBy: { createdAt: 'desc' }, skip: 40, take: 20 },
+    ]);
+    assert.equal(result.total, 120);
+    assert.equal(result.page, 3);
+    assert.equal(result.limit, 20);
+  });
+
+  it('clamps a page size the cabinet should not have asked for', async () => {
+    const state = createState({ userId: 'user-1' });
+    const service = buildService(createPrismaDouble(state));
+
+    const result = await service.listNotifications({ reference: '12345', limit: 100_000 });
+
+    assert.equal(result.limit, 100);
+    assert.equal(
+      (state.notificationFindManyCalls[0] as { take?: number } | undefined)?.take,
+      100,
+    );
   });
 
   it('returns unread counts and marks all unread notifications read', async () => {
@@ -101,14 +134,16 @@ describe('InternalUserEdgeService activity feed', () => {
     assert.deepStrictEqual(state.notificationUpdateCalls, []);
   });
 
-  it('lists recent transactions for the resolved user', async () => {
+  it('lists recent transactions for the resolved user, one page at a time', async () => {
     const state = createState({ userId: 'user-1' });
     const service = buildService(createPrismaDouble(state));
 
-    const result = await service.listTransactions('12345');
+    const result = await service.listTransactions({ reference: '12345' });
 
+    // No page asked for is page one of the size this endpoint always answered
+    // with, and `total` says whether another page exists.
     assert.deepStrictEqual(state.transactionFindManyCalls, [
-      { where: { userId: 'user-1' }, orderBy: { createdAt: 'desc' }, take: 50 },
+      { where: { userId: 'user-1' }, orderBy: { createdAt: 'desc' }, skip: 0, take: 50 },
     ]);
     assert.deepStrictEqual(result, {
       transactions: [
@@ -122,10 +157,15 @@ describe('InternalUserEdgeService activity feed', () => {
           currency: Currency.USD,
           amount: '8.00',
           title: 'Plan X',
+          checkoutUrl: null,
+          receiptUuid: null,
           createdAt: '2026-04-20T00:00:00.000Z',
           updatedAt: '2026-04-20T00:00:00.000Z',
         },
       ],
+      total: 1,
+      page: 1,
+      limit: 50,
     });
   });
 
@@ -329,6 +369,9 @@ function createPrismaDouble(state: ReturnType<typeof createState>) {
         state.transactionFindManyCalls.push(args);
         return [createTransaction()];
       },
+      // The page's `total`: the payment history pages now, so the ledger is
+      // counted under the SAME filter as the page it answers.
+      count: async () => 1,
     },
     subscription: {
       findMany: async (args: unknown) => {
@@ -414,6 +457,9 @@ function createTransaction() {
     currency: Currency.USD,
     amount: { toString: (): string => '8.00' },
     planSnapshot: { name: 'Plan X' },
+    // Settled and receiptless: no invoice left to reopen, no «Мой налог» filed.
+    checkoutUrl: null,
+    gatewayData: null,
     createdAt: new Date('2026-04-20T00:00:00.000Z'),
     updatedAt: new Date('2026-04-20T00:00:00.000Z'),
   };

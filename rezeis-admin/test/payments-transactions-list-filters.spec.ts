@@ -439,4 +439,131 @@ describe('PaymentsTransactionsService.listTransactions filters', () => {
       refundedAt: null,
     });
   });
+
+  it('narrows to the payments money was given back for, and to those waiting for an operator', async () => {
+    const { service, findManyCalls, countCalls } = harness();
+
+    await service.listTransactions({ refunded: true, needsReview: true });
+
+    // Both are JSONB markers on `gateway_data`, not statuses: a refunded
+    // payment is CANCELED exactly like an abandoned checkout.
+    //
+    // `not: ''` is the "key is present" test that behaves: PostgreSQL's `<> ''`
+    // is NULL — and so false — where the path is absent, which is every
+    // payment nobody refunded. `equals: true` is strict, so a truthy leftover
+    // string never puts a payment into the operator queue.
+    const expected: Prisma.TransactionWhereInput = {
+      AND: [
+        { gatewayData: { path: ['refundReversedAt'], not: '' } },
+        { gatewayData: { path: ['paymentNeedsManualReview'], equals: true } },
+      ],
+    };
+    assert.deepStrictEqual(findManyCalls[0]?.where, expected);
+    // The count must describe the same set: a paged list whose total ignores
+    // the filter shows pages beyond the end.
+    assert.deepStrictEqual(countCalls[0]?.where, expected);
+  });
+
+  it('adds no marker filter when neither of the two is asked for', async () => {
+    const { service, findManyCalls } = harness();
+
+    await service.listTransactions({ refunded: false, needsReview: false });
+
+    assert.deepStrictEqual(findManyCalls[0]?.where, {});
+  });
+
+  it('reads the refund and the operator-review marks off gateway_data, or says null', async () => {
+    const refunded = row({
+      status: TransactionStatus.CANCELED,
+      gatewayData: {
+        refundReversedAt: '2026-09-02T09:00:00.000Z',
+        refundedAmountTotal: '299.00',
+        refunds: [{ refundId: 'refund-1', amount: '299.00', at: '2026-09-02T08:59:00.000Z' }],
+      },
+    });
+    const reviewing = row({
+      status: TransactionStatus.PENDING,
+      gatewayData: {
+        paymentNeedsManualReview: true,
+        providerStatus: 'wrong_amount',
+        amountMismatchAt: '2026-09-03T10:00:00.000Z',
+        notifiedAmount: '99.00',
+      },
+    });
+    const refused = row({
+      id: 'cmfk2x9pq0012abcd1234efgh',
+      status: TransactionStatus.PENDING,
+      gatewayData: {
+        paymentNeedsManualReview: true,
+        providerVerificationReason: 'YOOKASSA_REPORTS_CANCELED',
+      },
+    });
+    const ordinary = row({
+      id: 'cmfk2x9pq0013abcd1234efgh',
+      status: TransactionStatus.CANCELED,
+      gatewayData: { providerStatus: 'CANCELED' },
+    });
+    const { service } = harness({ rows: [refunded, reviewing, refused, ordinary] });
+
+    const { items } = await service.listTransactions({});
+
+    assert.deepStrictEqual(items[0]?.refund, {
+      refundedAt: '2026-09-02T09:00:00.000Z',
+      refundedTotal: '299.00',
+      refunds: [{ refundId: 'refund-1', amount: '299.00', at: '2026-09-02T08:59:00.000Z' }],
+      declinedAt: null,
+      declinedRefundId: null,
+      providerStatus: null,
+      checkedAt: null,
+    });
+    assert.equal(items[0]?.manualReview, null);
+    assert.deepStrictEqual(items[1]?.manualReview, {
+      reason: 'AMOUNT_MISMATCH',
+      amountMismatchAt: '2026-09-03T10:00:00.000Z',
+      notifiedAmount: '99.00',
+      providerStatus: 'wrong_amount',
+      providerVerificationReason: null,
+    });
+    assert.deepStrictEqual(items[2]?.manualReview, {
+      reason: 'PROVIDER_NOT_CONFIRMED',
+      amountMismatchAt: null,
+      notifiedAmount: null,
+      providerStatus: null,
+      providerVerificationReason: 'YOOKASSA_REPORTS_CANCELED',
+    });
+    // An abandoned checkout is CANCELED and is NOT a refund.
+    assert.equal(items[3]?.refund, null);
+    assert.equal(items[3]?.manualReview, null);
+  });
+
+  it('carries the declined refund and the watch’s last question to the panel', async () => {
+    // A full Platega refund that never went through: the panel booked the money
+    // as back, the watch found it had not, and the refund was taken off the
+    // ledger — the card on the payment needs all of that.
+    const declined = row({
+      status: TransactionStatus.CANCELED,
+      gatewayData: {
+        refundReversedAt: '2026-12-04T09:00:00.000Z',
+        refundedAmountTotal: '0.00',
+        refunds: [],
+        refundDeclinedAt: '2026-12-05T09:00:00.000Z',
+        refundDeclinedId: 'refund-op-9',
+        plategaRefundStatus: 'CONFIRMED',
+        plategaRefundCheckedAt: '2026-12-05T09:00:00.000Z',
+      },
+    });
+    const { service } = harness({ rows: [declined] });
+
+    const { items } = await service.listTransactions({});
+
+    assert.deepStrictEqual(items[0]?.refund, {
+      refundedAt: '2026-12-04T09:00:00.000Z',
+      refundedTotal: '0.00',
+      refunds: [],
+      declinedAt: '2026-12-05T09:00:00.000Z',
+      declinedRefundId: 'refund-op-9',
+      providerStatus: 'CONFIRMED',
+      checkedAt: '2026-12-05T09:00:00.000Z',
+    });
+  });
 });

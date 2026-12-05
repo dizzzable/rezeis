@@ -27,7 +27,7 @@
  * proving anything.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 
 import { api } from '@/lib/api'
 import { renderWithProviders } from '@/test/test-utils'
@@ -210,5 +210,52 @@ describe('the broadcast preview shows what is delivered, not the pack artwork', 
     // all, so it was right by accident and wrong in the specs above. Pinning
     // the question makes the right answer here a consequence of asking it.
     expect(get).toHaveBeenCalledWith('/admin/bot-config/emoji-studio')
+  })
+})
+
+describe('the preview draws the HTML the compose form promises', () => {
+  /**
+   * The compose hint promises `<b>`, `<i>` and `<a>`, Telegram renders them,
+   * and this preview — the one screen an operator checks before a send —
+   * printed them literally. `renderHtml` is opt-in because the same component
+   * previews fields where the tags are not markup.
+   */
+  it('draws bold, italic and a link instead of printing the tags', async () => {
+    mockCatalog([], true)
+    renderWithProviders(
+      <RenderedCopyPreview
+        value={'<b>Bold</b> and <i>italic</i> and <a href="https://example.test">link</a>'}
+        renderHtml
+      />,
+    )
+
+    const preview = screen.getByTestId('rendered-copy-preview')
+    const bold = await within(preview).findByText('Bold')
+    expect(bold).toHaveStyle({ fontWeight: '600' })
+    expect(within(preview).getByText('italic')).toHaveStyle({ fontStyle: 'italic' })
+    expect(within(preview).getByText('link')).toHaveStyle({ textDecoration: 'underline' })
+
+    // The falsifier: the tags themselves must not be readable anywhere.
+    expect(preview.textContent).not.toContain('<b>')
+    expect(preview.textContent).not.toContain('</b>')
+  })
+
+  it('turns <br> into a newline and leaves a tag it does not know as text', async () => {
+    mockCatalog([], true)
+    renderWithProviders(
+      <RenderedCopyPreview value={'a<br>b<script>alert(1)</script>'} renderHtml />,
+    )
+
+    const preview = screen.getByTestId('rendered-copy-preview')
+    // Waits for the catalog: until it lands the preview shows the copy as
+    // written, so a bare assertion here would race the fetch and prove nothing.
+    await waitFor(() => expect(preview.textContent).toBe('a\nb<script>alert(1)</script>'))
+  })
+
+  it('still prints the tags when renderHtml is off', async () => {
+    mockCatalog([], true)
+    renderWithProviders(<RenderedCopyPreview value={'<b>Bold</b>'} />)
+    const preview = screen.getByTestId('rendered-copy-preview')
+    expect(preview).toHaveTextContent('<b>Bold</b>')
   })
 })

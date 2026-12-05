@@ -36,6 +36,7 @@ import { remnawaveApi, type RemnawaveNode } from '../remnawave-api'
 import { NodeFlag } from '../remnawave-flags'
 import { KEYS } from '../remnawave-query-keys'
 import { formatBytes, formatUptime, stripCountryPrefix } from '../remnawave-utils'
+import { activeLocale } from '@/lib/utils'
 import { MetricBar } from '../shared/metric-bar'
 import { StatusDot } from '../shared/status-dot'
 
@@ -138,16 +139,37 @@ function NodeRow({ node, pending, onEnable, onDisable, onRestart, onResetTraffic
   const { t } = useTranslation()
   const [menuOpen, setMenuOpen] = useState(false)
 
-  const status: 'online' | 'offline' | 'disabled' = node.isDisabled ? 'disabled' : node.isConnected ? 'online' : 'offline'
+  // `isConnecting` is part of the panel's own state and was ignored here: a
+  // node the panel cannot reach YET was drawn as plain offline, and one that is
+  // re-establishing a lost connection looked dead.
+  const status: 'online' | 'offline' | 'disabled' | 'connecting' = node.isDisabled
+    ? 'disabled'
+    : node.isConnecting
+      ? 'connecting'
+      : node.isConnected
+        ? 'online'
+        : 'offline'
   const statusLabel =
     status === 'online'
       ? t('remnaWavePage.nodes.statusOnline')
-      : status === 'offline'
-        ? t('remnaWavePage.nodes.statusOffline')
-        : t('remnaWavePage.nodes.statusDisabled')
+      : status === 'connecting'
+        ? t('remnaWavePage.nodes.statusConnecting')
+        : status === 'offline'
+          ? t('remnaWavePage.nodes.statusOffline')
+          : t('remnaWavePage.nodes.statusDisabled')
+
+  // The panel's own explanation of the last status change, when it gave one —
+  // "Node is not reachable", a TLS error, a version mismatch. It is the only
+  // place the REASON a node fell over is ever written down.
+  const statusMessage = node.lastStatusMessage
+  const statusChange =
+    node.lastStatusChange !== null && !Number.isNaN(Date.parse(node.lastStatusChange))
+      ? new Date(node.lastStatusChange).toLocaleString(activeLocale())
+      : null
 
   const usedBytes = node.trafficUsedBytes ?? 0
   const limitBytes = node.trafficLimitBytes ?? 0
+  const trafficNotTracked = node.isTrafficTrackingActive === false
 
   return (
     <TableRow className="text-sm">
@@ -156,20 +178,47 @@ function NodeRow({ node, pending, onEnable, onDisable, onRestart, onResetTraffic
           <NodeFlag code={node.countryCode} title={node.countryCode} />
           <div className="min-w-0">
             <p className="truncate font-medium">{stripCountryPrefix(node.name, node.countryCode)}</p>
-            {node.tags.length > 0 ? (
-              <div className="mt-0.5 flex flex-wrap gap-1">
-                {node.tags.map((tag) => (
-                  <Badge key={tag} variant="secondary" className="px-1.5 text-[10px] font-normal">
-                    {tag}
-                  </Badge>
-                ))}
-              </div>
-            ) : null}
+            <div className="mt-0.5 flex flex-wrap items-center gap-1">
+              {node.consumptionMultiplier !== 1 ? (
+                <Badge
+                  variant="outline"
+                  className="px-1.5 text-[10px] font-normal tabular-nums"
+                  title={t('remnaWavePage.nodes.multiplierHint')}
+                >
+                  ×{node.consumptionMultiplier}
+                </Badge>
+              ) : null}
+              {trafficNotTracked ? (
+                <Badge variant="outline" className="px-1.5 text-[10px] font-normal text-muted-foreground">
+                  {t('remnaWavePage.nodes.trafficNotTracked')}
+                </Badge>
+              ) : null}
+              {node.tags.map((tag) => (
+                <Badge key={tag} variant="secondary" className="px-1.5 text-[10px] font-normal">
+                  {tag}
+                </Badge>
+              ))}
+            </div>
           </div>
         </div>
       </TableCell>
       <TableCell>
-        <StatusDot status={status} label={statusLabel} />
+        <div className="min-w-0 space-y-0.5">
+          {/* A connecting node is amber, not a dead grey: the panel is still
+              working on it, and its own word for this state is "connecting". */}
+          <StatusDot status={status === 'connecting' ? 'warning' : status} label={statusLabel} />
+          {statusMessage ? (
+            <p
+              className="max-w-[220px] truncate text-[10px] text-muted-foreground"
+              title={statusChange !== null ? `${statusMessage} · ${statusChange}` : statusMessage}
+            >
+              {statusMessage}
+            </p>
+          ) : null}
+          {statusChange !== null ? (
+            <p className="text-[10px] text-muted-foreground/70">{statusChange}</p>
+          ) : null}
+        </div>
       </TableCell>
       <TableCell className="font-mono text-xs text-muted-foreground">
         {node.address}{node.port ? `:${node.port}` : ''}
@@ -180,6 +229,11 @@ function NodeRow({ node, pending, onEnable, onDisable, onRestart, onResetTraffic
         ) : (
           <span className="text-xs tabular-nums text-muted-foreground">{formatBytes(usedBytes)}</span>
         )}
+        {node.notifyPercent !== null ? (
+          <p className="mt-0.5 text-[10px] text-muted-foreground/70">
+            {t('remnaWavePage.nodes.notifyAt', { percent: node.notifyPercent })}
+          </p>
+        ) : null}
       </TableCell>
       <TableCell className="text-right tabular-nums">{node.usersOnline}</TableCell>
       <TableCell className="text-right text-xs text-muted-foreground">{formatUptime(node.xrayUptime)}</TableCell>

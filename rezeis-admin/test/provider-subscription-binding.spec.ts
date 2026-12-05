@@ -82,6 +82,12 @@ function plan(id: string, price: string, extra: Record<string, unknown> = {}): R
         id: `${id}-30`,
         planId: id,
         days: 30,
+        // `PlanDuration.isActive` gates a term out of the quote now that the
+        // plan editor can retire one. A fixture without it reads as a retired
+        // term (the quote filters on the flag), and every checkout below then
+        // refuses with `PAYMENT_DRAFT_PLAN_NOT_AVAILABLE`. The column is NOT
+        // NULL, default ON: a real row says `true` unless it was switched off.
+        isActive: true,
         prices: [{ id: `${id}-rub`, planDurationId: `${id}-30`, currency: Currency.RUB, price: { toString: () => price } }],
       },
     ],

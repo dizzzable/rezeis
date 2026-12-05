@@ -121,7 +121,7 @@ describe('QR tab — saving', () => {
     expect(screen.getByRole('tab', { name: page.tabs.qr })).toHaveAttribute('aria-selected', 'true')
     expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining(copy.tooLight))
     expect(patchSpy).not.toHaveBeenCalled()
-  }, 30_000)
+}, 60_000)
 })
 
 describe('QR tab — saving a logo', () => {

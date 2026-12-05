@@ -313,6 +313,11 @@ describe('PlansAdminService', () => {
         create: [
           {
             days: 30,
+            // A duration create now states `isActive` explicitly: the plan
+            // editor can retire a term, and the builder defaults the flag to ON
+            // for a term that says nothing (the column's own default, and what
+            // every writer before the flag existed produced).
+            isActive: true,
             cashbackPoints: null,
             prices: {
               create: [{ currency: 'USD', price: '9.99' }],
@@ -365,6 +370,12 @@ describe('PlansAdminService', () => {
               {
                 id: 'duration-1',
                 days: 30,
+                // A term the operator retired: the update below states no
+                // durations at all, so the normalizer re-creates the stored
+                // ones. The flag has to travel with them — dropping it would
+                // switch this term back on at the next save of an unrelated
+                // field — so the expectation at the bottom keeps `false`.
+                isActive: false,
                 cashbackPoints: null,
                 prices: [{ currency: 'USD', price: { toString: (): string => '9.99' } }],
               },
@@ -470,6 +481,12 @@ describe('PlansAdminService', () => {
         create: [
           {
             days: 30,
+            // Carried through a re-write of the term list: the update states no
+            // durations, so the normalizer re-creates the stored ones and logs
+            // the flag with them. The stored term is retired, so this is
+            // `false` — the flag followed the row instead of defaulting to ON,
+            // which is what would silently put a retired term back on sale.
+            isActive: false,
             cashbackPoints: null,
             prices: {
               create: [{ currency: 'USD', price: '9.99' }],

@@ -64,6 +64,24 @@ describe('filtersToApiParams', () => {
     expect(params.get('offset')).toBe('two')
   })
 
+  it('sends the refund and operator-review narrowings only when they are on', () => {
+    const on = filtersToApiParams({ ...EMPTY_PAYMENTS_FILTERS, refunded: 'true', needsReview: 'true' }, 50)
+    expect(on.get('refunded')).toBe('true')
+    expect(on.get('needsReview')).toBe('true')
+
+    const off = filtersToApiParams({ ...EMPTY_PAYMENTS_FILTERS, refunded: 'false' }, 50)
+    expect(off.has('refunded')).toBe(false)
+    expect(off.has('needsReview')).toBe(false)
+  })
+
+  it('reads the two narrowings back out of a pasted link, and counts them as active filters', () => {
+    const filters = filtersFromSearchParams(new URLSearchParams({ refunded: 'true' }))
+    expect(filters.refunded).toBe('true')
+    expect(hasActiveFilters(filters)).toBe(true)
+    // …and "all" is not a filter.
+    expect(hasActiveFilters(filtersFromSearchParams(new URLSearchParams({ refunded: '' })))).toBe(false)
+  })
+
   it('turns picked days into the first and last instant of those days, locally', () => {
     const params = filtersToApiParams(
       { ...EMPTY_PAYMENTS_FILTERS, dateFrom: '2026-09-01', dateTo: '2026-09-18' },

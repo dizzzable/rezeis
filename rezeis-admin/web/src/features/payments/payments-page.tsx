@@ -2,10 +2,10 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useTranslation } from 'react-i18next'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router'
-import { PanelRightOpen, X } from 'lucide-react'
+import { Download, Loader2, PanelRightOpen, X } from 'lucide-react'
+import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { activeLocale, truncate } from '@/lib/utils'
-import { expectArray } from '@/lib/api-utils'
 import { adminQueryKeys } from '@/lib/admin-query-keys'
 import { getErrorMessage } from '@/lib/http-errors'
 import { Card, CardContent } from '@/components/ui/card'
@@ -19,14 +19,12 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { DatePicker } from '@/components/ui/date-picker'
-import { PermissionGate } from '@/features/rbac'
+import { PermissionGate, useHasPermission } from '@/features/rbac'
+import { downloadCsv } from '@/features/partners/csv-download'
 
 import { HUB_TABS } from '@/components/layout/admin-nav-config'
 import { useTabSync } from '@/lib/use-tab-sync'
-import { ReconciliationHealthCard } from './reconciliation-health-card'
-import { WebhookReplayControl } from './webhook-replay-control'
-import { PermissionRequiredNotice } from './permission-required-notice'
-import { paymentsRoutePermissions, useRouteAccess } from './payments-route-permissions'
+import { WebhooksTab } from './webhooks-tab'
 import { PaymentDetailsSheet } from './payment-details-sheet'
 import { DelayGrantBadge } from './delay-grant'
 import { WithheldBadge } from './withheld-conversion'
@@ -35,10 +33,12 @@ import {
   PARTNER_BALANCE_GATEWAY,
   formatPaymentAmount,
   gatewayLabel,
+  isRefunded,
+  manualReviewReasonKey,
   readTransactionsList,
   statusVariant,
+  type TransactionRow,
   type TransactionsList,
-  type WebhookEventRow,
 } from './payment-records'
 import {
   EMPTY_PAYMENTS_FILTERS,
@@ -361,7 +361,7 @@ function TransactionsTab({
       {/* Filters */}
       <Card>
         <CardContent className="pt-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
             <div className="space-y-1 lg:col-span-2 xl:col-span-1">
               <Label htmlFor="payments-filter-reference" className="text-xs">{t('paymentsPage.filters.search')}</Label>
               <AddressSearchInput
@@ -417,6 +417,36 @@ function TransactionsTab({
               </Select>
             </div>
             <div className="space-y-1">
+              <Label className="text-xs">{t('paymentsPage.filters.refunded')}</Label>
+              <Select
+                value={filters.refunded === 'true' ? 'true' : ALL}
+                onValueChange={(v) => setFilters({ refunded: v === ALL ? '' : v, page: '' })}
+              >
+                <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.refunded')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
+                  <SelectItem value="true">{t('paymentsPage.filters.refundedOnly')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">{t('paymentsPage.filters.needsReview')}</Label>
+              <Select
+                value={filters.needsReview === 'true' ? 'true' : ALL}
+                onValueChange={(v) => setFilters({ needsReview: v === ALL ? '' : v, page: '' })}
+              >
+                <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.needsReview')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
+                  <SelectItem value="true">{t('paymentsPage.filters.needsReviewOnly')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
               <Label className="text-xs">{t('paymentsPage.filters.dateFrom')}</Label>
               <DatePicker
                 value={dayToDate(filters.dateFrom)}
@@ -458,15 +488,18 @@ function TransactionsTab({
           )}
           <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
             <span>{isError ? '' : t('paymentsPage.filters.totalResults', { count: total })}</span>
-            {hasActiveFilters(filters) && (
-              <button
-                type="button"
-                className="text-primary hover:underline"
-                onClick={() => setFilters(EMPTY_PAYMENTS_FILTERS)}
-              >
-                {t('paymentsPage.filters.reset')}
-              </button>
-            )}
+            <div className="flex items-center gap-3">
+              <ExportCsvButton filters={filters} />
+              {hasActiveFilters(filters) && (
+                <button
+                  type="button"
+                  className="text-primary hover:underline"
+                  onClick={() => setFilters(EMPTY_PAYMENTS_FILTERS)}
+                >
+                  {t('paymentsPage.filters.reset')}
+                </button>
+              )}
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -565,6 +598,27 @@ function TransactionsTab({
                         {/* COMPLETED for 0 because the first SBP charge waits:
                             without the mark this row reads as a free purchase. */}
                         {tx.delayGrant ? <DelayGrantBadge grant={tx.delayGrant} /> : null}
+                        {/* CANCELED covers a refund and an abandoned checkout:
+                            this is what tells them apart. */}
+                        {isRefunded(tx) ? (
+                          <Badge variant="secondary" title={t('paymentsPage.refund.badgeHint')}>
+                            {t('paymentsPage.refund.badge')}
+                          </Badge>
+                        ) : null}
+                        {/* A refund the provider declined: the panel had already
+                            booked it as money back, so the row must not read as
+                            a plain sale either. */}
+                        {tx.refund?.declinedAt ? (
+                          <Badge variant="warning" title={t('paymentsPage.refund.watch.badgeHint')}>
+                            {t('paymentsPage.refund.watch.badge')}
+                          </Badge>
+                        ) : null}
+                        {/* Waiting for an operator — the sweep never takes it. */}
+                        {tx.manualReview ? (
+                          <Badge variant="warning" title={t(manualReviewReasonKey(tx.manualReview))}>
+                            {t('paymentsPage.manualReview.badge')}
+                          </Badge>
+                        ) : null}
                       </div>
                     </TableCell>
                     <TableCell className="text-xs">{gatewayLabel(tx.gatewayType, t)}</TableCell>
@@ -657,124 +711,58 @@ function readPlanName(snapshot: unknown): string | null {
   return typeof name === 'string' && name.length > 0 ? name : null
 }
 
-function WebhooksTab({ onOpenPayment }: { readonly onOpenPayment: (reference: string) => void }) {
+/**
+ * The Payments list as a CSV file — the permission `payments:export`, which the
+ * Finance role has always carried and no screen ever used.
+ *
+ * The file is built by the server from the SAME filters the page is showing
+ * (`/admin/payments/transactions/export.csv`), so an operator exports exactly
+ * what they narrowed to. It is streamed there, so the file is not limited to a
+ * page.
+ */
+function ExportCsvButton({ filters }: { readonly filters: PaymentsFilters }) {
   const { t } = useTranslation()
-  // The tab renders behind the page's `payments:view` gate, but the list route
-  // is guarded by `payment_webhooks:view`
-  // (admin-payment-webhooks.controller.ts:30). Holding only the first got the
-  // operator through to a table whose body was empty because the request 403'd
-  // — indistinguishable from an inbox with nothing in it.
-  const canListEvents = useRouteAccess(paymentsRoutePermissions.webhookEvents)
+  const canExport = useHasPermission('payments', 'export')
+  const [busy, setBusy] = useState(false)
+  if (!canExport) return null
 
-  const { data, isLoading, isError } = useQuery<ReadonlyArray<WebhookEventRow>>({
-    queryKey: adminQueryKeys.payments.webhooks.all,
-    queryFn: async ({ signal }) =>
-      expectArray<WebhookEventRow>(
-        (await api.get('/admin/payments/webhooks/events?limit=30', { signal })).data,
-      ),
-    enabled: canListEvents,
-  })
-
-  const events = data ?? []
-  // Three outcomes, three sentences. The permission refusal is handled above;
-  // down here a request that WENT OUT either came back with rows, came back
-  // empty, or did not come back. Collapsing the last two is the convention
-  // `array-endpoint-unavailable.test.tsx` exists to enforce, and the
-  // empty-state row added below would otherwise have made it worse: before it,
-  // a failed load drew a bare header; with it, a failed load would state
-  // outright that no webhooks arrived.
-  const unavailable = isError || data === undefined
+  const exportNow = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      // No page: the file is every row the filter matches.
+      const params = filtersToApiParams(filters, 1)
+      params.delete('limit')
+      params.delete('offset')
+      await downloadCsv({
+        path: '/admin/payments/transactions/export.csv',
+        filename: 'payments.csv',
+        params: Object.fromEntries(params.entries()),
+      })
+      toast.success(t('paymentsPage.export.started'))
+    } catch (error) {
+      toast.error(getErrorMessage(error, t('paymentsPage.export.failed')))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
-    <div className="mt-4 space-y-4">
-      {/* Aggregate health of the very rows listed below: what came in, and
-          whether any of it is stuck unapplied. Served by
-          `/admin/payments/reconciliation/health`, which needs `payments:view`
-          — so it survives when the per-event list below does not, and the
-          refusal below explains that split rather than leaving the operator to
-          reconcile a populated card with an absent table. */}
-      <ReconciliationHealthCard />
-      {!canListEvents ? (
-        <PermissionRequiredNotice
-          permission={paymentsRoutePermissions.webhookEvents}
-          title={t('paymentsAccess.webhookEvents.title')}
-          description={t('paymentsAccess.webhookEvents.description')}
-        />
-      ) : isLoading ? (
-        <Skeleton className="h-48 w-full" />
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      className="h-7 text-xs"
+      disabled={busy}
+      onClick={() => void exportNow()}
+    >
+      {busy ? (
+        <Loader2 className="mr-1 h-3 w-3 animate-spin" aria-hidden="true" />
       ) : (
-        <Card>
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t('paymentsPage.webhooks.gateway')}</TableHead>
-                  <TableHead>{t('paymentsPage.webhooks.payment')}</TableHead>
-                  <TableHead>{t('paymentsPage.webhooks.providerEvent')}</TableHead>
-                  <TableHead>{t('paymentsPage.webhooks.status')}</TableHead>
-                  <TableHead>{t('paymentsPage.webhooks.date')}</TableHead>
-                  <TableHead className="text-right">
-                    {t('paymentsReconciliation.replay.columnActions')}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {unavailable ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
-                      {t('paymentsReconciliation.events.unavailable')}
-                    </TableCell>
-                  </TableRow>
-                ) : events.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
-                      {t('paymentsReconciliation.events.empty')}
-                    </TableCell>
-                  </TableRow>
-                ) : events.map((ev) => (
-                  <TableRow key={ev.id}>
-                    <TableCell className="text-xs">{gatewayLabel(ev.gatewayType, t)}</TableCell>
-                    <TableCell className="text-xs">
-                      <span className="inline-flex items-center gap-0.5">
-                        <CopyableId
-                          value={ev.paymentId}
-                          label={t('paymentsPage.webhooks.payment')}
-                          maxLength={ID_CELL_LENGTH}
-                          ellipsis="middle"
-                        />
-                        {ev.paymentId ? (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-6 w-6"
-                            aria-label={t('paymentsPage.webhooks.openPayment', { id: ev.paymentId })}
-                            title={t('paymentsPage.webhooks.openPayment', { id: ev.paymentId })}
-                            onClick={() => onOpenPayment(ev.paymentId)}
-                          >
-                            <PanelRightOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                          </Button>
-                        ) : null}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <CopyableId
-                        value={ev.providerEventId}
-                        label={t('paymentsPage.webhooks.providerEvent')}
-                        maxLength={16}
-                      />
-                    </TableCell>
-                    <TableCell><Badge variant="outline">{ev.status}</Badge></TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{new Date(ev.receivedAt).toLocaleString(activeLocale())}</TableCell>
-                    <TableCell className="text-right">
-                      <WebhookReplayControl event={ev} />
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+        <Download className="mr-1 h-3 w-3" aria-hidden="true" />
       )}
-    </div>
+      {t('paymentsPage.export.action')}
+    </Button>
   )
 }
+
+

@@ -135,7 +135,9 @@ export const en = {
       placeholderBodyEn: 'Same body for English-speaking users.',
       buttonsTitle: 'Notification buttons',
       buttonsHint:
-        'Buttons attach to the Telegram message. webApp targets deep-link the user into a cabinet route.',
+        'Buttons attach to the Telegram message. webApp targets deep-link the user into a cabinet route. They do not reach the cabinet feed or the email — those carry the title and body only.',
+      bannerTelegramOnly:
+        'The banner reaches Telegram only. The cabinet feed and the email carry the title and body with no picture.',
       addButton: 'Add button',
       removeButton: 'Remove',
       kind: 'Kind',

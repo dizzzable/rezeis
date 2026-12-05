@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, PromocodeRewardType } from '@prisma/client';
+import { Prisma, PromocodeAvailability, PromocodeRewardType } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { SystemEventsService, EVENT_TYPES } from '../../../common/services/system-events.service';
@@ -109,6 +109,11 @@ export class PromocodeLifecycleService {
     if (!isValidCode(normalizedCode)) {
       throw new BadRequestException('Promocode code is invalid');
     }
+    // «Кому доступен: только из списка» with an empty list is a code nobody can
+    // redeem — `PromocodeValidationService` refuses every caller because
+    // `[].some(...)` is false. The panel offered the choice and had no field to
+    // fill, so the operator created a dead campaign and could not tell.
+    assertAllowedTelegramIdsPresent(dto.availability, dto.allowedTelegramIds ?? []);
 
     // ── ONE SOURCE FOR WHAT THE CODE DOES ────────────────────────────────
     //
@@ -191,6 +196,18 @@ export class PromocodeLifecycleService {
     });
     if (existing === null) {
       throw new NotFoundException('Promocode not found');
+    }
+
+    // The same invariant `create` holds, on the state the PATCH would LEAVE
+    // behind — so a code cannot be moved to ALLOWED with no list, nor have its
+    // list emptied while it stays ALLOWED. A patch that touches neither field
+    // is not judged: a legacy row that is already broken must stay editable
+    // (an operator toggling it off is how it gets noticed).
+    if (dto.availability !== undefined || dto.allowedTelegramIds !== undefined) {
+      assertAllowedTelegramIdsPresent(
+        dto.availability ?? existing.availability,
+        dto.allowedTelegramIds ?? existing.allowedTelegramIds.map((value) => value.toString()),
+      );
     }
 
     if (dto.rewardType !== undefined || dto.plan !== undefined) {
@@ -369,16 +386,42 @@ export class PromocodeLifecycleService {
     readonly entries: readonly PromocodeActivationInterface[];
     readonly total: number;
   }> {
+    return this.listActivations(input);
+  }
+
+  /**
+   * Redemptions narrowed by customer, by code, or by both.
+   *
+   * One query for both shapes: the page asks "what has this customer redeemed"
+   * from the user card and "who redeemed this code" from the code's drawer, and
+   * a second copy of this `where` would be a second answer to drift from.
+   */
+  public async listActivations(input: {
+    readonly userId?: string;
+    readonly promocodeId?: string;
+    readonly limit: number;
+    readonly offset: number;
+  }): Promise<{
+    readonly entries: readonly PromocodeActivationInterface[];
+    readonly total: number;
+  }> {
+    const where = {
+      ...(input.userId === undefined ? {} : { userId: input.userId }),
+      ...(input.promocodeId === undefined ? {} : { promocodeId: input.promocodeId }),
+    };
     const [total, records] = await Promise.all([
-      this.prismaService.promocodeActivation.count({
-        where: { userId: input.userId },
-      }),
+      this.prismaService.promocodeActivation.count({ where }),
       this.prismaService.promocodeActivation.findMany({
-        where: { userId: input.userId },
+        where,
         orderBy: [{ activatedAt: 'desc' }, { id: 'desc' }],
         skip: input.offset,
         take: input.limit,
-        include: { promocode: { select: { expiresAt: true, isActive: true } } },
+        include: {
+          promocode: { select: { expiresAt: true, isActive: true } },
+          // The drawer names WHO redeemed the code; a bare `userId` would make
+          // the operator look the customer up by hand for every row.
+          user: { select: { telegramId: true, username: true, name: true } },
+        },
       }),
     ]);
     return { entries: records.map(mapPromocodeActivation), total };
@@ -656,6 +699,32 @@ class RewardNotAppliedError extends Error {
     super('promocode reward not applied');
     this.name = 'RewardNotAppliedError';
   }
+}
+
+/**
+ * «Доступен: только из списка» is only meaningful with a list.
+ *
+ * `PromocodeAvailability.ALLOWED` gates activation on
+ * `record.allowedTelegramIds.some(...)` (`promocode-validation.service.ts`), and
+ * `[].some(...)` is `false` — so an ALLOWED code with no ids refuses EVERY
+ * customer, including the operator who just created it. The panel's form
+ * offered the choice with no field to fill, so this was reachable by anyone
+ * picking the option; the refusal belongs where the row is written, not only in
+ * the form, because the API is reachable without the form.
+ */
+function assertAllowedTelegramIdsPresent(
+  availability: PromocodeAvailability,
+  allowedTelegramIds: readonly (string | bigint)[],
+): void {
+  if (availability !== PromocodeAvailability.ALLOWED) {
+    return;
+  }
+  if (allowedTelegramIds.length > 0) {
+    return;
+  }
+  throw new BadRequestException(
+    'An ALLOWED promocode needs at least one allowed Telegram id, otherwise nobody can redeem it',
+  );
 }
 
 function rejectFromValidation(

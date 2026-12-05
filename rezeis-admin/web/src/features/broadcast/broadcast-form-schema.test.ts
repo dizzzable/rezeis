@@ -39,6 +39,11 @@ describe('broadcast form schema', () => {
     // and the update merges only the keys it receives — so an omitted empty
     // field meant "keep what is stored", and switching the email channel off or
     // clearing the promo tag silently kept the old value.
+    //
+    // `parseMode` joined that list in the emoji/broadcast wave: the compose form
+    // now always states the caption format (`HTML` or `none`), because an
+    // absent key on the PATCH path left the stored mode in place. `validDraft`
+    // asks for `none`, and it must be sent like every other key.
     expect(result.data).toEqual({
       audience: 'ACTIVE_SUBSCRIBERS',
       promoCode: '',
@@ -47,6 +52,7 @@ describe('broadcast form schema', () => {
         text: 'Hello subscribers',
         mediaType: 'photo',
         mediaFileId: 'https://cdn.example.com/banner.jpg?version=1',
+        parseMode: 'none',
         emailEnabled: false,
         telegramChannelChatId: '',
         menuButton: false,
@@ -73,6 +79,8 @@ describe('broadcast form schema', () => {
         text: '',
         mediaType: 'video',
         mediaFileId: 'BAACAgIAAxkBAAIB12345',
+        // Same rule as above: the caption format travels every time.
+        parseMode: 'none',
         emailEnabled: false,
         telegramChannelChatId: '',
         menuButton: false,
@@ -228,6 +236,7 @@ function validDraft(): BroadcastFormDraft {
     mediaType: 'none',
     mediaSourceMode: 'upload',
     mediaValue: '',
+    mediaParseMode: 'none',
     emailEnabled: false,
     telegramChannelChatId: '',
     menuButton: false,

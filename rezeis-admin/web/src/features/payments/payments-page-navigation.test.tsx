@@ -567,7 +567,7 @@ describe('the payment details sheet', () => {
 describe('webhook events lead to their payment', () => {
   it("opens the event's payment over the Webhooks tab, which stays selected", async () => {
     vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
-      if (path === '/admin/payments/webhooks/events?limit=30') {
+      if (path === '/admin/payments/webhooks/events?limit=100&offset=0') {
         return { data: [webhookEvent(ALICE_PAYMENT.paymentId, 'ev-1')] }
       }
       if (path.startsWith('/admin/payments/transactions?')) {

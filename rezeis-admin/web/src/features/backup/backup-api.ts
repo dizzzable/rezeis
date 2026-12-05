@@ -210,6 +210,26 @@ export interface SaveBackupSettingsPayload {
   telegram?: { enabled?: boolean; chatId?: string | null; topicId?: string | null }
 }
 
+/**
+ * Whether this deployment can prove it produced an archive.
+ *
+ * Read BEFORE a restore is requested. The backend refuses a foreign archive
+ * with a 400 telling the caller to re-send with `acknowledgeForeignArchive`;
+ * without this check the operator learned about it only after the refusal, and
+ * the confirmation dialog that followed was asking them to confirm something
+ * the server had just rejected.
+ */
+const backupProvenanceSchema = z.object({
+  status: z.enum(['native', 'foreign']),
+  reason: z.string().optional(),
+})
+export type BackupProvenance = z.infer<typeof backupProvenanceSchema>
+
+export async function getBackupProvenance(filename: string): Promise<BackupProvenance> {
+  const response = await api.get(`/admin/backup/provenance/${encodeURIComponent(filename)}`)
+  return backupProvenanceSchema.parse(response.data)
+}
+
 export async function getBackupSettings(): Promise<BackupSettings> {
   const response = await api.get('/admin/backup/settings')
   return backupSettingsSchema.parse(response.data)

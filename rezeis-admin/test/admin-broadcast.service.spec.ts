@@ -121,6 +121,13 @@ describe('BroadcastService', () => {
         totalCount: 5,
         successCount: 2,
         failedCount: 1,
+        // THE EMAIL LEG HAD NO TALLY BEFORE THIS, and the fixture is a row that
+        // predates the columns — no `emailAttempted` / `emailSent` in
+        // `broadcastRecord`. A broadcast from before the counters reads as
+        // «писем: 0 из 0», which is what the panel showed all along; guessing a
+        // number from the recipient count would invent letters nobody mailed.
+        emailAttempted: 0,
+        emailSent: 0,
         // COUNTED, not `5 - 2 - 1`. The subtraction would say 2 here by
         // coincidence; it says the wrong thing the moment anything is
         // cancelled or recalled.
@@ -146,6 +153,29 @@ describe('BroadcastService', () => {
     ]);
   });
 
+  it('keeps the stored email tallies on the listed row', async () => {
+    // The pair the list renders as «писем: отправлено N из M». Both are stored
+    // on the broadcast by the delivery batches; the mapper must pass them
+    // through untouched (a clamp here would hide a real SMTP shortfall).
+    const service = new BroadcastService({
+      broadcast: {
+        findMany: async () => [
+          broadcastRecord({
+            status: BroadcastStatus.COMPLETED,
+            emailAttempted: 40,
+            emailSent: 37,
+          }),
+        ],
+      },
+      broadcastMessage: { groupBy: async () => [] },
+    } as never, untouchedConnectAudience());
+
+    const [row] = await service.listDrafts();
+
+    assert.equal(row?.emailAttempted, 40);
+    assert.equal(row?.emailSent, 37);
+  });
+
   it('creates draft rows with the current payload contract and admin id', async () => {
     const createCalls: unknown[] = [];
     const service = new BroadcastService({
@@ -158,7 +188,7 @@ describe('BroadcastService', () => {
               text: 'Trial notice',
               mediaType: 'video',
               mediaFileId: 'video-file-id',
-              parseMode: 'MarkdownV2',
+              parseMode: 'none',
             },
           });
         },
@@ -172,7 +202,7 @@ describe('BroadcastService', () => {
           text: 'Trial notice',
           mediaType: 'video',
           mediaFileId: 'video-file-id',
-          parseMode: 'MarkdownV2',
+          parseMode: 'none',
         },
       },
       currentAdmin: currentAdmin(),
@@ -190,7 +220,8 @@ describe('BroadcastService', () => {
             text: 'Trial notice',
             mediaType: 'video',
             mediaFileId: 'video-file-id',
-            parseMode: 'MarkdownV2',
+            // «Без разметки» is a stored choice, not an absent key.
+            parseMode: 'none',
             emailEnabled: false,
             telegramChannelChatId: null,
             // «Кнопка «Меню» под постом»: off unless asked for.
@@ -206,7 +237,9 @@ describe('BroadcastService', () => {
       text: 'Trial notice',
       mediaType: 'video',
       mediaFileId: 'video-file-id',
-      parseMode: 'MarkdownV2',
+      // The API has no "none" value: a plain caption is `null`, because that is
+      // what every draft written before the toggle carries.
+      parseMode: null,
       emailEnabled: false,
       telegramChannelChatId: null,
       // «Кнопка «Меню» под постом»: off unless asked for.
@@ -313,15 +346,29 @@ describe('BroadcastService', () => {
       },
       user: {
         count: async (args: unknown) => {
+          const where = (args as { readonly where: Record<string, unknown> }).where;
+          // Every audience estimate is followed by a SECOND count — who has
+          // turned «Рассылки» off — and neither that query nor its number may
+          // consume the sequence the cases below assert. Nobody opted out here.
+          if (
+            Array.isArray(where.AND) &&
+            where.AND.some(
+              (term) =>
+                term !== null &&
+                typeof term === 'object' &&
+                'notificationPrefs' in (term as Record<string, unknown>),
+            )
+          ) {
+            return 0;
+          }
           // `anonymizedAt: null` rides on every audience count now: a full
           // deletion keeps the money history of a deleted account on a row
           // that is nobody, and an estimate that counted it would promise the
           // operator one more recipient than exists. Stripped here so each
           // case below stays about its own audience; the term itself is
           // asserted in `broadcast-connect-filter.spec.ts`.
-          const { anonymizedAt: _holder, ...where } =
-            (args as { readonly where: Record<string, unknown> }).where;
-          countCalls.push({ ...(args as Record<string, unknown>), where });
+          const { anonymizedAt: _holder, ...whereWithoutAnonymized } = where;
+          countCalls.push({ ...(args as Record<string, unknown>), where: whereWithoutAnonymized });
           return countCalls.length;
         },
       },

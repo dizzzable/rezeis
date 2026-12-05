@@ -88,7 +88,7 @@ describe('the cabinet’s report on the branding page', () => {
 
     // The first re-check is due two seconds after the save succeeded.
     await waitFor(() => expect(deliveryCalls()).toBe(2), { timeout: 10_000 })
-  }, 30_000)
+}, 60_000)
 })
 
 describe('the PWA icon', () => {

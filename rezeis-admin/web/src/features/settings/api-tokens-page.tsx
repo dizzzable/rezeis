@@ -18,6 +18,13 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { useHasPermission } from '@/features/rbac'
 import { settingsApi } from '@/features/settings/settings-api'
 import { activeLocale } from '@/lib/utils'
@@ -30,6 +37,25 @@ interface CreatedTokenState {
   readonly tokenValue: string
   readonly tokenName: string
   readonly expiresAt: string
+}
+
+/**
+ * How close to expiry the list starts warning, in days.
+ *
+ * Mirrors `API_TOKEN_EXPIRY_WARNING_DAYS` on the server. There was no warning
+ * of any kind before: the badge only appeared AFTER a token had already
+ * expired, i.e. after the cabinet or the bot had started failing
+ * authentication.
+ */
+const EXPIRY_WARNING_DAYS = 30
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** Whole days left before `expiresAt`, floored at 0; `null` when already past. */
+function daysUntil(expiresAt: string, nowMs: number): number | null {
+  const expiresMs = new Date(expiresAt).getTime()
+  if (Number.isNaN(expiresMs)) return null
+  if (expiresMs <= nowMs) return null
+  return Math.ceil((expiresMs - nowMs) / DAY_MS)
 }
 
 function formatDateTime(value: string | null | undefined): string {
@@ -46,6 +72,7 @@ function formatDateTime(value: string | null | undefined): string {
 export function ApiTokensPage(): JSX.Element {
   const { t } = useTranslation()
   const [createdToken, setCreatedToken] = useState<CreatedTokenState | null>(null)
+  const [ttlDays, setTtlDays] = useState(180)
   const [tokenToRevoke, setTokenToRevoke] = useState<{ readonly id: string; readonly name: string } | null>(null)
   const queryClient = useQueryClient()
   const canViewTokens = useHasPermission('api_tokens', 'view')
@@ -99,7 +126,7 @@ export function ApiTokensPage(): JSX.Element {
       return
     }
     if (canCreateTokens) {
-      createMutation.mutate({ name: trimmedName })
+      createMutation.mutate({ name: trimmedName, expiresInDays: ttlDays })
     }
   }
 
@@ -118,6 +145,10 @@ export function ApiTokensPage(): JSX.Element {
 
   const tokens = tokensQuery.data ?? []
   const tokenStatusTimeMs = tokensQuery.dataUpdatedAt
+  const expiringSoon = tokens.filter((token) => {
+    const days = daysUntil(token.expiresAt, tokenStatusTimeMs)
+    return days !== null && days <= EXPIRY_WARNING_DAYS
+  })
 
   return (
     <div className="space-y-4">
@@ -133,6 +164,20 @@ export function ApiTokensPage(): JSX.Element {
           </div>
         </div>
       </div>
+
+      {expiringSoon.length > 0 ? (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-200">
+          <p className="font-semibold">
+            {t('settings.apiTokens.expiryWarning.title', { count: expiringSoon.length })}
+          </p>
+          <p className="mt-1 text-xs">
+            {t('settings.apiTokens.expiryWarning.body', {
+              names: expiringSoon.map((token) => token.name).join(', '),
+              days: EXPIRY_WARNING_DAYS,
+            })}
+          </p>
+        </div>
+      ) : null}
 
       {!canViewTokens ? (
         <Card>
@@ -170,6 +215,29 @@ export function ApiTokensPage(): JSX.Element {
                 />
                 <p className="text-xs text-muted-foreground">
                   {t('settings.apiTokens.form.nameHint')}
+                </p>
+              </div>
+
+              {/* Lifetime. It was a hard-coded 180 days on the server, and the
+                  operator could neither see nor choose it. */}
+              <div className="space-y-2">
+                <Label htmlFor="tokenTtl">{t('settings.apiTokens.form.lifetimeLabel')}</Label>
+                <Select
+                  value={String(ttlDays)}
+                  onValueChange={(value): void => setTtlDays(Number(value))}
+                >
+                  <SelectTrigger id="tokenTtl">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="30">{t('settings.apiTokens.form.lifetime30')}</SelectItem>
+                    <SelectItem value="90">{t('settings.apiTokens.form.lifetime90')}</SelectItem>
+                    <SelectItem value="180">{t('settings.apiTokens.form.lifetime180')}</SelectItem>
+                    <SelectItem value="365">{t('settings.apiTokens.form.lifetime365')}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  {t('settings.apiTokens.form.lifetimeHint', { days: EXPIRY_WARNING_DAYS })}
                 </p>
               </div>
 
@@ -248,9 +316,22 @@ export function ApiTokensPage(): JSX.Element {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate text-sm font-semibold text-foreground">{token.name}</p>
-                    {new Date(token.expiresAt).getTime() <= tokenStatusTimeMs ? (
-                      <Badge variant="destructive">{t('settings.apiTokens.values.expired')}</Badge>
-                    ) : null}
+                    {(() => {
+                      const days = daysUntil(token.expiresAt, tokenStatusTimeMs)
+                      if (days === null) {
+                        return (
+                          <Badge variant="destructive">{t('settings.apiTokens.values.expired')}</Badge>
+                        )
+                      }
+                      if (days <= EXPIRY_WARNING_DAYS) {
+                        return (
+                          <Badge variant="warning">
+                            {t('settings.apiTokens.values.expiringSoon', { days })}
+                          </Badge>
+                        )
+                      }
+                      return null
+                    })()}
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                     <span className="font-mono">

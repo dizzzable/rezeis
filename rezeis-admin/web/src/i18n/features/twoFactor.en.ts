@@ -65,7 +65,7 @@ export const en = {
       current: 'Current password',
       new: 'New password',
       confirm: 'Confirm new password',
-      hint: 'Minimum 8 characters',
+      hint: 'Minimum 10 characters; not a common password and not your login',
       mismatch: 'Passwords do not match',
       submit: 'Change password',
       success: 'Password changed successfully',
@@ -115,6 +115,30 @@ export const en = {
       on: 'On',
       off: 'Off',
       hint: 'Click a provider card to expand its full set of parameters.',
+    },
+    linkedOAuth: {
+      title: 'Linked accounts',
+      description:
+        'Passwordless sign-in through an external provider. Revoking a link closes that way in immediately.',
+      linkButton: 'Link GitHub',
+      empty: 'No external accounts are linked.',
+      linkedAt: 'linked {{date}}',
+      unlinkAria: 'Unlink {{provider}}',
+      dialog: {
+        title: 'Link GitHub',
+        description:
+          'GitHub opens next. Sign in with the account you want bound to this administrator.',
+        passwordLabel: 'Current password',
+        passwordHint:
+          'The password is required so a browser left open cannot attach its own GitHub account to yours.',
+        confirm: 'Continue to GitHub',
+      },
+      toasts: {
+        linked: '{{provider}} account linked',
+        linkFailed: 'Could not start linking',
+        unlinked: 'Link removed',
+        unlinkFailed: 'Could not remove the link',
+      },
     },
   },
 } as const

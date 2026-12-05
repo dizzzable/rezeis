@@ -297,13 +297,14 @@ describe('AdminBroadcastController', () => {
       const { controller, deleted, asked } = buildTestSend({ mayDelete: false });
       const admin = currentAdmin({ id: 'operator-7', rbacRoleId: 'rbac-role-operator' });
 
-      assert.deepStrictEqual(await controller.sendTestBroadcast('someone-elses-draft', admin), {
+      assert.deepStrictEqual(await controller.sendTestBroadcast('someone-elses-draft', {}, admin), {
         ok: true,
         // SAID OUT LOUD. The panel used to forget the draft id after every test
         // send, so this caller — who keeps the shell by design — got a second
         // row on the next save and could delete neither.
         draftRemoved: false,
         message: 'Test preview sent to developer',
+        addressed: false,
       });
 
       assert.deepStrictEqual(
@@ -327,7 +328,7 @@ describe('AdminBroadcastController', () => {
     it('still cleans the preview shell up for a caller who holds delete', async () => {
       const { controller, deleted } = buildTestSend({ mayDelete: true });
 
-      await controller.sendTestBroadcast('preview-shell-1', currentAdmin());
+      await controller.sendTestBroadcast('preview-shell-1', {}, currentAdmin());
 
       assert.deepStrictEqual(
         deleted,
@@ -428,6 +429,12 @@ describe('AdminBroadcastController', () => {
           calls.push(['recordSchedule', id, at?.toISOString() ?? null, jobId]);
           return true;
         },
+        // The cabinet feed is a separate copy of the broadcast; a recall must
+        // remove it too (see the endpoint).
+        deleteBroadcastFeedRows: async (broadcastId: string) => {
+          calls.push(['deleteFeedRows', broadcastId]);
+          return 3;
+        },
       } as never,
       {} as never,
       {
@@ -504,6 +511,7 @@ describe('AdminBroadcastController', () => {
     assert.deepStrictEqual(await controller.deleteBroadcastMessages('completed-1', admin), {
       batches: 1,
       totalMessages: 2,
+      feedRowsRemoved: 3,
       channel: 'deleted',
       message: 'Delete enqueued',
     });
@@ -548,6 +556,7 @@ describe('AdminBroadcastController', () => {
       ['channelPostState', 'completed-1'],
       ['enqueueDelete', { broadcastId: 'completed-1', messageIds: ['message-1', 'message-2'] }],
       ['deleteChannelPost', 'completed-1'],
+      ['deleteFeedRows', 'completed-1'],
       ['get', 'failed-1'],
       ['failedIds', 'failed-1'],
       // The PROCESSING claim comes BEFORE the enqueue now. Written after it, a
@@ -570,7 +579,7 @@ describe('AdminBroadcastController', () => {
       text: 'Hello',
       mediaType: 'photo',
       mediaFileId: 'file-id',
-      parseMode: 'MarkdownV2',
+      parseMode: 'HTML',
     });
     const validDraft = Object.assign(new CreateBroadcastDraftDto(), {
       audience: BroadcastAudience.ACTIVE_SUBSCRIBERS,
@@ -579,9 +588,26 @@ describe('AdminBroadcastController', () => {
     const invalidDraft = Object.assign(new CreateBroadcastDraftDto(), {
       audience: 'ACTIVE_SUBSCRIPTION',
     });
+    // MarkdownV2 is no longer part of the contract: the text leg is HTML by
+    // construction and a hand-escaped MarkdownV2 caption was a footgun with no
+    // UI behind it. A body carrying it must be refused, not silently stored.
+    const markdownPayload = Object.assign(new BroadcastPayloadDto(), {
+      text: 'Hello',
+      parseMode: 'MarkdownV2',
+    });
+    const markdownDraft = Object.assign(new CreateBroadcastDraftDto(), {
+      audience: BroadcastAudience.ALL,
+      payload: markdownPayload,
+    });
 
     assert.deepStrictEqual(await validate(validDraft), []);
     assert.equal((await validate(invalidDraft)).some((error) => error.property === 'audience'), true);
+    const markdownErrors = await validate(markdownDraft);
+    assert.equal(
+      markdownErrors.some((error) => error.property === 'payload'),
+      true,
+      'MarkdownV2 must be refused',
+    );
   });
 
   it('validates upload input before delegating media files to the upload service', async () => {

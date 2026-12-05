@@ -6,6 +6,7 @@ import { redisConfig } from '../config/redis.config';
 import { BROADCAST_DELIVERY_QUEUE } from '../../modules/broadcast/broadcast.constants';
 import { BACKUP_QUEUE } from '../../modules/backup/backup.constants';
 import { IMPORT_QUEUE } from '../../modules/imports/imports.constants';
+import { WorkerHeartbeatService } from '../runtime/worker-heartbeat.service';
 import { QueueMaintenanceService } from './queue-maintenance.service';
 import { GracefulShutdownService } from './graceful-shutdown.service';
 import { buildBoundedBullMqDefaultJobOptions } from './bullmq-enqueue-options';
@@ -39,7 +40,7 @@ import { buildBoundedBullMqDefaultJobOptions } from './bullmq-enqueue-options';
       { name: IMPORT_QUEUE },
     ),
   ],
-  providers: [QueueMaintenanceService, GracefulShutdownService],
-  exports: [QueueMaintenanceService],
+  providers: [QueueMaintenanceService, GracefulShutdownService, WorkerHeartbeatService],
+  exports: [QueueMaintenanceService, WorkerHeartbeatService],
 })
 export class QueueModule {}

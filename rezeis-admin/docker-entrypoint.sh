@@ -169,6 +169,50 @@ fi
 
 # Worker doesn't run migrations.
 if [ "${PROCESS_ROLE}" != "worker" ] && [ "${SKIP_MIGRATIONS}" != "true" ]; then
+  # ── A fresh dump BEFORE the DDL, while the schema still matches the data ──
+  #
+  # `migrate deploy` below applies whatever the image ships, and Prisma
+  # migrations are NOT transactional: a file that fails half-way leaves earlier
+  # statements committed and the rest missing. Until this block existed the only
+  # way back was the scheduled dump, which could be a full interval old (24 h by
+  # default), so a failed upgrade could lose a day of writes.
+  #
+  # Best-effort by design: no pg_dump in the image, no free space, an
+  # unreachable database — all logged, none of them blocks the boot. A migration
+  # that must not start on a full disk will fail loudly by itself.
+  #
+  # Exactly one pre-migration file is kept (this is a last-resort artefact, not
+  # a backup history — those live in the app); it is overwritten on every
+  # upgrade. `RUID_SKIP_PRE_MIGRATION_BACKUP=true` opts out for a box that
+  # cannot spare the space.
+  if [ "${RUID_SKIP_PRE_MIGRATION_BACKUP:-false}" != "true" ] && command -v pg_dump >/dev/null 2>&1; then
+    PRE_MIGRATION_DUMP="/app/data/backups/pre-migration.sql.gz"
+    PRE_MIGRATION_SQL="${PRE_MIGRATION_DUMP%.gz}"
+    echo "[entrypoint] taking a pre-migration dump → ${PRE_MIGRATION_DUMP}"
+    mkdir -p /app/data/backups
+    rm -f /app/data/backups/pre-migration-*.sql.gz
+    # Dump to the uncompressed name first and gzip only after pg_dump has
+    # SUCCEEDED. `pg_dump | gzip > file` reports gzip's status, so a refused
+    # connection would leave a valid empty gzip that looks like a backup.
+    if PGPASSWORD="${DATABASE_PASSWORD}" pg_dump \
+      -h "${DATABASE_HOST:-localhost}" \
+      -p "${DATABASE_PORT:-5432}" \
+      -U "${DATABASE_USER:-rezeis}" \
+      -d "${DATABASE_NAME:-rezeis}" \
+      --clean --if-exists --no-owner --no-privileges > "${PRE_MIGRATION_SQL}" 2>/dev/null \
+      && gzip -c "${PRE_MIGRATION_SQL}" > "${PRE_MIGRATION_DUMP}"; then
+      rm -f "${PRE_MIGRATION_SQL}"
+      chmod 600 "${PRE_MIGRATION_DUMP}" 2>/dev/null || true
+      if [ "$(id -u)" = "0" ]; then
+        chown "${APP_USER}:${APP_USER}" "${PRE_MIGRATION_DUMP}" 2>/dev/null || true
+      fi
+      echo "[entrypoint] pre-migration dump written ($(wc -c < "${PRE_MIGRATION_DUMP}" | tr -d ' ') bytes)"
+    else
+      echo "[entrypoint] WARNING: pre-migration dump failed; continuing with migrations"
+      rm -f "${PRE_MIGRATION_DUMP}" "${PRE_MIGRATION_SQL}" 2>/dev/null || true
+    fi
+  fi
+
   echo "[entrypoint] applying pending Prisma migrations…"
 
   # Brief retry loop in case Postgres is still warming up. Compose health-checks

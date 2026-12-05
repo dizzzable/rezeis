@@ -22,6 +22,9 @@ export const ru = {
     search: 'Поиск…',
     administrator: 'Администратор',
     signOut: 'Выйти',
+    signOutAll: 'Выйти на всех устройствах',
+    signOutAllSuccess: 'Сессии на других устройствах завершены',
+    signOutAllFailed: 'Не удалось завершить другие сессии',
     telegramAria: 'Открыть канал в Telegram',
     topbarLandmark: 'Панель инструментов',
     accountMenu: 'Меню аккаунта',
@@ -2099,6 +2102,36 @@ export const ru = {
     createCode: 'Создать промокод',
     createFirst: 'Создать первый промокод',
     createTitle: 'Создать промокод',
+    editTitle: 'Редактировать промокод',
+    editHint:
+      'Правка кода {{code}}: срок, лимит активаций, награды и привязка к тарифам меняются на месте, сам код остаётся тем же.',
+    updated: 'Промокод сохранён',
+    updateFailed: 'Не удалось сохранить промокод',
+    activationsTitle: 'Активации',
+    activationsHint: 'Кто и когда активировал этот код',
+    activationsEmpty: 'Этот код ещё никто не активировал',
+    activationsFailed: 'Не удалось загрузить историю активаций',
+    activationsCount: 'Всего активаций: {{count}}',
+    activationsTelegram: 'Telegram',
+    applyNeedsSubscription:
+      'Код нужно привязать к конкретной подписке — у пользователя их несколько. Примените код из карточки подписки.',
+    applyNeedsNewSubscription:
+      'У пользователя нет подходящей подписки, а код выдаёт новую. Выдайте подписку вручную, затем примените код.',
+    applyErrors: {
+      NOT_FOUND: 'Такого промокода нет',
+      INACTIVE: 'Промокод выключен',
+      EXPIRED: 'Срок действия промокода истёк',
+      DEPLETED: 'Промокод исчерпан',
+      ALREADY_ACTIVATED: 'Этот пользователь уже активировал код',
+      NOT_AVAILABLE_FOR_USER: 'Код недоступен этому пользователю',
+      PLAN_NOT_ELIGIBLE: 'Тариф пользователя не подходит для этого кода',
+      SUBSCRIPTION_NOT_FOUND: 'Подписка не найдена',
+      SUBSCRIPTION_NOT_ACTIVE: 'Подписка неактивна',
+      SUBSCRIPTION_FOREIGN: 'Эта подписка принадлежит другому пользователю',
+      NO_ELIGIBLE_SUBSCRIPTION: 'У пользователя нет подходящей подписки',
+      REWARD_NOT_APPLICABLE: 'Награду не удалось применить — проверьте настройки кода',
+      INTERNAL_ERROR: 'Внутренняя ошибка при применении промокода',
+    },
     empty: 'Промокодов ещё нет',
     created: 'Промокод создан',
     createFailed: 'Не удалось создать',
@@ -2169,6 +2202,8 @@ export const ru = {
     },
     aria: {
       toggleActive: 'Переключить активность промокода',
+      edit: 'Редактировать промокод',
+      activations: 'История активаций промокода',
       apply: 'Применить промокод пользователю',
       delete: 'Архивировать промокод',
     },
@@ -2287,7 +2322,7 @@ export const ru = {
       usernameMin: 'Минимум 3 символа',
       passwordLabel: 'Пароль',
       passwordPlaceholder: 'Минимум 8 символов',
-      passwordMin: 'Минимум 8 символов',
+      passwordMin: 'Минимум 10 символов',
       confirmLabel: 'Повторите пароль',
       confirmMismatch: 'Пароли не совпадают',
       submit: 'Создать учётку',
@@ -3400,6 +3435,9 @@ export const ru = {
     addCurrency: 'Добавить валюту',
     addCurrencyAria: 'Добавить валюту к сроку {{index}}',
     durationDaysAria: 'Дней в сроке {{index}}',
+    durationActiveAria: 'Срок {{index}} продаётся',
+    durationActive: 'В продаже',
+    durationRetired: 'Снят с продажи',
     removeDurationAria: 'Удалить срок {{index}}',
     currencyAria: 'Валюта цены {{index}} в сроке {{duration}}',
     priceAria: 'Сумма цены {{index}} в сроке {{duration}}',
@@ -3623,6 +3661,13 @@ export const ru = {
       INVITED: 'По приглашению',
       ALLOWED: 'Разрешённые',
     },
+    allowedTelegramIds: 'Кому доступен (Telegram ID)',
+    allowedTelegramIdsPlaceholder: '123456789\n987654321',
+    allowedTelegramIdsHint:
+      'По одному ID в строке или через запятую. Сейчас в списке: {{count}}. Без списка код недоступен никому.',
+    allowedTelegramIdsRequired:
+      'Выбран режим «Разрешённые» — добавьте хотя бы один Telegram ID, иначе активировать код не сможет никто.',
+    allowedTelegramIdsInvalid: 'Telegram ID состоит только из цифр.',
     lifetime: 'Срок действия (дней)',
     lifetimeHint:
       'Сколько дней сам промокод остаётся действительным после создания. -1 = бессрочно.',
@@ -3713,6 +3758,16 @@ export const ru = {
     add: 'Добавить',
     entries: 'Записи ({{count}})',
     empty: 'Записей пока нет.',
+    yourIp: 'Ваш IP:',
+    yourIpUnknown: 'не определён',
+    yourIpHint: 'Добавьте его до первой записи, иначе заблокируете себе доступ.',
+    firstEntry: {
+      title: 'Это включит allowlist для всех',
+      description:
+        'Первая активная запись переводит панель в режим allowlist: запросы с адресов, которых нет в списке, будут отклонены — в том числе ваши, если ваш адрес не покрыт.',
+      confirm: 'Включить allowlist',
+      noClientIp: 'Сервер не смог определить ваш адрес — добавьте IP вручную.',
+    },
     columns: {
       address: 'Адрес',
       label: 'Метка',
@@ -3879,10 +3934,14 @@ export const ru = {
     },
     fields: {
       username: 'Логин',
+      email: 'Email',
+      emailPlaceholder: 'admin@example.com',
+      emailHint:
+        'Необязательно. Нужен для входа через OAuth по email и для поиска администратора в аудите.',
       displayName: 'Отображаемое имя',
       displayNamePlaceholder: 'Опционально, например «Иван Петров»',
       password: 'Пароль',
-      passwordPlaceholder: 'Минимум 8 символов',
+      passwordPlaceholder: 'Минимум 10 символов',
       role: 'Роль',
       status: 'Статус',
       rbacRole: 'Роль доступа (RBAC)',
@@ -4786,6 +4845,9 @@ export const ru = {
     },
   },
   authProviders: {
+    signInUnavailable: 'Вход пока не поддержан',
+    signInUnavailableHint:
+      'Провайдер можно настроить заранее, но включить его нельзя: вход через него ещё не реализован. Сейчас в панель пускает только GitHub.',
     providerDescriptions: {
       TELEGRAM: 'Виджет входа Telegram (HMAC-SHA256)',
       GITHUB: 'GitHub OAuth2 (доступ user:email)',
@@ -4887,6 +4949,7 @@ export const ru = {
     creating: 'Создание…',
     dbOnly: 'Только БД',
     full: 'Полный',
+    assetsOnly: 'Только файлы',
     refresh: 'Обновить',
     stats: {
       total: 'Всего бэкапов',
@@ -4937,7 +5000,9 @@ export const ru = {
       restoreFailed: 'Не удалось запустить восстановление',
       uploadRestoreStarted: 'Восстановление из файла запущено',
       uploadRestoreFailed: 'Не удалось восстановить из файла',
-      uploadInvalidFile: 'Неверный файл. Загрузите бэкап .sql.gz',
+      uploadInvalidFile: 'Неверный файл. Загрузите бэкап .sql.gz или архив файлов .tar.gz',
+      uploadAssetsNeedsPermission:
+        'Архив файлов .tar.gz перезаписывает загрузки и вложения поддержки на сервере и требует права admins:edit.',
     },
     restore: 'Восстановить',
     restoreUpload: 'Восстановить из файла',
@@ -4945,13 +5010,15 @@ export const ru = {
       title: 'Восстановить базу данных?',
       description:
         'Текущие данные будут перезаписаны данными из бэкапа. Это действие необратимо. Рекомендуется создать свежий бэкап перед восстановлением.',
+      foreignWarning:
+        'Сервер не может подтвердить, что этот архив создан этой установкой. Восстановление потребует отдельного подтверждения и права admins:edit.',
       cancel: 'Отмена',
       confirm: 'Восстановить',
     },
     uploadRestoreDialog: {
       title: 'Восстановить из загруженного файла?',
       description:
-        'База данных будет полностью перезаписана содержимым файла «{{filename}}». Это действие необратимо. Рекомендуется создать свежий бэкап перед восстановлением.',
+        'Содержимое файла «{{filename}}» заменит текущие данные: база для .sql.gz, файлы (картинки и вложения) для .tar.gz. Это действие необратимо. Рекомендуется создать свежий бэкап перед восстановлением.',
       cancel: 'Отмена',
       confirm: 'Восстановить',
     },
@@ -5001,6 +5068,13 @@ export const ru = {
     updateFailed: 'Не удалось обновить услугу',
     deleted: 'Услуга удалена',
     deleteFailed: 'Не удалось удалить услугу',
+    archived: 'Услуга отправлена в архив',
+    archiveFailed: 'Не удалось отправить услугу в архив',
+    archivedBadge: 'В архиве',
+    archiveConfirmTitle: 'Отправить услугу в архив?',
+    archiveConfirmText:
+      'Услуга исчезнет из каталога и из кабинета, но останется в базе: у тех, кто её уже купил, право продолжит действовать. Вернуть из архива нельзя — только создать новую.',
+    archiveConfirm: 'В архив',
     deleteConfirmTitle: 'Удалить услугу?',
     deleteConfirmText: 'Это действие нельзя отменить. Услуга будет удалена навсегда.',
     deleteConfirm: 'Удалить',
@@ -5022,6 +5096,7 @@ export const ru = {
     aria: {
       toggleActive: 'Переключить активность услуги',
       edit: 'Редактировать услугу',
+      archive: 'Отправить услугу в архив',
       delete: 'Удалить услугу',
     },
     tabs: {
@@ -6172,9 +6247,13 @@ export const ru = {
       },
       issued: 'Выдана',
       pending: 'В ожидании',
+      revoked: 'Отозвана',
       issueTitle: 'Выдать награду',
       issueSuccess: 'Награда отмечена как выданная',
       issueFailed: 'Не удалось выдать',
+      revokeTitle: 'Отозвать награду',
+      revokeSuccess: 'Награда отозвана',
+      revokeFailed: 'Не удалось отозвать награду',
       bulkSelectAria: 'Выбрать все награды для выдачи',
       bulkRowAria: 'Выбрать награду',
       bulkIssueButton: 'Выдать ({{count}})',
@@ -6718,6 +6797,7 @@ export const ru = {
     subtitle: 'Действия администраторов и системные события',
     tabs: {
       audit: 'Журнал',
+      loginAttempts: 'Входы',
       systemEvents: 'Системные события',
       userEvents: 'Пользовательские события',
       systemLogs: 'Системные логи',
@@ -6736,11 +6816,14 @@ export const ru = {
       allKinds: 'Все типы',
       allActors: 'Все акторы',
       allTargets: 'Все цели',
+      from: 'С',
+      to: 'По',
     },
     events: {
       title: 'События',
       countShown: '{{count}} событий показано',
       empty: 'Событий аудита не найдено.',
+      exportTxt: 'Скачать .txt',
       columns: {
         time: 'Время',
         event: 'Событие',
@@ -6758,6 +6841,27 @@ export const ru = {
       payload: {
         show: 'Показать',
         hide: 'Скрыть',
+      },
+    },
+    loginAttempts: {
+      title: 'Попытки входа',
+      subtitle: 'Успешные и неудачные входы в панель: логин, адрес, причина отказа',
+      empty: 'Попыток входа не найдено.',
+      filters: {
+        loginPlaceholder: 'Логин',
+        ipPlaceholder: 'IP-адрес',
+        outcomePlaceholder: 'Результат',
+        allOutcomes: 'Все входы',
+      },
+      outcome: {
+        success: 'Успешно',
+        failed: 'Отказ',
+      },
+      columns: {
+        login: 'Логин',
+        outcome: 'Результат',
+        reason: 'Причина',
+        userAgent: 'Клиент',
       },
     },
     systemEvents: {

@@ -272,6 +272,12 @@ export function NotificationEditor({ node }: NotificationEditorProps) {
           onChange={(url) => mutation.mutate({ bannerUrl: url ?? '' })}
           disabled={mutation.isPending}
         />
+        {/* The banner is drawn by the bot. The cabinet feed row and the email
+            carry the title and the body — no picture — so a template is not
+            «the same message everywhere» and the editor says so. */}
+        <p className="mt-2 text-[10px] leading-snug text-muted-foreground">
+          {t('botMapPage.notification.bannerTelegramOnly')}
+        </p>
       </div>
 
       <LocaleTextarea

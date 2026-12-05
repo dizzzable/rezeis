@@ -36,7 +36,6 @@ import {
   Smartphone,
   Tag,
   Trash2,
-  Undo2,
   UserCheck,
   UserX,
   Wallet,
@@ -106,11 +105,14 @@ import {
 } from '@/components/ui/dialog'
 import { PermissionGate, useHasPermission } from '@/features/rbac'
 import { usersApi, type AccountMergePreview, type AccountMergeChoices, type UserOperation } from './users-api'
+import { SubscriptionQuotePanel } from './subscription-quote-panel'
+import { TrialClaimsSection } from './trial-claims-section'
 import { PointsLedgerSheet } from './points-ledger-sheet'
 import { CopyableId, copyTextToClipboard } from '@/components/ui/copyable-id'
 import { clientPaymentsHref, paymentHref } from '@/features/payments/payments-filters'
 import { WithheldBadge } from '@/features/payments/withheld-conversion'
 import { ProviderRefundAction } from '@/features/payments/provider-refund'
+import { RefundPaymentAction } from '@/features/payments/refund-payment'
 import { UserAutopaySection } from './user-autopay-section'
 
 /** The reason codes the backend accepts for a manual points adjustment; the subscriber sees the label. */
@@ -2494,6 +2496,19 @@ function SubscriptionsTab({ user, telegramId, queryKey }: { user: UserDetail; te
         plans={assignablePlans}
       />
 
+      {/* ── What a change would COST, and what the customer may do ────────
+          The same quote/policy pair the cabinet's checkout uses, so the
+          operator answering "what will the renewal cost" reads the server's
+          number instead of adding up plan prices by hand. ─────────────── */}
+      <SubscriptionQuotePanel
+        userId={user.id}
+        subscriptionId={subs.find((s) => s.status === 'ACTIVE')?.id ?? null}
+      />
+
+      {/* ── The trial ledger: what filled the quota, and the one honest reset
+          (releasing an unresolved RESERVED reservation). ──────────────── */}
+      <TrialClaimsSection telegramId={telegramId} queryKey={queryKey} />
+
       <Dialog open={showGiveSub} onOpenChange={setShowGiveSub}>
         <DialogContent className="max-w-md">
           <DialogHeader><DialogTitle>{t('userDetailPanel.subscriptions.giveSubDialog')}</DialogTitle></DialogHeader>
@@ -3579,13 +3594,56 @@ function GiveSubForm({ telegramId, queryKey, onClose }: { telegramId: string; qu
   const [planId, setPlanId] = useState('')
   const [days, setDays] = useState('30')
   const [isTrial, setIsTrial] = useState(false)
+  /**
+   * The server's refusal when the grant would exceed the customer's own
+   * `maxSubscriptions` — the cap the cabinet shows them and the checkout
+   * enforces. Kept as state rather than a toast: it needs an answer, and the
+   * answer is a second, explicit request.
+   */
+  const [limitRefusal, setLimitRefusal] = useState<{
+    activeSubscriptionCount: number
+    maxSubscriptions: number
+  } | null>(null)
 
   const { data: plans } = usePlans()
 
   const mutation = useMutation({
-    mutationFn: () => api.post(`/admin/users/${telegramId}/give-subscription`, { planId, durationDays: parseInt(days), isTrial }),
+    // The flag is the ONLY difference between the refused and the confirmed
+    // request, so the confirmation cannot accidentally change the grant.
+    mutationFn: (confirmAboveLimit: boolean) =>
+      api.post(`/admin/users/${telegramId}/give-subscription`, {
+        planId,
+        durationDays: parseInt(days),
+        isTrial,
+        ...(confirmAboveLimit ? { confirmAboveLimit: true } : {}),
+      }),
+    onMutate: () => setLimitRefusal(null),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey }); toast.success(t('userDetailPanel.toasts.subGranted')); onClose() },
-    onError: (err) => toast.error(getErrorMessage(err, t('userDetailPage.subscriptionUpdateFailed'))),
+    onError: (err) => {
+      const response = (err as {
+        response?: {
+          status?: number
+          data?: {
+            code?: string
+            activeSubscriptionCount?: number
+            maxSubscriptions?: number
+          }
+        }
+      }).response
+      if (
+        response?.status === 409 &&
+        response.data?.code === 'SUBSCRIPTION_LIMIT_REACHED' &&
+        typeof response.data.activeSubscriptionCount === 'number' &&
+        typeof response.data.maxSubscriptions === 'number'
+      ) {
+        setLimitRefusal({
+          activeSubscriptionCount: response.data.activeSubscriptionCount,
+          maxSubscriptions: response.data.maxSubscriptions,
+        })
+        return
+      }
+      toast.error(getErrorMessage(err, t('userDetailPage.subscriptionUpdateFailed')))
+    },
   })
 
   return (
@@ -3609,9 +3667,33 @@ function GiveSubForm({ telegramId, queryKey, onClose }: { telegramId: string; qu
         <Switch checked={isTrial} onCheckedChange={setIsTrial} id="trial-toggle" />
         <Label htmlFor="trial-toggle">{t('userDetailPanel.subscriptions.markTrial')}</Label>
       </div>
+      {limitRefusal ? (
+        <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3">
+          <p className="text-xs text-amber-700 dark:text-amber-400">
+            {t('userDetailPanel.subscriptions.limitReached', {
+              count: limitRefusal.activeSubscriptionCount,
+              max: limitRefusal.maxSubscriptions,
+            })}
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button size="sm" variant="outline" onClick={() => setLimitRefusal(null)}>
+              {t('userDetailPanel.subscriptions.cancel')}
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => mutation.mutate(true)}
+              disabled={mutation.isPending}
+            >
+              {mutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {t('userDetailPanel.subscriptions.giveAboveLimit')}
+            </Button>
+          </div>
+        </div>
+      ) : null}
       <div className="flex justify-end gap-2">
         <Button variant="outline" onClick={onClose}>{t('userDetailPanel.subscriptions.cancel')}</Button>
-        <Button onClick={() => mutation.mutate()} disabled={!planId || mutation.isPending}>
+        <Button onClick={() => mutation.mutate(false)} disabled={!planId || mutation.isPending}>
           {mutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
           {t('userDetailPanel.subscriptions.give')}
         </Button>
@@ -5172,187 +5254,6 @@ function OperationCard({
         </p>
       )}
     </div>
-  )
-}
-
-/**
- * Operator-issued refund for a single payment.
- *
- * Eligibility is resolved by the backend (gateway support, fulfilment state,
- * remaining refundable balance) and only fetched once the operator actually
- * holds `payments:refund` — so the common case costs no extra request. The
- * money-side reversal is NOT done here: the provider's `refund.succeeded`
- * webhook drives it, which is why the dialog says the refund was *requested*.
- */
-function RefundPaymentAction({
-  transactionId,
-  amount,
-  currency,
-}: {
-  transactionId: string
-  amount: string
-  currency: string
-}) {
-  const { t } = useTranslation()
-  const queryClient = useQueryClient()
-  const canRefund = useHasPermission('payments', 'refund')
-  const [open, setOpen] = useState(false)
-  const [customAmount, setCustomAmount] = useState('')
-  // «Отменить покупку» beside a partial sum: the operator's call per refund
-  // (the owner, 08.11.2026). Ticked by default; a full refund always cancels.
-  const [cancelPurchase, setCancelPurchase] = useState(true)
-
-  const eligibility = useQuery({
-    queryKey: ['admin', 'payments', 'transactions', transactionId, 'refund-eligibility'],
-    queryFn: async () => {
-      const { data } = await api.get(`/admin/payments/transactions/${transactionId}/refund-eligibility`)
-      return data as {
-        refundable: boolean
-        reason: string | null
-        refundableAmount: string
-        currency: string
-        refundedAmount: string
-        partialSupported?: boolean
-        providerFee?: { amount: string; currency: string } | null
-      }
-    },
-    enabled: canRefund && open,
-    staleTime: 0,
-  })
-
-  const refundMutation = useMutation({
-    mutationFn: async (payload: { amount?: string; cancelPurchase?: boolean }) =>
-      api.post(`/admin/payments/transactions/${transactionId}/refund`, payload),
-    onSuccess: (response) => {
-      setOpen(false)
-      setCustomAmount('')
-      setCancelPurchase(true)
-      queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
-      queryClient.invalidateQueries({ queryKey: ['admin', 'payments'] })
-      const manual = (response?.data as { manualControlRequired?: boolean } | undefined)?.manualControlRequired === true
-      toast.success(t(manual ? 'userDetailPanel.refund.manualControl' : 'userDetailPanel.refund.requested'))
-    },
-    onError: (err) => toast.error(getErrorMessage(err, t('userDetailPanel.refund.failed'))),
-  })
-
-  if (!canRefund) return null
-
-  const blockedReason = eligibility.data && !eligibility.data.refundable ? eligibility.data.reason : null
-  // No `?? amount` fallback: if eligibility could not be read we must not
-  // present the full payment as refundable — a role holding `payments:refund`
-  // without `payments:view` gets a 403 here, and showing an armed form on a
-  // guessed amount is exactly how an unintended refund happens.
-  const maxAmount = eligibility.data?.refundableAmount ?? null
-  const blocked = blockedReason !== null || eligibility.isError || maxAmount === null
-  const partialSupported = eligibility.data?.partialSupported !== false
-  const providerFee = eligibility.data?.providerFee ?? null
-  // A sum typed below what is left is a partial refund; empty is the whole.
-  const typedAmount = customAmount.trim()
-  const isPartial =
-    partialSupported && typedAmount.length > 0 && maxAmount !== null && Number(typedAmount) < Number(maxAmount)
-
-  return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        // Reset on every close: a leftover partial amount from a cancelled
-        // attempt must not be submitted on the next open, where the labels
-        // describe a full refund.
-        if (!next) {
-          setCustomAmount('')
-          setCancelPurchase(true)
-        }
-      }}
-    >
-      <AlertDialogTrigger asChild>
-        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive">
-          <Undo2 className="mr-1 h-3.5 w-3.5" />
-          {t('userDetailPanel.refund.action')}
-        </Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t('userDetailPanel.refund.title')}</AlertDialogTitle>
-          <AlertDialogDescription>
-            {t('userDetailPanel.refund.description', { amount, currency })}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-
-        {eligibility.isLoading ? (
-          <p className="text-sm text-muted-foreground">{t('userDetailPanel.refund.checking')}</p>
-        ) : eligibility.isError ? (
-          <p className="text-sm text-destructive">
-            {getErrorMessage(eligibility.error, t('userDetailPanel.refund.checkFailed'))}
-          </p>
-        ) : blockedReason ? (
-          <p className="text-sm text-destructive">
-            {t(`userDetailPanel.refund.reasons.${blockedReason}`, {
-              defaultValue: t('userDetailPanel.refund.reasons.default'),
-            })}
-          </p>
-        ) : (
-          <div className="space-y-2">
-            <label className="text-xs text-muted-foreground" htmlFor={`refund-amount-${transactionId}`}>
-              {t('userDetailPanel.refund.amountLabel', { max: maxAmount ?? amount, currency })}
-            </label>
-            <Input
-              id={`refund-amount-${transactionId}`}
-              inputMode="decimal"
-              placeholder={maxAmount ?? amount}
-              value={partialSupported ? customAmount : ''}
-              disabled={!partialSupported}
-              onChange={(e) => setCustomAmount(e.target.value)}
-            />
-            <p className="text-xs text-muted-foreground">
-              {t(partialSupported ? 'userDetailPanel.refund.partialHint' : 'userDetailPanel.refund.partialUnsupported')}
-            </p>
-            {providerFee && (
-              <p className="text-xs text-muted-foreground" data-refund-provider-fee="">
-                {t('userDetailPanel.refund.providerFee', { amount: providerFee.amount, currency: providerFee.currency })}
-              </p>
-            )}
-            {isPartial ? (
-              <label className="flex items-start gap-2 text-sm" htmlFor={`refund-cancel-${transactionId}`}>
-                <Checkbox
-                  id={`refund-cancel-${transactionId}`}
-                  checked={cancelPurchase}
-                  onCheckedChange={(checked) => setCancelPurchase(checked === true)}
-                />
-                <span>
-                  {t('userDetailPanel.refund.cancelPurchaseLabel')}
-                  <span className="block text-xs text-muted-foreground">{t('userDetailPanel.refund.cancelPurchaseHint')}</span>
-                </span>
-              </label>
-            ) : (
-              <p className="text-xs text-muted-foreground">{t('userDetailPanel.refund.wholeCancelsPurchase')}</p>
-            )}
-          </div>
-        )}
-
-        <AlertDialogFooter>
-          <AlertDialogCancel>{t('common.cancel', { defaultValue: 'Отмена' })}</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={refundMutation.isPending || eligibility.isLoading || eligibility.isFetching || blocked}
-            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            onClick={(e) => {
-              // Keep the dialog open until the request settles, so a provider
-              // error is shown in place instead of vanishing with the dialog.
-              e.preventDefault()
-              refundMutation.mutate(
-                partialSupported && typedAmount.length > 0
-                  ? { amount: typedAmount, ...(isPartial ? { cancelPurchase } : {}) }
-                  : {},
-              )
-            }}
-          >
-            {refundMutation.isPending
-              ? t('userDetailPanel.refund.submitting')
-              : t('userDetailPanel.refund.confirm')}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }
 

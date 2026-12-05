@@ -39,6 +39,27 @@ export interface PlanCatalogDisplayPriceInterface {
   readonly days: number;
 }
 
+/**
+ * The plan's SECOND part as a customer must see it: the traffic allowance of
+ * that part and the operator's two captions.
+ *
+ * `internalSquads` — the part's own Remnawave squad identifiers — is
+ * DELIBERATELY absent, for the same reason the first part has no squads on this
+ * shape: this is the public catalog, served behind an optional session. What a
+ * buyer needs is which servers it reaches in the operator's own words and how
+ * much traffic they carry, and that is what is copied here.
+ */
+export interface PlanCatalogSecondPartInterface {
+  /** GB; `null` is unlimited. */
+  readonly trafficLimit: number | null;
+  /** Caption of the FIRST part, up to 24 characters. */
+  readonly primaryLabel: string;
+  /** Caption of the second part (its servers), up to 24 characters. */
+  readonly serverLabel: string;
+  /** The part the VPN app shows for this plan. */
+  readonly shownInApp: 'primary' | 'secondary';
+}
+
 export interface PlanCatalogPlanInterface {
   readonly id: string;
   readonly orderIndex: number;
@@ -51,6 +72,13 @@ export interface PlanCatalogPlanInterface {
   readonly trafficLimit: number | null;
   readonly deviceLimit: number;
   readonly trafficLimitStrategy: TrafficLimitStrategyValue;
+  /**
+   * The plan's second part — its own servers and its own traffic allowance —
+   * or `null` for a plan of one part. A subscription of two parts counts its
+   * traffic twice; the card that shows only the first allowance was telling the
+   * buyer half of what they get.
+   */
+  readonly secondPart: PlanCatalogSecondPartInterface | null;
   /*
    * NO SQUADS HERE, and this gap is the point.
    *

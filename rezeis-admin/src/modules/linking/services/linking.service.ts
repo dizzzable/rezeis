@@ -296,11 +296,20 @@ export class LinkingService {
       }
     });
 
+    // The code letter follows the customer's own language. Read once, here:
+    // the challenge above never needed the row, and the send is the only
+    // consumer that does.
+    const recipientLanguage = await this.prismaService.user.findUnique({
+      where: { id: input.userId },
+      select: { language: true },
+    });
+
     try {
       await this.emailService.sendLinkedAccountVerificationCode({
         emailAddress: input.email,
         code,
         expiresAt,
+        locale: recipientLanguage?.language === 'EN' ? 'en' : 'ru',
       });
     } catch (err: unknown) {
       this.logger.warn(

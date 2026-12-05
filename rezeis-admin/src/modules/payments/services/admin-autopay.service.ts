@@ -46,6 +46,18 @@ export interface AdminYookassaAutopayDisableResultInterface {
   readonly pending: number;
 }
 
+/** What the per-method autopay switch did. */
+export interface AdminMethodAutopayResultInterface {
+  readonly id: string;
+  readonly autopayEnabled: boolean;
+}
+
+/** What «Отвязать» did. */
+export interface AdminMethodUnbindResultInterface {
+  readonly unbound: true;
+  readonly id: string;
+}
+
 /**
  * The operator's «Отменить автосписание» on the user's card in the panel,
  * without a refund: a Platega or RollyPay subscription cancelled at the
@@ -221,9 +233,162 @@ export class AdminAutopayService implements OnModuleDestroy {
     return { switched: first.switched.length, pending: first.busy };
   }
 
+  /**
+   * The autopay switch of ONE saved method, thrown from the panel.
+   *
+   * The cabinet has had it per card since «Способы оплаты» was built
+   * (`PATCH …/payment-methods/:methodId`), and the panel only had «выключить на
+   * всех» — so a customer asking "stop this card only" was sent to the cabinet.
+   * The switch is the same one; only who threw it differs, and that is what
+   * keeps `payment.method_autopay_updated` (the customer's word, which rules,
+   * webhooks and letters act on) out of it.
+   *
+   * A card switched OFF raises the operator's own card: the next renewal will
+   * not charge it. A card switched ON is audit-only — it restores what the
+   * operator or the customer turned off, and a "autopay stopped" card about it
+   * would say the opposite of what happened.
+   */
+  public async setMethodAutopay(input: {
+    readonly userId: string;
+    readonly methodId: string;
+    readonly autopayEnabled: boolean;
+    readonly currentAdmin: CurrentAdminInterface;
+    readonly requestMetadata: RequestMetadataInterface;
+  }): Promise<AdminMethodAutopayResultInterface> {
+    const method = await this.readMethod(input.userId, input.methodId);
+    const result = await this.savedPaymentMethods.setAutopayEnabledByOperator(
+      input.userId,
+      input.methodId,
+      input.autopayEnabled,
+    );
+    await this.prismaService.adminAuditLog.create({
+      data: buildAdminAuditLogData({
+        action: 'payments.autopay.method_autopay_changed',
+        actorId: input.currentAdmin.id,
+        requestMetadata: input.requestMetadata,
+        metadata: {
+          requestId: input.requestMetadata.requestId,
+          userId: input.userId,
+          savedPaymentMethodId: result.id,
+          gatewayType: method.gatewayType,
+          methodType: method.methodType,
+          cardLast4: method.cardLast4,
+          previousAutopayEnabled: method.autopayEnabled,
+          autopayEnabled: result.autopayEnabled,
+        },
+      }),
+    });
+    if (method.autopayEnabled !== result.autopayEnabled && !result.autopayEnabled) {
+      this.systemEvents.warn(
+        EVENT_TYPES.PAYMENT_AUTOPAY_STOPPED_BY_OPERATOR,
+        'PAYMENT',
+        `Автосписание отключено в панели: ${method.gatewayType}`,
+        {
+          userId: input.userId,
+          adminId: input.currentAdmin.id,
+          gatewayType: method.gatewayType,
+          methodType: method.methodType,
+          cardLast4: method.cardLast4,
+          savedPaymentMethodId: result.id,
+          note:
+            `Оператор выключил автосписание на одном способе оплаты (${method.title}). ` +
+            'Способ остался привязанным; остальные способы не тронуты. Клиенту панель ничего не сообщала: ' +
+            'в кабинете, в «Способах оплаты», у этого способа выключен переключатель «Автосписание», и клиент может включить его снова.',
+        },
+      );
+    }
+    return { id: result.id, autopayEnabled: result.autopayEnabled };
+  }
+
+  /**
+   * «Отвязать» a saved method from the panel.
+   *
+   * The cabinet has had this since «Способы оплаты», and the server has always
+   * been explicit that unbinding is LOCAL: «YooKassa has no merchant "detach
+   * card" API» (`saved-payment-method.service.ts`). So this is the same soft
+   * unbind — the card disappears from both the cabinet and the renewal — and
+   * only the actor is new. The customer is told nothing; the operator's card
+   * goes out (`payment.autopay_stopped_by_operator`) because the next renewal
+   * will not use that card.
+   */
+  public async unbindMethod(input: {
+    readonly userId: string;
+    readonly methodId: string;
+    readonly currentAdmin: CurrentAdminInterface;
+    readonly requestMetadata: RequestMetadataInterface;
+  }): Promise<AdminMethodUnbindResultInterface> {
+    const method = await this.readMethod(input.userId, input.methodId);
+    const result = await this.savedPaymentMethods.unbindByOperator(input.userId, input.methodId);
+    await this.prismaService.adminAuditLog.create({
+      data: buildAdminAuditLogData({
+        action: 'payments.autopay.method_unbound',
+        actorId: input.currentAdmin.id,
+        requestMetadata: input.requestMetadata,
+        metadata: {
+          requestId: input.requestMetadata.requestId,
+          userId: input.userId,
+          savedPaymentMethodId: result.id,
+          gatewayType: method.gatewayType,
+          methodType: method.methodType,
+          cardLast4: method.cardLast4,
+          autopayEnabled: method.autopayEnabled,
+        },
+      }),
+    });
+    this.systemEvents.warn(
+      EVENT_TYPES.PAYMENT_AUTOPAY_STOPPED_BY_OPERATOR,
+      'PAYMENT',
+      `Способ оплаты отвязан в панели: ${method.gatewayType}`,
+      {
+        userId: input.userId,
+        adminId: input.currentAdmin.id,
+        gatewayType: method.gatewayType,
+        methodType: method.methodType,
+        cardLast4: method.cardLast4,
+        savedPaymentMethodId: result.id,
+        note:
+          `Оператор отвязал способ оплаты (${method.title}). Панель больше не спишет с него, и в кабинете, ` +
+          'в «Способах оплаты», его больше нет. У провайдера карта не удаляется: у ЮKassa такого способа нет. ' +
+          'Клиенту панель ничего не сообщала; привязать карту заново он может сам в кабинете.',
+      },
+    );
+    return { unbound: true, id: result.id };
+  }
+
+  /**
+   * The saved method named, and still this customer's — refused by name
+   * otherwise, so an operator cannot unbind a card by guessing its id.
+   */
+  private async readMethod(
+    userId: string,
+    methodId: string,
+  ): Promise<{
+    readonly id: string;
+    readonly title: string;
+    readonly methodType: string;
+    readonly gatewayType: PaymentGatewayType;
+    readonly cardLast4: string | null;
+    readonly autopayEnabled: boolean;
+  }> {
+    const method = await this.prismaService.savedPaymentMethod.findFirst({
+      where: { id: methodId, userId },
+      select: {
+        id: true,
+        title: true,
+        methodType: true,
+        gatewayType: true,
+        cardLast4: true,
+        autopayEnabled: true,
+      },
+    });
+    if (method === null) {
+      throw new NotFoundException('Saved payment method not found');
+    }
+    return { ...method, title: method.title ?? method.methodType };
+  }
+
   /** Waits for the work after the answers under way (a spec's, and a stop's, handle). */
-  public async settleAfterResponse(): Promise<void> {
-    while (this.underWay.size > 0) {
+  public async settleAfterResponse(): Promise<void> {    while (this.underWay.size > 0) {
       await Promise.all([...this.underWay.keys()]);
     }
   }

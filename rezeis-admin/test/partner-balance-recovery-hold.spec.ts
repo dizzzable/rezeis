@@ -496,6 +496,13 @@ describe('every write of a partner balance in src/ is classified', () => {
     'modules/partners/services/partners.service.ts#applyBalanceAdjustment#increment':
       'an OPERATOR adjustment, signed: it may debit, by the operator and never the customer, so no hold check',
     'modules/partners/services/partners.service.ts#processWithdrawalWithBalanceMutation#increment': 'a rejected withdrawal handed back',
+    // A partner calling back a request they have not been paid for yet
+    // (`cancelWithdrawal`, the `CANCELED` transition). The balance was debited
+    // when the request was made, so this is the same handed-back credit the
+    // operator's rejection writes — the amount comes from the stored row and is
+    // positive by construction. Nothing leaves the balance, so no hold check.
+    'modules/partners/services/partners.service.ts#cancelWithdrawal#increment':
+      'a withdrawal the partner cancelled before it was paid, handed back',
     'modules/payments/services/partner-balance-payment.service.ts#restoreBalanceAndReleaseTrial#increment':
       'a balance payment whose purchase failed, handed back',
     'modules/payments/services/partner-balance-payment.service.ts#settleOwedBalanceRestore#increment':

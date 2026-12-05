@@ -135,6 +135,10 @@ function buildController(options: { readonly loginError?: unknown } = {}): {
     {} as unknown as TelegramAuthService,
     githubAuth,
     loginService,
+    // The callback first tries to read the state as a signed account-linking
+    // token. This spec is about the CSRF cookie path, so that check must answer
+    // "not a link state" and fall through.
+    { verifyAsync: async () => Promise.reject(new Error('not a link state')) } as never,
   );
   return { controller, githubCalls, authorizeStates };
 }

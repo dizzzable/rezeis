@@ -167,7 +167,17 @@ describe('BroadcastDeliveryService', () => {
           },
         },
         user: {
-          findMany: async (args: unknown) => {
+          findMany: async (args: { readonly where?: { readonly notificationPrefs?: unknown } }) => {
+            // Staging asks TWO questions now: the audience, and then who has
+            // turned «Рассылки» off (a tiny, JSON-path query subtracted in
+            // memory — see `resolveRecipients`). Nobody has, here.
+            if (args.where?.notificationPrefs !== undefined) {
+              assert.deepStrictEqual(args, {
+                where: { notificationPrefs: { path: ['broadcast'], equals: false } },
+                select: { id: true },
+              });
+              return [];
+            }
             assert.deepStrictEqual(args, {
               where: {
                 isBlocked: false,
@@ -1019,7 +1029,14 @@ describe('BroadcastDeliveryService', () => {
         // for this broadcast; nobody does on a first pass.
         userNotificationEvent: { findMany: async () => [] },
         user: {
-          findUnique: async () => ({ telegramId: null, email: '[email protected]' }),
+          // The address is the WEB ACCOUNT's, and only once it is verified —
+          // the same rule the notification fanout applies. `User.email` has no
+          // verification column, so it is not a candidate any more.
+          findUnique: async () => ({
+            telegramId: null,
+            notificationPrefs: null,
+            webAccount: { email: '[email protected]', emailVerifiedAt: new Date() },
+          }),
         },
       } as never,
       configService('bot-token'),
@@ -1033,6 +1050,7 @@ describe('BroadcastDeliveryService', () => {
       { checkPromoCodeDispatchable: async () => ({ ok: true }) } as never,
       undefined,
       {
+        isEnabled: async () => true,
         send: async (input: unknown) => {
           emailCalls.push(input);
         },
@@ -1087,7 +1105,14 @@ describe('BroadcastDeliveryService', () => {
         // for this broadcast; nobody does on a first pass.
         userNotificationEvent: { findMany: async () => [] },
         user: {
-          findUnique: async () => ({ telegramId: null, email: '[email protected]' }),
+          // The address is the WEB ACCOUNT's, and only once it is verified —
+          // the same rule the notification fanout applies. `User.email` has no
+          // verification column, so it is not a candidate any more.
+          findUnique: async () => ({
+            telegramId: null,
+            notificationPrefs: null,
+            webAccount: { email: '[email protected]', emailVerifiedAt: new Date() },
+          }),
         },
       } as never,
       configService('bot-token'),
@@ -1101,6 +1126,7 @@ describe('BroadcastDeliveryService', () => {
       { checkPromoCodeDispatchable: async () => ({ ok: true }) } as never,
       undefined,
       {
+        isEnabled: async () => true,
         send: async (input: unknown) => {
           emailCalls.push(input);
         },

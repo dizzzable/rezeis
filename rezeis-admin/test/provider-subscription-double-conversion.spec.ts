@@ -80,6 +80,12 @@ function plan(id: string, prices: Array<[number, string]>, extra: Record<string,
       id: `${id}-${days}`,
       planId: id,
       days,
+      // The quote drops a retired term (`PlanDuration.isActive`), and the plan
+      // editor can retire one now; a fixture that omits the flag is read as
+      // retired and the sign-up is refused as "plan no longer available". The
+      // column is NOT NULL with a default of ON, so a stored term carries
+      // `true` unless an operator switched it off.
+      isActive: true,
       prices: [{ id: `${id}-${days}-rub`, planDurationId: `${id}-${days}`, currency: Currency.RUB, price: { toString: () => price } }],
     })),
     ...extra,
@@ -140,6 +146,14 @@ function world(options: { readonly paidSource?: boolean } = {}) {
     return row;
   };
   const prisma: Record<string, unknown> = {
+    // A plain purchase's draft is now created INSIDE an interactive
+    // transaction that first takes the buyer's `users` row `FOR UPDATE`
+    // (`lockPendingDraftUser`), so that a double click cannot mint two payable
+    // invoices. The stand-in runs the callback against itself and answers the
+    // lock with the buyer's row, as `payment-draft-locking.spec.ts` does for the
+    // same fence; without it every draft here fails on `$transaction`.
+    $queryRaw: async () => [{ id: 'user-1' }],
+    $transaction: async <T>(run: (client: unknown) => Promise<T>): Promise<T> => run(prisma),
     settings: { findFirst: async () => ({ multiSubscriptionSettings: null }) },
     user: {
       findUnique: async () => ({ id: 'user-1', maxSubscriptions: 1, purchaseDiscount: 0, personalDiscount: 0, pendingDiscounts: [] }),

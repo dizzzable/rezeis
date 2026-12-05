@@ -105,6 +105,8 @@ interface IssuedEmailVerificationChallenge {
   readonly code: string;
   readonly email: string;
   readonly expiresAt: Date;
+  /** The user's language, carried out of the transaction for the letter. */
+  readonly locale: 'ru' | 'en';
 }
 
 /**
@@ -583,6 +585,7 @@ export class InternalUserService {
           code: challengeSecret.code,
           email,
           expiresAt,
+          locale: user.language === 'EN' ? 'en' : 'ru',
         };
       },
     );
@@ -591,6 +594,7 @@ export class InternalUserService {
         emailAddress: issuedChallenge.email,
         code: issuedChallenge.code,
         expiresAt: issuedChallenge.expiresAt,
+        locale: issuedChallenge.locale,
       });
     } catch (err: unknown) {
       if (!shouldRevokeIssuedChallengeAfterDeliveryFailure(err)) {

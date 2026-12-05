@@ -7,7 +7,7 @@ import {
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { Locale, Prisma, ReferralInviteSource } from '@prisma/client';
+import { Locale, Prisma, ReferralInviteSource, TransactionStatus } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
@@ -25,9 +25,21 @@ import { InternalBootstrapUserInput } from '../interfaces/internal-user-bootstra
 import {
   InternalUserAddOnEntitlementInterface,
   InternalUserNotificationInterface,
+  InternalUserNotificationsPageInterface,
   InternalUserTransactionInterface,
+  InternalUserTransactionsPageInterface,
 } from '../interfaces/internal-user-notification.interface';
 import { InternalUserSessionInterface } from '../interfaces/internal-user-session.interface';
+import {
+  DEFAULT_TRANSACTION_PAGE_SIZE,
+  MAX_TRANSACTION_PAGE,
+  MAX_TRANSACTION_PAGE_SIZE,
+} from '../dto/internal-transaction-list-query.dto';
+import {
+  DEFAULT_NOTIFICATION_PAGE_SIZE,
+  MAX_NOTIFICATION_PAGE,
+  MAX_NOTIFICATION_PAGE_SIZE,
+} from '../dto/internal-notification-list-query.dto';
 import { buildUserReferenceWhere } from '../utils/user-reference.util';
 import {
   readSubscriberNotificationPrefs,
@@ -444,17 +456,70 @@ export class InternalUserEdgeService {
     }
   }
 
+  /**
+   * The subscriber's own light/dark choice.
+   *
+   * Held in `localStorage` only, so the same account on a second device went
+   * back to the operator's default while the chosen LANGUAGE followed the
+   * account. `users.theme_mode` is the account-side copy; the cabinet keeps its
+   * per-browser key as well, which is what an older panel falls back to.
+   */
+  public async updateThemeMode(
+    reference: string,
+    themeMode: string,
+  ): Promise<InternalUserSessionInterface> {
+    if (themeMode !== 'light' && themeMode !== 'dark') {
+      throw new BadRequestException(`Unsupported theme mode: "${themeMode}"`);
+    }
+    try {
+      const user = await this.prismaService.user.update({
+        where: buildUserReferenceWhere(reference),
+        data: { themeMode },
+        include: INTERNAL_USER_INCLUDE,
+      });
+      return mapInternalUserSession(user);
+    } catch (err: unknown) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+        throw new NotFoundException('User not found');
+      }
+      throw err;
+    }
+  }
+
   // ── Notifications ────────────────────────────────────────────────────────
 
-  public async listNotifications(
-    telegramId: string,
-  ): Promise<{ notifications: readonly InternalUserNotificationInterface[] }> {
-    const userId = await this.resolveUserId(telegramId);
-    const events = await this.prismaService.userNotificationEvent.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-    });
+  /**
+   * One page of the subscriber's own notification feed.
+   *
+   * The feed used to take the first fifty rows and stop, with nothing saying
+   * more existed — the same shape the payment history had. The cabinet already
+   * sent `page`/`limit`; the panel never read them. Bounds are clamped here
+   * (`MAX_NOTIFICATION_PAGE_SIZE`) and `total` is returned so the screen can
+   * offer «показать ещё» and stop instead of guessing.
+   */
+  public async listNotifications(input: {
+    readonly reference: string;
+    readonly page?: number | undefined;
+    readonly limit?: number | undefined;
+  }): Promise<InternalUserNotificationsPageInterface> {
+    const userId = await this.resolveUserId(input.reference);
+    const page = clampInteger(input.page, 1, MAX_NOTIFICATION_PAGE, 1);
+    const limit = clampInteger(
+      input.limit,
+      1,
+      MAX_NOTIFICATION_PAGE_SIZE,
+      DEFAULT_NOTIFICATION_PAGE_SIZE,
+    );
+    const where = { userId };
+    const [events, total] = await Promise.all([
+      this.prismaService.userNotificationEvent.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prismaService.userNotificationEvent.count({ where }),
+    ]);
     return {
       notifications: events.map((event): InternalUserNotificationInterface => ({
         id: event.id,
@@ -466,6 +531,9 @@ export class InternalUserEdgeService {
         readAt: event.readAt?.toISOString() ?? null,
         createdAt: event.createdAt.toISOString(),
       })),
+      total,
+      page,
+      limit,
     };
   }
 
@@ -595,15 +663,38 @@ export class InternalUserEdgeService {
 
   // ── Transactions ─────────────────────────────────────────────────────────
 
-  public async listTransactions(
-    telegramId: string,
-  ): Promise<{ transactions: readonly InternalUserTransactionInterface[] }> {
-    const userId = await this.resolveUserId(telegramId);
-    const transactions = await this.prismaService.transaction.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-    });
+  /**
+   * One page of the subscriber's own payment history.
+   *
+   * It used to take the first fifty rows and stop: a customer with fifty-one
+   * payments had a history that simply ended, and one looking for a refund had
+   * to scroll past everything else. The page, its size and the state filter are
+   * the cabinet's, clamped here (`MAX_TRANSACTION_PAGE_SIZE`), and `total`
+   * answers how many rows the filter matches so the cabinet can stop paging
+   * instead of guessing.
+   */
+  public async listTransactions(input: {
+    readonly reference: string;
+    readonly page?: number | undefined;
+    readonly limit?: number | undefined;
+    readonly status?: TransactionStatus | undefined;
+  }): Promise<InternalUserTransactionsPageInterface> {
+    const userId = await this.resolveUserId(input.reference);
+    const page = clampInteger(input.page, 1, MAX_TRANSACTION_PAGE, 1);
+    const limit = clampInteger(input.limit, 1, MAX_TRANSACTION_PAGE_SIZE, DEFAULT_TRANSACTION_PAGE_SIZE);
+    const where = {
+      userId,
+      ...(input.status === undefined ? {} : { status: input.status }),
+    };
+    const [transactions, total] = await Promise.all([
+      this.prismaService.transaction.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prismaService.transaction.count({ where }),
+    ]);
     return {
       transactions: transactions.map((transaction): InternalUserTransactionInterface => ({
         id: transaction.id,
@@ -615,9 +706,22 @@ export class InternalUserEdgeService {
         currency: transaction.currency,
         amount: transaction.amount.toString(),
         title: readTransactionTitle(transaction.planSnapshot),
+        // A draft's own provider link, kept on the row for exactly this: an
+        // unpaid payment can be finished later, and its URL is nowhere else by
+        // the time the tab that started it is gone. `checkoutUrl` is captured
+        // at draft time and is the same value the payment status reports.
+        checkoutUrl: readOptionalString(transaction.checkoutUrl),
+        // The fiscal receipt, when the panel filed one and no refund voided
+        // it. `moyNalogReceiptUuid` lives in the transaction's own gateway
+        // payload; a cancelled receipt is not a document about money that was
+        // paid, so it is not offered.
+        receiptUuid: readFiscalReceiptUuid(transaction.gatewayData),
         createdAt: transaction.createdAt.toISOString(),
         updatedAt: transaction.updatedAt.toISOString(),
       })),
+      total,
+      page,
+      limit,
     };
   }
 
@@ -1080,4 +1184,45 @@ function readTransactionTitle(planSnapshot: Prisma.JsonValue): string | null {
   }
   const name = (planSnapshot as Record<string, unknown>)['name'];
   return typeof name === 'string' && name.length > 0 ? name : null;
+}
+
+/** A non-empty string from the wire, or `null`. */
+function readOptionalString(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+/**
+ * The «Мой налог» receipt filed for a transaction, read off its own gateway
+ * payload. `moyNalogReceiptUuid` is written by the receipt worker; a
+ * `moyNalogCancelledAt` beside it means that income was voided (the money went
+ * back), so the receipt is no longer a document about a payment and is not
+ * offered. Anything unreadable — no payload, a payload of the wrong shape —
+ * simply has no receipt.
+ */
+function readFiscalReceiptUuid(gatewayData: Prisma.JsonValue): string | null {
+  if (typeof gatewayData !== 'object' || gatewayData === null || Array.isArray(gatewayData)) {
+    return null;
+  }
+  const record = gatewayData as Record<string, unknown>;
+  if (readOptionalString(record['moyNalogCancelledAt']) !== null) return null;
+  return readOptionalString(record['moyNalogReceiptUuid']);
+}
+
+/**
+ * A whole number inside `[min, max]`, or `fallback` when it is not one.
+ *
+ * A value BELOW `min` is the caller getting the question wrong — «page 0», a
+ * negative size, a fraction — so it falls back rather than being clamped up to
+ * the minimum: clamping «limit 0» to one row answers a request nobody made. A
+ * value ABOVE `max` is clamped, because «as many as you can» is a real request
+ * and the ceiling is the answer to it.
+ */
+function clampInteger(
+  value: number | undefined,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min) return fallback;
+  return Math.min(max, value);
 }

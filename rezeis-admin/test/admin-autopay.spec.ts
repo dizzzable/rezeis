@@ -205,7 +205,17 @@ describe('AdminPaymentAutopayController', () => {
   it('reads on payments:view and ends an autopay on payments:edit, every route guarded', () => {
     assert.equal(Reflect.getMetadata(PATH_METADATA, AdminPaymentAutopayController), BASE_PATH);
     assert.deepStrictEqual(Reflect.getMetadata(GUARDS_METADATA, AdminPaymentAutopayController), [AdminJwtAuthGuard, RbacGuard]);
-    assertRouteHandlers(AdminPaymentAutopayController, ['listForUser', 'cancelProviderSubscription', 'disableYookassaAutopay']);
+    // The wave added the two per-method routes the operator's card now offers:
+    // ONE saved method's «Автосписание» switch and «Отвязать» for one method.
+    // Both are thrown by the operator, so both are `payments:edit` — the same
+    // action as the two bulk buttons above, and neither moves money.
+    assertRouteHandlers(AdminPaymentAutopayController, [
+      'listForUser',
+      'cancelProviderSubscription',
+      'disableYookassaAutopay',
+      'setMethodAutopay',
+      'unbindMethod',
+    ]);
 
     const list = routeLabel(BASE_PATH, RequestMethod.GET, 'users/:userId');
     assertRoute(AdminPaymentAutopayController.prototype.listForUser, { method: RequestMethod.GET, path: 'users/:userId' }, list);
@@ -220,6 +230,17 @@ describe('AdminPaymentAutopayController', () => {
     const disable = routeLabel(BASE_PATH, RequestMethod.POST, disablePath);
     assertRoute(AdminPaymentAutopayController.prototype.disableYookassaAutopay, { method: RequestMethod.POST, path: disablePath }, disable);
     assertRoutePermission(AdminPaymentAutopayController.prototype.disableYookassaAutopay, { resource: 'payments', action: 'edit' }, disable);
+
+    // One saved method's switch: the cabinet's `PATCH …/payment-methods/:methodId`.
+    const methodAutopayPath = 'users/:userId/methods/:methodId';
+    const methodAutopay = routeLabel(BASE_PATH, RequestMethod.PATCH, methodAutopayPath);
+    assertRoute(AdminPaymentAutopayController.prototype.setMethodAutopay, { method: RequestMethod.PATCH, path: methodAutopayPath }, methodAutopay);
+    assertRoutePermission(AdminPaymentAutopayController.prototype.setMethodAutopay, { resource: 'payments', action: 'edit' }, methodAutopay);
+
+    // «Отвязать» one saved method: the cabinet's `DELETE …/payment-methods/:methodId`.
+    const unbind = routeLabel(BASE_PATH, RequestMethod.DELETE, methodAutopayPath);
+    assertRoute(AdminPaymentAutopayController.prototype.unbindMethod, { method: RequestMethod.DELETE, path: methodAutopayPath }, unbind);
+    assertRoutePermission(AdminPaymentAutopayController.prototype.unbindMethod, { resource: 'payments', action: 'edit' }, unbind);
 
     assertEveryRouteGuarded(AdminPaymentAutopayController);
   });

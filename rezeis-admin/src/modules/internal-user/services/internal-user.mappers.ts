@@ -44,6 +44,10 @@ export function mapInternalUserSession(user: InternalUserRecord): InternalUserSe
     email: user.email,
     role: user.role,
     language: user.language,
+    // Anything but the two known values reads as "never chosen": the column is
+    // plain text so an operator downgrade cannot break the session payload.
+    themeMode:
+      user.themeMode === 'light' || user.themeMode === 'dark' ? user.themeMode : null,
     personalDiscount: user.personalDiscount,
     purchaseDiscount: user.purchaseDiscount,
     points: user.points,

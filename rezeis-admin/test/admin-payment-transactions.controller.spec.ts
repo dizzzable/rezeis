@@ -20,6 +20,8 @@ import { CurrentAdminInterface } from '../src/modules/auth/interfaces/current-ad
 import { RequestMetadataInterface } from '../src/modules/auth/interfaces/request-metadata.interface';
 import { AdminPaymentTransactionsController } from '../src/modules/payments/controllers/admin-payment-transactions.controller';
 import { PaymentRefundService } from '../src/modules/payments/services/payment-refund.service';
+import { PaymentPendingExpiryService } from '../src/modules/payments/services/payment-pending-expiry.service';
+import { PlategaRefundStatusService } from '../src/modules/payments/services/platega-refund-status.service';
 import { PaymentsTransactionsService } from '../src/modules/payments/services/payments-transactions.service';
 import { RbacGuard } from '../src/modules/rbac/guards/rbac.guard';
 import {
@@ -91,7 +93,10 @@ describe('AdminPaymentTransactionsController', () => {
     assertRouteHandlers(AdminPaymentTransactionsController, [
       'listTransactions',
       'createDraft',
+      'exportTransactionsCsv',
       'getRefundEligibility',
+      'recheckTransaction',
+      'recheckRefund',
       'refundTransaction',
       'recordWithheldRefund',
       'recordProviderRefund',
@@ -135,6 +140,53 @@ describe('AdminPaymentTransactionsController', () => {
       AdminPaymentTransactionsController.prototype.getRefundEligibility,
       { resource: 'payments', action: 'view' },
       eligibilityRoute,
+    );
+
+    // The CSV export is the Finance role's `payments:export` — the permission
+    // that had no endpoint under it until this route existed.
+    const exportRoute = `${routeLabel(BASE_PATH, RequestMethod.GET, 'export.csv')} (export transactions as CSV)`;
+    assertRoute(
+      AdminPaymentTransactionsController.prototype.exportTransactionsCsv,
+      { method: RequestMethod.GET, path: 'export.csv' },
+      exportRoute,
+    );
+    assertRoutePermission(
+      AdminPaymentTransactionsController.prototype.exportTransactionsCsv,
+      { resource: 'payments', action: 'export' },
+      exportRoute,
+    );
+
+    // «Перепросить статус» moves no money of its own: asking is `edit`, while
+    // what the provider answers runs its normal path (fulfilment or a
+    // cancellation on the provider's own authority).
+    const recheckRoute = `${routeLabel(BASE_PATH, RequestMethod.POST, ':transactionId/recheck')} (re-ask the provider)`;
+    assertRoute(
+      AdminPaymentTransactionsController.prototype.recheckTransaction,
+      { method: RequestMethod.POST, path: ':transactionId/recheck' },
+      recheckRoute,
+    );
+    assertRoutePermission(
+      AdminPaymentTransactionsController.prototype.recheckTransaction,
+      { resource: 'payments', action: 'edit' },
+      recheckRoute,
+    );
+
+    // «Перепросить у провайдера» for a refund — the same permission for the
+    // same reason: asking changes nothing by itself.
+    const refundCheckRoute = `${routeLabel(
+      BASE_PATH,
+      RequestMethod.POST,
+      ':transactionId/refund-recheck',
+    )} (re-ask the provider about a refund)`;
+    assertRoute(
+      AdminPaymentTransactionsController.prototype.recheckRefund,
+      { method: RequestMethod.POST, path: ':transactionId/refund-recheck' },
+      refundCheckRoute,
+    );
+    assertRoutePermission(
+      AdminPaymentTransactionsController.prototype.recheckRefund,
+      { resource: 'payments', action: 'edit' },
+      refundCheckRoute,
     );
 
     // Issuing money back is gated on its own permission, NOT on `edit` — a role
@@ -275,9 +327,33 @@ describe('AdminPaymentTransactionsController', () => {
     // ever be assignable to them. These assertions are the narrowest ones that
     // compile — from the picked members, never through `unknown` — so every
     // signature the stubs claim to implement is still compiler-checked.
+    const recheckService: Pick<PaymentPendingExpiryService, 'recheckPendingPayment'> = {
+      recheckPendingPayment: async (transactionId: string) => {
+        calls.push(['recheck', transactionId]);
+        return {
+          outcome: 'STILL_PENDING',
+          status: TransactionStatus.PENDING,
+          providerStatus: 'pending',
+        };
+      },
+    };
+    const refundCheckService: Pick<PlategaRefundStatusService, 'recheckRefund'> = {
+      recheckRefund: async (transactionId: string) => {
+        calls.push(['refundCheck', transactionId]);
+        return {
+          outcome: 'WAITING',
+          refundId: 'refund-op-1',
+          providerStatus: 'CONFIRMED',
+          checkedAt: '2026-09-23T12:00:00.000Z',
+          declinedAt: null,
+        };
+      },
+    };
     const controller = new AdminPaymentTransactionsController(
       transactionsService as PaymentsTransactionsService,
       refundService as PaymentRefundService,
+      recheckService as PaymentPendingExpiryService,
+      refundCheckService as PlategaRefundStatusService,
     );
     const query = {
       userSearch: 'alice',
@@ -318,6 +394,8 @@ describe('AdminPaymentTransactionsController', () => {
       (await controller.recordProviderRefund('transaction-3', CURRENT_ADMIN, buildRefundRequest())).recorded,
       true,
     );
+    assert.equal((await controller.recheckTransaction('transaction-1')).outcome, 'STILL_PENDING');
+    assert.equal((await controller.recheckRefund('transaction-1')).outcome, 'WAITING');
 
     // Refunds move real money, so the audit trail is asserted on its own and
     // BEFORE the delegation array below: a controller that stops forwarding one
@@ -373,6 +451,8 @@ describe('AdminPaymentTransactionsController', () => {
           requestMetadata: EXPECTED_REQUEST_METADATA,
         },
       ],
+      ['recheck', 'transaction-1'],
+      ['refundCheck', 'transaction-1'],
     ]);
   });
 });

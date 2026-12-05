@@ -1,5 +1,5 @@
 import { HttpService } from '@nestjs/axios';
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PaymentGatewayType, Prisma, TransactionStatus } from '@prisma/client';
 import { firstValueFrom } from 'rxjs';
@@ -46,6 +46,40 @@ const PENDING_TTL_MS = CHECKOUT_LIFETIME_MS;
 
 /** Max rows transitioned per tick — keeps the sweep bounded under backlog. */
 const MAX_PER_TICK = 200;
+
+/**
+ * The payment systems the panel can ASK about a payment. The sweep knows four
+ * (`isProviderTerminal`); every other gateway has only our own clock, which is
+ * why a manual recheck of one is refused instead of quietly cancelling.
+ */
+const POLLABLE_GATEWAYS: ReadonlySet<PaymentGatewayType> = new Set([
+  PaymentGatewayType.ANTILOPAY,
+  PaymentGatewayType.PLATEGA,
+  PaymentGatewayType.CASHERA,
+  PaymentGatewayType.YOOKASSA,
+]);
+
+/**
+ * What a manual recheck found. `CANCELED` and `AWAITING_CHARGE` mean the row was
+ * cancelled (the second: an Antilopay SBP sign-up whose first charge is still to
+ * come); `COMPLETED` means the provider's word was "paid" and the delivery ran;
+ * `STILL_PENDING` means it is still open there; `UNVERIFIED` means the provider
+ * could not be asked, so nothing was changed either way.
+ */
+export type PaymentRecheckOutcome =
+  | 'COMPLETED'
+  | 'CANCELED'
+  | 'AWAITING_CHARGE'
+  | 'STILL_PENDING'
+  | 'UNVERIFIED';
+
+export interface PaymentRecheckResultInterface {
+  readonly outcome: PaymentRecheckOutcome;
+  /** The row's status now — what the panel should show. */
+  readonly status: TransactionStatus;
+  /** The provider's own last status word on the row, when one is recorded. */
+  readonly providerStatus: string | null;
+}
 
 /**
  * PaymentPendingExpiryService
@@ -157,22 +191,13 @@ export class PaymentPendingExpiryService {
       // reservation RESERVED burned the user's trial quota permanently, for
       // every abandoned checkout — the quota counter treats RESERVED as spent
       // and nothing else ever released it.
-      const result = await this.prismaService.$transaction(async (dbTx) => {
-        const updated = await dbTx.transaction.updateMany({
-          where: { id: tx.id, status: TransactionStatus.PENDING },
-          data: { status: TransactionStatus.CANCELED },
-        });
-        if (updated.count === 0) return updated;
-        await releasePaidTrialClaim(
-          dbTx,
-          tx.id,
-          providerVerified === 'provider-terminal'
-            ? 'PROVIDER_TERMINAL_EXPIRED'
-            : 'LOCAL_TTL_EXPIRED',
-        );
-        return updated;
-      });
-      if (result.count === 0) continue;
+      const cancelledNow = await this.cancelPendingRow(
+        tx,
+        providerVerified === 'provider-terminal'
+          ? 'PROVIDER_TERMINAL_EXPIRED'
+          : 'LOCAL_TTL_EXPIRED',
+      );
+      if (!cancelledNow) continue;
       cancelled += 1;
       if (providerVerified === 'awaiting-charge') {
         // The payer confirmed an SBP subscription whose first charge is still
@@ -212,6 +237,106 @@ export class PaymentPendingExpiryService {
         `Payment expiry: skipped ${heldForReview} stale PENDING transaction(s) awaiting manual review`,
       );
     }
+  }
+
+  /**
+   * Cancels one PENDING row and releases its paid-trial reservation in the same
+   * database transaction. Returns whether it was this call that moved the row.
+   */
+  private async cancelPendingRow(tx: StalePendingRow, releaseReason: string): Promise<boolean> {
+    const result = await this.prismaService.$transaction(async (dbTx) => {
+      const updated = await dbTx.transaction.updateMany({
+        where: { id: tx.id, status: TransactionStatus.PENDING },
+        data: { status: TransactionStatus.CANCELED },
+      });
+      if (updated.count === 0) return updated;
+      await releasePaidTrialClaim(dbTx, tx.id, releaseReason);
+      return updated;
+    });
+    return result.count === 1;
+  }
+
+  /**
+   * «Перепросить статус» of one payment (`POST admin/payments/transactions/:id/
+   * recheck`): the same question the sweep asks, asked now and on an operator's
+   * demand.
+   *
+   * The sweep runs every five minutes and only for rows past the checkout's
+   * lifetime, so "the customer says they paid and we still show pending" waited
+   * on a clock at best. This is that wait removed: the provider is asked the
+   * same way (`isProviderTerminal`), its answer is applied the same way — a
+   * payment it calls paid is fulfilled, one it calls dead is cancelled — and
+   * nothing else is invented.
+   *
+   * One deliberate difference from the sweep: a row whose provider could not be
+   * asked (a failure, or a gateway the sweep only knows a local clock for) is
+   * NOT cancelled here. An operator asking a direct question must not get a
+   * cancellation made on our own authority; the sweep keeps its own schedule.
+   * That answer is `UNVERIFIED`.
+   */
+  public async recheckPendingPayment(transactionId: string): Promise<PaymentRecheckResultInterface> {
+    const row = await this.prismaService.transaction.findUnique({ where: { id: transactionId } });
+    if (row === null) {
+      throw new NotFoundException({ code: 'PAYMENT_RECHECK_NOT_FOUND', message: 'Payment not found.' });
+    }
+    if (row.status !== TransactionStatus.PENDING) {
+      throw new BadRequestException({
+        code: 'PAYMENT_RECHECK_NOT_PENDING',
+        message: 'Only a payment still waiting for money can be rechecked.',
+      });
+    }
+    if (!POLLABLE_GATEWAYS.has(row.gatewayType)) {
+      throw new BadRequestException({
+        code: 'PAYMENT_RECHECK_UNSUPPORTED_GATEWAY',
+        message: 'This payment system cannot be asked about a payment; only Antilopay, Platega, Cashera and ЮKassa can.',
+      });
+    }
+    const checked: StalePendingRow = {
+      id: row.id,
+      paymentId: row.paymentId,
+      userId: row.userId,
+      purchaseType: row.purchaseType,
+      gatewayType: row.gatewayType,
+      gatewayId: row.gatewayId,
+      gatewayData: row.gatewayData,
+      planSnapshot: row.planSnapshot,
+      amount: row.amount,
+      currency: row.currency,
+      createdAt: row.createdAt,
+    };
+    const verdict = await this.isProviderTerminal(checked);
+    if (verdict === 'provider-terminal') {
+      const cancelledNow = await this.cancelPendingRow(checked, 'PROVIDER_TERMINAL_EXPIRED');
+      return this.recheckResult(row.id, cancelledNow ? 'CANCELED' : 'STILL_PENDING');
+    }
+    if (verdict === 'awaiting-charge') {
+      await this.cancelPendingRow(checked, 'LOCAL_TTL_EXPIRED');
+      return this.recheckResult(row.id, 'AWAITING_CHARGE');
+    }
+    if (verdict === 'local-ttl') {
+      return this.recheckResult(row.id, 'UNVERIFIED');
+    }
+    // `keep`: the provider still calls it open — or it took the payment and the
+    // fulfilment already ran, which the row's status now tells.
+    return this.recheckResult(row.id, null);
+  }
+
+  /** The row as it stands after a recheck, with its provider's last word. */
+  private async recheckResult(
+    transactionId: string,
+    outcome: Exclude<PaymentRecheckOutcome, 'COMPLETED'> | null,
+  ): Promise<PaymentRecheckResultInterface> {
+    const after = await this.prismaService.transaction.findUnique({
+      where: { id: transactionId },
+      select: { status: true, gatewayData: true },
+    });
+    const status = after?.status ?? TransactionStatus.PENDING;
+    return {
+      outcome:
+        outcome ?? (status === TransactionStatus.PENDING ? 'STILL_PENDING' : 'COMPLETED'),
+      status,
+      providerStatus: readProviderStatus(after?.gatewayData ?? null),
+    };
   }
 
   /**
@@ -457,6 +582,12 @@ interface StalePendingRow {
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+/** The provider's last word on a row, as the reconcilers stamp it. */
+function readProviderStatus(gatewayData: Prisma.JsonValue | null): string | null {
+  const value = asRecord(gatewayData)?.['providerStatus'];
+  return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
 /**

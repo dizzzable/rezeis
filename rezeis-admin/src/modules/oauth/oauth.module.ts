@@ -4,6 +4,7 @@ import { ConfigModule } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 
 import { authConfig } from '../../common/config/auth.config';
+import { PasswordHashService } from '../auth/services/password-hash.service';
 import {
   OAuthConfigController,
   OAuthLinksController,
@@ -52,6 +53,11 @@ import { TelegramAuthService } from './services/telegram-auth.service';
     TelegramAuthService,
     GitHubAuthService,
     PasskeyService,
+    // `OAuthLinksController` re-auths the operator with their password before
+    // it starts an account-linking redirect. Stateless, so a local instance is
+    // the same hasher `AuthModule` exports; importing `AuthModule` for it would
+    // drag a second `JwtModule` registration into this module's scope.
+    PasswordHashService,
   ],
   exports: [OAuthConfigService, OAuthLoginService, CryptoService, PasskeyService],
 })

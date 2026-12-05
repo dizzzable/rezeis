@@ -144,4 +144,25 @@ export interface SendEmailPayload {
    * no deduplication at all while Telegram and the cabinet feed both did.
    */
   readonly dedupeKey?: string;
+  /**
+   * Extra RFC 5322 headers, handed to the mail composer as-is.
+   *
+   * The broadcast letter uses this for `List-Unsubscribe` and
+   * `List-Unsubscribe-Post`: mailbox providers show their own «Отписаться»
+   * control only when the message declares where to go, and that control is
+   * the one a reader trusts more than a link in the body. Never operator
+   * input — the caller builds these from the panel's own signed token.
+   */
+  readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * The broadcast this letter belongs to, so its delivery can be recorded.
+   *
+   * `send()` resolves as soon as the QUEUE took the job, which is not the same
+   * claim as "the letter went out" — and the panel counted it as sent for
+   * exactly that reason. SMTP accepts or refuses the message later, inside the
+   * worker (`sendImmediate`), and that is the only place the panel's
+   * `Broadcast.emailSent` can learn the truth. Absent for every non-broadcast
+   * letter.
+   */
+  readonly broadcastId?: string;
 }

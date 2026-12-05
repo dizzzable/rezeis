@@ -114,6 +114,14 @@ const ARGS: Readonly<Record<string, readonly unknown[]>> = {
   strictGetSubscriptionRequestHistory: [10],
   resolveRemnawaveUser: [{ email: 'alice@example.test' }],
   reorderHosts: [['0f1f8a2e-1111-4c2b-9a3d-0b6b1f2c3d4e']],
+  // `setHostTag(uuid, tag, enabled)` was added with the Infra tag editor. The
+  // tag has to be in the panel's alphabet (`A-Z0-9_:`): an invalid one is
+  // rejected by the adapter's own guard BEFORE the version gate is asked, so
+  // the default `('42', 'hwid-1')` would fail as "other" instead of exercising
+  // the gate on both panels. A valid tag keeps the case about the gate: on a
+  // 2.x panel the read it starts with is refused (null), on a 3.x one the
+  // request goes out.
+  setHostTag: ['0f1f8a2e-1111-4c2b-9a3d-0b6b1f2c3d4e', 'REZEIS:SEPARATOR', true],
   strictSetUserLimits: ['42', { trafficLimitBytes: null, hwidDeviceLimit: null }],
 };
 const DEFAULT_ARGS: readonly unknown[] = ['42', 'hwid-1'];

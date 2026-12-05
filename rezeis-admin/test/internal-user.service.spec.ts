@@ -3693,6 +3693,10 @@ function mapExpectedInternalSession(input: {
     email: 'user@example.com',
     role: 'USER',
     language: 'EN',
+    // The session shape gained the subscriber's own light/dark choice. The
+    // fixture user has never made one, so the mapper answers `null` — the
+    // value an older panel also reads back as `undefined`.
+    themeMode: null,
     personalDiscount: 0,
     purchaseDiscount: 0,
     points: 0,

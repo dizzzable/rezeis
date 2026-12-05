@@ -7,12 +7,17 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 
 import {
+  WorkerHeartbeatSnapshot,
   CpuCoreInfo,
   NetworkInterfaceSnapshot,
   ProcessHealthSnapshot,
   SystemHealthResponse,
   VpsHealthSnapshot,
 } from '../interfaces/system-health.interface';
+import {
+  WORKER_HEARTBEAT_STALE_AFTER_SECONDS,
+  WorkerHeartbeatService,
+} from '../../../common/runtime/worker-heartbeat.service';
 
 /**
  * Collects real-time system metrics for the admin dashboard.
@@ -32,16 +37,41 @@ export class SystemHealthService {
   private previousCpuTimes: { idle: number; total: number }[] = [];
   private previousCpuTimestamp = 0;
 
+  public constructor(private readonly workerHeartbeat: WorkerHeartbeatService) {}
+
   public async getSystemHealth(): Promise<SystemHealthResponse> {
-    const [vps, processHealth] = await Promise.all([
+    const [vps, processHealth, worker] = await Promise.all([
       this.getVpsHealth(),
       this.getProcessHealth(),
+      this.getWorkerHeartbeat(),
     ]);
 
     return {
       timestamp: new Date().toISOString(),
       vps,
       process: processHealth,
+      worker,
+    };
+  }
+
+  /**
+   * How long ago the worker last proved it was alive.
+   *
+   * `down` covers both "the beat is old" and "there is no beat at all": from
+   * the operator's seat they are the same finding — the process that takes
+   * backups and drains queues is not reporting.
+   */
+  private async getWorkerHeartbeat(): Promise<WorkerHeartbeatSnapshot> {
+    const heartbeat = await this.workerHeartbeat.read();
+    if (heartbeat === null) {
+      return { status: 'down', lastTickSecondsAgo: null, role: null };
+    }
+    const lastTickSecondsAgo = Math.max(0, Math.round((Date.now() - heartbeat.at) / 1000));
+    return {
+      status:
+        lastTickSecondsAgo <= WORKER_HEARTBEAT_STALE_AFTER_SECONDS ? 'up' : 'down',
+      lastTickSecondsAgo,
+      role: heartbeat.role,
     };
   }
 

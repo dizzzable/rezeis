@@ -182,6 +182,12 @@ function catalogPlan(input: { readonly cashbackMode: PointsCashbackMode; readonl
         id: 'duration-1',
         planId: 'plan-1',
         days: 90,
+        // The catalog now drops a term the operator retired (`isActive` is a
+        // real column, written by the plan editor since this change). A fake
+        // row without it reads as falsy and the whole duration disappears,
+        // which is what this fixture must not do: these tests are about the
+        // badge, so the term is on sale as it is for every real new row.
+        isActive: true,
         cashbackPoints: 40,
         prices: [
           { id: 'p1', planDurationId: 'duration-1', currency: Currency.RUB, price: { toString: () => '300' } },

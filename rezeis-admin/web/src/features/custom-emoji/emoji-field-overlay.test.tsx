@@ -471,6 +471,10 @@ describe('the notifications page draws the template it will send', () => {
       ],
     })
     const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: {} })
+    // This file has no global `restoreMocks`, so the spy is the same object
+    // across specs and still holds calls made by earlier ones. Drop them: the
+    // assertions below are about THIS save, not about the first call ever made.
+    patch.mockClear()
 
     renderWithProviders(<NotificationsPage />)
     const user = userEvent.setup()
@@ -495,10 +499,21 @@ describe('the notifications page draws the template it will send', () => {
     expect(body).toHaveValue(':tg_ios_macos_icons_25: Your plan expires!')
 
     await user.click(screen.getByRole('button', { name: 'Save' }))
+    // The template dialog grew its English pair and the active switch in the
+    // same wave, and it sends them with every save: an absent key on the PATCH
+    // path means "keep what is stored", so the operator's choice has to travel.
+    // What this spec guards is unchanged — the title and the body leave as the
+    // token text the operator typed, not as the drawn emoji.
     expect(patch).toHaveBeenCalledWith('/admin/notifications/templates/tpl-1', {
       title: ':tg_ios_macos_icons_25: Renewal',
       body: ':tg_ios_macos_icons_25: Your plan expires!',
+      titleEn: '',
+      bodyEn: '',
+      isActive: true,
     })
+    // One save, not two: a dialog that fires the mutation twice would send the
+    // same template twice and the payload assertion above would not notice.
+    expect(patch).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -573,9 +588,14 @@ describe('a broadcast field draws its emoji', () => {
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith('/admin/broadcast/bc-1/edit', {
         text: ':tg_ios_macos_icons_25: Go to channel!',
-        parseMode: null,
+        // No `parseMode` here any more, by design: the edit DTO no longer takes
+        // MarkdownV2, and an omitted key keeps the draft's stored mode — which
+        // is exactly what a text correction wants. Sending the old value back
+        // would 400 on a legacy MarkdownV2 draft without changing its meaning.
       }),
     )
+    // One edit, not two: a second POST would publish the same correction twice.
+    expect(post).toHaveBeenCalledTimes(1)
   })
 })
 

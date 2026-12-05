@@ -273,14 +273,17 @@ describe('the role editor cannot be used to grant more than the actor holds', ()
       rbacRoleId: 'role-9',
     } as never;
 
+    const request = { headers: {}, socket: {} } as never;
     await controller.createRole(
       { name: 'ops', displayName: 'Ops', permissions: [] } as never,
       admin,
+      request,
     );
     await controller.updateRole(
       'role-1',
       { displayName: 'Ops', permissions: [] } as never,
       admin,
+      request,
     );
 
     assert.deepStrictEqual(

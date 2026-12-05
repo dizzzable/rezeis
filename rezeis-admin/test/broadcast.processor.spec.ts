@@ -47,10 +47,19 @@ interface BatchResult {
   readonly sent: number;
   readonly failed: number;
   readonly unresolved: number;
+  /** The email leg's tally for the batch; absent means "nobody mailed". */
+  readonly emailAttempted?: number;
+  readonly emailSent?: number;
+}
+
+interface CounterCall {
+  readonly broadcastId: string;
+  readonly emailAttempted: number;
 }
 
 function buildProcessor(result: BatchResult) {
   const calls: DeliveryCall[] = [];
+  const counterCalls: CounterCall[] = [];
   const progress: unknown[] = [];
   const events: Array<readonly unknown[]> = [];
 
@@ -61,6 +70,8 @@ function buildProcessor(result: BatchResult) {
       options?: { readonly isFinalAttempt?: boolean },
     ) => {
       calls.push({ method: 'deliverBatch', broadcastId, messageIds, options });
+      // Returned verbatim: the processor hands the service's own answer back,
+      // and the assertions below are written against that shape.
       return result;
     },
     retryBatch: async (
@@ -70,6 +81,9 @@ function buildProcessor(result: BatchResult) {
     ) => {
       calls.push({ method: 'retryBatch', broadcastId, messageIds, options });
       return result;
+    },
+    recordEmailAttempts: async (broadcastId: string, attempted: number) => {
+      counterCalls.push({ broadcastId, emailAttempted: attempted ?? 0 });
     },
   };
 
@@ -85,7 +99,7 @@ function buildProcessor(result: BatchResult) {
     info: (...args: readonly unknown[]) => events.push(args),
   } as never);
 
-  return { processor, calls, progress, events };
+  return { processor, calls, counterCalls, progress, events };
 }
 
 function job(
@@ -225,5 +239,67 @@ describe('a broadcast job tells delivery whether a re-run is coming', () => {
     );
     assert.deepStrictEqual(calls[0]?.messageIds, ['message-1', 'message-2']);
     assert.equal(calls[0]?.broadcastId, 'broadcast-1');
+  });
+});
+
+/**
+ * The email ATTEMPTS have to reach the BROADCAST ROW, not only the event feed.
+ *
+ * `deliverBatch` has answered `emailAttempted` / `emailSent` per batch for a
+ * while, and the only consumer was the `broadcast.batch_completed` metadata —
+ * a place an operator does not read. So a broadcast that mailed zero letters
+ * (SMTP off) and one that mailed four hundred looked identical in «Рассылки».
+ * The processor is the one caller that sees every batch and both retry paths,
+ * which makes it the place the attempt total is written; if this call is
+ * dropped, the numbers quietly go back to being invisible.
+ *
+ * DELIVERIES are deliberately not part of this call: they are written one at a
+ * time by the mail worker, the only place that knows SMTP accepted a letter.
+ */
+describe('a broadcast job stores its batch’s email attempts on the broadcast', () => {
+  it('records attempts after a delivered batch', async () => {
+    const { processor, counterCalls, progress } = buildProcessor({
+      sent: 2,
+      failed: 0,
+      unresolved: 0,
+      emailAttempted: 2,
+      emailSent: 1,
+    });
+
+    await processor.process(job(BROADCAST_JOBS.DELIVER_BATCH, 0, 3, progress));
+
+    assert.deepStrictEqual(counterCalls, [{ broadcastId: 'broadcast-1', emailAttempted: 2 }]);
+  });
+
+  it('records them on the operator retry path too', async () => {
+    const { processor, counterCalls, progress } = buildProcessor({
+      sent: 1,
+      failed: 1,
+      unresolved: 0,
+      emailAttempted: 1,
+      emailSent: 1,
+    });
+
+    await processor.process(job(BROADCAST_JOBS.RETRY_FAILED, 0, 3, progress));
+
+    assert.deepStrictEqual(counterCalls, [{ broadcastId: 'broadcast-1', emailAttempted: 1 }]);
+  });
+
+  it('records them before throwing on unresolved rows, so the numbers survive', async () => {
+    // The batch is re-run because of the Telegram leg, but the attempts it did
+    // make are real and must not vanish from the panel while the job retries.
+    const { processor, counterCalls, progress } = buildProcessor({
+      sent: 0,
+      failed: 0,
+      unresolved: 2,
+      emailAttempted: 2,
+      emailSent: 2,
+    });
+
+    await assert.rejects(() =>
+      processor.process(job(BROADCAST_JOBS.DELIVER_BATCH, 0, 3, progress)),
+    );
+
+    assert.deepStrictEqual(counterCalls, [{ broadcastId: 'broadcast-1', emailAttempted: 2 }]);
   });
 });

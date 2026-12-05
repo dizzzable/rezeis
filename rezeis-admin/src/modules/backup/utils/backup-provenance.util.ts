@@ -104,6 +104,73 @@ export function buildProvenanceTrailer(payloadSha256: string, cryptKey: string):
   return zlib.gzipSync(Buffer.from(`\n${body} ${signBody(body, cryptKey)}\n`, 'utf8'));
 }
 
+/**
+ * The same stamp as plain text, for an archive that cannot carry a second gzip
+ * member.
+ *
+ * A `.tar.gz` is a gzip stream of TAR BYTES, not of SQL: appending a member
+ * would be parsed by `tar` as more tar data (and rejected), so an assets
+ * archive gets a sidecar file next to it instead. Written by us, read only by
+ * us, and the HMAC key derivation is shared with the trailer — one signature
+ * scheme for every archive this deployment produces.
+ */
+export function buildProvenanceSidecar(payloadSha256: string, cryptKey: string): Buffer {
+  const body = `${PROVENANCE_MARKER} ${PROVENANCE_VERSION} ${payloadSha256}`;
+  return Buffer.from(`${body} ${signBody(body, cryptKey)}\n`, 'utf8');
+}
+
+async function sha256OfFile(filePath: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(filePath);
+    stream.on('error', reject);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+/**
+ * Verify an assets archive against its sidecar stamp.
+ *
+ * Same contract as {@link readArchiveProvenance}: never throws, and anything
+ * that cannot be proven is `foreign`. The content hash covers the whole archive
+ * — there is no "everything before the stamp" here, because the stamp is not
+ * inside the file.
+ */
+export async function readSidecarProvenance(
+  sidecarPath: string,
+  archivePath: string,
+  cryptKey: string,
+): Promise<ArchiveProvenance> {
+  if (cryptKey.length === 0) {
+    return { status: 'foreign', reason: 'no_crypt_key' };
+  }
+  let text: string;
+  try {
+    text = await fsp.readFile(sidecarPath, 'utf8');
+  } catch {
+    return { status: 'foreign', reason: 'unstamped' };
+  }
+  const parsed = parseTrailer(text);
+  if (parsed === null) {
+    return { status: 'foreign', reason: 'malformed_stamp' };
+  }
+  const body = `${PROVENANCE_MARKER} ${PROVENANCE_VERSION} ${parsed.declaredSha256}`;
+  if (!hexEquals(parsed.mac, signBody(body, cryptKey))) {
+    return { status: 'foreign', reason: 'signature_mismatch' };
+  }
+  let actual: string;
+  try {
+    actual = await sha256OfFile(archivePath);
+  } catch {
+    return { status: 'foreign', reason: 'unreadable' };
+  }
+  if (!hexEquals(parsed.declaredSha256, actual)) {
+    return { status: 'foreign', reason: 'content_mismatch' };
+  }
+  return { status: 'native', payloadSha256: actual };
+}
+
 /** Both sides are fixed-width lowercase hex, so length is not a secret. */
 function hexEquals(left: string, right: string): boolean {
   if (!HEX64.test(left) || !HEX64.test(right)) return false;

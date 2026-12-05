@@ -200,10 +200,24 @@ export interface ProcessHealthSnapshot {
   readonly eventLoopLagMs: number
 }
 
+/**
+ * The worker process behind the panel: its Redis heartbeat, not its PID.
+ *
+ * `lastTickSecondsAgo` is `null` when no beat was ever read, which the card
+ * shows as "no signal" rather than as a healthy zero.
+ */
+export interface WorkerHeartbeatSnapshot {
+  readonly status: 'up' | 'down'
+  readonly lastTickSecondsAgo: number | null
+  readonly role: string | null
+}
+
 export interface SystemHealthResponse {
   readonly timestamp: string
   readonly vps: VpsHealthSnapshot
   readonly process: ProcessHealthSnapshot
+  /** Present on the panel's own payload; reiwa's metrics have no worker of ours. */
+  readonly worker?: WorkerHeartbeatSnapshot
 }
 
 /**

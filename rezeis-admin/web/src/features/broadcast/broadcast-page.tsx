@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
@@ -316,6 +316,50 @@ function pendingOf(row: {
   return Math.max(0, row.totalCount - row.successCount - row.failedCount)
 }
 
+/**
+ * «Писем: отправлено N из M», or `null` when this broadcast has no email leg.
+ *
+ * ── Why the numbers come from the row, and why they are worth showing ──────
+ *
+ * «Отправлено» in this table is the Telegram side. The email leg had no number
+ * at all, so a broadcast with SMTP switched off finished looking exactly like
+ * one whose letters had all gone out — the operator could not tell fifty letters
+ * queued from zero, and there was nothing on screen to be suspicious of.
+ *
+ * The API now stores the pair on the broadcast (`emailAttempted` / `emailSent`)
+ * and hands both out. Shown whenever the email channel was ON for the draft even
+ * at 0/0: that zero is the news — the channel was asked for and never fired.
+ *
+ * A row from an older API carries neither field, and shows nothing rather than a
+ * confident «0 из 0» about letters it cannot see.
+ */
+function emailCountersOf(row: {
+  readonly emailAttempted?: number
+  readonly emailSent?: number
+  readonly payload?: { readonly emailEnabled?: boolean }
+}): { readonly sent: number; readonly attempted: number } | null {
+  if (typeof row.emailAttempted !== 'number' && typeof row.emailSent !== 'number') return null
+  // Clamped at both ends: the two counters are written by separate increments,
+  // so a transient read could show more sent than attempted, and "3 из 1" reads
+  // as a broken panel rather than a rounding artefact.
+  const attempted = Math.max(0, row.emailAttempted ?? 0)
+  const sent = Math.min(attempted, Math.max(0, row.emailSent ?? 0))
+  if (attempted === 0 && row.payload?.emailEnabled !== true) return null
+  return { sent, attempted }
+}
+
+/** The «писем: отправлено N из M» line under the delivery counters. */
+function EmailCountersLine({ row }: { readonly row: BroadcastRow }): ReactElement | null {
+  const { t } = useTranslation()
+  const counters = emailCountersOf(row)
+  if (counters === null) return null
+  return (
+    <div className="text-muted-foreground text-xs mt-0.5">
+      {t('broadcastPage.emailCounters', { sent: counters.sent, attempted: counters.attempted })}
+    </div>
+  )
+}
+
 /** A draft loaded back into the compose dialog for correction. */
 interface BroadcastDraftDetail {
   readonly id: string
@@ -337,6 +381,8 @@ interface BroadcastDraftDetail {
     readonly text: string | null
     readonly mediaType: 'none' | 'photo' | 'video'
     readonly mediaFileId: string | null
+    /** The caption format; `null`/absent on a draft written before the toggle. */
+    readonly parseMode?: 'HTML' | 'none' | 'MarkdownV2' | null
     readonly emailEnabled: boolean
     readonly telegramChannelChatId: string | null
     /** Absent from a panel older than 15.10.2026. */
@@ -363,6 +409,12 @@ interface BroadcastRow {
   readonly blockedCount?: number
   /** Delivered so far, counted live. Absent on an older API. */
   readonly deliveredCount?: number
+  /** Addresses the email leg was called for. Absent on an older API. */
+  readonly emailAttempted?: number
+  /** Of those, the letters SMTP accepted. Never above `emailAttempted`. */
+  readonly emailSent?: number
+  /** The stored payload; `emailEnabled` says whether this draft asked for mail. */
+  readonly payload?: { readonly emailEnabled?: boolean }
   /** Due time of a scheduled send; `null` for an immediate one. */
   readonly scheduledAt: string | null
   readonly createdAt: string
@@ -620,6 +672,10 @@ export default function BroadcastPage() {
                           )})
                         </span>
                       )}
+                      {/* The email leg's own pair. Nothing in this row used to
+                          describe it, so "mail sent" and "SMTP was off" looked
+                          the same on screen. */}
+                      <EmailCountersLine row={b} />
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
                       {/* A scheduled send shows WHEN, not when it was composed:
@@ -872,6 +928,7 @@ function CreateBroadcastForm({
       mediaType: 'none',
       mediaSourceMode: 'upload',
       mediaValue: '',
+      mediaParseMode: 'HTML',
       emailEnabled: false,
       telegramChannelChatId: '',
       menuButton: true,
@@ -894,6 +951,12 @@ function CreateBroadcastForm({
   const [mediaType, setMediaType] = useState<'none' | 'photo' | 'video'>('none')
   const [mediaSourceMode, setMediaSourceMode] = useState<'upload' | 'url' | 'fileId'>('upload')
   const [mediaValue, setMediaValue] = useState('')
+  /**
+   * The caption format. HTML for a new broadcast — the form's hint promises
+   * `<b>`/`<i>`/`<a>` — and whatever a loaded draft stored, with `null`
+   * reading as `none` so a caption written to be sent unformatted keeps that.
+   */
+  const [mediaParseMode, setMediaParseMode] = useState<'HTML' | 'none'>('HTML')
   // Structured audience filter (multi-select). When any is set it supersedes
   // the `audience` segment above (backend combines categories with AND).
   const [subBuckets, setSubBuckets] = useState<string[]>([])
@@ -938,6 +1001,15 @@ function CreateBroadcastForm({
   // fanout): email every resolved recipient with an address, and/or post the
   // broadcast once to an operator-configured Telegram channel/group.
   const [emailEnabled, setEmailEnabled] = useState(false)
+  /**
+   * «Кому» for the test preview. Empty → the bot developer, as before.
+   *
+   * The test used to have exactly one recipient (`BOT_DEV_ID` and the DEV
+   * role), so checking a post on your own phone meant asking somebody to give
+   * an account that role. A Telegram id is what an operator has for their own
+   * test account.
+   */
+  const [testTelegramId, setTestTelegramId] = useState('')
   const [telegramChannelChatId, setTelegramChannelChatId] = useState('')
   // On for a new broadcast (the owner, 15.10.2026: the menu one tap away under
   // every post); a draft keeps what it was saved with.
@@ -979,6 +1051,7 @@ function CreateBroadcastForm({
     setText(editing.payload.text ?? '')
     setPromoCode(editing.promoCode ?? '')
     setMediaType(editing.payload.mediaType)
+    setMediaParseMode(editing.payload.parseMode === 'HTML' ? 'HTML' : 'none')
     if (editing.payload.mediaFileId !== null) {
       setMediaSourceMode('fileId')
       setMediaValue(editing.payload.mediaFileId)
@@ -1248,11 +1321,12 @@ function CreateBroadcastForm({
   })
 
   const testMutation = useMutation({
-    mutationFn: async (payload: BroadcastCreateRequest) => {
-      const draftId = await saveDraft(payload)
-      return api.post<{ draftRemoved?: boolean }>(
+    mutationFn: async (input: { readonly payload: BroadcastCreateRequest; readonly telegramId: string }) => {
+      const draftId = await saveDraft(input.payload)
+      const telegramId = input.telegramId.trim()
+      return api.post<{ draftRemoved?: boolean; addressed?: boolean }>(
         `/admin/broadcast/${encodeURIComponent(draftId)}/test`,
-        {},
+        telegramId.length > 0 ? { telegramId } : {},
       )
     },
     onSuccess: (response) => {
@@ -1265,7 +1339,11 @@ function CreateBroadcastForm({
         draftIdRef.current = null
       }
       queryClient.invalidateQueries({ queryKey: adminQueryKeys.broadcast.all })
-      toast.success(t('broadcastPage.toast.testSent'))
+      toast.success(
+        response?.data?.addressed
+          ? t('broadcastPage.toast.testSentAddressed')
+          : t('broadcastPage.toast.testSent'),
+      )
     },
     onError: (err: { response?: { data?: { message?: string } } }) =>
       toast.error(err.response?.data?.message ?? t('broadcastPage.toast.testFailed')),
@@ -1280,6 +1358,7 @@ function CreateBroadcastForm({
       mediaType,
       mediaSourceMode,
       mediaValue,
+      mediaParseMode,
       emailEnabled,
       telegramChannelChatId,
       menuButton,
@@ -1299,7 +1378,7 @@ function CreateBroadcastForm({
   }
 
   function handleTest(): void {
-    void validateThen((payload) => testMutation.mutate(payload))()
+    void validateThen((payload) => testMutation.mutate({ payload, telegramId: testTelegramId }))()
   }
 
   function handleSave(): void {
@@ -1499,6 +1578,28 @@ function CreateBroadcastForm({
             aria-label={t('broadcastPage.channels.email')}
           />
         </div>
+        {/* «Кому» for the test preview. The button used to have one recipient,
+            hard-wired to the bot developer — see `channels.testTargetHint`. */}
+        <div className="space-y-1.5">
+          <Label
+            htmlFor="broadcast-test-telegram"
+            className="text-xs font-medium text-muted-foreground"
+          >
+            {t('broadcastPage.channels.testTargetLabel')}
+          </Label>
+          <Input
+            id="broadcast-test-telegram"
+            value={testTelegramId}
+            onChange={(e) => setTestTelegramId(e.target.value)}
+            placeholder={t('broadcastPage.channels.testTargetPlaceholder')}
+            className="font-mono text-xs"
+            inputMode="numeric"
+            aria-describedby="broadcast-test-telegram-hint"
+          />
+          <p id="broadcast-test-telegram-hint" className="text-xs text-muted-foreground">
+            {t('broadcastPage.channels.testTargetHint')}
+          </p>
+        </div>
         <div className="space-y-1.5">
           <Label htmlFor="broadcast-channel-chat-id" className="text-xs font-medium text-muted-foreground">
             {t('broadcastPage.channels.telegramChannel')}
@@ -1514,6 +1615,12 @@ function CreateBroadcastForm({
           <p className="text-xs text-muted-foreground">{t('broadcastPage.channels.telegramChannelHint')}</p>
           <FieldError message={formErrors.telegramChannelChatId} />
         </div>
+        {/* Media rides Telegram only: the cabinet feed row and the letter carry
+            the title and the text, with no image and no buttons. Said here, on
+            the screen where the operator chooses them. */}
+        <p className="text-xs text-muted-foreground">
+          {t('broadcastPage.channels.telegramOnlyHint')}
+        </p>
       </div>
 
       <div className="space-y-2">
@@ -1581,10 +1688,35 @@ function CreateBroadcastForm({
         <p className="text-xs text-muted-foreground">
           {t('broadcastPage.form.charCount', { count: text.length })}
         </p>
+        {mediaType !== 'none' && mediaParseMode === 'HTML' && (
+          <p className="text-xs text-muted-foreground">{t('broadcastPage.form.captionHtmlHint')}</p>
+        )}
         {text.trim().length > 0 && (
           <div className="space-y-1">
-            <p className="text-[11px] font-medium text-muted-foreground">{t('broadcastPage.form.preview')}</p>
-            <RenderedCopyPreview value={text} />
+            {/* «Как в Telegram»: the real message is composed by the server as
+                `<b>title</b>` + the body with its HTML, followed by the promo
+                and «Главное меню» buttons. Printing the raw string here showed
+                `<b>жирный</b>` literally on the one screen checked before a
+                send, so the preview agreed with nothing. */}
+            <p className="text-[11px] font-medium text-muted-foreground">
+              {t('broadcastPage.form.previewTelegram')}
+            </p>
+            <div className="rounded-xl border border-border/60 bg-[#17212b] p-3 text-[13px] leading-5 text-white">
+              {title.trim().length > 0 && <p className="mb-1 font-semibold">{title}</p>}
+              <RenderedCopyPreview
+                value={text}
+                renderHtml
+                className="border-0 bg-transparent p-0 text-[13px] leading-5 text-white"
+              />
+              <PreviewButtons
+                promoCode={promoCode}
+                menuButton={menuButton}
+                hasMedia={mediaType !== 'none'}
+              />
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              {t('broadcastPage.form.previewTelegramNote')}
+            </p>
           </div>
         )}
         <FieldError message={formErrors.text} />
@@ -1612,6 +1744,28 @@ function CreateBroadcastForm({
             </button>
           ))}
         </div>
+        {mediaType !== 'none' && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">
+              {t('broadcastPage.form.captionFormat')}
+            </span>
+            {(['HTML', 'none'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={mediaParseMode === mode}
+                onClick={() => setMediaParseMode(mode)}
+                className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                  mediaParseMode === mode
+                    ? 'border-primary bg-primary/15 text-primary'
+                    : 'border-border text-muted-foreground hover:bg-muted'
+                }`}
+              >
+                {t(`broadcastPage.form.captionFormatMode.${mode}`)}
+              </button>
+            ))}
+          </div>
+        )}
         {mediaType !== 'none' ? (
           <div className="space-y-2 rounded-md border bg-muted/30 p-3">
             <div className="flex flex-wrap gap-1.5">
@@ -1902,6 +2056,42 @@ function CreateBroadcastForm({
   )
 }
 
+/**
+ * The buttons a recipient's post carries, drawn as the two rows the operator
+ * will see — never as a sentence about them.
+ *
+ * The same rule as `recipientPostButtons` on the server: the promo button is
+ * for a TEXT post only (a photo or a video goes straight to the Bot API, which
+ * cannot build its Mini App button), and «🏠 Главное меню» rides either.
+ */
+function PreviewButtons({
+  promoCode,
+  menuButton,
+  hasMedia,
+}: {
+  readonly promoCode: string
+  readonly menuButton: boolean
+  readonly hasMedia: boolean
+}) {
+  const { t } = useTranslation()
+  const showPromo = promoCode.trim().length > 0 && !hasMedia
+  if (!showPromo && !menuButton) return null
+  return (
+    <div className="mt-2 space-y-1">
+      {showPromo && (
+        <div className="rounded-md bg-[#2b5278] px-2 py-1.5 text-center text-xs text-white">
+          {t('broadcastPage.form.previewPromoButton')}
+        </div>
+      )}
+      {menuButton && (
+        <div className="rounded-md bg-[#2b5278] px-2 py-1.5 text-center text-xs text-white">
+          {t('broadcastPage.form.previewMenuButton')}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function FieldError({ message }: { readonly message?: string }) {
   if (!message) return null
   return <p className="text-xs font-medium text-destructive" role="alert">{message}</p>
@@ -1984,7 +2174,12 @@ function EditBroadcastForm({ broadcastId, onClose }: { broadcastId: string; onCl
     mutationFn: () =>
       api.post<{ channel?: 'edited' | 'no-post' | 'unaddressable' | 'failed' }>(
         `/admin/broadcast/${encodeURIComponent(broadcastId)}/edit`,
-        { text, parseMode: data?.payload.parseMode ?? null },
+        // `parseMode` is deliberately NOT sent any more. The edit DTO no longer
+        // accepts MarkdownV2 (the text leg is HTML by construction), and an
+        // omitted key keeps whatever the stored draft carries — which is what a
+        // text correction wants. Sending the stored value back would 400 on a
+        // legacy MarkdownV2 draft without changing anything it means.
+        { text },
       ),
     onSuccess: (response) => {
       queryClient.invalidateQueries({ queryKey: adminQueryKeys.broadcast.all })

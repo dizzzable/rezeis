@@ -4,6 +4,7 @@ import { Job } from 'bullmq';
 
 import { PLAN_MIGRATION_QUEUE, PLAN_MIGRATION_TICK_JOB } from './plan-migration.constants';
 import { PlanMigrationRunnerService, type PlanMigrationTickJobData } from './plan-migration-runner.service';
+import { processorWorkerRoleOptions } from '../../../common/runtime/process-role.util';
 
 /**
  * Concurrency 1: a tick is a loop of short transactions on one run, and two
@@ -11,7 +12,7 @@ import { PlanMigrationRunnerService, type PlanMigrationTickJobData } from './pla
  * doubling the lock traffic on `subscriptions`. A tick that throws is retried
  * by BullMQ; everything it did before the throw is committed per item.
  */
-@Processor(PLAN_MIGRATION_QUEUE, { concurrency: 1 })
+@Processor(PLAN_MIGRATION_QUEUE, { ...processorWorkerRoleOptions(), concurrency: 1 })
 export class PlanMigrationProcessor extends WorkerHost {
   private readonly logger = new Logger(PlanMigrationProcessor.name);
 

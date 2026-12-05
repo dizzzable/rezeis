@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Readable } from 'node:stream';
 import {
   PlanAvailability,
   Prisma,
@@ -27,11 +28,15 @@ import {
 import { CreateTransactionDraftDto } from '../dto/create-transaction-draft.dto';
 import { ListTransactionsQueryDto } from '../dto/list-transactions-query.dto';
 import {
+  AdminPaymentManualReviewInterface,
+  AdminPaymentRefundSummaryInterface,
   AdminPaymentTransactionInterface,
   AdminPaymentTransactionListItemInterface,
 } from '../interfaces/admin-payment-transaction.interface';
 import { readDelayGrant } from '../utils/antilopay-delay-grant.util';
 import type { AntilopayDelay } from '../utils/antilopay-recurrent.util';
+import { readRefundLedger } from '../utils/payment-refund-ledger.util';
+import { CSV_BOM, csvLine } from '../utils/payments-csv.util';
 import {
   autopayNotAvailable,
   PROVIDER_SUBSCRIPTION_SNAPSHOT_KEY,
@@ -59,6 +64,38 @@ import { readWithheldConversion, TRIAL_CONVERSION_SNAPSHOT_KEY } from '../utils/
 export const IMPORTED_PAYMENT_ID_PREFIXES = ['altshop', 'bedolaga', 'remnashop'] as const;
 
 /**
+ * The columns of `GET admin/payments/transactions/export.csv`, in the order an
+ * accountant reads them: our reference, the provider's, what was paid and in
+ * what, who paid, what it bought, and the two stamps that decide whether the
+ * money stands (`refunded_at`) or waits for a person (`needs_review`).
+ */
+const TRANSACTIONS_CSV_HEADER = [
+  'record_id',
+  'payment_id',
+  'gateway_id',
+  'gateway',
+  'status',
+  'purchase_type',
+  'channel',
+  'currency',
+  'amount',
+  'payment_asset',
+  'user_id',
+  'user_telegram_id',
+  'user_username',
+  'user_name',
+  'user_email',
+  'subscription_id',
+  'renewed_subscription_ids',
+  'plan_name',
+  'created_at',
+  'fulfilled_at',
+  'refunded_at',
+  'refunded_total',
+  'needs_review',
+] as const;
+
+/**
  * Upper bound of Postgres `int8`, which `users.telegram_id` is. A digit string
  * above it cannot be a Telegram id, and binding it anyway fails the whole
  * request in Postgres (`22003 value out of range for type bigint`, Prisma
@@ -76,6 +113,120 @@ export class PaymentsTransactionsService {
   public async listTransactions(
     query: ListTransactionsQueryDto,
   ): Promise<{ readonly items: readonly AdminPaymentTransactionListItemInterface[]; readonly total: number }> {
+    const where = await this.buildTransactionWhere(query);
+    if (where === null) {
+      return { items: [], total: 0 };
+    }
+
+    const limit = query.limit ?? 50;
+    const offset = query.offset ?? 0;
+
+    const [transactions, total] = await Promise.all([
+      this.prismaService.transaction.findMany({
+        where,
+        include: {
+          user: { select: { id: true, telegramId: true, username: true, name: true, email: true } },
+          items: { select: { subscriptionId: true } },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: limit,
+        skip: offset,
+      }),
+      this.prismaService.transaction.count({ where }),
+    ]);
+
+    return {
+      items: transactions.map(mapAdminPaymentTransactionListItem),
+      total,
+    };
+  }
+
+  /**
+   * The list as CSV — the same filter, no page (`payments:export`).
+   *
+   * Cursor-paged through Postgres by `id` so memory stays bounded whatever the
+   * ledger's size and the answer starts flowing before the last row is read.
+   * The same `buildTransactionWhere` decides what goes in, so the file cannot
+   * disagree with the page the operator was looking at.
+   *
+   * The columns are the ones an accountant reconciles against a provider's
+   * statement — our reference, the provider's, the sum in its currency, the
+   * delivery and refund stamps — not a dump of every column.
+   */
+  public async streamTransactionsCsv(query: ListTransactionsQueryDto): Promise<Readable> {
+    const where = await this.buildTransactionWhere(query);
+    if (where === null) {
+      return Readable.from([`${CSV_BOM}${csvLine(TRANSACTIONS_CSV_HEADER)}`]);
+    }
+    // Bound outside the generator: TypeScript's narrowing of `where` does not
+    // cross into a nested function, and the generator needs the non-null type
+    // to pick Prisma's `include` payload.
+    const exportWhere: Prisma.TransactionWhereInput = where;
+    const prisma = this.prismaService;
+    async function* iterate(): AsyncGenerator<string> {
+      yield `${CSV_BOM}${csvLine(TRANSACTIONS_CSV_HEADER)}`;
+      const pageSize = 500;
+      let cursor: string | null = null;
+      while (true) {
+        const rows: ListedTransaction[] = await prisma.transaction.findMany({
+          where: exportWhere,
+          include: {
+            user: { select: { id: true, telegramId: true, username: true, name: true, email: true } },
+            items: { select: { subscriptionId: true } },
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: pageSize,
+          ...(cursor === null ? {} : { cursor: { id: cursor }, skip: 1 }),
+        });
+        if (rows.length === 0) break;
+        for (const row of rows) {
+          const item = mapAdminPaymentTransactionListItem(row);
+          yield csvLine([
+            item.id,
+            item.paymentId,
+            item.gatewayId ?? '',
+            item.gatewayType,
+            item.status,
+            item.purchaseType,
+            item.channel,
+            item.currency,
+            item.amount,
+            item.paymentAsset ?? '',
+            item.userId,
+            item.userTelegramId ?? '',
+            item.userUsername ?? '',
+            item.userName ?? '',
+            item.userEmail ?? '',
+            item.subscriptionId ?? '',
+            item.lineItemSubscriptionIds.join(' '),
+            planNameOf(item.planSnapshot) ?? '',
+            item.createdAt,
+            item.fulfilledAt ?? '',
+            item.refund?.refundedAt ?? '',
+            item.refund?.refundedTotal ?? '',
+            item.manualReview?.reason ?? '',
+          ]);
+        }
+        const last = rows[rows.length - 1];
+        if (last === undefined || rows.length < pageSize) break;
+        cursor = last.id;
+      }
+    }
+    return Readable.from(iterate());
+  }
+
+  /**
+   * The filter of the list, as one `where` — shared by the page, the payment's
+   * details lookup and the CSV export, so the file an operator downloads is
+   * exactly the list they are looking at.
+   *
+   * `null` means "nobody matches, and asking Postgres would either return
+   * nothing anyway or fail the request": a user search that resolved to no
+   * customer, or a Telegram id past `int8`.
+   */
+  private async buildTransactionWhere(
+    query: ListTransactionsQueryDto,
+  ): Promise<Prisma.TransactionWhereInput | null> {
     const where: Prisma.TransactionWhereInput = {};
     // Filters that are themselves a choice between columns. Collected apart and
     // joined under `AND`: written straight into `where.OR`, the second would
@@ -134,6 +285,16 @@ export class PaymentsTransactionsService {
         where.createdAt.lte = new Date(query.dateTo);
       }
     }
+    if (query.refunded === true) {
+      // See `ListTransactionsQueryDto.refunded`: the key is absent on a payment
+      // nobody refunded, and `<> ''` is NULL — false — on an absent key.
+      alternatives.push({ gatewayData: { path: ['refundReversedAt'], not: '' } });
+    }
+    if (query.needsReview === true) {
+      // Strict JSON equality on the boolean the reconciler writes, so a truthy
+      // leftover string can never put an ordinary payment into the queue.
+      alternatives.push({ gatewayData: { path: ['paymentNeedsManualReview'], equals: true } });
+    }
     // Universal user search: Telegram ID, email, username, or internal CUID
     if (query.userSearch) {
       const search = query.userSearch.trim();
@@ -144,7 +305,7 @@ export class PaymentsTransactionsService {
           // things this searches (a cuid, an email, a username) are never all
           // digits. Nobody matches — said without asking Postgres, which would
           // fail the request instead (see MAX_POSTGRES_BIGINT).
-          return { items: [], total: 0 };
+          return null;
         }
         const matchingUsers = await this.prismaService.user.findMany({
           where: isNumeric
@@ -161,7 +322,7 @@ export class PaymentsTransactionsService {
         });
         if (matchingUsers.length === 0) {
           // No matching users — return empty result immediately
-          return { items: [], total: 0 };
+          return null;
         }
         const matchingUserIds = matchingUsers.map((u) => u.id);
         if (query.userId === undefined) {
@@ -171,41 +332,14 @@ export class PaymentsTransactionsService {
           // overwrite `where.userId`, so the search box silently replaced the
           // client a `?userId=` link had opened the list on — showing another
           // customer's payments under the first one's filter.
-          return { items: [], total: 0 };
+          return null;
         }
       }
     }
     if (alternatives.length > 0) {
       where.AND = alternatives;
     }
-
-    const limit = query.limit ?? 50;
-    const offset = query.offset ?? 0;
-
-    const [transactions, total] = await Promise.all([
-      this.prismaService.transaction.findMany({
-        where,
-        include: {
-          user: { select: { id: true, telegramId: true, username: true, name: true, email: true } },
-          items: { select: { subscriptionId: true } },
-        },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        take: limit,
-        skip: offset,
-      }),
-      this.prismaService.transaction.count({ where }),
-    ]);
-
-    return {
-      items: transactions.map((tx) => ({
-        ...mapAdminPaymentTransaction(tx, tx.user),
-        fulfilledAt: tx.fulfilledAt?.toISOString() ?? null,
-        lineItemSubscriptionIds: [...new Set(tx.items.map((item) => item.subscriptionId))],
-        conversionWithheld: readWithheldConversion(tx.gatewayData),
-        delayGrant: readDelayGrantMark(tx.gatewayData),
-      })),
-      total,
-    };
+    return where;
   }
 
   public async createDraft(
@@ -547,25 +681,39 @@ export class PaymentsTransactionsService {
       return mapAdminPaymentTransaction(transaction);
     }
 
-    const existingPendingDraft = await this.findExistingPendingDraft(draftMatch);
-    if (existingPendingDraft !== null) {
-      return mapAdminPaymentTransaction(existingPendingDraft);
-    }
-    const createdTransaction = await this.prismaService.transaction.create({
-      data: {
-        userId: input.userId,
-        subscriptionId: draftSubscriptionId,
-        status: TransactionStatus.PENDING,
-        purchaseType: input.purchaseType,
-        channel,
-        gatewayType: input.gatewayType,
-        currency: price.currency,
-        amount: price.price,
-        planSnapshot: draftPlanSnapshot as Prisma.InputJsonValue,
-        deviceTypes: input.deviceType ? [input.deviceType] : [],
-      },
+    // Read-then-create under the buyer's row lock.
+    //
+    // The lookup and the insert used to run as two statements with nothing
+    // between them, and there is no unique index that could catch the second
+    // one: `@@unique([userId, idempotencyKey])` skips NULL keys ("NULLs are
+    // distinct in the unique index"), and the checkout DTO has no key at all.
+    // A double click, or two tabs, therefore produced two PENDING rows for one
+    // purchase — two provider invoices, both payable. The trial path above has
+    // always done this under `lockTrialClaimUser`; a plain purchase creates a
+    // subscription too, so it gets the same fence (the same `users` row lock,
+    // which is also what serializes it against a trial in flight).
+    const transaction = await this.prismaService.$transaction(async (tx) => {
+      await lockPendingDraftUser(tx, input.userId);
+      const existingPendingDraft = await this.findExistingPendingDraft(draftMatch, tx);
+      if (existingPendingDraft !== null) {
+        return existingPendingDraft;
+      }
+      return tx.transaction.create({
+        data: {
+          userId: input.userId,
+          subscriptionId: draftSubscriptionId,
+          status: TransactionStatus.PENDING,
+          purchaseType: input.purchaseType,
+          channel,
+          gatewayType: input.gatewayType,
+          currency: price.currency,
+          amount: price.price,
+          planSnapshot: draftPlanSnapshot as Prisma.InputJsonValue,
+          deviceTypes: input.deviceType ? [input.deviceType] : [],
+        },
+      });
     });
-    return mapAdminPaymentTransaction(createdTransaction);
+    return mapAdminPaymentTransaction(transaction);
   }
 
   private async findExistingPendingDraft(input: {
@@ -699,6 +847,136 @@ function mapAdminPaymentTransaction(
     createdAt: transaction.createdAt.toISOString(),
     updatedAt: transaction.updatedAt.toISOString(),
   };
+}
+
+/** A list row as `listTransactions` and the CSV export read it: the transaction, its customer, its line items. */
+type ListedTransaction = Prisma.TransactionGetPayload<{
+  include: {
+    user: { select: { id: true; telegramId: true; username: true; name: true; email: true } };
+    items: { select: { subscriptionId: true } };
+  };
+}>;
+
+function mapAdminPaymentTransactionListItem(
+  transaction: ListedTransaction,
+): AdminPaymentTransactionListItemInterface {
+  return {
+    ...mapAdminPaymentTransaction(transaction, transaction.user),
+    fulfilledAt: transaction.fulfilledAt?.toISOString() ?? null,
+    lineItemSubscriptionIds: [...new Set(transaction.items.map((item) => item.subscriptionId))],
+    conversionWithheld: readWithheldConversion(transaction.gatewayData),
+    delayGrant: readDelayGrantMark(transaction.gatewayData),
+    refund: readRefundSummary(transaction.gatewayData),
+    manualReview: readManualReview(transaction.gatewayData),
+  };
+}
+
+/**
+ * The refund mark off `gatewayData`, or null for a payment nobody gave money
+ * back for.
+ *
+ * `refundReversedAt` is the reversal's own stamp and the only marker a refund
+ * and a chargeback share: the ledger alone misses a refund issued in the
+ * provider's dashboard, whose notice records the total without an entry.
+ *
+ * The decline (`refundDeclinedAt`) and the watch's last question ride along: a
+ * payment shown as refunded with a `0.00` total, because the provider declined
+ * the refund after the purchase was undone, is the state an operator has to be
+ * able to see — and ask about again (`PlategaRefundStatusService`).
+ */
+function readRefundSummary(gatewayData: Prisma.JsonValue | null): AdminPaymentRefundSummaryInterface | null {
+  const record = asJsonRecord(gatewayData);
+  if (record === null) return null;
+  const refundedAt = record['refundReversedAt'];
+  if (typeof refundedAt !== 'string' || refundedAt.length === 0) return null;
+  const text = (key: string): string | null => {
+    const value = record[key];
+    return typeof value === 'string' && value.length > 0 ? value : null;
+  };
+  const total = record['refundedAmountTotal'];
+  return {
+    refundedAt,
+    refundedTotal: typeof total === 'string' ? total : typeof total === 'number' ? String(total) : null,
+    refunds: readRefundLedger(gatewayData).map((entry) => ({
+      refundId: entry.refundId,
+      amount: entry.amount,
+      at: entry.at,
+    })),
+    declinedAt: text('refundDeclinedAt'),
+    declinedRefundId: text('refundDeclinedId'),
+    providerStatus: text('plategaRefundStatus'),
+    checkedAt: text('plategaRefundCheckedAt'),
+  };
+}
+
+/**
+ * Why the payment waits for an operator, off the same column — or null.
+ *
+ * Strict `=== true`, the same test the expiry sweep makes: the sweep's
+ * exemption and this mark have to agree, or the list would show a row the
+ * sweep cancels (or hide one it holds for ever).
+ */
+function readManualReview(gatewayData: Prisma.JsonValue | null): AdminPaymentManualReviewInterface | null {
+  const record = asJsonRecord(gatewayData);
+  if (record === null || record['paymentNeedsManualReview'] !== true) return null;
+  const text = (key: string): string | null => {
+    const value = record[key];
+    return typeof value === 'string' && value.length > 0 ? value : null;
+  };
+  const amountMismatchAt = text('amountMismatchAt');
+  const providerVerificationReason = text('providerVerificationReason');
+  return {
+    reason:
+      amountMismatchAt !== null
+        ? 'AMOUNT_MISMATCH'
+        : providerVerificationReason !== null
+          ? 'PROVIDER_NOT_CONFIRMED'
+          : 'OTHER',
+    amountMismatchAt,
+    notifiedAmount: text('notifiedAmount'),
+    providerStatus: text('providerStatus'),
+    providerVerificationReason,
+  };
+}
+
+function asJsonRecord(value: Prisma.JsonValue | null): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * Serializes the "find my pending draft, else create one" of a plain purchase
+ * on the buyer's own row, for the rest of the database transaction.
+ *
+ * The same `SELECT … FOR UPDATE` on `users` that `lockTrialClaimUser`
+ * (`subscriptions/services/trial-claim-ledger.util.ts`) takes for trial quota:
+ * one row, one order, so a purchase and a trial claim of one buyer cannot
+ * interleave either. A user that does not exist cannot own a draft — refused
+ * here rather than as a foreign-key failure inside the insert.
+ */
+async function lockPendingDraftUser(
+  client: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  userId: string,
+): Promise<void> {
+  const rows = await client.$queryRaw<readonly { readonly id: string }[]>(Prisma.sql`
+    SELECT "id"
+    FROM "users"
+    WHERE "id" = ${userId}
+    FOR UPDATE
+  `);
+  if (rows.length !== 1) {
+    throw new NotFoundException({
+      code: 'PAYMENT_DRAFT_USER_NOT_FOUND',
+      message: 'User not found.',
+    });
+  }
+}
+
+/** The plan's name off the draft snapshot, for the export's one human column. */
+function planNameOf(snapshot: unknown): string | null {
+  const name = readSnapshotRecord(snapshot as Prisma.JsonValue)?.['name'];
+  return typeof name === 'string' && name.length > 0 ? name : null;
 }
 
 /**

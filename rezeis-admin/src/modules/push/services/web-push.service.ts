@@ -54,6 +54,31 @@ interface AdminSendInput {
 }
 
 /**
+ * One browser bound to a subscriber's account, as «Устройства с push» shows it.
+ * Deliberately has no `endpoint`: that value is a capability URL.
+ */
+export interface WebPushSubscriptionSummary {
+  readonly id: string;
+  /** What the browser announced itself as; `null` for an old row. */
+  readonly userAgent: string | null;
+  /** Host of the push service, so a device is recognisable without the URL. */
+  readonly endpointHost: string | null;
+  readonly createdAt: string;
+  readonly lastSeenAt: string;
+  /** Failed deliveries since the last success — a ticket for "this one is dead". */
+  readonly failureCount: number;
+}
+
+/** Host of a push endpoint URL, or `null` when it is not one. */
+function endpointHost(endpoint: string): string | null {
+  try {
+    return new URL(endpoint).host || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * What one user-scoped fanout actually did. `sendToUser` used to return
  * `void`, which is why "push doesn't work" could not be answered from the
  * operator's seat: a disabled deployment, a user with no browser registered,
@@ -624,6 +649,54 @@ export class WebPushService implements OnModuleInit {
    */
   public async countSubscriptions(userId: string): Promise<number> {
     return this.prismaService.webPushSubscription.count({ where: { userId } });
+  }
+
+  /**
+   * The browsers this user has bound, for the cabinet's «Устройства с push».
+   *
+   * A subscriber had one switch that only ever described "this browser": push
+   * could be arriving on an old phone and a previous browser with nothing on
+   * screen saying so, and the only way to get rid of a dead one was to turn the
+   * switch off and on again here. The list is account-scoped and reads the
+   * panel's own rows.
+   *
+   * ONLY THE HOST OF THE ENDPOINT LEAVES THE PANEL. A push endpoint is a
+   * capability URL — anyone holding it can send to that browser — so it is not
+   * something to hand back to a page, let alone put in a payload an operator
+   * reads. The host (`fcm.googleapis.com`, `updates.push.services.mozilla.com`,
+   * …) is enough for a customer to recognise a device, together with the user
+   * agent and the dates the panel already records.
+   */
+  public async listSubscriptions(userId: string): Promise<readonly WebPushSubscriptionSummary[]> {
+    const rows = await this.prismaService.webPushSubscription.findMany({
+      where: { userId },
+      orderBy: { lastSeenAt: 'desc' },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      userAgent: row.userAgent,
+      endpointHost: endpointHost(row.endpoint),
+      createdAt: row.createdAt.toISOString(),
+      lastSeenAt: row.lastSeenAt.toISOString(),
+      failureCount: row.failureCount,
+    }));
+  }
+
+  /**
+   * Remove one of the user's own subscriptions by id.
+   *
+   * Scoped to `userId` in the WHERE clause, not checked afterwards: the id comes
+   * from a browser, and a `delete` that first reads the row to see whose it is
+   * is one refactor away from deleting somebody else's.
+   */
+  public async removeSubscription(input: {
+    readonly userId: string;
+    readonly subscriptionId: string;
+  }): Promise<{ removed: boolean }> {
+    const result = await this.prismaService.webPushSubscription.deleteMany({
+      where: { id: input.subscriptionId, userId: input.userId },
+    });
+    return { removed: result.count > 0 };
   }
 
   /**

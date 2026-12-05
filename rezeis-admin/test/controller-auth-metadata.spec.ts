@@ -85,6 +85,14 @@ const UNAUTHENTICATED_ROUTES: ReadonlyMap<string, string> = new Map([
   ['RemnawaveWebhookController.handleWebhook', 'Remnawave callback; signature-verified'],
   // One-shot, expiring, signed download link handed to an operator out of band.
   ['InternalBackupDownloadController.download', 'backup download by single-use token'],
+  // «Отписаться от рассылок» — the page a broadcast letter's own link opens.
+  // The reader is in a mailbox, may never have opened the cabinet and has no
+  // session here; the signed token in the link IS the credential, verified
+  // inline. It turns broadcast mail off for exactly one user and touches
+  // nothing an admin may do. GET is the human click, POST is the mailbox
+  // provider's List-Unsubscribe-Post one-click; both are idempotent.
+  ['PublicBroadcastController.unsubscribeByLink', 'signed unsubscribe link in a broadcast letter'],
+  ['PublicBroadcastController.unsubscribeOneClick', 'List-Unsubscribe-Post one-click, signed token'],
   // Not literally unauthenticated: it carries its own dedicated guard rather
   // than an admin or internal credential, because the caller is a quest
   // partner's server.
@@ -100,6 +108,8 @@ const UNAUTHENTICATED_ROUTES: ReadonlyMap<string, string> = new Map([
 const SELF_SERVICE_ADMIN_ROUTES: ReadonlyMap<string, string> = new Map([
   ['AdminAuthController.getMe', 'the caller own profile'],
   ['AdminAuthController.changePassword', 'the caller own password'],
+  ['AdminAuthController.logout', 'the caller own session revocation'],
+  ['AdminAuthController.revokeOtherSessions', 'the caller own sessions'],
   ['AdminAuthPermissionsController.getPermissions', 'the caller own effective grants'],
   ['AdminTwoFactorController.status', 'the caller own TOTP enrolment'],
   ['AdminTwoFactorController.enroll', 'the caller own TOTP enrolment'],
@@ -107,6 +117,7 @@ const SELF_SERVICE_ADMIN_ROUTES: ReadonlyMap<string, string> = new Map([
   ['AdminTwoFactorController.disable', 'the caller own TOTP enrolment'],
   ['AdminTwoFactorController.regenerateRecoveryCodes', 'the caller own recovery codes'],
   ['OAuthLinksController.getLinkedProviders', 'the caller own linked identities'],
+  ['OAuthLinksController.startLinkAuthorization', 'links an identity to the caller own account'],
   ['OAuthLinksController.unlinkProvider', 'the caller own linked identities'],
   ['PasskeyProtectedController.listPasskeys', 'the caller own passkeys'],
   ['PasskeyProtectedController.getRegistrationOptions', 'the caller own passkeys'],

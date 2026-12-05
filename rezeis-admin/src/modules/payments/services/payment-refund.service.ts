@@ -127,6 +127,22 @@ export const PLATEGA_REFUND_MANUAL_CONTROL = 'MANUAL_CONTROL';
 /** …asked for again while the same refund still runs there. */
 export const PLATEGA_REFUND_ALREADY_RUNNING = 'ALREADY_RUNNING';
 
+/**
+ * `gatewayData` keys the refund watch (`PlategaRefundStatusService`) leaves as
+ * it follows a refund. A NEW refund is a new question, so they are taken out
+ * when one is issued: a decline already answered must not hide the refund the
+ * operator sends after it — and a repeated click on the SAME refund keeps them,
+ * because that is the operation the watch already has an answer for.
+ */
+const REFUND_WATCH_KEYS = [
+  'refundDeclinedAt',
+  'refundDeclinedId',
+  'plategaRefundVerdict',
+  'plategaRefundStatus',
+  'plategaRefundCheckedAt',
+  'plategaRefundConfirmedAt',
+] as const;
+
 /** What a provider said to a refund the panel asked for. */
 interface IssuedRefund {
   readonly refundId: string;
@@ -705,7 +721,11 @@ export class PaymentRefundService {
       // subscription, commission and tax income that were never fully refunded.
       const ledger = readRefundLedger(liveGatewayData);
       const previousTotal = readRefundedTotal(liveGatewayData);
-      const isNewRefund = input.countsTowardsBalance && !ledger.some((e) => e.refundId === input.refundId);
+      // Decided before this call's own entry joins the ledger: a refund the
+      // provider's id has not seen before is a question the watch has never
+      // answered, however many refunds came before it.
+      const refundSeenBefore = ledger.some((e) => e.refundId === input.refundId);
+      const isNewRefund = input.countsTowardsBalance && !refundSeenBefore;
       if (isNewRefund) {
         ledger.push({ refundId: input.refundId, amount: input.amountValue, at: new Date().toISOString() });
       }
@@ -728,6 +748,10 @@ export class PaymentRefundService {
           refundedAmountTotal: refundedTotal.toFixed(2),
           refundProviderResponse: this.redactionService.redact(input.providerResponse) as Prisma.JsonValue,
         },
+        // A refund the provider's id has not seen before is a new question for
+        // the watch: whatever it answered about an earlier one is taken out, so
+        // a retried refund is followed instead of the decline before it.
+        ...(refundSeenBefore ? {} : { remove: [...REFUND_WATCH_KEYS] }),
       });
       return { refundedTotal };
     });

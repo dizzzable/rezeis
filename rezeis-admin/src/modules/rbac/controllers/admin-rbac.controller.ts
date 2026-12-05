@@ -8,6 +8,7 @@ import {
   Param,
   Post,
   Put,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -16,10 +17,12 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { Request } from 'express';
 
 import { CurrentAdmin } from '../../auth/decorators/current-admin.decorator';
 import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
 import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.interface';
+import { extractRequestMetadata } from '../../auth/utils/request-metadata.util';
 import { RequirePermission } from '../decorators/require-permission.decorator';
 import { CreateAdminRoleDto, UpdateAdminRoleDto } from '../dto/upsert-admin-role.dto';
 import { RbacGuard } from '../guards/rbac.guard';
@@ -74,6 +77,7 @@ export class AdminRbacController {
   public async createRole(
     @Body() dto: CreateAdminRoleDto,
     @CurrentAdmin() admin: CurrentAdminInterface,
+    @Req() request: Request,
   ): Promise<AdminRoleInterface> {
     return this.rbacService.createRole({
       name: dto.name,
@@ -81,6 +85,7 @@ export class AdminRbacController {
       description: dto.description ?? null,
       permissions: dto.permissions,
       actorPermissions: await this.actorPermissions(admin),
+      audit: { actor: auditActor(admin), requestMetadata: extractRequestMetadata(request) },
     });
   }
 
@@ -91,12 +96,14 @@ export class AdminRbacController {
     @Param('id') id: string,
     @Body() dto: UpdateAdminRoleDto,
     @CurrentAdmin() admin: CurrentAdminInterface,
+    @Req() request: Request,
   ): Promise<AdminRoleInterface> {
     return this.rbacService.updateRole(id, {
       displayName: dto.displayName,
       description: dto.description ?? null,
       permissions: dto.permissions,
       actorPermissions: await this.actorPermissions(admin),
+      audit: { actor: auditActor(admin), requestMetadata: extractRequestMetadata(request) },
     });
   }
 
@@ -104,8 +111,15 @@ export class AdminRbacController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @RequirePermission('rbac_roles', 'delete')
   @ApiOperation({ summary: 'Deletes a non-system role that is not assigned to any admin' })
-  public async deleteRole(@Param('id') id: string): Promise<void> {
-    await this.rbacService.deleteRole(id);
+  public async deleteRole(
+    @Param('id') id: string,
+    @CurrentAdmin() admin: CurrentAdminInterface,
+    @Req() request: Request,
+  ): Promise<void> {
+    await this.rbacService.deleteRole(id, {
+      actor: auditActor(admin),
+      requestMetadata: extractRequestMetadata(request),
+    });
   }
 
   @Post('roles/sync-system')
@@ -136,4 +150,9 @@ export class AdminRbacController {
       rbacRoleId: admin.rbacRoleId,
     });
   }
+}
+
+/** The identity a role audit row names; one shape for every mutation route. */
+function auditActor(admin: CurrentAdminInterface): { readonly id: string; readonly login: string } {
+  return { id: admin.id, login: admin.login };
 }

@@ -57,7 +57,7 @@ describe('plan form schema', () => {
       ...validDraft(),
       trafficLimitGB: '',
       deviceLimit: '1.5',
-      durations: [{ days: '30', cashbackPoints: '', prices: [{ currency: 'EUR', price: '10' }] }],
+      durations: [{ days: '30', isActive: true, cashbackPoints: '', prices: [{ currency: 'EUR', price: '10' }] }],
     })
 
     expect(result.success).toBe(false)
@@ -75,13 +75,14 @@ describe('plan form schema', () => {
       durations: [
         {
           days: '30',
+          isActive: true,
           cashbackPoints: '',
           prices: [
             { currency: 'RUB', price: '299' },
             { currency: 'RUB', price: '399' },
           ],
         },
-        { days: '30', cashbackPoints: '', prices: [{ currency: 'USD', price: '10' }] },
+        { days: '30', isActive: true, cashbackPoints: '', prices: [{ currency: 'USD', price: '10' }] },
       ],
     })
 
@@ -112,8 +113,8 @@ describe('plan form schema', () => {
       availability: 'TRIAL',
       trialSettings: { maxClaims: '3', free: false, availabilityScope: 'ALL', requireTelegramLink: false },
       durations: [
-        { days: '7', cashbackPoints: '', prices: [{ currency: 'RUB', price: '0' }] },
-        { days: '14', cashbackPoints: '', prices: [{ currency: 'USD', price: '0' }] },
+        { days: '7', isActive: true, cashbackPoints: '', prices: [{ currency: 'RUB', price: '0' }] },
+        { days: '14', isActive: true, cashbackPoints: '', prices: [{ currency: 'USD', price: '0' }] },
       ],
     })
 
@@ -168,8 +169,8 @@ describe('plan form schema — points cashback', () => {
       cashbackMode: 'FIXED',
       cashbackPercent: '15',
       durations: [
-        { days: '30', cashbackPoints: '', prices },
-        { days: '365', cashbackPoints: ' 600 ', prices: [{ currency: 'RUB', price: '2990' }] },
+        { days: '30', isActive: true, cashbackPoints: '', prices },
+        { days: '365', isActive: true, cashbackPoints: ' 600 ', prices: [{ currency: 'RUB', price: '2990' }] },
       ],
     })
 
@@ -187,8 +188,8 @@ describe('plan form schema — points cashback', () => {
         ...validDraft(),
         cashbackMode: 'FIXED',
         durations: [
-          { days: '30', cashbackPoints: '10', prices },
-          { days: '365', cashbackPoints, prices: [{ currency: 'RUB', price: '2990' }] },
+          { days: '30', isActive: true, cashbackPoints: '10', prices },
+          { days: '365', isActive: true, cashbackPoints, prices: [{ currency: 'RUB', price: '2990' }] },
         ],
       })
       expect(result.success, `points ${JSON.stringify(cashbackPoints)}`).toBe(false)
@@ -205,7 +206,7 @@ describe('plan form schema — points cashback', () => {
         ...validDraft(),
         cashbackMode,
         cashbackPercent: '15',
-        durations: [{ days: '30', cashbackPoints: '40', prices }],
+        durations: [{ days: '30', isActive: true, cashbackPoints: '40', prices }],
       })
       expect(result.success, cashbackMode).toBe(true)
       if (!result.success) continue
@@ -237,6 +238,15 @@ function validDraft(): PlanFormDraft {
     trialSettings: { maxClaims: '1', free: true, availabilityScope: 'ALL', requireTelegramLink: false },
     cashbackMode: 'INHERIT',
     cashbackPercent: '',
-    durations: [{ days: '30', cashbackPoints: '', prices: [{ currency: 'RUB', price: '299.50' }] }],
+    durations: [
+      {
+        days: '30',
+        // On sale: a term the operator switched off keeps its prices but leaves
+        // the catalog (`PlanDuration.isActive`).
+        isActive: true,
+        cashbackPoints: '',
+        prices: [{ currency: 'RUB', price: '299.50' }],
+      },
+    ],
   }
 }

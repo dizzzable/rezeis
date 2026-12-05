@@ -40,6 +40,7 @@ import {
   type UndeliveredRecord,
   type UndeliveredRecorder,
 } from './undelivered-record';
+import { processorWorkerRoleOptions } from '../../common/runtime/process-role.util';
 
 /**
  * The one place a `reiwa.relay_undelivered` record becomes a system event.
@@ -145,7 +146,7 @@ export function relayBackoffStrategy(
  * cause per cooldown, so that a template refused for a thousand subscribers is
  * one card and a count rather than a thousand (`undelivered-alert-gate.ts`).
  */
-@Processor(REIWA_RELAY_QUEUE, {
+@Processor(REIWA_RELAY_QUEUE, { ...processorWorkerRoleOptions(),
   concurrency: RELAY_WORKER_CONCURRENCY,
   settings: { backoffStrategy: relayBackoffStrategy },
 })

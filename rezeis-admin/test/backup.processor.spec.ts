@@ -12,6 +12,8 @@ describe('BackupProcessor restore', () => {
       {
         runRestore: async () => true,
         runMigrateDeploy: async () => true,
+        restoreCompanionAssets: async () => null,
+        countMissingAssetReferences: async () => ({ total: 0, byFeature: {} }),
       } as never,
       // `emit` as well as `info`: the restore-completed event moved to `emit`
       // so it can carry `adminId`, which `info` cannot — before that every
@@ -35,11 +37,15 @@ describe('BackupProcessor restore', () => {
       success: true,
       migrationsApplied: true,
       customEmojiAssets: { recoveredEmojiCount: 12, skippedPacks: 1 },
+      assetsRestored: null,
+      missingAssetReferences: { total: 0, byFeature: {} },
     });
     assert.deepStrictEqual(stages, [
       { stage: 'restoring', percent: 10 },
       { stage: 'migrating', percent: 70 },
       { stage: 'recovering-custom-emoji-assets', percent: 85 },
+      { stage: 'restoring-assets', percent: 90 },
+      { stage: 'checking-asset-references', percent: 95 },
       { stage: 'completed', percent: 100 },
     ]);
     assert.equal(JSON.stringify(events).includes('recoveredEmojiCount'), true);
@@ -50,6 +56,8 @@ describe('BackupProcessor restore', () => {
       {
         runRestore: async () => true,
         runMigrateDeploy: async () => false,
+        restoreCompanionAssets: async () => null,
+        countMissingAssetReferences: async () => ({ total: 0, byFeature: {} }),
       } as never,
       { info: () => undefined, emit: () => undefined } as never,
       { rehydrateMissingAssets: async () => { throw new Error('Telegram unavailable') } } as never,
@@ -65,7 +73,74 @@ describe('BackupProcessor restore', () => {
       success: true,
       migrationsApplied: false,
       customEmojiAssets: null,
+      assetsRestored: null,
+      missingAssetReferences: { total: 0, byFeature: {} },
     });
+  });
+
+  it('restores the FULL dump companion and reports database rows with no file', async () => {
+    const emitted: Array<{ metadata?: Record<string, unknown> }> = [];
+    let companionAsked: string | null = null;
+    const processor = new BackupProcessor(
+      {
+        runRestore: async () => true,
+        runMigrateDeploy: async () => true,
+        restoreCompanionAssets: async (filename: string) => {
+          companionAsked = filename;
+          return { files: 3 };
+        },
+        countMissingAssetReferences: async () => ({
+          total: 2,
+          byFeature: { faq: 1, 'support-attachments': 1 },
+        }),
+      } as never,
+      { info: () => undefined, emit: (event: { metadata?: Record<string, unknown> }) => emitted.push(event) } as never,
+      { rehydrateMissingAssets: async () => null } as never,
+    );
+
+    const result = (await processor.process({
+      name: BACKUP_JOBS.RESTORE,
+      data: { filename: 'rezeis-full-2026.sql.gz', initiatedBy: 'admin-1' },
+      updateProgress: async () => undefined,
+    } as never)) as { assetsRestored: unknown; missingAssetReferences: unknown };
+
+    assert.equal(companionAsked, 'rezeis-full-2026.sql.gz');
+    assert.deepStrictEqual(result.assetsRestored, { files: 3 });
+    assert.deepStrictEqual(result.missingAssetReferences, {
+      total: 2,
+      byFeature: { faq: 1, 'support-attachments': 1 },
+    });
+    assert.deepStrictEqual(emitted[0]?.metadata?.['assetsRestored'], { files: 3 });
+    assert.deepStrictEqual(emitted[0]?.metadata?.['missingAssetReferences'], {
+      total: 2,
+      byFeature: { faq: 1, 'support-attachments': 1 },
+    });
+  });
+
+  it('keeps a successful database restore when the assets companion fails', async () => {
+    const emitted: Array<{ severity?: string; metadata?: Record<string, unknown> }> = [];
+    const processor = new BackupProcessor(
+      {
+        runRestore: async () => true,
+        runMigrateDeploy: async () => true,
+        restoreCompanionAssets: async () => {
+          throw new Error('unsafe member ../../etc/passwd');
+        },
+        countMissingAssetReferences: async () => ({ total: 0, byFeature: {} }),
+      } as never,
+      { info: () => undefined, emit: (event: (typeof emitted)[number]) => emitted.push(event) } as never,
+      { rehydrateMissingAssets: async () => null } as never,
+    );
+
+    const result = (await processor.process({
+      name: BACKUP_JOBS.RESTORE,
+      data: { filename: 'rezeis-full-2026.sql.gz', initiatedBy: null },
+      updateProgress: async () => undefined,
+    } as never)) as { success: boolean; assetsRestored: unknown };
+
+    assert.equal(result.success, true);
+    assert.equal(result.assetsRestored, null);
+    assert.equal(emitted[0]?.metadata?.['assetsRestored'], null);
   });
 
   // The completion event used to be INFO "Database restored" whatever
@@ -82,7 +157,12 @@ describe('BackupProcessor restore', () => {
     }> = [];
     const restore = (migrationsApplied: boolean) =>
       new BackupProcessor(
-        { runRestore: async () => true, runMigrateDeploy: async () => migrationsApplied } as never,
+        {
+          runRestore: async () => true,
+          runMigrateDeploy: async () => migrationsApplied,
+          restoreCompanionAssets: async () => null,
+          countMissingAssetReferences: async () => ({ total: 0, byFeature: {} }),
+        } as never,
         { emit: (event: (typeof emitted)[number]) => emitted.push(event) } as never,
         { rehydrateMissingAssets: async () => ({ recoveredEmojiCount: 0, skippedPacks: 0 }) } as never,
       ).process({

@@ -52,6 +52,7 @@ import { RequirePermission } from '../../rbac/decorators/require-permission.deco
 import { RbacGuard } from '../../rbac/guards/rbac.guard';
 import { RbacService } from '../../rbac/services/rbac.service';
 import type { ArchiveProvenance } from '../utils/backup-provenance.util';
+import { isAssetsArchiveFilename, isTarGzFile } from '../utils/backup-assets.util';
 import { BackupRecordDto, BackupService, type BackupSettingsView } from '../services/backup.service';
 
 class ListBackupsQueryDto {
@@ -159,7 +160,8 @@ const restoreUploadInterceptor = FileInterceptor('file', {
 
 /**
  * The permission an admin must ALSO hold to restore an archive this deployment
- * cannot prove it produced.
+ * cannot prove it produced — and to upload a `.tar.gz` assets archive, which is
+ * always one of those (see `assertAssetsArchiveUploadAllowed`).
  *
  * Chosen, rather than invented: a foreign archive fed to `psql` runs whatever
  * SQL it contains as the database owner, and the first thing an attacker writes
@@ -171,7 +173,7 @@ const restoreUploadInterceptor = FileInterceptor('file', {
  * anyway. Same shape as the config-import gate, which puts `roles`/`permissions`
  * behind `rbac_roles:edit` on top of `config_portability:import`.
  */
-const FOREIGN_ARCHIVE_TOKEN = 'admins:edit';
+const ADMINS_EDIT_TOKEN = 'admins:edit';
 
 /**
  * Accepts the acknowledgement from JSON (`true`) and from a multipart text
@@ -261,6 +263,26 @@ export class AdminBackupController {
   }
 
   /**
+   * Read-only provenance check, so the SPA can warn BEFORE it sends a restore
+   * it already knows will be refused.
+   *
+   * `backups:view` rather than `backups:run`: the answer is a yes/no about the
+   * archive's origin and reveals nothing of its content, while the restore it
+   * explains is already gated on `backups:run`. Without this route the UI
+   * learned about a foreign archive only from the 400 the restore returned, and
+   * then had to ask the operator to confirm a request the server had just
+   * rejected.
+   */
+  @Get('provenance/:filename')
+  @RequirePermission('backups', 'view')
+  @ApiOperation({ summary: 'Checks whether an archive was produced by this deployment' })
+  public async provenance(
+    @Param('filename') filename: string,
+  ): Promise<ArchiveProvenance> {
+    return this.backupService.inspectArchiveProvenance(filename);
+  }
+
+  /**
    * `backups:create` covers TWO powers, and the operator has decided to keep it
    * that way — recorded here so it is not re-opened as a discovery.
    *
@@ -341,13 +363,17 @@ export class AdminBackupController {
       admin,
       acknowledgeForeignArchive,
     );
-    const { jobId, provenance } = await this.backupService.restoreBackup(filename, admin.id, {
-      allowForeignArchive,
-    });
+    // A `.tar.gz` is the uploads volume (ASSETS) or the companion of a FULL
+    // dump; it carries no SQL. `restoreBackup` would feed it to `psql`, so the
+    // extension decides which pipeline the job gets.
+    const { jobId, provenance } = isAssetsArchiveFilename(filename)
+      ? await this.backupService.restoreAssetsBackup(filename, admin.id, { allowForeignArchive })
+      : await this.backupService.restoreBackup(filename, admin.id, { allowForeignArchive });
     await this.audit(admin, request, 'backup.restore_started', {
       filename,
       jobId,
       source: 'stored',
+      kind: isAssetsArchiveFilename(filename) ? 'assets' : 'database',
       ...describeProvenance(provenance, allowForeignArchive),
     });
     return { jobId, message: 'Restore job enqueued', provenance: provenance.status };
@@ -403,27 +429,57 @@ export class AdminBackupController {
     //
     // Every statement between the upload landing and `restoreFromUpload`
     // belongs inside this `try`, and anything added here later must go inside
-    // it too. Two live legs throw from `resolveForeignArchiveConsent` alone:
-    // the `ForbiddenException` for an admin without `admins:edit`, and any
-    // failure of the RBAC lookup itself — the second stranding an upload from
-    // an operator who *does* hold the permission. A validation pipe or a
-    // further pre-check added above the service call would strand identically;
-    // pipes run after interceptors, so they see the file already written.
+    // it too. Three live legs throw from here: the `ForbiddenException` for an
+    // admin without `admins:edit` who acknowledged a foreign dump, the same 403
+    // for an admin without `admins:edit` uploading a `.tar.gz` assets archive,
+    // and any failure of the RBAC lookup itself — the last one stranding an
+    // upload from an operator who *does* hold the permission. A validation pipe
+    // or a further pre-check added above the service call would strand
+    // identically; pipes run after interceptors, so they see the file already
+    // written.
     //
     // The `try` deliberately stops at `restoreFromUpload`. Past that call the
     // service owns the file and cleans up its own refusals, and once its
     // `BackupRecord` exists the file is listed, deletable and inside retention
     // — unlinking it from out here would delete an archive a queued restore
     // job is about to read.
-    let allowForeignArchive: boolean;
+    let uploadIsAssetsArchive = false;
+    let allowForeignArchive = false;
     try {
-      allowForeignArchive = await this.resolveForeignArchiveConsent(
-        admin,
-        acknowledgeForeignArchive,
-      );
+      // Multer names EVERY upload `uploaded-db-*.sql.gz`, so the extension
+      // cannot tell the database half of a FULL backup from its files half.
+      // Sniff the decompressed bytes: a tarball fed to `psql` is a failed
+      // restore, and on a new server this upload is the only way to bring the
+      // uploads volume back. The sniff also SELECTS THE GATE — a `.tar.gz`
+      // additionally costs `admins:edit`, a dump restores without it unless the
+      // caller acknowledged that it is foreign.
+      uploadIsAssetsArchive = await isTarGzFile(file.path);
+      if (uploadIsAssetsArchive) {
+        await this.assertAssetsArchiveUploadAllowed(admin);
+      } else {
+        allowForeignArchive = await this.resolveForeignArchiveConsent(
+          admin,
+          acknowledgeForeignArchive,
+        );
+      }
     } catch (err) {
       await discardUnadoptedUpload(file.path);
       throw err;
+    }
+    if (uploadIsAssetsArchive) {
+      const assets = await this.backupService.restoreAssetsFromUpload(
+        { filename: file.filename, path: file.path, size: file.size },
+        admin.id,
+      );
+      await this.audit(admin, request, 'backup.restore_started', {
+        filename: assets.filename,
+        sizeBytes: file.size,
+        jobId: assets.jobId,
+        source: 'upload',
+        kind: 'assets',
+        ...describeProvenance(assets.provenance, true),
+      });
+      return { jobId: assets.jobId, message: 'Restore job enqueued', provenance: assets.provenance.status };
     }
     const { jobId, provenance } = await this.backupService.restoreFromUpload(
       { filename: file.filename, path: file.path, size: file.size },
@@ -490,19 +546,59 @@ export class AdminBackupController {
     raw: unknown,
   ): Promise<boolean> {
     if (!isAcknowledged(raw)) return false;
+    const held = await this.heldPermissionTokens(admin);
+    if (!held.has(ADMINS_EDIT_TOKEN)) {
+      throw new ForbiddenException(
+        `Restoring an archive this deployment cannot verify also requires the ${ADMINS_EDIT_TOKEN} `
+          + 'permission: the archive can create or replace admin accounts, roles and the IP allowlist.',
+      );
+    }
+    return true;
+  }
+
+  /**
+   * Uploading a `.tar.gz` costs `admins:edit` on top of `backups:run`.
+   *
+   * This cannot be a second `@RequirePermission`: multer names EVERY upload
+   * `uploaded-db-*.sql.gz`, so whether the bytes are a SQL dump or the uploads
+   * archive is only knowable AFTER the file has landed — by content, in
+   * `isTarGzFile`. Hence the check in the handler rather than in the guard, and
+   * hence it lives inside the `try` that discards the upload on every refusal
+   * (up to 2 GiB would otherwise stay on disk with no record naming it).
+   *
+   * Why this archive and not the dump: a restored `.tar.gz` is copied over the
+   * `uploads/` and `support-attachments/` volumes — branding, FAQ images,
+   * support attachments — and an archive we did not produce can never be
+   * signed by this deployment, so its provenance is `foreign` by definition.
+   * That is the same power a foreign SQL restore hands out, priced the same
+   * way: the permission that could have minted an admin account by hand.
+   * `backups:run` alone still restores every archive this deployment stamped —
+   * including a `.sql.gz` dumped here earlier and uploaded back — so the
+   * disaster-recovery path is unchanged.
+   */
+  private async assertAssetsArchiveUploadAllowed(
+    admin: CurrentAdminInterface,
+  ): Promise<void> {
+    const held = await this.heldPermissionTokens(admin);
+    if (held.has(ADMINS_EDIT_TOKEN)) return;
+    throw new ForbiddenException(
+      `Uploading a .tar.gz assets archive also requires the ${ADMINS_EDIT_TOKEN} permission: `
+        + 'it overwrites the uploads and support-attachments volumes of this deployment, including '
+        + 'branding and support files. A .sql.gz dump produced by this deployment still restores '
+        + 'on backups:run alone.',
+    );
+  }
+
+  /** Effective grants of one admin, as `resource:action` tokens. */
+  private async heldPermissionTokens(
+    admin: CurrentAdminInterface,
+  ): Promise<ReadonlySet<string>> {
     const effective = await this.rbacService.getEffectivePermissions({
       id: admin.id,
       role: admin.role,
       rbacRoleId: admin.rbacRoleId,
     });
-    const held = new Set(effective.map((p) => `${p.resource}:${p.action}`));
-    if (!held.has(FOREIGN_ARCHIVE_TOKEN)) {
-      throw new ForbiddenException(
-        `Restoring an archive this deployment cannot verify also requires the ${FOREIGN_ARCHIVE_TOKEN} `
-          + 'permission: the archive can create or replace admin accounts, roles and the IP allowlist.',
-      );
-    }
-    return true;
+    return new Set(effective.map((p) => `${p.resource}:${p.action}`));
   }
 
   private async audit(

@@ -10,6 +10,8 @@ import {
   describeDelivery,
   formatPaymentAmount,
   gatewayLabel,
+  isRefunded,
+  manualReviewReasonKey,
   resolvePayment,
   type TransactionRow,
 } from './payment-records'
@@ -130,5 +132,70 @@ describe('resolvePayment', () => {
     const imported = row({ id: 'imported', paymentId: 'bedolaga:4821' })
 
     expect(resolvePayment([imported, ours], '4821')).toEqual({ kind: 'found', transaction: ours })
+  })
+})
+
+describe('refund and operator-review marks', () => {
+  it('calls a payment refunded only when the reversal stamped it — CANCELED alone is not a refund', () => {
+    const refunded = row({
+      status: 'CANCELED',
+      refund: { refundedAt: '2026-12-06T09:00:00.000Z', refundedTotal: '299.00', refunds: [] },
+    })
+    const abandoned = row({ status: 'CANCELED' })
+
+    expect(isRefunded(refunded)).toBe(true)
+    expect(isRefunded(abandoned)).toBe(false)
+    // A server older than the mark sends nothing at all.
+    expect(isRefunded(row({ refund: null }))).toBe(false)
+  })
+
+  it('does not call a payment refunded when the provider declined the refund: the money stayed', () => {
+    // Platega's silent decline: the panel had booked the refund as money back
+    // and undone the purchase, and only the watch learned the customer got
+    // nothing. The row keeps the journal and the decline, but it is not refunded.
+    const declined = row({
+      status: 'CANCELED',
+      refund: {
+        refundedAt: '2026-12-04T09:00:00.000Z',
+        refundedTotal: '0.00',
+        refunds: [],
+        declinedAt: '2026-12-05T09:00:00.000Z',
+        declinedRefundId: 'refund-op-9',
+        providerStatus: 'CONFIRMED',
+        checkedAt: '2026-12-05T09:00:00.000Z',
+      },
+    })
+
+    expect(isRefunded(declined)).toBe(false)
+  })
+
+  it('names the reason a payment waits for an operator, in a key both screens share', () => {
+    expect(
+      manualReviewReasonKey({
+        reason: 'AMOUNT_MISMATCH',
+        amountMismatchAt: '2026-12-06T09:00:00.000Z',
+        notifiedAmount: '99.00',
+        providerStatus: 'wrong_amount',
+        providerVerificationReason: null,
+      }),
+    ).toBe('paymentsPage.manualReview.reasons.AMOUNT_MISMATCH')
+    expect(
+      manualReviewReasonKey({
+        reason: 'PROVIDER_NOT_CONFIRMED',
+        amountMismatchAt: null,
+        notifiedAmount: null,
+        providerStatus: null,
+        providerVerificationReason: 'YOOKASSA_REPORTS_CANCELED',
+      }),
+    ).toBe('paymentsPage.manualReview.reasons.PROVIDER_NOT_CONFIRMED')
+    expect(
+      manualReviewReasonKey({
+        reason: 'OTHER',
+        amountMismatchAt: null,
+        notifiedAmount: null,
+        providerStatus: null,
+        providerVerificationReason: null,
+      }),
+    ).toBe('paymentsPage.manualReview.reasons.OTHER')
   })
 })

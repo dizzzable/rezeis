@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -11,13 +12,17 @@ import {
   Res,
   UnauthorizedException,
   UseGuards,
+  Optional,
 } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { AuthProviderType } from '@prisma/client';
 import { Throttle } from '@nestjs/throttler';
+import { IsString, MaxLength, MinLength } from 'class-validator';
 import { Request, Response } from 'express';
 
 import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
 import type { RequestMetadataInterface } from '../../auth/interfaces/request-metadata.interface';
+import { PasswordHashService } from '../../auth/services/password-hash.service';
 import { extractRequestMetadata } from '../../auth/utils/request-metadata.util';
 import { RequirePermission } from '../../rbac/decorators/require-permission.decorator';
 import { RbacGuard } from '../../rbac/guards/rbac.guard';
@@ -28,15 +33,30 @@ import {
 } from '../interfaces/oauth-provider.interface';
 import { CryptoService } from '../services/crypto.service';
 import { GitHubAuthService } from '../services/github-auth.service';
-import { OAuthConfigService } from '../services/oauth-config.service';
+import { IMPLEMENTED_SIGN_IN_PROVIDERS, OAuthConfigService } from '../services/oauth-config.service';
 import { OAuthLoginService } from '../services/oauth-login.service';
 import { TelegramAuthService } from '../services/telegram-auth.service';
 import { Public } from '../../../common/decorators/public.decorator';
+import { PrismaService } from '../../../common/prisma/prisma.service';
 
 /** Name of the short-lived CSRF nonce cookie set by `github/authorize`. */
 const OAUTH_STATE_COOKIE = 'oauth_state';
 /** Must match the `path` the cookie was written with, or `clearCookie` misses. */
 const OAUTH_STATE_COOKIE_PATH = '/api/admin/oauth/github';
+
+/**
+ * Audience of the short-lived signed state that starts an ACCOUNT-LINKING
+ * redirect.
+ *
+ * The login redirect keeps its double-submit cookie: the browser that began the
+ * flow is the one that comes back. The linking flow starts from the panel
+ * already authenticated, so the state has to carry `who is linking` as well —
+ * a value the callback must be able to trust. A 5-minute JWT scoped to this
+ * audience does both jobs: it is the CSRF nonce AND the proof of which admin
+ * asked, and it needs no new table.
+ */
+const OAUTH_LINK_STATE_AUDIENCE = 'rezeis-admin:oauth-link';
+const OAUTH_LINK_STATE_TTL = '5m';
 
 // ── Public endpoints (no JWT required) ───────────────────────────────────────
 
@@ -48,6 +68,13 @@ export class OAuthPublicController {
     private readonly telegramAuth: TelegramAuthService,
     private readonly githubAuth: GitHubAuthService,
     private readonly loginService: OAuthLoginService,
+    /**
+     * Used only to recognise a signed account-linking state. Optional so a
+     * testing module that boots this controller for the sign-in routes alone
+     * still resolves; without it the callback simply never takes the linking
+     * branch.
+     */
+    @Optional() private readonly jwtService?: JwtService,
   ) {}
 
   /**
@@ -185,6 +212,24 @@ export class OAuthPublicController {
     // dependency for one cookie whose value is a hex nonce; it still prefers
     // `req.cookies` when something does populate it, so installing
     // `cookie-parser` later cannot break this route.
+    // A linking redirect carries its own signed state (see
+    // `OAUTH_LINK_STATE_AUDIENCE`). It is checked FIRST and, when valid, the
+    // callback links instead of signing in: the state names the admin who
+    // pressed "link", which is the half the login flow does not have.
+    if (state) {
+      const linkState = await this.readLinkState(state);
+      if (linkState !== null) {
+        if (linkState.provider !== AuthProviderType.GITHUB) {
+          res.status(400).send('Unsupported provider for account linking');
+          return;
+        }
+        const linkedProfile = await this.githubAuth.handleCallback(code);
+        await this.loginService.linkProvider(linkState.adminId, linkedProfile);
+        res.redirect(`/#oauth_linked=${encodeURIComponent(linkedProfile.providerType)}`);
+        return;
+      }
+    }
+
     const storedState = readCookie(req, OAUTH_STATE_COOKIE);
     if (!state || !storedState || state !== storedState) {
       res.clearCookie(OAUTH_STATE_COOKIE, { path: OAUTH_STATE_COOKIE_PATH });
@@ -219,6 +264,37 @@ export class OAuthPublicController {
     }
     // Use hash fragment — NOT query param — so token is never sent to server/logged
     res.redirect(`/#oauth_token=${result.accessToken}`);
+  }
+
+  /**
+   * Decodes a signed account-linking state, or `null` when `state` is not one.
+   *
+   * `verifyAsync` throws on a bad signature, an expired token or a different
+   * audience; every one of those means "this is not a linking state", and the
+   * callback then falls through to the ordinary CSRF-cookie path instead of
+   * turning a stale link attempt into a 500.
+   */
+  private async readLinkState(
+    state: string,
+  ): Promise<{ readonly adminId: string; readonly provider: AuthProviderType } | null> {
+    if (!this.jwtService) return null;
+    try {
+      const payload = await this.jwtService.verifyAsync<{
+        sub?: unknown;
+        purpose?: unknown;
+        provider?: unknown;
+      }>(state, { audience: OAUTH_LINK_STATE_AUDIENCE });
+      if (
+        payload.purpose !== 'oauth_link' ||
+        typeof payload.sub !== 'string' ||
+        typeof payload.provider !== 'string'
+      ) {
+        return null;
+      }
+      return { adminId: payload.sub, provider: payload.provider as AuthProviderType };
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -265,10 +341,24 @@ export class OAuthConfigController {
 
 // ── Linked accounts management (JWT required) ────────────────────────────────
 
+/** Body of `POST /admin/oauth/links/:type/authorize`. */
+class StartOAuthLinkDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  public password!: string;
+}
+
 @Controller('admin/oauth/links')
 @UseGuards(AdminJwtAuthGuard)
 export class OAuthLinksController {
-  public constructor(private readonly loginService: OAuthLoginService) {}
+  public constructor(
+    private readonly loginService: OAuthLoginService,
+    private readonly passwordHashService: PasswordHashService,
+    private readonly githubAuth: GitHubAuthService,
+    private readonly jwtService: JwtService,
+    private readonly prismaService: PrismaService,
+  ) {}
 
   /**
    * Returns linked OAuth providers for the current admin.
@@ -277,6 +367,55 @@ export class OAuthLinksController {
   public async getLinkedProviders(@Req() req: Request) {
     const admin = req.user as { id: string };
     return this.loginService.getLinkedProviders(admin.id);
+  }
+
+  /**
+   * Starts a manual account-linking redirect.
+   *
+   * The provider identity is NEVER accepted from the client: pressing "link"
+   * only gets the operator an authorize URL, the provider redirects back
+   * carrying its own signed identity, and `github/callback` links THAT to the
+   * admin named inside the state JWT. That is why the dead `linkProvider`
+   * method could sit here unused without being an account-takeover hole — an
+   * endpoint taking `{providerUserId}` would have been one.
+   *
+   * Re-authentication is the current password: linking is exactly the moment an
+   * attacker holding a live session would attach their own GitHub account and
+   * keep coming back without the password.
+   */
+  @Post(':type/authorize')
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  public async startLinkAuthorization(
+    @Req() req: Request,
+    @Param('type') type: AuthProviderType,
+    @Body() dto: StartOAuthLinkDto,
+  ): Promise<{ readonly url: string }> {
+    const admin = req.user as { id: string };
+    if (!IMPLEMENTED_SIGN_IN_PROVIDERS.has(type)) {
+      throw new BadRequestException('This provider cannot be used to sign in yet');
+    }
+    if (type !== AuthProviderType.GITHUB) {
+      throw new BadRequestException('This provider does not support account linking yet');
+    }
+    const adminRow = await this.prismaService.adminUser.findUnique({
+      where: { id: admin.id },
+      select: { id: true, passwordHash: true, isActive: true },
+    });
+    if (!adminRow || !adminRow.isActive) {
+      throw new UnauthorizedException('Admin account is inactive');
+    }
+    const passwordValid = await this.passwordHashService.verifyPassword({
+      plainTextPassword: dto.password,
+      passwordHash: adminRow.passwordHash,
+    });
+    if (!passwordValid) {
+      throw new UnauthorizedException('Invalid password');
+    }
+    const state = await this.jwtService.signAsync(
+      { sub: adminRow.id, purpose: 'oauth_link', provider: type },
+      { expiresIn: OAUTH_LINK_STATE_TTL, audience: OAUTH_LINK_STATE_AUDIENCE },
+    );
+    return { url: await this.githubAuth.getAuthorizationUrl(state) };
   }
 
   /**

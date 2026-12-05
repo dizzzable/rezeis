@@ -30,6 +30,8 @@ function buildProcessor(emitted: EmittedEvent[]): BackupProcessor {
     {
       runRestore: async () => true,
       runMigrateDeploy: async () => true,
+      restoreCompanionAssets: async () => null,
+      countMissingAssetReferences: async () => ({ total: 0, byFeature: {} }),
     } as never,
     {
       info: () => undefined,

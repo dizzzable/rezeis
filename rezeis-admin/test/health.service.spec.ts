@@ -65,6 +65,63 @@ describe('HealthService', () => {
     assert.equal(response.components.redis.status, 'up');
     assert.equal(response.components.queues.status, 'up');
     assert.equal(response.components.disk.status, 'up');
+    // The panel is not configured in this process, which is not a failure of a
+    // dependency: it is reported up, named as unconfigured.
+    assert.deepStrictEqual(response.components.remnawave, {
+      status: 'up',
+      details: 'not_configured',
+    });
+  });
+
+  it('reports a configured panel that does not answer as degraded', async () => {
+    process.env.BACKUP_LOCATION = process.cwd();
+    const service = createService({
+      remnawave: { host: 'https://panel.example', token: 'secret-token' },
+      capabilities: { reachable: false },
+    });
+
+    const response = await service.getHealth();
+
+    // Before this probe the panel could be down with every component green, so
+    // neither the compose healthcheck nor external monitoring could see it.
+    assert.equal(response.status, 'degraded');
+    assert.deepStrictEqual(response.components.remnawave, {
+      status: 'down',
+      latencyMs: response.components.remnawave.latencyMs,
+      details: 'remnawave_unreachable',
+    });
+    assert.equal(JSON.stringify(response).includes('panel.example'), false);
+    assert.equal(JSON.stringify(response).includes('secret-token'), false);
+  });
+
+  it('reports a panel it refuses as down rather than healthy', async () => {
+    process.env.BACKUP_LOCATION = process.cwd();
+    const service = createService({
+      remnawave: { host: 'https://panel.example', token: 'secret-token' },
+      capabilities: { reachable: true, tooOld: true, version: '2.7.4' },
+    });
+
+    const response = await service.getHealth();
+
+    // A 2.x panel answers, but every request to it is refused — calling that
+    // healthy would hide a deployment that cannot serve a single customer.
+    assert.equal(response.status, 'degraded');
+    assert.equal(response.components.remnawave.status, 'down');
+    assert.equal(response.components.remnawave.details, 'remnawave_too_old');
+  });
+
+  it('names the panel version when it answers', async () => {
+    process.env.BACKUP_LOCATION = process.cwd();
+    const service = createService({
+      remnawave: { host: 'https://panel.example', token: 'secret-token' },
+      capabilities: { reachable: true, version: '3.4.4' },
+    });
+
+    const response = await service.getHealth();
+
+    assert.equal(response.status, 'ok');
+    assert.equal(response.components.remnawave.status, 'up');
+    assert.equal(response.components.remnawave.details, '3.4.4');
   });
 
   it('falls back to package version and hides unknown git metadata', async () => {
@@ -321,7 +378,20 @@ function armedTimeouts(): number {
   return process.getActiveResourcesInfo().filter((resource) => resource === 'Timeout').length;
 }
 
-function createService(overrides: { prisma?: PrismaProbe; queue?: QueueProbe } = {}): HealthService {
+function createService(
+  overrides: {
+    prisma?: PrismaProbe;
+    queue?: QueueProbe;
+    /** Host/token of the Remnawave integration; `null` (the default) = not configured. */
+    remnawave?: { readonly host: string | null; readonly token: string | null };
+    /** What the version service answers. Ignored when the integration is not configured. */
+    capabilities?: {
+      readonly reachable: boolean;
+      readonly tooOld?: boolean;
+      readonly version?: string | null;
+    };
+  } = {},
+): HealthService {
   const prisma = overrides.prisma ?? {
     $queryRawUnsafe: async (query: string): Promise<unknown> => {
       assert.equal(query, 'SELECT 1');
@@ -329,12 +399,31 @@ function createService(overrides: { prisma?: PrismaProbe; queue?: QueueProbe } =
     },
   };
   const queue = overrides.queue ?? createQueueProbe();
+  const remnawave = overrides.remnawave ?? { host: null, token: null };
+  const capabilities = overrides.capabilities ?? { reachable: true, version: '3.4.4' };
 
   return new HealthService(
     prisma as never,
     { serviceName: 'rezeis-admin' } as never,
     { url: 'redis://redis.internal/0' } as never,
     queue as never,
+    { host: remnawave.host, port: null, token: remnawave.token, webhookSecret: null } as never,
+    {
+      getCapabilities: async () => ({
+        version: capabilities.version ?? null,
+        major: null,
+        minor: null,
+        patch: null,
+        supported: true,
+        tooOld: capabilities.tooOld === true,
+        reachable: capabilities.reachable,
+        liveIpControl: false,
+        bandwidthNodesUsers: false,
+        userAddressing: 'unknown',
+        connectionsApi: 'unknown',
+        userLookups: { byTelegramId: false, byEmail: false },
+      }),
+    } as never,
   );
 }
 

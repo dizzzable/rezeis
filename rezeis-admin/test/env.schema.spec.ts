@@ -27,7 +27,7 @@ describe('validateEnvironment', () => {
     assert.equal(actualEnvironment.REDIS_PORT, 6379);
     assert.equal(actualEnvironment.REDIS_NAME, 0);
     assert.equal(actualEnvironment.BACKUP_AUTO_ENABLED, true);
-    assert.equal(actualEnvironment.BACKUP_COMPRESSION, true);
+    assert.equal(actualEnvironment.BACKUP_INTERVAL_HOURS, 24);
     assert.equal(actualEnvironment.EMAIL_ENABLED, false);
     assert.equal(actualEnvironment.EMAIL_PORT, 587);
     assert.equal(actualEnvironment.EMAIL_FROM_ADDRESS, 'no-reply@rezeis.local');
@@ -220,19 +220,16 @@ describe('validateEnvironment', () => {
   it('parses booleans leniently while preserving true defaults', () => {
     const defaultEnvironment = validateEnvironment(createRequiredEnvironment());
     assert.equal(defaultEnvironment.BACKUP_AUTO_ENABLED, true);
-    assert.equal(defaultEnvironment.BACKUP_COMPRESSION, true);
     assert.equal(defaultEnvironment.EMAIL_USE_TLS, true);
 
     const explicitEnvironment = validateEnvironment({
       ...createRequiredEnvironment(),
       BACKUP_AUTO_ENABLED: 'false',
-      BACKUP_COMPRESSION: 'false',
       EMAIL_USE_TLS: 'false',
       EMAIL_ENABLED: 'true',
       EMAIL_USE_SSL: 'true',
     });
     assert.equal(explicitEnvironment.BACKUP_AUTO_ENABLED, false);
-    assert.equal(explicitEnvironment.BACKUP_COMPRESSION, false);
     assert.equal(explicitEnvironment.EMAIL_USE_TLS, false);
     assert.equal(explicitEnvironment.EMAIL_ENABLED, true);
     assert.equal(explicitEnvironment.EMAIL_USE_SSL, true);
@@ -242,11 +239,11 @@ describe('validateEnvironment', () => {
       ...createRequiredEnvironment(),
       EMAIL_ENABLED: 'yes',
       EMAIL_USE_SSL: 'on',
-      BACKUP_COMPRESSION: '0',
+      BACKUP_AUTO_ENABLED: '0',
     });
     assert.equal(synonyms.EMAIL_ENABLED, true);
     assert.equal(synonyms.EMAIL_USE_SSL, true);
-    assert.equal(synonyms.BACKUP_COMPRESSION, false);
+    assert.equal(synonyms.BACKUP_AUTO_ENABLED, false);
 
     // A blank value must NOT crash the boot — it falls back to the default.
     const blank = validateEnvironment({

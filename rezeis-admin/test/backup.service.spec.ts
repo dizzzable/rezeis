@@ -84,18 +84,46 @@ describe('BackupService', () => {
     assert.equal(JSON.stringify(queueAdds[0]).includes('admin-1'), true);
   });
 
-  it('keeps unimplemented asset backups out of the queue', async () => {
+  it('creates an assets (.tar.gz) backup record and enqueues it', async () => {
     const queueAdds: unknown[] = [];
+    let created: { readonly filename?: string; readonly scope?: BackupScope } = {};
     const service = createService(
-      { backupRecord: { create: async () => createBackupRecord({}) } },
+      {
+        backupRecord: {
+          create: async (input: unknown) => {
+            created = (input as { data: typeof created }).data;
+            return createBackupRecord({ filename: created.filename, scope: created.scope });
+          },
+        },
+      },
       { add: async (...args: unknown[]) => queueAdds.push(args) },
     );
 
-    await assert.rejects(
-      () => service.createBackup({ scope: BackupScope.ASSETS, initiatedBy: null }),
-      /ASSETS scope is not implemented yet/,
+    const result = await service.createBackup({ scope: BackupScope.ASSETS, initiatedBy: null });
+
+    // No SQL in an assets archive: it is the uploads volume as a tarball.
+    assert.match(result.filename, /^rezeis-assets-.+\.tar\.gz$/u);
+    assert.equal(created.scope, BackupScope.ASSETS);
+    assert.equal(queueAdds.length, 1);
+    assert.equal(JSON.stringify(queueAdds[0]).includes('"ASSETS"'), true);
+  });
+
+  it('keeps FULL as a SQL dump and derives the companion assets name', async () => {
+    const queueAdds: unknown[] = [];
+    const service = createService(
+      {
+        backupRecord: {
+          create: async (input: unknown) =>
+            createBackupRecord((input as { data: { filename: string; scope: BackupScope } }).data),
+        },
+      },
+      { add: async (...args: unknown[]) => queueAdds.push(args) },
     );
-    assert.deepStrictEqual(queueAdds, []);
+
+    const result = await service.createBackup({ scope: BackupScope.FULL, initiatedBy: 'admin-1' });
+
+    assert.match(result.filename, /^rezeis-full-.+\.sql\.gz$/u);
+    assert.equal(queueAdds.length, 1);
   });
 
   it('reports Telegram delivery availability from settings without exposing tokens', async () => {
@@ -153,6 +181,25 @@ describe('BackupService', () => {
     );
 
     assert.equal(await service.shouldDeliverToTelegram(), false);
+  });
+
+  it('uses BACKUP_INTERVAL_HOURS as the settings default when nothing was saved', async () => {
+    const previousInterval = process.env.BACKUP_INTERVAL_HOURS;
+    process.env.BACKUP_INTERVAL_HOURS = '6';
+    try {
+      const service = createService({
+        settings: {
+          findFirst: async () => ({ systemNotifications: {}, }),
+        },
+      });
+
+      const view = await service.getSettings();
+
+      assert.equal(view.intervalHours, 6);
+    } finally {
+      if (previousInterval === undefined) delete process.env.BACKUP_INTERVAL_HOURS;
+      else process.env.BACKUP_INTERVAL_HOURS = previousInterval;
+    }
   });
 
   it('persists backup settings (coercing the topic id) and reports token status', async () => {

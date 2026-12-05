@@ -2,17 +2,20 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
+  Param,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 
 import { InternalAdminAuthGuard } from '../auth/guards/internal-admin-auth.guard';
-import { WebPushService } from './services/web-push.service';
+import { WebPushService, type WebPushSubscriptionSummary } from './services/web-push.service';
 
 interface PushSubscribeBody {
   readonly userId?: unknown;
@@ -112,5 +115,40 @@ export class InternalPushController {
     }
     await this.webPushService.unsubscribe({ userId, endpoint });
     return { success: true };
+  }
+
+  /**
+   * The browsers this subscriber has bound, for «Устройства с push».
+   *
+   * The cabinet had one switch that meant "this browser" and nothing else: push
+   * could be going to an old phone with no way to see it, let alone remove it.
+   * Account-scoped by the caller (`userId` comes from the BFF's verified
+   * session); only the endpoint's HOST is returned, never the capability URL.
+   */
+  @Get('subscriptions')
+  @ApiOperation({ summary: 'List a user\'s web-push subscriptions (endpoint host only)' })
+  public async listSubscriptions(
+    @Query('userId') userId?: string,
+  ): Promise<{ subscriptions: readonly WebPushSubscriptionSummary[] }> {
+    if (typeof userId !== 'string' || userId.length === 0) {
+      throw new BadRequestException('userId is required');
+    }
+    return { subscriptions: await this.webPushService.listSubscriptions(userId) };
+  }
+
+  /** Remove one of the user's own subscriptions, by id and inside their account. */
+  @Delete('subscriptions/:subscriptionId')
+  @ApiOperation({ summary: 'Remove one of a user\'s web-push subscriptions' })
+  public async removeSubscription(
+    @Param('subscriptionId') subscriptionId: string,
+    @Query('userId') userId?: string,
+  ): Promise<{ success: boolean }> {
+    if (typeof userId !== 'string' || userId.length === 0) {
+      throw new BadRequestException('userId is required');
+    }
+    const result = await this.webPushService.removeSubscription({ userId, subscriptionId });
+    // Idempotent: removing one that is already gone is the outcome the caller
+    // asked for, and a 404 there would make a double tap an error dialog.
+    return { success: result.removed || false };
   }
 }

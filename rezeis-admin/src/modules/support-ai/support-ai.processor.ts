@@ -2,6 +2,7 @@ import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 
+import { processorWorkerRoleOptions } from '../../common/runtime/process-role.util';
 import { SUPPORT_AI_JOBS, SUPPORT_AI_QUEUE, type SupportAiReplyJob } from '../support-tickets/support-ai.constants';
 import { SupportAiResponderService, type SupportAiOutcome } from './support-ai-responder.service';
 
@@ -12,7 +13,7 @@ import { SupportAiResponderService, type SupportAiOutcome } from './support-ai-r
  * two at once keeps a burst of tickets moving without running up the
  * operator's bill faster than a person could notice.
  */
-@Processor(SUPPORT_AI_QUEUE, { concurrency: 2 })
+@Processor(SUPPORT_AI_QUEUE, { ...processorWorkerRoleOptions(), concurrency: 2 })
 export class SupportAiProcessor extends WorkerHost {
   private readonly logger = new Logger(SupportAiProcessor.name);
 

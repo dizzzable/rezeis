@@ -27,8 +27,15 @@ export const KEYS = {
   subscriptionPageConfigs: ['remnawave', 'subscription-page-configs'] as const,
   snippets: ['remnawave', 'snippets'] as const,
   infraProviders: ['remnawave', 'infra-providers'] as const,
+  infraBillingNodes: ['remnawave', 'infra-billing-nodes'] as const,
+  infraBillingHistory: ['remnawave', 'infra-billing-history'] as const,
   nodePlugins: ['remnawave', 'node-plugins'] as const,
   geo: ['remnawave', 'geo-distribution'] as const,
+  webhookHealth: ['remnawave', 'webhook-health'] as const,
+  /** Stored node traffic + panel memory for one window (`24h` / `7d`). */
+  nodeUsage: (range: string) => ['remnawave', 'node-usage', range] as const,
+  /** Usernames behind the numeric ids of one Live session list. */
+  liveUserNames: (ids: string) => ['remnawave', 'live-user-names', ids] as const,
   // Shared with the «Возврат покупателя» warning on the notifications page.
   cleanupSettings: CLEANUP_SETTINGS_QUERY_KEY,
   liveNode: (uuid: string) => ['remnawave', 'live-node', uuid] as const,

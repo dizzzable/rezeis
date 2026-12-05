@@ -4,6 +4,7 @@ import type { Job } from 'bullmq';
 
 import { ConfigDeliveryCheckService } from './config-delivery-check.service';
 import { CONFIG_DELIVERY_CHECK_QUEUE, type ConfigDeliveryCheckJobData } from './config-versions.constants';
+import { processorWorkerRoleOptions } from '../../../common/runtime/process-role.util';
 
 /**
  * ConfigDeliveryCheckProcessor
@@ -17,7 +18,7 @@ import { CONFIG_DELIVERY_CHECK_QUEUE, type ConfigDeliveryCheckJobData } from './
  * One attempt. The check reads and compares; a failure to read is not worth a
  * retry that would compare against a later moment than the save's deadline.
  */
-@Processor(CONFIG_DELIVERY_CHECK_QUEUE, { concurrency: 1 })
+@Processor(CONFIG_DELIVERY_CHECK_QUEUE, { ...processorWorkerRoleOptions(), concurrency: 1 })
 export class ConfigDeliveryCheckProcessor extends WorkerHost {
   private readonly logger = new Logger(ConfigDeliveryCheckProcessor.name);
 

@@ -3,6 +3,17 @@ import { z } from 'zod'
 export const BROADCAST_AUDIENCES = ['ALL', 'ACTIVE_SUBSCRIBERS', 'UNSUBSCRIBED', 'EXPIRED', 'TRIAL'] as const
 export const BROADCAST_MEDIA_TYPES = ['none', 'photo', 'video'] as const
 export const BROADCAST_MEDIA_SOURCE_MODES = ['upload', 'url', 'fileId'] as const
+/**
+ * The caption format the compose form offers.
+ *
+ * `HTML` is first and is the default: the form's own hint promises
+ * `<b>`/`<i>`/`<a>`, and a caption written with them used to arrive with the
+ * tags printed literally because the form never told the server a format.
+ * `none` is a real choice, not a fallback — Telegram refuses an HTML message
+ * it cannot parse, once per recipient, so copy with a bare `<` or `&` must be
+ * sendable unformatted.
+ */
+export const BROADCAST_PARSE_MODES = ['HTML', 'none'] as const
 
 export interface BroadcastFormDraft {
   readonly audience: string
@@ -12,6 +23,8 @@ export interface BroadcastFormDraft {
   readonly mediaType: 'none' | 'photo' | 'video'
   readonly mediaSourceMode: 'upload' | 'url' | 'fileId'
   readonly mediaValue: string
+  /** The caption format: `HTML` or `none` (see `BROADCAST_PARSE_MODES`). */
+  readonly mediaParseMode: 'HTML' | 'none'
   readonly emailEnabled: boolean
   readonly telegramChannelChatId: string
   /** «Кнопка «Меню» под постом». */
@@ -26,6 +39,7 @@ export interface BroadcastCreateRequest {
     readonly text?: string
     readonly mediaType: 'none' | 'photo' | 'video'
     readonly mediaFileId?: string
+    readonly parseMode?: 'HTML' | 'none'
     readonly emailEnabled?: boolean
     readonly telegramChannelChatId?: string
     readonly menuButton?: boolean
@@ -71,6 +85,7 @@ export function createBroadcastFormSchema(messages: BroadcastFormValidationMessa
       mediaType: z.enum(BROADCAST_MEDIA_TYPES, { error: messages.mediaTypeInvalid }),
       mediaSourceMode: z.enum(BROADCAST_MEDIA_SOURCE_MODES),
       mediaValue: z.string().trim().max(256, messages.mediaTooLong),
+      mediaParseMode: z.enum(BROADCAST_PARSE_MODES),
       emailEnabled: z.boolean(),
       telegramChannelChatId: z.string().trim().max(64),
       menuButton: z.boolean(),
@@ -153,6 +168,9 @@ export function createBroadcastFormSchema(messages: BroadcastFormValidationMessa
         title,
         text,
         mediaFileId: values.mediaType !== 'none' ? mediaValue : '',
+        // Sent every time, like every other key: an absent mode leaves the
+        // stored value, and the operator's choice must win over it.
+        parseMode: values.mediaParseMode,
         emailEnabled: values.emailEnabled,
         telegramChannelChatId: channelChatId,
         // Sent every time, off included: an absent key leaves the stored value.

@@ -7,6 +7,8 @@ export const BACKUP_JOBS = {
   CREATE: 'backup.create',
   /** Restore a backup from file. */
   RESTORE: 'backup.restore',
+  /** Restore the uploads volume from an assets `.tar.gz`. */
+  RESTORE_ASSETS: 'backup.restore-assets',
   /** Deliver a completed backup to Telegram. */
   DELIVER_TELEGRAM: 'backup.deliver-telegram',
 } as const;

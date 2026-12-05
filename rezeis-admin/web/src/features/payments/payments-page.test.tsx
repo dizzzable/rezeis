@@ -28,7 +28,7 @@ describe('PaymentsPage RBAC gating', () => {
       if (path.startsWith('/admin/payments/transactions?')) {
         return { data: { items: [], total: 0 } }
       }
-      if (path === '/admin/payments/webhooks/events?limit=30') {
+      if (path === '/admin/payments/webhooks/events?limit=100&offset=0') {
         return {
           data: [{
             id: 'webhook-event-1',
@@ -56,7 +56,10 @@ describe('PaymentsPage RBAC gating', () => {
     await user.click(screen.getByRole('tab', { name: 'Webhooks' }))
 
     expect(await screen.findByText('provider-event-1…')).toBeInTheDocument()
-    expect(getSpy).toHaveBeenCalledWith('/admin/payments/webhooks/events?limit=30', expect.any(Object))
+    expect(getSpy).toHaveBeenCalledWith(
+      '/admin/payments/webhooks/events?limit=100&offset=0',
+      expect.any(Object),
+    )
   })
 
   it('names transaction filter controls when payment access is granted', async () => {

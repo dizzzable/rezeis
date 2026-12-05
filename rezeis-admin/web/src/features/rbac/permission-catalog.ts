@@ -149,7 +149,10 @@ export const DANGEROUS_PERMISSIONS: Readonly<Record<string, readonly RbacAction[
  * false and the test says which.
  */
 export const INERT_PERMISSIONS: Readonly<Record<string, readonly RbacAction[]>> = {
-  payments: ['delete', 'export'],
+  // `export` left this list when the Payments list gained
+  // `GET admin/payments/transactions/export.csv` and the tab its «Выгрузить CSV»
+  // button — the Finance role's `payments:export` now guards something.
+  payments: ['delete'],
   analytics: ['export'],
   referral_settings: ['edit'],
   partners: ['bulk_operations'],

@@ -196,6 +196,84 @@ describe('AddOnsPage accessibility', () => {
     expect(screen.getByText('ACTIVE: 4')).toBeInTheDocument()
   })
 
+  // ── Archive (B1) ────────────────────────────────────────────────────────────
+
+  it('archives a sold add-on instead of deleting it, through the route that existed for it', async () => {
+    const user = userEvent.setup()
+    mockCatalog([
+      {
+        id: 'a1',
+        name: 'Extra device',
+        description: null,
+        type: 'EXTRA_DEVICES',
+        lifetime: 'UNTIL_SUBSCRIPTION_END',
+        icon: null,
+        value: 1,
+        isActive: true,
+        orderIndex: 1,
+        archivedAt: null,
+        applicablePlanIds: [],
+        prices: [{ currency: 'RUB', price: '50' }],
+      },
+    ])
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {} })
+    const del = vi.spyOn(api, 'delete').mockResolvedValue({ data: {} })
+
+    renderWithProviders(<AddOnsPage />)
+    await user.click(await screen.findByRole('button', { name: 'Archive add-on' }))
+
+    // The consequence is stated before it happens: the row stays, the customers
+    // who bought it keep it, and none of that is inferable from a bin icon.
+    expect(await screen.findByText(/It cannot be un-archived/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Archive' }))
+
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/add-ons/a1/archive'))
+    // Never the destructive route: `delete` refuses a sold add-on anyway.
+    expect(del).not.toHaveBeenCalled()
+  })
+
+  it('marks an archived add-on on its card and offers no archive button for it', async () => {
+    mockCatalog([
+      {
+        id: 'a1',
+        name: 'Retired extra device',
+        description: null,
+        type: 'EXTRA_DEVICES',
+        lifetime: 'UNTIL_SUBSCRIPTION_END',
+        icon: null,
+        value: 1,
+        isActive: false,
+        orderIndex: 1,
+        archivedAt: '2026-11-30T10:00:00.000Z',
+        applicablePlanIds: [],
+        prices: [{ currency: 'RUB', price: '50' }],
+      },
+    ])
+
+    renderWithProviders(<AddOnsPage />)
+
+    expect(await screen.findByText('Archived')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Archive add-on' })).toBeNull()
+  })
+
+  // ── Currencies (A4) ─────────────────────────────────────────────────────────
+
+  it('offers exactly the currencies the API accepts — no EUR, and the nine plans use', async () => {
+    const user = userEvent.setup()
+    mockCatalog()
+
+    renderWithProviders(<AddOnsPage />)
+    await user.click(await screen.findByRole('button', { name: 'Create add-on' }))
+
+    await user.click(await screen.findByRole('combobox', { name: 'Price 1 currency' }))
+
+    // `Currency` has no EUR — picking it was a guaranteed 400 — and does have
+    // these, which plans have priced in all along.
+    expect(screen.queryByRole('option', { name: 'EUR' })).toBeNull()
+    expect(await screen.findByRole('option', { name: 'BTC' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'USDT' })).toBeInTheDocument()
+  })
+
   // ── Points cashback ─────────────────────────────────────────────────────────
 
   function mockCatalog(addOns: unknown[] = []): void {

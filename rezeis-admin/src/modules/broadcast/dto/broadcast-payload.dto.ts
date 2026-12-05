@@ -8,6 +8,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -96,9 +97,25 @@ export class BroadcastPayloadDto {
   @MaxLength(256)
   public mediaFileId?: string;
 
+  /**
+   * The caption format, chosen in the compose form.
+   *
+   * `'HTML'` — what the form promises and offers first. `'none'` — "no
+   * markup", for a caption that carries a bare `<` or `&`: Telegram refuses an
+   * HTML message it cannot parse, once per recipient, so this has to be
+   * selectable and not merely the fallback.
+   *
+   * `MarkdownV2` was accepted here and never reached the text leg, which is
+   * HTML by construction (`composeTelegram` emits `<b>` for the title and
+   * `<tg-emoji>` for custom emoji). A stored `MarkdownV2` therefore changed
+   * nothing for a text broadcast and, for a caption, only worked where the
+   * operator had escaped Telegram's eighteen special characters by hand — a
+   * footgun with no UI behind it. Removed from the contract; the delivery
+   * service still honours a legacy value already in a draft.
+   */
   @IsOptional()
-  @IsIn(['HTML', 'MarkdownV2'])
-  public parseMode?: 'HTML' | 'MarkdownV2';
+  @IsIn(['HTML', 'none'])
+  public parseMode?: 'HTML' | 'none';
 
   /**
    * Additive delivery channel: also email each resolved recipient who has an
@@ -194,12 +211,28 @@ export class SendBroadcastDto {
   public delayMinutes?: number;
 }
 
+/**
+ * «Кому» for the test preview.
+ *
+ * Absent — the bot developer (`BOT_DEV_ID`) and every DEV-role user's cabinet,
+ * exactly as before. Present — ONE explicit Telegram account, so the operator
+ * can check a post on their own phone without asking anybody to change a
+ * role. The id is numeric: Telegram chat ids are, and a string that is not one
+ * cannot resolve to a user this panel knows.
+ */
+export class SendTestBroadcastDto {
+  @IsOptional()
+  @IsString()
+  @Matches(/^-?\d{1,20}$/, { message: 'telegramId must be a numeric Telegram id' })
+  public telegramId?: string;
+}
+
 export class EditBroadcastDto {
   @IsString()
   @MaxLength(4096)
   public text!: string;
 
   @IsOptional()
-  @IsIn(['HTML', 'MarkdownV2'])
-  public parseMode?: 'HTML' | 'MarkdownV2' | null;
+  @IsIn(['HTML', 'none'])
+  public parseMode?: 'HTML' | 'none' | null;
 }

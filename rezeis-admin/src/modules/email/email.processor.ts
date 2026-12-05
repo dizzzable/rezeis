@@ -2,6 +2,7 @@ import { Processor, WorkerHost, OnWorkerEvent } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 
+import { processorWorkerRoleOptions } from '../../common/runtime/process-role.util';
 import { EMAIL_QUEUE, EMAIL_JOBS } from './email.constants';
 import type { SendEmailPayload } from './interfaces/email.interface';
 import { EmailDeliveryService } from './services/email-delivery.service';
@@ -12,7 +13,7 @@ import { EmailDeliveryService } from './services/email-delivery.service';
  * Concurrency 3: emails are lightweight I/O (SMTP handshake + send),
  * so we can process multiple in parallel without issues.
  */
-@Processor(EMAIL_QUEUE, { concurrency: 3 })
+@Processor(EMAIL_QUEUE, { ...processorWorkerRoleOptions(), concurrency: 3 })
 export class EmailProcessor extends WorkerHost {
   private readonly logger = new Logger(EmailProcessor.name);
 

@@ -174,6 +174,32 @@ export class SavedPaymentMethodService {
     userId: string,
     methodId: string,
   ): Promise<{ unbound: true; id: string }> {
+    return this.unbindMethod(userId, methodId, true);
+  }
+
+  /**
+   * «Отвязать» from the panel's user card: the same local soft-unbind the
+   * cabinet offers (`PaymentGatewayType` merchants cannot detach a card at the
+   * provider, `saved-payment-method.service.ts` — "unbind is intentionally
+   * local"), performed by an operator instead of the customer.
+   *
+   * Raises NO event. `payment.method_unbound` says the CUSTOMER unbound it; it
+   * is bound to rules, outbound webhooks and letters, and a card saying the
+   * customer did what the operator did would be a lie. The operator's own card
+   * is raised by the caller (`AdminAutopayService`).
+   */
+  public async unbindByOperator(
+    userId: string,
+    methodId: string,
+  ): Promise<{ unbound: true; id: string }> {
+    return this.unbindMethod(userId, methodId, false);
+  }
+
+  private async unbindMethod(
+    userId: string,
+    methodId: string,
+    announce: boolean,
+  ): Promise<{ unbound: true; id: string }> {
     const { updated, changed } = await this.customerSwitch(() =>
       this.prismaService.$transaction(
         async (tx) => {
@@ -204,6 +230,10 @@ export class SavedPaymentMethodService {
       return { unbound: true, id: updated.id };
     }
 
+    if (!announce) {
+      return { unbound: true, id: updated.id };
+    }
+
     this.systemEvents.info(
       EVENT_TYPES.PAYMENT_METHOD_UNBOUND,
       'PAYMENT',
@@ -229,6 +259,29 @@ export class SavedPaymentMethodService {
     userId: string,
     methodId: string,
     autopayEnabled: boolean,
+  ): Promise<{ id: string; autopayEnabled: boolean }> {
+    return this.setAutopayEnabled(userId, methodId, autopayEnabled, true);
+  }
+
+  /**
+   * The same switch, thrown by an operator in the panel: one method, no event —
+   * `payment.method_autopay_updated` is the CUSTOMER's switch and rules,
+   * outbound webhooks and letters act on it, so the operator's card is the
+   * caller's to raise (`AdminAutopayService`).
+   */
+  public async setAutopayEnabledByOperator(
+    userId: string,
+    methodId: string,
+    autopayEnabled: boolean,
+  ): Promise<{ id: string; autopayEnabled: boolean }> {
+    return this.setAutopayEnabled(userId, methodId, autopayEnabled, false);
+  }
+
+  private async setAutopayEnabled(
+    userId: string,
+    methodId: string,
+    autopayEnabled: boolean,
+    announce: boolean,
   ): Promise<{ id: string; autopayEnabled: boolean }> {
     const { updated, changed } = await this.customerSwitch(() =>
       this.prismaService.$transaction(
@@ -262,6 +315,10 @@ export class SavedPaymentMethodService {
     );
 
     if (!changed) {
+      return { id: updated.id, autopayEnabled: updated.autopayEnabled };
+    }
+
+    if (!announce) {
       return { id: updated.id, autopayEnabled: updated.autopayEnabled };
     }
 

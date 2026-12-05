@@ -247,6 +247,21 @@ function previewHarness(input: {
       user: {
         count: async (args: unknown) => {
           counted.push(args);
+          // Every estimate is followed by a second count — who turned
+          // «Рассылки» off (see `countAudience`). It rides along, and it is
+          // nobody here, so the number under test stays the audience's.
+          const where = (args as { readonly where: Record<string, unknown> }).where;
+          if (
+            Array.isArray(where.AND) &&
+            where.AND.some(
+              (term) =>
+                term !== null &&
+                typeof term === 'object' &&
+                'notificationPrefs' in (term as Record<string, unknown>),
+            )
+          ) {
+            return 0;
+          }
           return 17;
         },
       },
@@ -520,6 +535,10 @@ function stagingHarness(input: {
     user: {
       findMany: async (args: unknown) => {
         record.findManyUsers.push(args);
+        // The SECOND question staging asks: who turned «Рассылки» off. Nobody
+        // here — see `resolveRecipients`.
+        const where = (args as { readonly where?: { readonly notificationPrefs?: unknown } }).where;
+        if (where?.notificationPrefs !== undefined) return [];
         return (input.recipients ?? []).map((id) => ({ id }));
       },
     },

@@ -1,5 +1,6 @@
 import { HttpService } from '@nestjs/axios';
 import {
+  BadRequestException,
   HttpException,
   HttpStatus,
   Inject,
@@ -81,6 +82,8 @@ import { RemnawaveConfigProfileInterface } from '../interfaces/remnawave-config-
 import {
   RemnawaveHealthInterface,
   RemnawaveHwidTopUserInterface,
+  RemnawaveInfraBillRecordInterface,
+  RemnawaveInfraBillingNodesInterface,
   RemnawaveInfraProviderInterface,
   RemnawaveNodePluginInterface,
   RemnawaveSnippetInterface,
@@ -101,6 +104,8 @@ import { mapNode } from './remnawave-node-mapper';
 import { mapHost } from './remnawave-host-mapper';
 import {
   mapHwidTopUser,
+  mapInfraBillRecord,
+  mapInfraBillingNodes,
   mapInfraProvider,
   mapNodePlugin,
   mapSnippet,
@@ -1081,6 +1086,24 @@ function parseRetryAfterMs(headers: unknown): number | null {
   }
   return null;
 }
+
+/**
+ * How many live-session profiles ONE batch name lookup may resolve.
+ *
+ * The Live tab knows only numeric ids; naming each one is a panel round-trip of
+ * its own (`GET /api/users/{id}` — there is no by-ids route). A busy node can
+ * hold hundreds of sessions, so the lookup is bounded: the first 50 distinct
+ * ids are read and the rest keep their numeric id. Raising this raises the
+ * panel load of opening the tab.
+ */
+export const LIVE_SESSION_NAME_LIMIT = 50;
+
+/**
+ * The tag alphabet the panel's `PatchHostCommand` accepts: uppercase letters,
+ * digits, underscores and colons, at most 36 characters, at most 10 per host.
+ * Checked before the request so a typo is a named refusal, not a panel 400.
+ */
+const HOST_TAG_PATTERN = /^[A-Z0-9_:]{1,36}$/;
 
 @Injectable()
 export class RemnawaveApiService {
@@ -2748,6 +2771,54 @@ export class RemnawaveApiService {
   }
 
   /**
+   * Per-node billing lines — `GET /api/infra-billing/nodes`.
+   *
+   * What the panel actually ships: one line per node that is billed, naming the
+   * provider and the date of the next charge, plus its own month tally. It is
+   * NOT a per-node cost: amounts exist only on bill records
+   * ({@link getInfraBillingHistory}), which the panel does not break down by
+   * node. `null` means the read failed — the Costs tab says so instead of
+   * drawing an empty table.
+   */
+  public async getInfraBillingNodes(): Promise<RemnawaveInfraBillingNodesInterface | null> {
+    try {
+      const response = await this.requestJson<unknown>({
+        method: 'get',
+        url: '/api/infra-billing/nodes',
+      });
+      const root = (response as { response?: unknown })?.response ?? response;
+      if (root === null || typeof root !== 'object') return null;
+      return mapInfraBillingNodes(root);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Bill records — `GET /api/infra-billing/history`, newest first as the panel
+   * orders them. `[]` means the panel answered and has none; `null` means it
+   * did not answer.
+   */
+  public async getInfraBillingHistory(
+    limit = 50,
+  ): Promise<readonly RemnawaveInfraBillRecordInterface[] | null> {
+    const size = Math.max(1, Math.min(Math.trunc(limit), 500));
+    try {
+      const response = await this.requestJson<unknown>({
+        method: 'get',
+        url: `/api/infra-billing/history?start=0&size=${size}`,
+      });
+      const root = (response as { response?: unknown })?.response ?? response;
+      if (root === null || typeof root !== 'object') return null;
+      const records = (root as { records?: unknown }).records;
+      if (!Array.isArray(records)) return null;
+      return records.map(mapInfraBillRecord);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Reusable snippets used by subscription templates — RO list for the
    * Catalog tab.
    */
@@ -2964,10 +3035,26 @@ export class RemnawaveApiService {
    * Resolve a user by Telegram id, username, email, or short subscription
    * uuid. Returns null when nothing matches — the upstream returns 400 for
    * an empty query, so the caller MUST pass at least one selector.
+   *
+   * `panelId` addresses the panel's own numeric id with `GET /api/users/{id}` —
+   * the only name a live connection carries. It is checked to be decimal
+   * first: `PANEL_ROUTES.user` would encode anything else into the path, and a
+   * non-decimal id names no 3.x profile at all.
    */
   public async resolveRemnawaveUser(input: RemnawaveUserResolveQuery): Promise<RemnawaveUserSummaryInterface | null> {
-    if (!input.telegramId && !input.username && !input.email && !input.subscriptionUuid) {
+    if (
+      !input.telegramId &&
+      !input.username &&
+      !input.email &&
+      !input.subscriptionUuid &&
+      !input.panelId
+    ) {
       return null;
+    }
+    if (input.panelId !== undefined && input.panelId !== '') {
+      return isNumericPanelIdentity(input.panelId)
+        ? this.readUserSummary(PANEL_ROUTES.user(input.panelId))
+        : null;
     }
     // Short uuid and name have routes of their own (`by-short-uuid`,
     // `by-username`). E-mail and Telegram id do not on 3.x — `by-email` and
@@ -3016,6 +3103,33 @@ export class RemnawaveApiService {
   }
 
   /**
+   * Name the profiles behind a set of live-session numeric ids.
+   *
+   * The Live tab is handed `userId` and nothing else, and the panel has no
+   * by-ids route — so this walks the ids it was given, at most
+   * {@link LIVE_SESSION_NAME_LIMIT} distinct decimal ones, and answers only
+   * those that resolved. A profile that could not be read is absent from the
+   * answer, never a placeholder row: the caller already HAS the numeric id and
+   * an invented name would be worse than the id.
+   */
+  public async resolveRemnawaveUsersByPanelIds(
+    panelIds: readonly string[],
+  ): Promise<readonly RemnawaveUserSummaryInterface[]> {
+    const wanted: string[] = [];
+    for (const raw of panelIds) {
+      const id = raw.trim();
+      if (!isNumericPanelIdentity(id)) continue;
+      if (wanted.includes(id)) continue;
+      if (wanted.length >= LIVE_SESSION_NAME_LIMIT) break;
+      wanted.push(id);
+    }
+    const summaries = await Promise.all(
+      wanted.map((id) => this.readUserSummary(PANEL_ROUTES.user(id))),
+    );
+    return summaries.filter((summary): summary is RemnawaveUserSummaryInterface => summary !== null);
+  }
+
+  /**
    * Reorders hosts — accepts an array of UUIDs in the desired top→bottom
    * order. Forwarded to the Remnawave panel verbatim. URL matches the
    * official `ReorderHostCommand.url` from `@remnawave/backend-contract`.
@@ -3024,6 +3138,53 @@ export class RemnawaveApiService {
     await this.requestJsonWithBody('post', '/api/hosts/actions/reorder', {
       hosts: uuids.map((uuid, index) => ({ uuid, viewPosition: index + 1 })),
     });
+  }
+
+  /**
+   * Adds or removes ONE tag on one host, leaving its other tags alone.
+   *
+   * `PATCH /api/hosts/` takes `tags` as the WHOLE list, not a delta — sending
+   * just the changed tag would drop every other label on the host. So the
+   * current list is read first (from the same `/api/hosts` list the Infra tab
+   * already shows), the one tag is added or removed, and the result is written
+   * back. The window between the read and the write is one request; a second
+   * operator tagging the same host in it loses their tag, which is the cost of
+   * an upstream API that replaces the array.
+   *
+   * `REZEIS:SEPARATOR` goes through the same call — it is what
+   * `subscriber-servers.service.ts` reads to draw a section heading in the
+   * cabinet, and until now it could only be typed in the panel's own UI. The
+   * tag format is the panel's (`A-Z0-9_:`, at most 36 chars), and it is checked
+   * here so a bad tag is a refusal that names the field, not a panel 400.
+   *
+   * Answers the host's resulting tag list, or `null` when no host carries that
+   * uuid — a missing host is not an empty one.
+   */
+  public async setHostTag(
+    uuid: string,
+    tag: string,
+    enabled: boolean,
+  ): Promise<{ readonly tags: readonly string[] } | null> {
+    const name = tag.trim();
+    if (!HOST_TAG_PATTERN.test(name)) {
+      throw new BadRequestException(
+        'A host tag may only contain A-Z, 0-9, underscores and colons, at most 36 characters',
+      );
+    }
+    const hosts = await this.getAllHosts();
+    const host = hosts.find((row) => row.uuid === uuid);
+    if (host === undefined) return null;
+    const current = host.tags ?? [];
+    const holds = current.includes(name);
+    if (enabled === holds) return { tags: current };
+    if (enabled && current.length >= 10) {
+      throw new BadRequestException('A host may carry at most 10 tags');
+    }
+    const next = enabled
+      ? [...current, name]
+      : current.filter((existing) => existing !== name);
+    await this.requestJsonWithBody('patch', '/api/hosts/', { uuid, tags: next });
+    return { tags: next };
   }
 
   /**

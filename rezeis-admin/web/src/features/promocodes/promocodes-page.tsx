@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2, Tag, UserPlus, Loader2, BarChart3, List } from 'lucide-react';
+import { Plus, Trash2, Tag, UserPlus, Loader2, BarChart3, List, Pencil, History } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/http-errors';
+import { activeLocale } from '@/lib/utils';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -18,8 +19,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
-import { Switch } from '@/components/ui/switch';
+} from '@/components/ui/dialog';import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { FadeIn } from '@/lib/motion';
 import { PageTitle } from '@/components/layout/page-title';
@@ -36,13 +36,27 @@ interface Promocode {
   maxActivations: number | null;
   lifetime: number | null;
   activationsCount?: number | null;
-  plan?: { id: string; name: string } | null;
+  plan?: { id: string; name: string; duration?: number } | null;
+  /** Everything the code does, main action first — what the edit form seeds. */
+  actions?: {
+    type: string;
+    value: number | null;
+    discountAllowedPlanIds?: string[];
+    discountValidForDays?: number | null;
+  }[];
+  /** Eligibility filter of a DURATION / TRAFFIC / DEVICES code. */
+  allowedPlanIds?: string[];
+  /** Read only under `availability === 'ALLOWED'`; decimal strings. */
+  allowedTelegramIds?: string[];
+  expiresAt?: string | null;
 }
 
 export default function PromocodesPage() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
+  const [editingPromo, setEditingPromo] = useState<Promocode | null>(null);
+  const [activationsOf, setActivationsOf] = useState<Promocode | null>(null);
   const [applyTarget, setApplyTarget] = useState<{ id: string; code: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Promocode | null>(null);
 
@@ -65,6 +79,25 @@ export default function PromocodesPage() {
       toast.success(t('promocodesIndex.created'));
     },
     onError: (err) => toast.error(getErrorMessage(err, t('promocodesIndex.createFailed'))),
+  });
+
+  // ── THE FORM KNEW HOW TO EDIT; THE PAGE NEVER OPENED IT ──────────────────
+  //
+  // `PromocodeForm` has taken a `promo` prop and rendered «Сохранить» for it
+  // since it was written, and the page mounted it exactly once — in the create
+  // dialog, without `promo`. So a code's term, activation limit, rewards and
+  // plan binding were fixed at creation: the only way to change any of them was
+  // to archive the code and make a new one, which changes the code the customers
+  // already hold.
+  const updateMutation = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: PromocodeFormData }) =>
+      api.patch(`/admin/promocodes/${id}`, input),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'promocodes'] });
+      setEditingPromo(null);
+      toast.success(t('promocodesIndex.updated'));
+    },
+    onError: (err) => toast.error(getErrorMessage(err, t('promocodesIndex.updateFailed'))),
   });
 
   const deleteMutation = useMutation({
@@ -189,6 +222,24 @@ export default function PromocodesPage() {
                           <Button
                             size="icon"
                             variant="ghost"
+                            className="h-7 w-7"
+                            onClick={() => setEditingPromo(promo)}
+                            aria-label={t('promocodesIndex.aria.edit')}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-7 w-7 text-muted-foreground"
+                            onClick={() => setActivationsOf(promo)}
+                            aria-label={t('promocodesIndex.aria.activations')}
+                          >
+                            <History className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
                             className="h-7 w-7 text-blue-500"
                             onClick={() => setApplyTarget({ id: promo.id, code: promo.code })}
                             aria-label={t('promocodesIndex.aria.apply')}
@@ -282,6 +333,42 @@ export default function PromocodesPage() {
         </DialogContent>
       </Dialog>
 
+      {/* Edit Dialog — the same form, seeded from the code */}
+      <Dialog open={!!editingPromo} onOpenChange={() => setEditingPromo(null)}>
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{t('promocodesIndex.editTitle')}</DialogTitle>
+            <DialogDescription>
+              {t('promocodesIndex.editHint', { code: editingPromo?.code })}
+            </DialogDescription>
+          </DialogHeader>
+          {/* Keyed on the id so the form's `useState` seeds re-run per code:
+              without it, opening a second code in the same dialog would show
+              the first one's values. */}
+          <PromocodeForm
+            key={editingPromo?.id}
+            promo={editingPromo ?? undefined}
+            onSubmit={(input) =>
+              editingPromo && updateMutation.mutate({ id: editingPromo.id, input })
+            }
+            isLoading={updateMutation.isPending}
+          />
+        </DialogContent>
+      </Dialog>
+
+      {/* Activations drawer */}
+      <Dialog open={!!activationsOf} onOpenChange={() => setActivationsOf(null)}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              {t('promocodesIndex.activationsTitle')} {activationsOf?.code}
+            </DialogTitle>
+            <DialogDescription>{t('promocodesIndex.activationsHint')}</DialogDescription>
+          </DialogHeader>
+          {activationsOf && <PromocodeActivationsList promocodeId={activationsOf.id} />}
+        </DialogContent>
+      </Dialog>
+
       {/* Apply to user Dialog */}
       <Dialog open={!!applyTarget} onOpenChange={() => setApplyTarget(null)}>
         <DialogContent className="max-w-sm">
@@ -324,21 +411,154 @@ export default function PromocodesPage() {
   );
 }
 
+// ── Activations of one code ───────────────────────────────────────────────────
+
+interface PromocodeActivationRow {
+  id: string
+  userId: string
+  promocodeCode: string
+  rewardType: string
+  rewardValue: number
+  targetSubscriptionId: string | null
+  activatedAt: string
+  user?: {
+    telegramId: string | null
+    username: string | null
+    name: string | null
+  } | null
+}
+
+/**
+ * «Кто и когда активировал» — the redemption history of one code.
+ *
+ * `GET /admin/promocodes/activations/by-user` has answered this since it was
+ * written (it was the only activations route the controller declared) and the
+ * page had no way to ask. The card's counters said HOW MANY; an operator
+ * chasing a complaint about a code that "does not work" needs WHO.
+ *
+ * The endpoint takes `promocodeId` now — the same query the customer history
+ * uses with `userId`, so one mapper answers both.
+ */
+function PromocodeActivationsList({ promocodeId }: { promocodeId: string }) {
+  const { t } = useTranslation()
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['admin', 'promocodes', 'activations', promocodeId],
+    queryFn: async () => {
+      const raw = (
+        await api.get('/admin/promocodes/activations/by-user', {
+          params: { promocodeId, limit: 100 },
+        })
+      ).data as { entries?: PromocodeActivationRow[]; total?: number }
+      return { entries: raw?.entries ?? [], total: raw?.total ?? 0 }
+    },
+  })
+
+  if (isLoading) {
+    return (
+      <div className="space-y-2">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <Skeleton key={i} className="h-10 w-full" />
+        ))}
+      </div>
+    )
+  }
+  if (isError) {
+    // Not "no activations": a refused read is a different statement, and saying
+    // the code was never redeemed would be a lie about the operator's own data.
+    return <p className="py-6 text-center text-sm text-destructive">{t('promocodesIndex.activationsFailed')}</p>
+  }
+  if (!data?.entries.length) {
+    return <p className="py-6 text-center text-sm text-muted-foreground">{t('promocodesIndex.activationsEmpty')}</p>
+  }
+  return (
+    <div className="space-y-1">
+      <p className="text-xs text-muted-foreground">
+        {t('promocodesIndex.activationsCount', { count: data.total })}
+      </p>
+      <div className="divide-y rounded-md border">
+        {data.entries.map((entry) => (
+          <div key={entry.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+            <div className="min-w-0">
+              <p className="truncate font-medium">
+                {entry.user?.name ??
+                  entry.user?.username ??
+                  (entry.user?.telegramId ? `ID ${entry.user.telegramId}` : entry.userId)}
+              </p>
+              <p className="truncate text-xs text-muted-foreground">
+                {entry.user?.telegramId ? `${t('promocodesIndex.activationsTelegram')} ${entry.user.telegramId}` : entry.userId}
+              </p>
+            </div>
+            <div className="shrink-0 text-right">
+              <p className="text-xs">
+                {t(`promocodeForm.rewardTypes.${entry.rewardType}`, {
+                  defaultValue: entry.rewardType,
+                })}
+                {entry.rewardValue ? ` · ${entry.rewardValue}` : ''}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {new Date(entry.activatedAt).toLocaleString(activeLocale())}
+              </p>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 // ── Apply to user form ────────────────────────────────────────────────────────
 
+/**
+ * The activation pipeline's answer, as `POST /admin/promocodes/apply-by-code`
+ * returns it — `PromocodeActivationResultInterface` plus a flattened
+ * `rewardType` for the toast.
+ *
+ * The card always posted `{ code, telegramId }` here and read `rewardType`, so
+ * the shape it was written against was this one; only the route was missing.
+ */
+interface PromocodeApplicationResult {
+  step: 'ACTIVATED' | 'SELECT_SUBSCRIPTION' | 'CREATE_NEW' | 'REJECTED'
+  messageKey?: string
+  errorCode?: string | null
+  rewardType?: string | null
+}
+
 function ApplyToUserForm({ code, onClose }: { code: string; onClose: () => void }) {
-  const { t } = useTranslation();
-  const [telegramId, setTelegramId] = useState('');
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const [telegramId, setTelegramId] = useState('')
 
   const mutation = useMutation({
     mutationFn: () =>
-      api.post<{ rewardType?: string }>('/admin/promocodes/apply-by-code', { code, telegramId }),
+      api.post<PromocodeApplicationResult>('/admin/promocodes/apply-by-code', { code, telegramId }),
     onSuccess: (res) => {
-      toast.success(t('promocodesIndex.applied', { reward: res.data?.rewardType ?? '' }));
-      onClose();
+      const result = res.data
+      if (result?.step === 'ACTIVATED') {
+        toast.success(t('promocodesIndex.applied', { reward: result.rewardType ?? '' }))
+        queryClient.invalidateQueries({ queryKey: ['admin', 'promocodes'] })
+        onClose()
+        return
+      }
+      // The pipeline can stop half-way and ask a question the operator has to
+      // answer (which subscription, or whether to create one). Reporting that as
+      // a plain failure would leave them retrying the same call forever, so each
+      // step gets its own sentence.
+      if (result?.step === 'SELECT_SUBSCRIPTION') {
+        toast.error(t('promocodesIndex.applyNeedsSubscription'))
+        return
+      }
+      if (result?.step === 'CREATE_NEW') {
+        toast.error(t('promocodesIndex.applyNeedsNewSubscription'))
+        return
+      }
+      toast.error(
+        t(`promocodesIndex.applyErrors.${result?.errorCode ?? 'INTERNAL_ERROR'}`, {
+          defaultValue: result?.messageKey ?? t('promocodesIndex.applyFailed'),
+        }),
+      )
     },
     onError: (err) => toast.error(getErrorMessage(err, t('promocodesIndex.applyFailed'))),
-  });
+  })
 
   return (
     <div className="space-y-4">

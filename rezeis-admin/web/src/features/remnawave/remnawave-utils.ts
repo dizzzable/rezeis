@@ -1,10 +1,20 @@
-export function formatBytes(bytes: number | null | undefined, decimals = 2): string {
-  if (bytes === null || bytes === undefined || bytes === 0) return '0 B'
+export function formatBytes(bytes: number | null | undefined, decimals = 2): string {  if (bytes === null || bytes === undefined || bytes === 0) return '0 B'
   const k = 1024
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
   const i = Math.floor(Math.log(Math.abs(bytes)) / Math.log(k))
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(decimals))} ${sizes[Math.min(i, sizes.length - 1)]}`
 }
+
+/**
+ * The host tag the cabinet reads to draw a section heading in the subscriber's
+ * server list — mirrored from `SEPARATOR_TAG` in
+ * `src/modules/remnawave/services/subscriber-servers.service.ts`.
+ *
+ * It used to be settable only by typing it into Remnawave's own UI. The Infra
+ * tab now writes it through the same `PATCH /api/hosts/` the adapter uses for
+ * every other tag.
+ */
+export const REZEIS_SEPARATOR_TAG = 'REZEIS:SEPARATOR'
 
 export function formatUptime(seconds: number): string {
   if (!seconds || seconds < 0) return '—'

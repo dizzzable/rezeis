@@ -12,6 +12,25 @@ export interface InternalUserNotificationInterface {
 }
 
 /**
+ * One page of the subscriber's own notification feed.
+ *
+ * Same shape as `InternalUserTransactionsPageInterface`, for the same reason:
+ * the feed used to end after fifty rows (`take: 50`) with nothing saying more
+ * existed, so a customer past the fiftieth notification could not reach the
+ * rest of their own history. `total` is what lets the cabinet offer «показать
+ * ещё» and stop.
+ */
+export interface InternalUserNotificationsPageInterface {
+  readonly notifications: readonly InternalUserNotificationInterface[];
+  /** Rows behind the filter, all pages together. */
+  readonly total: number;
+  /** 1-based number of this page, echoed back. */
+  readonly page: number;
+  /** Rows per page actually applied after clamping. */
+  readonly limit: number;
+}
+
+/**
  * Single transaction (payment / subscription purchase / partner payout)
  * exposed to reiwa. Currency / amount are returned as strings to keep
  * decimal precision identical to what the upstream Prisma `Decimal` carries.
@@ -33,8 +52,43 @@ export interface InternalUserTransactionInterface {
    * bare gateway name.
    */
   readonly title: string | null;
+  /**
+   * The provider checkout URL captured when the draft was created.
+   *
+   * A PENDING payment left in this list can be finished from it: the invoice is
+   * still payable, and its URL lives only in `sessionStorage` on the tab that
+   * started it — which is gone by the next visit. `null` for a payment that
+   * never had a redirect (Telegram Stars), for a settled one the panel no
+   * longer offers to reopen, and for a panel older than the field.
+   */
+  readonly checkoutUrl: string | null;
+  /**
+   * The «Мой налог» income receipt registered for this payment, from the
+   * panel's own gateway data. `null` when the panel files no receipts for the
+   * gateway, when registration has not happened yet, and when the receipt was
+   * voided by a refund — a cancelled receipt is not a document about money the
+   * customer still paid.
+   */
+  readonly receiptUuid: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+/**
+ * One page of the subscriber's own payment history.
+ *
+ * `total` is the number of rows behind the FILTER, so the cabinet can say
+ * «показать ещё» and stop, instead of silently showing the first fifty of a
+ * hundred (`take: 50` was the whole of pagination).
+ */
+export interface InternalUserTransactionsPageInterface {
+  readonly transactions: readonly InternalUserTransactionInterface[];
+  /** Rows matching the filter, all pages together. */
+  readonly total: number;
+  /** 1-based number of this page, echoed back. */
+  readonly page: number;
+  /** Rows per page actually applied after clamping. */
+  readonly limit: number;
 }
 
 /**

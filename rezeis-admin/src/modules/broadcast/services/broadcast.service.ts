@@ -610,6 +610,25 @@ export class BroadcastService {
   }
 
   /**
+   * Remove the cabinet-feed rows a broadcast wrote.
+   *
+   * A recall (`deleteBatch`) takes the Telegram copies out of the chats, but
+   * the in-app feed is a separate row in `user_notification_events` that
+   * nothing touched — so after «Отозвать у получателей» the notification was
+   * gone from Telegram and still sitting in every cabinet. Called by the
+   * recall endpoint, with the same predicate `deleteBroadcast` uses.
+   */
+  public async deleteBroadcastFeedRows(broadcastId: string): Promise<number> {
+    const result = await this.prismaService.userNotificationEvent.deleteMany({
+      where: {
+        type: 'broadcast',
+        payload: { path: ['broadcastId'], equals: broadcastId },
+      },
+    });
+    return result.count;
+  }
+
+  /**
    * Update the text/parse-mode of a broadcast that has already been sent.
    * Besides updating the stored broadcast payload, this rewrites the
    * cabinet-feed notification events created for this broadcast so web/Telegram
@@ -626,7 +645,7 @@ export class BroadcastService {
      * key, and a later retry then re-sent the tail of the audience unformatted
      * where the first recipients got HTML.
      */
-    readonly parseMode?: 'HTML' | 'MarkdownV2' | null;
+    readonly parseMode?: 'HTML' | 'none' | 'MarkdownV2' | null;
   }): Promise<void> {
     const broadcast = await this.prismaService.broadcast.findUnique({
       where: { id: input.broadcastId },
@@ -737,7 +756,25 @@ export class BroadcastService {
     // The audience SIZE the operator is shown before sending. Delivery would
     // skip a holder anyway — no chat id, no browser subscribed — so without
     // this the estimate promises more recipients than exist.
-    return this.prismaService.user.count({ where: { ...where, ...NOT_ANONYMIZED_USER } });
+    const baseWhere = { ...where, ...NOT_ANONYMIZED_USER };
+    // ── THE SUBSCRIBER'S «Рассылки» SWITCH, COUNTED ────────────────────────
+    //
+    // Delivery excludes whoever turned broadcasts off (see
+    // `BroadcastDeliveryService.deliverBatch`), so the preview must exclude the
+    // same people or it promises more recipients than the send can reach.
+    //
+    // Expressed as a SECOND count over the (tiny) set of explicit opt-outs,
+    // never as a `NOT` on the JSON path: `NOT (prefs->'broadcast' = false)` is
+    // NULL — and therefore false in a WHERE — for every user whose
+    // `notificationPrefs` is null or lacks the key, which would empty the
+    // count for almost everybody.
+    const total = await this.prismaService.user.count({ where: baseWhere });
+    const optedOut = await this.prismaService.user.count({
+      where: {
+        AND: [baseWhere, { notificationPrefs: { path: ['broadcast'], equals: false } }],
+      },
+    });
+    return Math.max(0, total - optedOut);
   }
 
   private async previewConnect(
@@ -978,7 +1015,7 @@ function payloadDtoToJson(
  * of its own, the same `null` the stored payload and `readParseMode` already use.
  */
 type BroadcastPayloadPatch = Omit<BroadcastPayloadDto, 'parseMode'> & {
-  readonly parseMode?: 'HTML' | 'MarkdownV2' | null;
+  readonly parseMode?: 'HTML' | 'none' | 'MarkdownV2' | null;
 };
 
 function mergePayload(
@@ -1023,6 +1060,12 @@ function mapBroadcast(
     totalCount: record.totalCount,
     successCount: record.successCount,
     failedCount: record.failedCount,
+    // Absent on a broadcast that predates the columns — and on a row handed in
+    // by an older caller — where "nothing was counted" is the truthful answer:
+    // the email leg's numbers did not exist before this, and a guess would be
+    // worse than the zero the screen already showed.
+    emailAttempted: record.emailAttempted ?? 0,
+    emailSent: record.emailSent ?? 0,
     // Falling back to the old arithmetic keeps a caller that has no counts
     // truthful for the common case, and never negative.
     pendingCount:

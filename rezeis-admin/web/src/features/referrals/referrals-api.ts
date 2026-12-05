@@ -151,6 +151,13 @@ const adminReferralRewardSchema = z.object({
   isIssued: z.boolean(),
   issuedAt: z.string().nullable(),
   issuedBy: z.string().nullable(),
+  /**
+   * When the reward was called back, or `null`. Optional for the same reason
+   * `cashbackMode` is on `Plan`: a response cached or served by a panel that
+   * predates the field is a state this code can see, and absence means "live".
+   */
+  revokedAt: z.string().nullable().optional(),
+  revokeReason: z.string().nullable().optional(),
   createdAt: z.string(),
 })
 
@@ -378,11 +385,41 @@ export const referralsAdminApi = {
   async listAdminRewards(
     limit: number = REWARDS_LIST_LIMIT,
     issued?: boolean,
+    /**
+     * `true` asks for the REVOKED rows only — the audit view of rewards that
+     * were called back. Omitted (and `false`) means live rows only, which is
+     * what every other caller already gets.
+     */
+    revoked?: boolean,
   ): Promise<readonly AdminReferralReward[]> {
     const response = await api.get('/admin/referrals/rewards', {
-      params: { limit, ...(issued === undefined ? {} : { issued: issued ? 'true' : 'false' }) },
+      params: {
+        limit,
+        ...(issued === undefined ? {} : { issued: issued ? 'true' : 'false' }),
+        ...(revoked === undefined ? {} : { revoked: revoked ? 'true' : 'false' }),
+      },
     })
     return adminReferralRewardsListSchema.parse(response.data).items
+  },
+
+  /**
+   * POST /admin/referrals/rewards/:rewardId/revoke.
+   *
+   * The route has existed since rewards did — «Отозвать» was simply never
+   * wired, so a reward granted in error could only be left to pay out. Answers
+   * with the reward (`AdminRewardsService.revoke` ends in `mapReward`), same as
+   * `issueReward`; `reason` is `revokeReason` on the row and is what the
+   * «Отозвано» view shows.
+   *
+   * Refusals are a 400 with a Nest body: an already-issued reward cannot be
+   * revoked (the refund flow reverses the money instead), and revoking twice is
+   * refused rather than idempotent.
+   */
+  async revokeReward(rewardId: string, reason?: string): Promise<ReferralRewardIssue> {
+    const response = await api.post(`/admin/referrals/rewards/${rewardId}/revoke`, {
+      ...(reason === undefined ? {} : { reason }),
+    })
+    return referralRewardIssueSchema.parse(response.data)
   },
 
   /** NO SUCH ROUTE - 404 before any schema matters. See `referralSummarySchema`. */

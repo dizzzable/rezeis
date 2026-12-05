@@ -4,6 +4,7 @@ import { PaymentGatewayType, Prisma, Transaction, TransactionStatus } from '@pri
 import { Job } from 'bullmq';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { processorWorkerRoleOptions } from '../../../common/runtime/process-role.util';
 import { MOY_NALOG_JOBS, MOY_NALOG_QUEUE } from '../constants/moy-nalog.constant';
 import { MoyNalogApiService, MoyNalogAuth } from '../services/moy-nalog-api.service';
 import { MoyNalogQueueService } from '../services/moy-nalog-queue.service';
@@ -22,7 +23,7 @@ import { writeTransactionGatewayData } from '../utils/transaction-gateway-data.u
  * any failure is retried by BullMQ without ever touching subscription
  * fulfillment.
  */
-@Processor(MOY_NALOG_QUEUE, { concurrency: 2 })
+@Processor(MOY_NALOG_QUEUE, { ...processorWorkerRoleOptions(), concurrency: 2 })
 export class MoyNalogProcessor extends WorkerHost {
   private readonly logger = new Logger(MoyNalogProcessor.name);
 

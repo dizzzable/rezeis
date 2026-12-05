@@ -95,10 +95,10 @@ describe('reading a subscriber switch', () => {
   it('ignores a switch for a type nobody may mute', () => {
     assert.equal(isSubscriberNotificationEnabled({ support_reply: false }, 'support_reply'), true);
     assert.equal(isSubscriberNotificationEnabled({ ADMIN_MESSAGE: false }, 'ADMIN_MESSAGE'), true);
-    assert.equal(isSubscriberNotificationEnabled({ broadcast: false }, 'broadcast'), true);
+    assert.equal(isSubscriberNotificationEnabled({ partner_earning: false }, 'partner_earning'), true);
   });
 
-  it('covers exactly the expiry family, «Помощь с подключением» and a paid add-on’s end', () => {
+  it('covers exactly the expiry family, «Помощь с подключением», a paid add-on’s end and broadcasts', () => {
     // Named here so widening the list is a deliberate edit in two places
     // rather than a quiet one in a constant.
     assert.deepEqual([...SUBSCRIBER_MUTABLE_NOTIFICATION_TYPES], [
@@ -115,6 +115,10 @@ describe('reading a subscriber switch', () => {
       'connect_help',
       'addon_ends_in_3_days',
       'addon_ended',
+      // The operator's own news and promotions. A broadcast is the one message
+      // that reaches every customer on every surface, so it needs a switch a
+      // person owns; the delivery reads it before the Telegram and email legs.
+      'broadcast',
     ]);
   });
 

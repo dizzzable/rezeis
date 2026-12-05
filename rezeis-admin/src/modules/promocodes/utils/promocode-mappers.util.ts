@@ -48,6 +48,11 @@ export function mapPromocode(record: PromocodeWithCount): PromocodeInterface {
 export function mapPromocodeActivation(
   record: PromocodeActivation & {
     readonly promocode?: { readonly expiresAt: Date | null; readonly isActive: boolean } | null;
+    readonly user?: {
+      readonly telegramId: bigint | null;
+      readonly username: string | null;
+      readonly name: string;
+    } | null;
   },
 ): PromocodeActivationInterface {
   return {
@@ -61,6 +66,14 @@ export function mapPromocodeActivation(
     activatedAt: record.activatedAt.toISOString(),
     expiresAt: record.promocode?.expiresAt ? record.promocode.expiresAt.toISOString() : null,
     promocodeIsActive: record.promocode?.isActive ?? true,
+    user:
+      record.user === undefined || record.user === null
+        ? null
+        : {
+            telegramId: record.user.telegramId?.toString() ?? null,
+            username: record.user.username,
+            name: record.user.name === '' ? null : record.user.name,
+          },
   };
 }
 

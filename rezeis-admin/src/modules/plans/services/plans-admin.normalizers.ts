@@ -172,6 +172,10 @@ export function normalizeUpdatePlanInput(
       input.durations ??
       currentPlan.durations.map((duration) => ({
         days: duration.days,
+        // Carried like every other column: the flag is what keeps a retired
+        // term out of the catalog, and dropping it here would switch every
+        // hidden term back on at the next save of an unrelated field.
+        isActive: duration.isActive,
         cashbackPoints: duration.cashbackPoints,
         prices: duration.prices.map((price) => ({
           currency: price.currency,
@@ -221,6 +225,10 @@ export function buildPlanDurationCreateInput(
 ): Prisma.PlanDurationUncheckedCreateWithoutPlanInput[] {
   return durations.map((duration) => ({
     days: duration.days,
+    // Default ON: the column's own default, and what every writer before this
+    // field existed produced. An operator turning a term off is the only way
+    // the flag is ever false from the panel.
+    isActive: duration.isActive ?? true,
     cashbackPoints: duration.cashbackPoints ?? null,
     prices: {
       create: duration.prices.map((price) => ({

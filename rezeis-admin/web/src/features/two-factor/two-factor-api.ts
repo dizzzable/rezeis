@@ -72,6 +72,8 @@ export interface AdminIpAllowlistEntry {
 interface AllowlistListResponse {
   items: readonly AdminIpAllowlistEntry[]
   total: number
+  /** The address this page was loaded from — the one that must be listed first. */
+  clientIp?: string | null
 }
 
 export interface CreateAllowlistEntryPayload {

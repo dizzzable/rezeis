@@ -15,11 +15,12 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Plug, Trash2 } from 'lucide-react'
+import { AlertTriangle, Loader2, Plug, Trash2, Webhook } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { CopyableId } from '@/components/ui/copyable-id'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -46,7 +47,7 @@ import { winbackCleanupConflict } from '@/lib/winback-cleanup'
 import { KEYS } from '../remnawave-query-keys'
 import { TabHeader } from '../shared/tab-header'
 import { getCleanupSettingsFormKey } from './cleanup-settings-form-key'
-import { truncate } from '@/lib/utils'
+import { activeLocale, truncate } from '@/lib/utils'
 
 export function SettingsTab() {
   const { t } = useTranslation()
@@ -67,6 +68,8 @@ export function SettingsTab() {
       />
 
       <CleanupCard />
+
+      <WebhookHealthCard />
 
       <Card>
         <CardHeader className="pb-2">
@@ -151,6 +154,130 @@ export function SettingsTab() {
         </CardContent>
       </Card>
     </div>
+  )
+}
+
+/**
+ * Webhook health — the receiver address, whether a signing secret is set, and
+ * whether anything has ever been delivered.
+ *
+ * These four facts used to live in `.env.example`, the README and the log
+ * only, so an empty event feed could not be told apart from a panel that was
+ * never configured or from payloads being refused for a wrong secret. The
+ * refused counter is per-process (a refusal is a transport fact, not an
+ * event), and says so where it is printed.
+ */
+function WebhookHealthCard() {
+  const { t } = useTranslation()
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: KEYS.webhookHealth,
+    queryFn: remnawaveApi.getWebhookHealth,
+  })
+
+  // The operator's own origin is the public base of this panel: the route is
+  // served from it behind whatever proxy terminates TLS.
+  const receiverUrl =
+    data === undefined ? null : `${window.location.origin}${data.receiverPath}`
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center gap-2 text-sm font-medium">
+          <Webhook className="h-4 w-4 text-muted-foreground" aria-hidden />
+          {t('remnaWavePage.settings.webhook.title')}
+        </CardTitle>
+        <CardDescription className="text-xs">
+          {t('remnaWavePage.settings.webhook.subtitle')}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {isLoading ? (
+          <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden />
+        ) : isError || data === undefined ? (
+          <p className="text-sm text-muted-foreground">
+            {t('remnaWavePage.settings.webhook.unavailable')}
+            <Button variant="ghost" size="sm" className="ml-2 h-6 px-2 text-xs" onClick={() => void refetch()}>
+              {t('remnaWavePage.settings.webhook.retry')}
+            </Button>
+          </p>
+        ) : (
+          <>
+            <div className="space-y-1">
+              <p className="text-xs uppercase tracking-wide text-muted-foreground">
+                {t('remnaWavePage.settings.webhook.receiver')}
+              </p>
+              <CopyableId
+                value={receiverUrl}
+                label={t('remnaWavePage.settings.webhook.receiver')}
+                maxLength={64}
+                ellipsis="middle"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                {t('remnaWavePage.settings.webhook.receiverHint')}
+              </p>
+            </div>
+
+            <div className="grid gap-2 text-sm sm:grid-cols-2">
+              <Row
+                label={t('remnaWavePage.settings.webhook.secret')}
+                value={
+                  <Badge variant={data.secretConfigured ? 'success' : 'outline'} className="px-2 text-[10px]">
+                    {data.secretConfigured
+                      ? t('remnaWavePage.settings.webhook.secretSet')
+                      : t('remnaWavePage.settings.webhook.secretMissing')}
+                  </Badge>
+                }
+              />
+              <Row
+                label={t('remnaWavePage.settings.webhook.lastEvent')}
+                value={
+                  data.lastEventAt !== null
+                    ? `${new Date(data.lastEventAt).toLocaleString(activeLocale())}${
+                        data.lastEventType !== null ? ` · ${data.lastEventType}` : ''
+                      }`
+                    : t('remnaWavePage.settings.webhook.never')
+                }
+              />
+              <Row
+                label={t('remnaWavePage.settings.webhook.eventsLastDay')}
+                value={String(data.eventsLastDay)}
+              />
+              <Row
+                label={t('remnaWavePage.settings.webhook.rejected')}
+                value={
+                  data.rejectedSinceStart === 0
+                    ? t('remnaWavePage.settings.webhook.rejectedNone')
+                    : t('remnaWavePage.settings.webhook.rejectedCount', {
+                        count: data.rejectedSinceStart,
+                        at: data.lastRejectedAt !== null
+                          ? new Date(data.lastRejectedAt).toLocaleString(activeLocale())
+                          : '—',
+                      })
+                }
+              />
+            </div>
+
+            {data.failClosed ? (
+              <p role="alert" className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-2 text-xs text-destructive">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                {t('remnaWavePage.settings.webhook.failClosed')}
+              </p>
+            ) : null}
+
+            {data.rejectedSinceStart > 0 ? (
+              <p role="alert" className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-xs text-amber-700 dark:text-amber-500">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                {t('remnaWavePage.settings.webhook.rejectedHint')}
+              </p>
+            ) : null}
+
+            <p className="text-[11px] text-muted-foreground">
+              {t('remnaWavePage.settings.webhook.deliveryHint')}
+            </p>
+          </>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 

@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 
 import { InternalAdminAuthGuard } from '../../auth/guards/internal-admin-auth.guard';
@@ -6,6 +16,7 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import { buildUserReferenceWhere } from '../../internal-user/utils/user-reference.util';
 import { readPlatformBranding } from '../../settings/utils/platform-branding.util';
 import { findRecoveryWithdrawalHold } from '../../web-auth/utils/recovery-withdrawal-hold.util';
+import { PartnerWithdrawalInterface } from '../interfaces/partner.interface';
 import { PartnersService } from '../services/partners.service';
 import {
   partnerNotFound,
@@ -310,6 +321,39 @@ export class InternalPartnerController {
     });
 
     return withdrawal;
+  }
+
+  /**
+   * The customer cancels their own pending withdrawal.
+   *
+   * The balance was debited at request time (`createWithdrawalRequest`), so a
+   * cancel credits it back in the same transaction that moves the status —
+   * `WithdrawalStatus.CANCELED` had no writer at all before this, and the only
+   * way to get money back was to ask an operator to reject the request.
+   */
+  @Post('withdrawals/:withdrawalId/cancel')
+  @HttpCode(HttpStatus.OK)
+  public async cancelWithdrawal(
+    @Param('telegramId') telegramId: string,
+    @Param('withdrawalId') withdrawalId: string,
+  ): Promise<PartnerWithdrawalInterface> {
+    const user = await this.resolveUser(telegramId);
+    if (!user) {
+      throw partnerNotFound();
+    }
+    const partner = await this.prismaService.partner.findUnique({
+      where: { userId: user.id },
+      select: { id: true },
+    });
+    if (!partner) {
+      throw partnerNotFound();
+    }
+    // The partner id rides into the guard, so this cannot cancel somebody
+    // else's request even if the withdrawal id leaks.
+    return this.partnersService.cancelWithdrawal({
+      partnerId: partner.id,
+      withdrawalId,
+    });
   }
 
   /**

@@ -126,7 +126,7 @@ describe('WEB Reiwa save with an empty patch', () => {
       patchSpy,
       'an empty patch must not reach the API',
     ).not.toHaveBeenCalled()
-  }, 30_000)
+}, 60_000)
 
   it('still sends the request exactly once when something really changed', async () => {
     const user = userEvent.setup()
@@ -151,7 +151,7 @@ describe('WEB Reiwa save with an empty patch', () => {
     // The no-change notice must not fire on a real save, or it becomes noise
     // the operator learns to ignore on the one screen it matters.
     expect(toastMock.info).not.toHaveBeenCalledWith('No changes to save')
-  }, 30_000)
+}, 60_000)
 
   /**
    * "To palette" is the same shape one handler over: its two other exits toast

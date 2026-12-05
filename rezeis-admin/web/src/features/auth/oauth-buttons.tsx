@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useQuery, useMutation } from '@tanstack/react-query'
-import { Loader2, KeyRound, AlertCircle } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { KeyRound, AlertCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { useNavigate } from 'react-router'
 import { consumeReturnTo } from '@/lib/return-to'
@@ -39,6 +39,22 @@ interface PasskeyRequestOptionsJSON {
   userVerification?: UserVerificationRequirement
   allowCredentials?: { id: string; transports?: AuthenticatorTransport[] }[]
 }
+
+/**
+ * Providers whose browser flow exists end to end.
+ *
+ * The server already filters `GET /admin/oauth/providers` by the same rule
+ * (`IMPLEMENTED_SIGN_IN_PROVIDERS` in `oauth-config.service.ts`); this copy is
+ * defence in depth, because the cost of disagreeing is a button that navigates
+ * to an unregistered `/api/admin/oauth/<type>/authorize` and leaves the
+ * operator on a blank page mid-sign-in.
+ *
+ * Telegram is absent on purpose: the widget needs the bot's USERNAME for
+ * `data-telegram-login`, the config stores only the bot TOKEN, and the old
+ * "button" here posted an empty body to the verify route. The server half still
+ * works for a future widget; the UI must not pretend it works today.
+ */
+const IMPLEMENTED_SIGN_IN_PROVIDERS: ReadonlySet<string> = new Set(['GITHUB'])
 
 /**
  * Every `oauth_error=` value the backend can put in the fragment, mapped to the
@@ -138,17 +154,6 @@ export function OAuthButtons() {
       return expectArray<PublicProvider>(res.data)
     },
     staleTime: 60_000,
-  })
-
-  const telegramMutation = useMutation({
-    mutationFn: async (data: Record<string, string>) => {
-      const res = await api.post<{ accessToken: string }>('/admin/oauth/telegram/login', data)
-      return res.data
-    },
-    onSuccess: (data) => {
-      login(data.accessToken)
-      navigate(consumeReturnTo() ?? '/', { replace: true })
-    },
   })
 
   const hasProviders = !isLoading && !!providers && providers.length > 0
@@ -268,53 +273,20 @@ export function OAuthButtons() {
       {hasProviders ? (
         <div className="space-y-2">
           {(providers ?? []).map((provider) => {
+            // A configured provider without a registered authorize route would
+            // navigate to a 404 mid-sign-in. The server filters these out; a
+            // route-less button must not come back through this component.
+            if (!IMPLEMENTED_SIGN_IN_PROVIDERS.has(provider.type)) {
+              return null
+            }
             const Icon = getAuthProviderIcon(provider.type as AuthProviderIconType)
-
-            if (provider.type === 'GITHUB') {
-              return (
-                <Button
-                  key={provider.type}
-                  variant="outline"
-                  className="w-full gap-2"
-                  onClick={handleGitHub}
-                >
-                  <Icon className="h-4 w-4" />
-                  {t('signInPage.oauth.continueWith', { provider: provider.displayName })}
-                </Button>
-              )
-            }
-
-            if (provider.type === 'TELEGRAM') {
-              return (
-                <Button
-                  key={provider.type}
-                  variant="outline"
-                  className="w-full gap-2"
-                  onClick={() => {
-                    // Telegram Login Widget will be handled via the widget script
-                    // For now, show a placeholder
-                    telegramMutation.mutate({})
-                  }}
-                  disabled={telegramMutation.isPending}
-                >
-                  {telegramMutation.isPending ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Icon className="h-4 w-4" />
-                  )}
-                  {t('signInPage.oauth.continueWith', { provider: provider.displayName })}
-                </Button>
-              )
-            }
 
             return (
               <Button
                 key={provider.type}
                 variant="outline"
                 className="w-full gap-2"
-                onClick={() => {
-                  window.location.href = `/api/admin/oauth/${provider.type.toLowerCase()}/authorize`
-                }}
+                onClick={handleGitHub}
               >
                 <Icon className="h-4 w-4" />
                 {t('signInPage.oauth.continueWith', { provider: provider.displayName })}

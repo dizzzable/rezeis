@@ -12,6 +12,7 @@ import { AcceptInternalUserRulesDto } from '../src/modules/internal-user/dto/acc
 import { CompleteWebAccountEmailVerificationDto } from '../src/modules/internal-user/dto/complete-web-account-email-verification.dto';
 import { InternalBootstrapUserDto } from '../src/modules/internal-user/dto/internal-bootstrap-user.dto';
 import { InternalByTelegramQueryDto } from '../src/modules/internal-user/dto/internal-by-telegram-query.dto';
+import { InternalNotificationListQueryDto } from '../src/modules/internal-user/dto/internal-notification-list-query.dto';
 import { InternalUpdateLanguageDto } from '../src/modules/internal-user/dto/internal-update-language.dto';
 import { IssueWebAccountEmailVerificationChallengeDto } from '../src/modules/internal-user/dto/issue-web-account-email-verification-challenge.dto';
 import { InternalUserSessionQueryDto } from '../src/modules/internal-user/dto/internal-user-session-query.dto';
@@ -61,6 +62,10 @@ describe('InternalUserController', () => {
       'bootstrap',
       'userExists',
       'updateLanguage',
+      // The subscriber's own brightness: it was written only in one browser's
+      // `localStorage` until this route. The name has no route: it stays
+      // Telegram-set by the owner's decision.
+      'updateThemeMode',
       'listNotifications',
       'unreadCount',
       // The subscriber's own notification switches, which had no route at all
@@ -216,6 +221,9 @@ describe('InternalUserController', () => {
       currency: Currency.USD,
       amount: '8.00',
       title: 'Plan X',
+      // Settled: no invoice left to reopen, no «Мой налог» receipt filed.
+      checkoutUrl: null,
+      receiptUuid: null,
       createdAt: '2026-04-20T00:00:00.000Z',
       updatedAt: '2026-04-20T00:00:00.000Z',
     };
@@ -229,9 +237,9 @@ describe('InternalUserController', () => {
           calls.push(['updateLanguage', { telegramId, language }]);
           return createSession();
         },
-        listNotifications: async (reference: string) => {
-          calls.push(['listNotifications', reference]);
-          return { notifications: [notification] };
+        listNotifications: async (input: { readonly reference: string }) => {
+          calls.push(['listNotifications', input.reference]);
+          return { notifications: [notification], total: 1, page: 1, limit: 50 };
         },
         getUnreadCount: async (reference: string) => {
           calls.push(['getUnreadCount', reference]);
@@ -273,7 +281,10 @@ describe('InternalUserController', () => {
 
     await controller.bootstrap({ telegramId: '123456789', username: 'user', name: 'User', language: 'EN' } as InternalBootstrapUserDto);
     await controller.updateLanguage({ telegramId: '123456789', language: 'RU' } as InternalUpdateLanguageDto);
-    assert.deepStrictEqual(await controller.listNotifications({ userId: 'cmphfcr6i007v01jg0lcu653h' } as InternalByTelegramQueryDto), { notifications: [notification] });
+    assert.deepStrictEqual(
+      await controller.listNotifications({ userId: 'cmphfcr6i007v01jg0lcu653h' } as InternalNotificationListQueryDto),
+      { notifications: [notification], total: 1, page: 1, limit: 50 },
+    );
     assert.deepStrictEqual(await controller.unreadCount({ telegramId: '123456789' } as InternalByTelegramQueryDto), { unread: 2 });
     assert.deepStrictEqual(await controller.readAll({ userId: 'cmphfcr6i007v01jg0lcu653h' } as InternalByTelegramQueryDto), { updated: 2 });
     assert.deepStrictEqual(await controller.readOne('notification-1', { telegramId: '123456789' } as InternalByTelegramQueryDto), { ok: true });
@@ -337,6 +348,7 @@ const INTERNAL_USER_ROUTES: readonly InternalUserRoute[] = [
   { handler: handlers.bootstrap, method: RequestMethod.POST, path: 'bootstrap' },
   { handler: handlers.userExists, method: RequestMethod.GET, path: 'exists' },
   { handler: handlers.updateLanguage, method: RequestMethod.PATCH, path: 'language' },
+  { handler: handlers.updateThemeMode, method: RequestMethod.PATCH, path: 'theme-mode' },
   { handler: handlers.listNotifications, method: RequestMethod.GET, path: 'notifications' },
   { handler: handlers.unreadCount, method: RequestMethod.GET, path: 'notifications/unread-count' },
   { handler: handlers.readAll, method: RequestMethod.POST, path: 'notifications/read-all' },
@@ -359,6 +371,7 @@ function createSession(): InternalUserSessionInterface {
     email: 'user@example.com',
     role: UserRole.USER,
     language: Locale.EN,
+    themeMode: null,
     personalDiscount: 0,
     purchaseDiscount: 5,
     points: 120,

@@ -161,13 +161,32 @@ const environmentSchema = z
     REDIS_NAME: z.coerce.number().int().min(0).default(0),
     REDIS_PASSWORD: z.preprocess(normalizeOptionalString, z.string().min(1).optional()),
 
+    /**
+     * Which half of the runtime this process is. Set by `docker-compose.yml`
+     * (`api` for the HTTP container, `worker` for the schedule/queue one);
+     * absent means `all` — a single-container install that does everything.
+     *
+     * Validated here as well as in `process-role.util.ts` (`assertValidProcessRole`)
+     * because a typo used to fall back to `all` with a warning nobody read, and
+     * then two containers ran the same `@Cron` twice and both consumed every
+     * queue.
+     */
+    RUID_PROCESS_ROLE: z.preprocess(
+      normalizeOptionalString,
+      z.enum(['api', 'worker', 'all']).optional(),
+    ),
+
     // ── Backup ───────────────────────────────────────────────────────────────
     BACKUP_AUTO_ENABLED: envBoolean(true),
     BACKUP_INTERVAL_HOURS: z.coerce.number().int().min(1).default(24),
-    BACKUP_TIME: z.string().default('00:00'),
     BACKUP_MAX_KEEP: z.coerce.number().int().min(1).default(7),
-    BACKUP_COMPRESSION: envBoolean(true),
-    BACKUP_INCLUDE_LOGS: envBoolean(false),
+    // `BACKUP_TIME`, `BACKUP_COMPRESSION` and `BACKUP_INCLUDE_LOGS` used to be
+    // declared here and documented as operator switches, but nothing read them:
+    // the schedule is an interval, not a clock time, the dump is always gzipped
+    // and logs were never included. Declaring an env var makes it look wired.
+    // Removed rather than implemented — the panel's own settings page already
+    // owns interval and retention, and an operator's stray .env entries are
+    // ignored (the schema is not strict) rather than breaking the boot.
     BACKUP_LOCATION: z.string().default('/app/data/backups'),
     BACKUP_SEND_ENABLED: envBoolean(false),
     BACKUP_SEND_CHAT_ID: z.preprocess(normalizeOptionalString, z.string().optional()),

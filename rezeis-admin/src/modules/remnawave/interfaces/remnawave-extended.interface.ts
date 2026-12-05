@@ -79,6 +79,52 @@ export interface RemnawaveInfraBillingNodeInterface {
 }
 
 /**
+ * One per-node billing line from `GET /api/infra-billing/nodes` (contract
+ * 3.2 through 3.4.4, identical here):
+ *
+ *   `{ uuid, nodeUuid, name, providerUuid, provider: { uuid, name, … },
+ *      node: { uuid, name, countryCode } | null, nextBillingAt, … }`
+ *
+ * This is the closest the panel comes to "what each node costs": it names the
+ * provider that bills a node and the date of its next charge. It carries NO
+ * amount — amounts live on the bill records ({@link RemnawaveInfraBillRecordInterface}),
+ * which the panel does not break down by node.
+ */
+export interface RemnawaveInfraBillingNodeRecordInterface {
+  readonly uuid: string;
+  /** `null` when the node the line referenced is gone from the panel. */
+  readonly nodeUuid: string | null;
+  /** The panel's own label for the line; falls back to the node's name. */
+  readonly name: string;
+  readonly providerUuid: string;
+  readonly providerName: string;
+  readonly countryCode: string | null;
+  /** ISO datetime of the next charge the panel expects for this node. */
+  readonly nextBillingAt: string | null;
+}
+
+/** One bill record from `GET /api/infra-billing/history`. Amount has no currency — see the provider note. */
+export interface RemnawaveInfraBillRecordInterface {
+  readonly uuid: string;
+  readonly providerUuid: string;
+  readonly providerName: string;
+  /** Currency-LESS, like every other amount the panel sends. */
+  readonly amount: number;
+  readonly billedAt: string | null;
+}
+
+/** `GET /api/infra-billing/nodes` — the per-node lines plus the panel's own month tally. */
+export interface RemnawaveInfraBillingNodesInterface {
+  readonly nodes: readonly RemnawaveInfraBillingNodeRecordInterface[];
+  readonly nextBillingAt: string | null;
+  readonly stats: {
+    readonly upcomingNodesCount: number;
+    readonly currentMonthPayments: number;
+    readonly totalSpent: number;
+  } | null;
+}
+
+/**
  * One infra-billing provider, as `GET /api/infra-billing/providers` really
  * ships it (the 3.3.2 and 3.4.3 specs, identical here):
  *
@@ -176,6 +222,13 @@ export interface RemnawaveUserResolveQuery {
   readonly username?: string;
   readonly email?: string;
   readonly subscriptionUuid?: string;
+  /**
+   * The panel's own numeric id — what a live connection reports as `userId`.
+   * Addressed with `GET /api/users/{id}`, so the Live tab can name a session
+   * the panel only numbers. A non-decimal value names nobody and is refused
+   * rather than encoded into the path.
+   */
+  readonly panelId?: string;
 }
 
 /**

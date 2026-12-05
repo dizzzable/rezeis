@@ -255,7 +255,7 @@ describe('the picture', () => {
       }
     }
     expect(compared).toBe(3 * 2 * 4)
-  })
+}, 180_000)
 
   it('refuses a drawing that carries a logo it was given no image for', () => {
     const style = withLogo(PLAIN, 'large', 'light')

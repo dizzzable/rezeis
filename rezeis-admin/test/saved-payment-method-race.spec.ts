@@ -132,7 +132,15 @@ describe('SavedPaymentMethodService charge/disable serialization', () => {
  * flight. On PostgreSQL: `saved-payment-method-charge-lock-postgres.spec.ts`.
  */
 describe('SavedPaymentMethodService charge lock timing', () => {
-  const TIMING: ChargeLockTiming = { lockWaitMs: 40, submitMs: 60, marginMs: 30 };
+  /**
+   * Budgets large enough that a loaded runner cannot mistake its own scheduling
+   * for the service's: the hold, the deadline and the switch's wait are all
+   * derived from these, so no assertion below changes its meaning. They were
+   * 40/60/30 ms, and executing two statements took longer than 40 ms on a busy
+   * machine — the spec then read a busy refusal that the service would never
+   * have made in production (where the same budget is 15 s).
+   */
+  const TIMING: ChargeLockTiming = { lockWaitMs: 300, submitMs: 300, marginMs: 300 };
   const METHOD = {
     id: 'method-1',
     userId: 'user-1',
@@ -146,6 +154,8 @@ describe('SavedPaymentMethodService charge lock timing', () => {
   function timed(options: { readonly lock?: () => Promise<unknown> } = {}) {
     const statements: string[] = [];
     const timeouts: Array<number | undefined> = [];
+    /** Whether the transaction — and so the row lock — has ended. */
+    const lockState = { released: false };
     const tx = {
       $executeRaw: async (query: { readonly strings?: readonly string[]; readonly sql?: string }) => {
         statements.push(query.sql ?? (query.strings ?? []).join('?'));
@@ -166,11 +176,37 @@ describe('SavedPaymentMethodService charge lock timing', () => {
       ...tx,
       $transaction: async <T>(callback: (client: typeof tx) => Promise<T>, txOptions?: { readonly timeout?: number }) => {
         timeouts.push(txOptions?.timeout);
-        return callback(tx);
+        const timeout = txOptions?.timeout;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        // Prisma ends the transaction — and with it the row lock — at this
+        // timeout, whatever promise the callback is still awaiting. Modelling
+        // that is what lets the deadline test below be about the LOCK rather
+        // than about wall-clock luck: a hold that expired before the POST was
+        // aborted rejects here with its own message, and the test fails instead
+        // of measuring the event loop.
+        const expired =
+          typeof timeout !== 'number'
+            ? null
+            : new Promise<never>((_resolve, reject) => {
+                timer = setTimeout(
+                  () =>
+                    reject(
+                      new Error(`the transaction's ${timeout} ms hold ended, and its lock went with it`),
+                    ),
+                  timeout,
+                );
+              });
+        try {
+          const running = callback(tx);
+          return await (expired === null ? running : Promise.race([running, expired]));
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+          lockState.released = true;
+        }
       },
     };
     const service = new SavedPaymentMethodService(prisma as never, { info: () => undefined } as never, TIMING);
-    return { service, statements, timeouts };
+    return { service, statements, timeouts, lockState };
   }
 
   it('holds the lock for the wait, the submission and a margin, bounding the wait first', async () => {
@@ -180,34 +216,44 @@ describe('SavedPaymentMethodService charge lock timing', () => {
 
     assert.deepEqual(timeouts, [chargeLockHoldMs(TIMING)]);
     assert.equal(chargeLockHoldMs(TIMING), TIMING.lockWaitMs + TIMING.submitMs + TIMING.marginMs);
-    assert.match(statements[0] ?? '', /SET LOCAL lock_timeout = '40ms'/, 'the wait for the lock is not bounded');
+    assert.match(
+      statements[0] ?? '',
+      new RegExp(`SET LOCAL lock_timeout = '${TIMING.lockWaitMs}ms'`),
+      'the wait for the lock is not bounded',
+    );
     assert.match(statements[1] ?? '', /FOR UPDATE/);
   });
 
   it('aborts the submission at its deadline, inside the lock', async () => {
-    const { service } = timed();
-    const startedAt = Date.now();
+    const { service, lockState } = timed();
+    let submitStartedAt: number | null = null;
     let abortedAt: number | null = null;
+    let lockedAtAbort: boolean | null = null;
 
     await assert.rejects(
-      service.withActiveForCharge(CHARGE, (_method, signal) =>
-        new Promise<never>((_resolve, reject) => {
+      service.withActiveForCharge(CHARGE, (_method, signal) => {
+        submitStartedAt = Date.now();
+        return new Promise<never>((_resolve, reject) => {
           signal.addEventListener('abort', () => {
             abortedAt = Date.now();
+            // The property under test, asked exactly instead of through a
+            // wall-clock upper bound: the transaction that owns the lock has
+            // not ended when the POST is aborted. A hold shorter than the
+            // submission would also have rejected `$transaction` by now, so
+            // this cannot pass on an accident of timing.
+            lockedAtAbort = !lockState.released;
             reject(new Error('the POST was aborted'));
           });
-        }),
-      ),
+        });
+      }),
       /the POST was aborted/,
     );
 
+    assert.ok(submitStartedAt !== null, 'the submission never started');
     assert.ok(abortedAt !== null, 'the submission was never told its deadline');
-    const took = (abortedAt as number) - startedAt;
+    assert.equal(lockedAtAbort, true, 'the lock went before the POST it was meant to cover');
+    const took = (abortedAt as number) - (submitStartedAt as number);
     assert.ok(took >= TIMING.submitMs - 5, `aborted after ${took} ms, before its deadline`);
-    assert.ok(
-      took < TIMING.lockWaitMs + TIMING.submitMs,
-      `aborted after ${took} ms: the lock would have gone with the POST still running`,
-    );
   });
 
   it('refuses a charge that got its lock too late to submit inside it, without submitting', async () => {

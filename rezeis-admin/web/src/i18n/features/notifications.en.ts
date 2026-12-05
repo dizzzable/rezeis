@@ -285,6 +285,15 @@ export const en = {
       bodyLabel: 'Body (HTML + {{variables}})',
       bodyHint:
         'Subscription: {{name}}, {{profile}}, {{plan}}, {{devices}}, {{traffic}}, {{trafficUsed}}, {{trafficLimit}}, {{trafficLeft}}, {{expiresDate}}, {{expiresTime}}, {{daysLeft}}. Payments: {{amount}}, {{currency}}. Anywhere: {{project_name}}.',
+      titleEnLabel: 'Title (English, optional)',
+      titleEnPlaceholder: 'Empty — the Russian title is used',
+      bodyEnLabel: 'Body (English, optional)',
+      bodyEnPlaceholder: 'Empty — the Russian body is used',
+      activeLabel: 'Template is active',
+      activeHint: 'An inactive template is never sent on any channel.',
+      buttonsAndBannerHint:
+        'Buttons and the banner are not edited here: they reach Telegram only and live in the full bot-map editor.',
+      openBotMap: 'Open the bot map',
       cancel: 'Cancel',
       save: 'Save',
     },

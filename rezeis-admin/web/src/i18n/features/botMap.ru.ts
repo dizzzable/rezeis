@@ -135,7 +135,9 @@ export const ru = {
       placeholderBodyEn: 'Same body for English-speaking users.',
       buttonsTitle: 'Кнопки уведомления',
       buttonsHint:
-        'Кнопки прикрепляются к Telegram-сообщению. webApp-цель ведёт в кабинет на конкретный путь.',
+        'Кнопки прикрепляются к Telegram-сообщению. webApp-цель ведёт в кабинет на конкретный путь. В ленту кабинета и в письмо кнопки не попадают — там будет только заголовок и текст.',
+      bannerTelegramOnly:
+        'Баннер доходит только до Telegram. В ленте кабинета и в письме будет заголовок и текст без картинки.',
       addButton: 'Добавить кнопку',
       removeButton: 'Удалить',
       kind: 'Тип',

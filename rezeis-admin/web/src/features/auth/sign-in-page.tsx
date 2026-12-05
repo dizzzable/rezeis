@@ -38,7 +38,7 @@ function useRegisterSchema() {
   return z
     .object({
       username: z.string().min(3, t('signInPage.register.usernameMin')).max(64),
-      password: z.string().min(8, t('signInPage.register.passwordMin')).max(128),
+      password: z.string().min(10, t('signInPage.register.passwordMin')).max(128),
       confirmPassword: z.string(),
     })
     .refine((data) => data.password === data.confirmPassword, {

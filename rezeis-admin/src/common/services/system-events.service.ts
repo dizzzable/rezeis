@@ -459,6 +459,13 @@ export const EVENT_TYPES = {
   // System
   SYSTEM_STARTUP: 'system.startup',
   SYSTEM_BACKUP_COMPLETED: 'system.backup_completed',
+  /**
+   * No successful backup within the configured interval. Raised by the hourly
+   * watcher in `BackupService.checkBackupFreshness`, edge-triggered with a
+   * long cooldown — without it a dead worker meant no dumps AND no word about
+   * it, because every existing backup event is produced BY a backup run.
+   */
+  SYSTEM_BACKUP_STALE: 'system.backup_stale',
   /** A database restore finished — the counterpart of `system.backup_completed`. */
   SYSTEM_RESTORE_COMPLETED: 'system.restore_completed',
   SYSTEM_BROADCAST_SENT: 'system.broadcast_sent',
@@ -3760,6 +3767,9 @@ const SYSTEM_ERROR_HEADERS = {
   subscription_without_profile: { emoji: '🕳', title: 'Подписка осталась без профиля в Remnawave' },
   // `BackupProcessor` — the create job failed on its last attempt.
   backup_failed: { emoji: '💾', title: 'Бэкап не создан' },
+  // `BackupService.runDump` — a FULL backup saved the database but could not
+  // tar the uploads volume. The dump exists; the files do not.
+  backup_assets_failed: { emoji: '📦', title: 'Файлы не попали в бэкап' },
   // `BackupProcessor` — the Telegram delivery job failed on its last attempt.
   backup_delivery_failed: { emoji: '📤', title: 'Бэкап не доставлен в Telegram' },
   // `BackupProcessor` — a restore threw.
@@ -3987,6 +3997,15 @@ export const EVENT_PRESENTATION: Record<string, EventPresentation> = {
     emoji: '♻️',
     title: 'База восстановлена из копии',
     warning: { emoji: '⚠️', title: 'База восстановлена, но миграции не применены' },
+  },
+  // The watchdog, not a backup: a fresh install before its first scheduled run
+  // has no backup and is not in trouble, so the producer only raises this once
+  // a backup EXISTS and has aged out, or the operator explicitly configured a
+  // schedule and nothing has ever been produced. What to do is the producer's
+  // Russian `note`.
+  'system.backup_stale': {
+    emoji: '⏰',
+    title: 'Бэкап устарел',
   },
   // WARNING is the partial delivery; delivered-to-nobody is ERROR and gets the
   // incident card. Both counts are in the details block, so no message.

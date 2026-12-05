@@ -100,6 +100,55 @@ describe('ApiTokensPage RBAC gating', () => {
 
     expect(await screen.findByRole('button', { name: 'Copy' })).toBeInTheDocument()
   })
+
+  it('warns before expiry instead of only after the token has stopped working', async () => {
+    // B6: the badge used to appear only once `expiresAt` was already in the
+    // past, i.e. after the cabinet or the bot had started failing auth.
+    vi.spyOn(settingsApi, 'listApiTokens').mockResolvedValue([
+      {
+        id: 'token-1',
+        name: 'Reiwa',
+        prefix: 'abcdef',
+        expiresAt: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString(),
+        createdAt: '2026-06-03T00:00:00.000Z',
+      },
+    ])
+    grantPermissions([{ resource: 'api_tokens', action: 'view' }])
+
+    renderWithProviders(<ApiTokensPage />)
+
+    expect(await screen.findByText('Expiring soon: 1')).toBeInTheDocument()
+    expect(screen.getByText('Expires in 5 d.')).toBeInTheDocument()
+  })
+
+  it('sends the chosen lifetime with the create request', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(settingsApi, 'listApiTokens').mockResolvedValue([])
+    const createSpy = vi.spyOn(settingsApi, 'createApiToken').mockResolvedValue({
+      id: 'token-1',
+      name: 'Monitor',
+      token: 'secret',
+      prefix: 'sec',
+      expiresAt: '2026-12-01T00:00:00.000Z',
+      createdAt: '2026-06-03T00:00:00.000Z',
+    })
+    grantPermissions([
+      { resource: 'api_tokens', action: 'view' },
+      { resource: 'api_tokens', action: 'create' },
+    ])
+
+    renderWithProviders(<ApiTokensPage />)
+
+    await user.type(screen.getByLabelText('Token name'), 'Monitor')
+    await user.click(screen.getByRole('button', { name: 'Create API token' }))
+
+    await vi.waitFor(() =>
+      expect(createSpy).toHaveBeenCalledWith(
+        { name: 'Monitor', expiresInDays: 180 },
+        expect.anything(),
+      ),
+    )
+  })
 })
 
 function grantPermissions(permissions: ReadonlyArray<{ resource: string; action: 'view' | 'create' | 'delete' }>): void {

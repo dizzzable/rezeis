@@ -174,4 +174,46 @@ export class AdminAuthController {
       requestMetadata,
     });
   }
+
+  /**
+   * Server-side sign-out: bumps `tokenVersion`, so the token this request
+   * carried (and every other outstanding one) stops validating immediately.
+   */
+  @Post('logout')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(AdminJwtAuthGuard)
+  @ApiBearerAuth('JWT')
+  @ApiOperation({
+    summary: 'Revokes the caller sessions server-side (bumps tokenVersion)',
+  })
+  public async logout(
+    @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() request: Request,
+  ): Promise<void> {
+    await this.adminAuthService.logout({
+      adminId: currentAdmin.id,
+      requestMetadata: extractRequestMetadata(request),
+    });
+  }
+
+  /**
+   * "Sign out everywhere else": every other session dies, the caller receives
+   * a fresh token tied to the new `tokenVersion`.
+   */
+  @Post('sessions/revoke-others')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(AdminJwtAuthGuard)
+  @ApiBearerAuth('JWT')
+  @ApiOperation({
+    summary: 'Revokes every OTHER admin session and re-issues the caller token',
+  })
+  public async revokeOtherSessions(
+    @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() request: Request,
+  ): Promise<AuthSessionResponse> {
+    return this.adminAuthService.revokeOtherSessions({
+      adminId: currentAdmin.id,
+      requestMetadata: extractRequestMetadata(request),
+    });
+  }
 }

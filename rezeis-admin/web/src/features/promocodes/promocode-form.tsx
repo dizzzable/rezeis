@@ -88,6 +88,12 @@ export interface PromocodeFormData {
   isActive: boolean
   lifetime?: number
   maxActivations?: number
+  /**
+   * Telegram ids allowed to redeem the code, as decimal strings. Only read when
+   * `availability` is `ALLOWED`, where an empty list means the code is
+   * redeemable by nobody — the server refuses that combination outright.
+   */
+  allowedTelegramIds?: string[]
   allowedPlanIds?: string[]
   /** Plan snapshot for the SUBSCRIPTION reward type. */
   plan?: PromocodePlanSnapshot
@@ -104,12 +110,21 @@ interface ExistingPromocode {
     readonly discountValidForDays?: number | null
   }[]
   readonly rewardType?: string
-  readonly reward?: number | string
+  /** `null` for a SUBSCRIPTION code, whose value is its plan snapshot instead. */
+  readonly reward?: number | string | null
   readonly availability?: string
   readonly isActive?: boolean
-  readonly lifetime?: number | string
-  readonly maxActivations?: number | string
+  /** `null` when the code has no day limit (the "∞" the list prints). */
+  readonly lifetime?: number | string | null
+  readonly maxActivations?: number | string | null
+  /** Decimal strings, as the API sends them (`allowed_telegram_ids` is BigInt). */
+  readonly allowedTelegramIds?: readonly string[]
   readonly allowedPlanIds?: readonly string[]
+  /**
+   * The stored plan snapshot of a SUBSCRIPTION code — the subscriber's card is
+   * edited against the plan it grants. `duration` is the frozen term in days.
+   */
+  readonly plan?: { readonly id?: string; readonly duration?: number } | null
   readonly expiresAt?: string | null
 }
 
@@ -172,8 +187,14 @@ export function PromocodeForm({ promo, onSubmit, isLoading }: Props) {
     PLAN_SCOPED_REWARDS.includes(rewardType) ||
     usesDiscountPlans
   const { data: plans } = usePlans(undefined, { enabled: needsPlans })
-  const [selectedPlanId, setSelectedPlanId] = useState('')
-  const [selectedDuration, setSelectedDuration] = useState('')
+  // Seeded from the stored snapshot in edit mode: a SUBSCRIPTION code grants
+  // the plan it was created with, and an editor that opened blank would refuse
+  // to save until the operator picked it again — and would overwrite the
+  // snapshot with whatever they picked the second time.
+  const [selectedPlanId, setSelectedPlanId] = useState(promo?.plan?.id ?? '')
+  const [selectedDuration, setSelectedDuration] = useState(
+    promo?.plan?.duration === undefined ? '' : String(promo.plan.duration),
+  )
   const selectedPlan = plans?.find((p) => p.id === selectedPlanId)
   const planDurations = (selectedPlan?.durations ?? []).filter((d) => d.isActive)
 
@@ -187,6 +208,22 @@ export function PromocodeForm({ promo, onSubmit, isLoading }: Props) {
       prev.includes(planId) ? prev.filter((id) => id !== planId) : [...prev, planId],
     )
   }
+
+  // «Доступен: только из списка» — WHO may redeem it, one Telegram id per line.
+  // The selector has offered `ALLOWED` since it was written and had no field to
+  // say who; the server then refused every customer, including the operator's
+  // own test account.
+  const [allowedTelegramIdsText, setAllowedTelegramIdsText] = useState(() =>
+    (promo?.allowedTelegramIds ?? []).join('\n'),
+  )
+  const allowedTelegramIds = allowedTelegramIdsText
+    .split(/[\s,;]+/)
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0)
+  // Only digits are Telegram ids; anything else would be accepted by the form
+  // and refused by the API with a message about a JSON field.
+  const invalidAllowedIds = allowedTelegramIds.filter((value) => !/^\d{1,19}$/.test(value))
+  const missingAllowedIds = availability === 'ALLOWED' && allowedTelegramIds.length === 0
 
   const generateCode = () => {
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
@@ -285,6 +322,9 @@ export function PromocodeForm({ promo, onSubmit, isLoading }: Props) {
       isActive,
       lifetime: parseInt(lifetime, 10),
       maxActivations: parseInt(maxActivations, 10),
+      // Only the list the availability actually reads is sent, so switching a
+      // code back to ALL does not leave a stale allow-list behind it.
+      allowedTelegramIds: availability === 'ALLOWED' ? allowedTelegramIds : [],
       allowedPlanIds: planScope,
       ...(plan ? { plan } : {}),
       expiresAt,
@@ -719,6 +759,36 @@ export function PromocodeForm({ promo, onSubmit, isLoading }: Props) {
         <p className="text-xs text-muted-foreground">{t('promocodeForm.expiresAtHint')}</p>
       </div>
 
+      {/* Who may redeem it — read only under ALLOWED */}
+      {availability === 'ALLOWED' ? (
+        <div className="space-y-2">
+          <Label>{t('promocodeForm.allowedTelegramIds')}</Label>
+          <textarea
+            value={allowedTelegramIdsText}
+            onChange={(event) => setAllowedTelegramIdsText(event.target.value)}
+            rows={3}
+            placeholder={t('promocodeForm.allowedTelegramIdsPlaceholder')}
+            aria-label={t('promocodeForm.allowedTelegramIds')}
+            className="flex w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          />
+          <p className="text-xs text-muted-foreground">
+            {t('promocodeForm.allowedTelegramIdsHint', { count: allowedTelegramIds.length })}
+          </p>
+          {/* The same refusal the server returns, said where the field is —
+              an ALLOWED code with no list is redeemable by nobody. */}
+          {missingAllowedIds ? (
+            <p className="text-xs text-destructive">
+              {t('promocodeForm.allowedTelegramIdsRequired')}
+            </p>
+          ) : null}
+          {invalidAllowedIds.length > 0 ? (
+            <p className="text-xs text-destructive">
+              {t('promocodeForm.allowedTelegramIdsInvalid')}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
       <Separator />
 
       {/* Active toggle */}
@@ -730,7 +800,13 @@ export function PromocodeForm({ promo, onSubmit, isLoading }: Props) {
       <Button
         type="submit"
         className="w-full"
-        disabled={isLoading || !code || (rewardType === 'SUBSCRIPTION' && (!selectedPlanId || !selectedDuration))}
+        disabled={
+          isLoading ||
+          !code ||
+          missingAllowedIds ||
+          invalidAllowedIds.length > 0 ||
+          (rewardType === 'SUBSCRIPTION' && (!selectedPlanId || !selectedDuration))
+        }
       >
         {promo ? t('promocodeForm.update') : t('promocodeForm.create')}
       </Button>

@@ -49,6 +49,10 @@ export const en = {
     pendingCount_other: '{{count}} still delivering',
     failedCount_one: '{{count}} failed',
     failedCount_other: '{{count}} failed',
+    // The email leg's own counter on a broadcast row. It is not a recipient
+    // status: a letter is an additional channel, so it gets its own line rather
+    // than being folded into «delivered/failed».
+    emailCounters: 'letters: {{sent}} of {{attempted}} sent',
     columns: {
       audience: 'Audience',
       status: 'Status',
@@ -143,10 +147,17 @@ export const en = {
       title: 'Additional channels (optional)',
       hint: 'These run alongside the main delivery (cabinet + web-push + Telegram DM), not instead of it.',
       email: 'Also send by email',
-      emailHint: 'Every recipient with an email on file gets this text as an email.',
+      emailHint:
+        'Sent only to recipients with a VERIFIED address, who have not turned broadcasts off in the cabinet, and only while SMTP is on. An unconfirmed address entered at sign-up is not used.',
+      testTargetLabel: 'Who receives the test',
+      testTargetPlaceholder: 'Telegram ID, e.g. 123456789',
+      testTargetHint:
+        'Leave empty to send the test to the developer, as before. Enter your own Telegram ID to check the post on your own phone: the test also lands in that account’s cabinet feed when the account exists in the panel.',
       telegramChannel: 'Post to a Telegram channel/group',
       telegramChannelPlaceholder: 'e.g. -1001234567890 or @my_channel',
       telegramChannelHint: 'The bot must already be a member of the channel/group. Posted once, separate from the per-user broadcast.',
+      telegramOnlyHint:
+        'Media and buttons reach only the recipients whose message goes through Telegram. The cabinet feed and the email carry the title and the text alone.',
     },
     statuses: {
       DRAFT: 'Draft',
@@ -160,7 +171,7 @@ export const en = {
     toast: {
       created: 'Broadcast started',
       draftSaved: 'Draft saved',
-      recallStarted: 'Recall queued — messages are being removed from chats',
+      recallStarted: 'Recall queued — messages are being removed from chats and from the cabinet feed',
       recallChannelFailed:
         'Recall queued for the recipients, but the channel post could not be deleted — remove it by hand.',
       recallFailed: 'Could not start the recall',
@@ -173,6 +184,7 @@ export const en = {
       deleted: 'Broadcast deleted',
       scheduled: 'Broadcast scheduled',
       testSent: 'Test message sent to the developer',
+      testSentAddressed: 'Test sent to the given Telegram ID',
       testFailed: 'Failed to send test',
     },
     schedule: {
@@ -228,6 +240,18 @@ export const en = {
         "Enter your message here. Supports HTML: <b>bold</b>, <i>italic</i>, <a href='...'>link</a>",
       charCount: '{{count}} characters',
       preview: 'Preview',
+      previewTelegram: 'Preview — as in Telegram',
+      previewTelegramNote:
+        'The title is shown bold, HTML markup the way Telegram renders it, and the buttons with their real labels. Telegram may collapse line breaks inside a paragraph.',
+      previewPromoButton: '🎁 Activate promo code',
+      previewMenuButton: '🏠 Main menu',
+      captionFormat: 'Caption markup',
+      captionFormatMode: {
+        HTML: 'HTML',
+        none: 'No markup',
+      },
+      captionHtmlHint:
+        'A photo/video caption is sent with HTML markup: <b>bold</b>, <i>italic</i>, <a href="…">link</a>. If the caption contains a bare < or &, pick “No markup” — Telegram refuses markup it cannot parse.',
       mediaPreview: 'Media preview',
       mediaLabel: 'Media (optional)',
       media: {

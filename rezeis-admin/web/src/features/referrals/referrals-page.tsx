@@ -522,7 +522,7 @@ function RewardsTab() {
   const queryClient = useQueryClient()
   const [query, setQuery] = useState('')
   const [typeFilter, setTypeFilter] = useState<'all' | 'POINTS' | 'EXTRA_DAYS'>('all')
-  const [statusFilter, setStatusFilter] = useState<'all' | 'issued' | 'pending'>('all')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'issued' | 'pending' | 'revoked'>('all')
   const [selected, setSelected] = useState<readonly string[]>([])
 
   // The status filter goes to the server — see `listAdminRewards`. The
@@ -530,7 +530,13 @@ function RewardsTab() {
   const { data, isLoading, isError } = useQuery({
     queryKey: ['admin', 'referrals', 'rewards', statusFilter],
     queryFn: () =>
-      referralsAdminApi.listAdminRewards(undefined, statusFilter === 'all' ? undefined : statusFilter === 'issued'),
+      referralsAdminApi.listAdminRewards(
+        undefined,
+        statusFilter === 'issued' ? true : statusFilter === 'pending' ? false : undefined,
+        // Revoked rows are a separate view on the server: they are excluded
+        // from every other list on purpose, so this flag IS the filter.
+        statusFilter === 'revoked' ? true : undefined,
+      ),
   })
 
   const filtered = useMemo(() => {
@@ -539,6 +545,7 @@ function RewardsTab() {
       if (typeFilter !== 'all' && rw.type !== typeFilter) return false
       if (statusFilter === 'issued' && !rw.isIssued) return false
       if (statusFilter === 'pending' && rw.isIssued) return false
+      if (statusFilter === 'revoked' && !rw.revokedAt) return false
       // `displayName`, not `name`: a web sign-up has neither `name` nor
       // `username`, so the old chain could not match the string its own cell
       // prints. `userTelegramId` IS sent at the top level here - this is the
@@ -561,6 +568,26 @@ function RewardsTab() {
       toast.success(t('referralsActions.rewardsTab.issueSuccess'))
     },
     onError: (err) => toast.error(getErrorMessage(err, t('referralsActions.rewardsTab.issueFailed'))),
+  })
+
+  /**
+   * ── «ОТОЗВАТЬ» ───────────────────────────────────────────────────────────
+   *
+   * `POST /admin/referrals/rewards/:rewardId/revoke` has existed as long as
+   * rewards have, and no control reached it: a reward granted by mistake could
+   * only be issued or left to pay out. Only a PENDING reward can be revoked —
+   * the server refuses an issued one, whose money the refund flow reverses —
+   * so the button is offered exactly where the server accepts it.
+   */
+  const revokeMutation = useMutation({
+    mutationFn: (id: string) => referralsAdminApi.revokeReward(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'referrals', 'rewards'] })
+      queryClient.invalidateQueries({ queryKey: ['admin', 'referrals', 'stats'] })
+      toast.success(t('referralsActions.rewardsTab.revokeSuccess'))
+    },
+    onError: (err) =>
+      toast.error(getErrorMessage(err, t('referralsActions.rewardsTab.revokeFailed'))),
   })
 
   const bulkIssueMutation = useMutation({
@@ -586,7 +613,10 @@ function RewardsTab() {
   })
 
   const togglePending = useMemo(
-    () => filtered.filter((rw) => !rw.isIssued).map((rw) => rw.id),
+    // `revokedAt` excluded: the server refuses to issue a revoked reward, so
+    // offering it in the bulk selection would put a guaranteed failure in a
+    // batch that otherwise succeeds.
+    () => filtered.filter((rw) => !rw.isIssued && !rw.revokedAt).map((rw) => rw.id),
     [filtered],
   )
   const allChecked = togglePending.length > 0 && selected.length === togglePending.length
@@ -626,6 +656,7 @@ function RewardsTab() {
             <SelectItem value="all">{t('referralsActions.rewardsTab.filters.allStatuses')}</SelectItem>
             <SelectItem value="issued">{t('referralsActions.rewardsTab.issued')}</SelectItem>
             <SelectItem value="pending">{t('referralsActions.rewardsTab.pending')}</SelectItem>
+            <SelectItem value="revoked">{t('referralsActions.rewardsTab.revoked')}</SelectItem>
           </SelectContent>
         </Select>
         {selected.length > 0 && (
@@ -677,7 +708,7 @@ function RewardsTab() {
                   return (
                     <TableRow key={rw.id}>
                       <TableCell>
-                        {!rw.isIssued && (
+                        {!rw.isIssued && !rw.revokedAt && (
                           <Checkbox
                             checked={isSelected}
                             onCheckedChange={(checked) =>
@@ -697,7 +728,12 @@ function RewardsTab() {
                       </TableCell>
                       <TableCell className="font-mono font-medium tabular-nums">{rw.amount}</TableCell>
                       <TableCell>
-                        {rw.isIssued ? (
+                        {rw.revokedAt ? (
+                          <Badge variant="destructive" className="gap-1">
+                            <ShieldOff className="h-3 w-3" />{' '}
+                            {t('referralsActions.rewardsTab.revoked')}
+                          </Badge>
+                        ) : rw.isIssued ? (
                           <Badge variant="default" className="text-emerald-600 bg-emerald-50 dark:bg-emerald-900/20 gap-1">
                             <CheckCircle2 className="h-3 w-3" /> {t('referralsActions.rewardsTab.issued')}
                           </Badge>
@@ -709,17 +745,36 @@ function RewardsTab() {
                         {new Date(rw.createdAt).toLocaleDateString(activeLocale())}
                       </TableCell>
                       <TableCell>
-                        {!rw.isIssued && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7 text-emerald-600"
-                            onClick={() => issueMutation.mutate(rw.id)}
-                            disabled={issueMutation.isPending}
-                            title={t('referralsActions.rewardsTab.issueTitle')}
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                          </Button>
+                        {rw.revokedAt ? (
+                          // Why it was called back — the operator's own words,
+                          // or the failing payment when a refund revoked it.
+                          <span className="text-xs text-muted-foreground">
+                            {rw.revokeReason ?? '—'}
+                          </span>
+                        ) : !rw.isIssued && (
+                          <div className="flex gap-1">
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 text-emerald-600"
+                              onClick={() => issueMutation.mutate(rw.id)}
+                              disabled={issueMutation.isPending}
+                              title={t('referralsActions.rewardsTab.issueTitle')}
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 text-destructive"
+                              onClick={() => revokeMutation.mutate(rw.id)}
+                              disabled={revokeMutation.isPending}
+                              title={t('referralsActions.rewardsTab.revokeTitle')}
+                              aria-label={t('referralsActions.rewardsTab.revokeTitle')}
+                            >
+                              <ShieldOff className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
                         )}
                       </TableCell>
                     </TableRow>

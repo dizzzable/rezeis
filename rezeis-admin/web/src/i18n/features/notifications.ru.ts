@@ -293,6 +293,15 @@ export const ru = {
       bodyLabel: 'Тело (HTML + {{переменные}})',
       bodyHint:
         'Подписка: {{name}}, {{profile}}, {{plan}}, {{devices}}, {{traffic}}, {{trafficUsed}}, {{trafficLimit}}, {{trafficLeft}}, {{expiresDate}}, {{expiresTime}}, {{daysLeft}}. Платежи: {{amount}}, {{currency}}. Везде: {{project_name}}.',
+      titleEnLabel: 'Заголовок (English, необязательно)',
+      titleEnPlaceholder: 'Пусто — возьмётся русский заголовок',
+      bodyEnLabel: 'Тело (English, необязательно)',
+      bodyEnPlaceholder: 'Пусто — возьмётся русское тело',
+      activeLabel: 'Шаблон включён',
+      activeHint: 'Выключенный шаблон не отправляется ни по одному каналу.',
+      buttonsAndBannerHint:
+        'Кнопки и баннер этого шаблона здесь не правятся: они доходят только до Telegram и настраиваются в полном редакторе карты бота.',
+      openBotMap: 'Открыть карту бота',
       cancel: 'Отмена',
       save: 'Сохранить',
     },

@@ -34,7 +34,7 @@ import { renderWithProviders } from '@/test/test-utils'
 import PaymentsPage from './payments-page'
 import { paymentsRoutePermissions } from './payments-route-permissions'
 
-const WEBHOOK_EVENTS_PATH = '/admin/payments/webhooks/events?limit=30'
+const WEBHOOK_EVENTS_PATH = '/admin/payments/webhooks/events?limit=100&offset=0'
 const PROVIDERS_PATH = '/admin/analytics/payments/providers?days=30'
 const ANALYTICS_WEBHOOKS_PATH = '/admin/analytics/payments/webhooks?days=30'
 

@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Length, Max, Min } from 'class-validator';
+import { IsInt, IsISO8601, IsOptional, IsString, Length, Max, Min } from 'class-validator';
 
 /**
  * Query DTO for `GET /admin/audit` (Audit v2).
@@ -31,6 +31,22 @@ export class ListAuditEventsV2QueryDto {
   @IsString()
   @Length(1, 64)
   targetType?: string;
+
+  /**
+   * Inclusive lower bound on `createdAt` (ISO-8601).
+   *
+   * The legacy `/admin/audit/events` contract had `from`/`to` from the start;
+   * V2 — the one the React page actually uses — did not, so "the incident
+   * happened between 14:00 and 15:00" could only be answered by paging by eye.
+   */
+  @IsOptional()
+  @IsISO8601()
+  from?: string;
+
+  /** Inclusive upper bound on `createdAt` (ISO-8601). */
+  @IsOptional()
+  @IsISO8601()
+  to?: string;
 
   /**
    * When `'true'`, restrict the result to system-event rows (those whose

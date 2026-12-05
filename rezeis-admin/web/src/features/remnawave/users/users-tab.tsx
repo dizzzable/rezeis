@@ -15,6 +15,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import {
   AtSign,
   CalendarClock,
@@ -22,6 +23,7 @@ import {
   KeyRound,
   Loader2,
   RadioTower,
+  RefreshCw,
   RotateCcw,
   Search,
   Smartphone,
@@ -38,6 +40,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { CopyableId } from '@/components/ui/copyable-id'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -115,7 +118,6 @@ function UserSearchCard() {
       subscriptionUuid: subscriptionUuid.trim() || undefined,
     })
   }
-
   function handleReset(): void {
     setTelegramId('')
     setUsername('')
@@ -154,7 +156,10 @@ function UserSearchCard() {
         </form>
 
         {resolveMutation.isSuccess && resolveMutation.data ? (
-          <UserSummaryPanel user={resolveMutation.data} />
+          <UserSummaryPanel
+            user={resolveMutation.data}
+            onRevoked={(panelId) => resolveMutation.mutate({ panelId })}
+          />
         ) : null}
 
         {resolveMutation.isSuccess && !resolveMutation.data ? (
@@ -200,7 +205,13 @@ function SearchField({ icon: Icon, id, label, value, onChange, placeholder }: Se
   )
 }
 
-function UserSummaryPanel({ user }: { user: RemnawaveUserSummary }) {
+function UserSummaryPanel({
+  user,
+  onRevoked,
+}: {
+  user: RemnawaveUserSummary
+  onRevoked: (panelId: string) => void
+}) {
   const { t } = useTranslation()
   const usedBytes = user.trafficUsedBytes ?? 0
   const limitBytes = user.trafficLimitBytes ?? 0
@@ -227,8 +238,118 @@ function UserSummaryPanel({ user }: { user: RemnawaveUserSummary }) {
           <span className="font-mono text-[11px]">{user.uuid}</span>
         }
       />
+      {/* The two values this card used to omit: the link the customer opens and
+          the short UUID it is built from. Both are copied, not read out — the
+          URL is long and a mistyped uuid is a support ticket. */}
+      <SummaryRow
+        label={t('remnaWavePage.users.summary.subscriptionUrl')}
+        value={
+          <CopyableId
+            value={user.subscriptionUrl}
+            label={t('remnaWavePage.users.summary.subscriptionUrl')}
+            maxLength={44}
+            ellipsis="middle"
+          />
+        }
+      />
+      <SummaryRow
+        label={t('remnaWavePage.users.summary.shortUuid')}
+        value={
+          <CopyableId
+            value={user.shortUuid}
+            label={t('remnaWavePage.users.summary.shortUuid')}
+          />
+        }
+      />
       <div className="sm:col-span-3">
         <UserLiveSessions uuid={user.uuid} />
+      </div>
+      <div className="sm:col-span-3">
+        <RevokeSubscriptionAction
+          panelId={user.panelId !== null ? String(user.panelId) : user.uuid}
+          hasSubscriptionUrl={user.subscriptionUrl !== null}
+          onRevoked={onRevoked}
+        />
+      </div>
+    </div>
+  )
+}
+
+/**
+ * «Перевыпустить ссылку» — the operator-side twin of the subscriber's own
+ * regenerate action, and the same irreversible verb: the panel drops the old
+ * short UUID, so every link already handed out stops working at once. Because
+ * nothing can put the old value back, the button asks once, and says what will
+ * die, before it calls.
+ */
+function RevokeSubscriptionAction({
+  panelId,
+  hasSubscriptionUrl,
+  onRevoked,
+}: {
+  readonly panelId: string
+  readonly hasSubscriptionUrl: boolean
+  readonly onRevoked: (panelId: string) => void
+}) {
+  const { t } = useTranslation()
+  const [confirming, setConfirming] = useState(false)
+  const mutation = useMutation({
+    mutationFn: () => remnawaveApi.revokeUserSubscription(panelId),
+    onSuccess: () => {
+      setConfirming(false)
+      toast.success(t('remnaWavePage.users.revoke.done'))
+      onRevoked(panelId)
+    },
+    onError: () => toast.error(t('remnaWavePage.users.revoke.failed')),
+  })
+
+  if (!confirming) {
+    return (
+      <div className="border-t border-border/60 pt-3">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!hasSubscriptionUrl || mutation.isPending}
+          onClick={() => setConfirming(true)}
+        >
+          <RefreshCw className="mr-2 h-3.5 w-3.5" aria-hidden />
+          {t('remnaWavePage.users.revoke.button')}
+        </Button>
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          {t('remnaWavePage.users.revoke.hint')}
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-3">
+      <p className="text-xs text-destructive">{t('remnaWavePage.users.revoke.warning')}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="destructive"
+          size="sm"
+          disabled={mutation.isPending}
+          onClick={() => mutation.mutate()}
+        >
+          {mutation.isPending ? (
+            <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" aria-hidden />
+          ) : (
+            <RefreshCw className="mr-2 h-3.5 w-3.5" aria-hidden />
+          )}
+          {t('remnaWavePage.users.revoke.confirm')}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={mutation.isPending}
+          onClick={() => setConfirming(false)}
+        >
+          {t('remnaWavePage.users.revoke.cancel')}
+        </Button>
       </div>
     </div>
   )

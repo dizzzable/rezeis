@@ -26,18 +26,29 @@ export const VERIFIED_ADDRESS_ONLY_EVENTS: ReadonlySet<string> = new Set<string>
 /**
  * Bridges SystemEventsService → Email delivery.
  *
- * Listens to system events via `registerHook()` and sends emails
- * for events that have:
- *   1. A matching notification template (by event type)
- *   2. A target user with an email address
- *   3. Email delivery enabled in settings
+ * Listens to system events via `registerHook()` and sends an email for an
+ * event that has ALL of:
+ *   1. a notification template in the catalogue with the SAME `type`, ACTIVE;
+ *   2. a target user in the event's metadata, with an address this bridge may
+ *      use (verified-only for the credential events above);
+ *   3. SMTP switched on (`Settings.systemNotifications.email.enabled`).
  *
- * Event types that trigger emails (configurable via Settings):
- *   - subscription.expired → user email
- *   - payment.completed → user email (receipt)
- *   - payment.failed → user email
- *   - auth.password_recovery → user email (reset link)
- *   - user.web_registered → user email (welcome)
+ * WHICH events actually reach the inbox
+ * ──────────────────────────────────────
+ * This comment used to list five types — `subscription.expired`,
+ * `payment.completed`, `payment.failed`, `auth.password_recovery`,
+ * `user.web_registered` — and said they were «configurable via Settings».
+ * None of the five has a template in the catalogue
+ * (`default-templates.catalog.ts`), so the lookup below refused every one of
+ * them; nothing read a setting, and no switch ever existed. The list was a
+ * promise in a doc comment that no screen or customer could observe.
+ *
+ * What CAN go out is exactly what the catalogue holds a template for and an
+ * emitter fires with a `userId`: today the partner events
+ * (`partner.earning`, `partner.withdrawal_approved|rejected`) and any template
+ * the operator adds for an event type the panel already emits. There is no
+ * per-type enable switch beyond `notifyUsers`, and there is deliberately no
+ * second list here — the catalogue IS the list.
  *
  * This service does NOT send emails for admin-only events (audit, system).
  */

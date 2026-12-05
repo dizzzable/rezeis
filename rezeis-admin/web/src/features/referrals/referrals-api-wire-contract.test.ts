@@ -206,6 +206,10 @@ const EXPECTED_REWARD_KEYS = [
   'isIssued',
   'issuedAt',
   'issuedBy',
+  // The revocation, since `revoke` got a control: `null` on a live reward, and
+  // the reason the operator gave (or the failing payment) on a revoked one.
+  'revokedAt',
+  'revokeReason',
   'createdAt',
 ]
 
@@ -362,6 +366,8 @@ const REWARD = {
   isIssued: false,
   issuedAt: null,
   issuedBy: null,
+  revokedAt: null,
+  revokeReason: null,
   createdAt: at(-2),
 }
 
@@ -787,6 +793,9 @@ describe('every fetcher points at a route that exists', () => {
     ['createInvite', (): Promise<unknown> => referralsAdminApi.createInvite('usr_1')],
     ['revokeInvite', (): Promise<unknown> => referralsAdminApi.revokeInvite('inv_1')],
     ['issueReward', (): Promise<unknown> => referralsAdminApi.issueReward('rwd_1')],
+    // The revoke route was declared and unreachable until the rewards tab grew
+    // its «Отозвать» button; this pins the fetcher to it.
+    ['revokeReward', (): Promise<unknown> => referralsAdminApi.revokeReward('rwd_1')],
   ])('%s', async (_name, run) => {
     const route = await observedRoute(run)
     expect({ route, declared: isDeclared(route) }).toEqual({ route, declared: true })

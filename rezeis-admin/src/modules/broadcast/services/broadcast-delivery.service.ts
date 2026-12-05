@@ -48,6 +48,8 @@ import {
   renderBroadcastEmailHtml,
   renderBroadcastEmailText,
 } from '../utils/broadcast-email-html.util';
+import { signBroadcastUnsubscribeToken } from '../utils/broadcast-unsubscribe-token.util';
+import { isSubscriberNotificationEnabled } from '../../notifications/utils/notification-toggle.util';
 
 /**
  * Broadcast delivery service — handles staging, sending, editing, deleting,
@@ -130,6 +132,13 @@ export class BroadcastDeliveryService {
    */
   public async sendTestToDev(
     broadcastId: string,
+    /**
+     * «Кому» — an explicit Telegram id for the test, instead of the bot's
+     * developer. The button was hard-wired to `BOT_DEV_ID` and the DEV role,
+     * so checking a post on your own phone meant asking somebody else to give
+     * an account that role — and an operator has no way to do that at all.
+     */
+    options?: { readonly telegramId?: string },
   ): Promise<{ ok: boolean; reason?: string; emailPreviewed?: boolean }> {
     const broadcast = await this.prismaService.broadcast.findUnique({
       where: { id: broadcastId },
@@ -158,12 +167,34 @@ export class BroadcastDeliveryService {
     // and leaves «❌ Закрыть» off (`preview`). A bot older than this sends the
     // text alone, as before.
     const parseMode = (payload?.parseMode as string) ?? undefined;
-    const composed = await this.composeTelegram(title || null, text, hasMedia ? parseMode === 'HTML' : true);
+    // The caption format the operator chose (see `captionParseModeOf`): HTML,
+    // or none — a legacy MarkdownV2 draft keeps its own mode. The test send
+    // composes exactly what delivery composes, so it asks the same helper.
+    const captionMode = captionParseModeOf(hasMedia, parseMode);
+    const composed = await this.composeTelegram(title || null, text, hasMedia ? captionMode === 'HTML' : true);
     const buttons = recipientPostButtons({
       promoCode: broadcast.promoCode,
       menuButton: readMenuButton(payload),
       hasMedia: hasMedia && !(await this.canRelayMedia()),
     });
+
+    // ── «КОМУ»: an explicit test account ────────────────────────────────
+    //
+    // Delivered straight to the given Telegram id through the relay, and — when
+    // that id belongs to a known user — into their cabinet feed and inbox too,
+    // so the operator can check every leg on their own phone. The DEV fanout
+    // below is skipped: an addressed test is not a broadcast to the team.
+    const targetTelegramId = options?.telegramId?.trim() ?? '';
+    if (targetTelegramId.length > 0) {
+      return this.sendTestToTelegramId(broadcastId, targetTelegramId, {
+        title,
+        text,
+        hasMedia,
+        captionMode,
+        composed,
+        buttons,
+      });
+    }
 
     // 1) Telegram DM to the bot's BOT_DEV_ID (only when the relay is wired).
     let relayed = false;
@@ -171,7 +202,11 @@ export class BroadcastDeliveryService {
     if (this.botNotifier.isEnabled) {
       const outcome = await this.botNotifier.deliverRelayEvent('reiwa.dev.notify', {
         text: composed || ' ',
-        ...(hasMedia ? (parseMode === 'HTML' || parseMode === 'MarkdownV2' ? { parseMode } : {}) : { parseMode: 'HTML' }),
+        ...(captionMode !== undefined
+          ? { parseMode: captionMode }
+          : hasMedia
+            ? {}
+            : { parseMode: 'HTML' }),
         preview: true,
         ...(hasMedia
           ? { media: { type: payload?.mediaType === 'video' ? 'video' : 'photo', fileId: String(payload?.mediaFileId) } }
@@ -293,6 +328,163 @@ export class BroadcastDeliveryService {
         `${emailEnabled ? ` email=${emailPreviewed}` : ''}`,
     );
     return { ok: true, ...(emailEnabled ? { emailPreviewed } : {}) };
+  }
+
+  /**
+   * The preview addressed to ONE explicit Telegram id — «отправить тест себе».
+   *
+   * The id is caller-supplied, so it is used only as a delivery address: the
+   * relay sends an ordinary message to that chat, and the cabinet feed / inbox
+   * legs are written only for a user this panel actually knows. For an id with
+   * no local user the Telegram leg is still the answer, and that is what makes
+   * checking a post on your own phone possible without handing anybody the DEV
+   * role.
+   */
+  private async sendTestToTelegramId(
+    broadcastId: string,
+    telegramId: string,
+    preview: {
+      readonly title: string;
+      readonly text: string;
+      readonly hasMedia: boolean;
+      readonly captionMode: 'HTML' | 'MarkdownV2' | undefined;
+      readonly composed: string;
+      readonly buttons: ReturnType<typeof recipientPostButtons>;
+    },
+  ): Promise<{ ok: boolean; reason?: string; emailPreviewed?: boolean }> {
+    const stored = await this.prismaService.broadcast.findUnique({
+      where: { id: broadcastId },
+      select: { payload: true },
+    });
+    const payload = stored?.payload as Record<string, unknown> | null;
+
+    let relayed = false;
+    let relayStatus: string | null = null;
+    if (this.botNotifier.isEnabled) {
+      const outcome = await this.botNotifier.notifyUser({
+        eventId: `broadcast-test:${broadcastId}:${telegramId}`,
+        telegramId,
+        text: preview.composed || ' ',
+        // The text leg is always HTML (its composition carries `<b>` and
+        // `<tg-emoji>`); a plain media caption goes without a mode.
+        ...(preview.hasMedia
+          ? preview.captionMode === undefined
+            ? {}
+            : { parseMode: preview.captionMode }
+          : { parseMode: 'HTML' }),
+        buttons: preview.buttons.length > 0 ? preview.buttons : undefined,
+        ...(preview.hasMedia
+          ? {
+              media: {
+                type: payload?.mediaType === 'video' ? 'video' : 'photo',
+                fileId: String(payload?.mediaFileId ?? ''),
+              },
+            }
+          : {}),
+      });
+      relayStatus = outcome.status;
+      relayed = outcome.status === 'confirmed';
+    }
+
+    let cabinetDelivered = false;
+    let emailPreviewed = false;
+    const targetUser = await this.findUserByTelegramId(telegramId);
+    if (targetUser !== null) {
+      try {
+        await this.userNotifications.create({
+          userId: targetUser.id,
+          type: BROADCAST_FEED_NOTIFICATION_TYPE,
+          payload: {
+            broadcastId,
+            text: preview.text,
+            ...(preview.title ? { title: preview.title } : {}),
+          },
+          preRenderedText: preview.composed || ' ',
+          skipTelegram: true,
+        });
+        cabinetDelivered = true;
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Test broadcast cabinet delivery failed for ${targetUser.id}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+
+      const emailAddress = verifiedEmailOf(targetUser);
+      if (payload?.emailEnabled === true && emailAddress !== null && this.emailDeliveryService) {
+        try {
+          const unsubscribeUrl = this.broadcastUnsubscribeUrl(targetUser.id);
+          await this.emailDeliveryService.send({
+            to: emailAddress,
+            subject: preview.title || 'Уведомление',
+            templateType: '__broadcast__',
+            variables: {},
+            rawHtml: renderBroadcastEmailHtml(
+              preview.title || null,
+              preview.text,
+              await this.emailEmojiMap(),
+              unsubscribeUrl,
+            ),
+            text: renderBroadcastEmailText(preview.title || null, preview.text, unsubscribeUrl),
+            ...(unsubscribeUrl === null ? {} : { headers: unsubscribeHeaders(unsubscribeUrl) }),
+          });
+          emailPreviewed = true;
+        } catch (err: unknown) {
+          this.logger.warn(
+            `Broadcast ${broadcastId} addressed test: email leg failed: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
+      }
+    }
+
+    if (!relayed && !cabinetDelivered && !emailPreviewed) {
+      return {
+        ok: false,
+        reason:
+          relayStatus === null || relayStatus === 'disabled'
+            ? 'relay-disabled'
+            : `relay-${relayStatus}`,
+      };
+    }
+    return { ok: true, ...(emailPreviewed ? { emailPreviewed } : {}) };
+  }
+
+  /** The local user behind a Telegram id, for the cabinet / inbox test legs. */
+  private async findUserByTelegramId(telegramId: string): Promise<{
+    readonly id: string;
+    readonly notificationPrefs: Prisma.JsonValue;
+    readonly webAccount: { readonly email: string | null; readonly emailVerifiedAt: Date | null } | null;
+  } | null> {
+    let parsed: bigint;
+    try {
+      parsed = BigInt(telegramId);
+    } catch {
+      return null;
+    }
+    return this.prismaService.user.findFirst({
+      where: { telegramId: parsed },
+      select: {
+        id: true,
+        notificationPrefs: true,
+        webAccount: { select: { email: true, emailVerifiedAt: true } },
+      },
+    });
+  }
+
+  /**
+   * The signed «Отписаться» address for one recipient, or `null` when this
+   * deployment has no public panel address (the link would be dead) or no
+   * crypt key to sign with.
+   */
+  private broadcastUnsubscribeUrl(userId: string): string | null {
+    const base = resolvePublicSiteUrl();
+    if (base === null) return null;
+    const token = signBroadcastUnsubscribeToken(userId, process.env.REZEIS_CRYPT_KEY ?? '');
+    if (token === null) return null;
+    return `${base}/api/broadcast/unsubscribe?token=${encodeURIComponent(token)}`;
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -702,7 +894,15 @@ export class BroadcastDeliveryService {
     unresolved: number;
     /** Recipients this batch had an address for; `0` means nobody was mailed. */
     emailAttempted: number;
-    /** Of those, the ones SMTP accepted. */
+    /**
+     * Of those, the letters the mail path took.
+     *
+     * This batch-level number is what the `broadcast.batch_completed` event
+     * reports. It is NOT what the broadcast's `emailSent` column holds: whether
+     * SMTP accepted a letter is known later, in the mail worker, and recorded
+     * there. Kept apart on purpose — collapsing them is how "queued" became
+     * "sent" in the first place.
+     */
     emailSent: number;
   }> {
     // BOT_TOKEN is only needed for DIRECT media delivery (sendPhoto/sendVideo).
@@ -784,7 +984,12 @@ export class BroadcastDeliveryService {
     // rendered through the same custom-emoji substitution so premium emoji in
     // the title show up in Telegram too (not just the cabinet).
     const useHtmlEmoji = hasMedia ? parseMode === 'HTML' : true;
-    const captionParseMode = parseMode === 'HTML' || parseMode === 'MarkdownV2' ? parseMode : undefined;
+    // Absent used to mean "no parse_mode at all", and the compose form promised
+    // HTML — so `<b>` in a caption reached every recipient as literal tags.
+    // The form now sends the operator's choice explicitly (`HTML` by default,
+    // `none` for "no markup"); a caption carrying a bare `<` must stay `none`,
+    // because Telegram refuses an unparseable HTML message per recipient.
+    const captionParseMode = captionParseModeOf(hasMedia, parseMode);
     const telegramText = await this.composeTelegram(title, text, useHtmlEmoji);
 
     // ── EMAIL GETS THE GLYPH, NEVER THE CUSTOM EMOJI ──────────────────────
@@ -844,6 +1049,20 @@ export class BroadcastDeliveryService {
 
     let sent = 0;
     let failed = 0;
+    // ── THE EMAIL CHANNEL, ASKED ABOUT ONCE ───────────────────────────────
+    //
+    // `send()` answers nothing and returns quietly when SMTP is switched off,
+    // and the batch counted the attempt anyway — so a broadcast with mail off
+    // reported letters sent. Asked once per batch, before the loop: the answer
+    // cannot change halfway through it.
+    let emailSmtpEnabled = false;
+    if (emailEnabled && this.emailDeliveryService !== undefined) {
+      try {
+        emailSmtpEnabled = await this.emailDeliveryService.isEnabled();
+      } catch {
+        emailSmtpEnabled = false;
+      }
+    }
     // Counted per batch and reported with it. The email channel had NO tally
     // of any kind: an operator could not tell fifty letters sent from zero,
     // and with SMTP switched off the panel still said the broadcast completed.
@@ -901,20 +1120,39 @@ export class BroadcastDeliveryService {
 
       const user = await this.prismaService.user.findUnique({
         where: { id: message.userId },
-        // `webAccount.email` comes along because `User.email` alone is NOT where
-        // this codebase keeps an address. Every OAuth sign-up deliberately
-        // leaves `User.email` unset (see `external-auth.service.ts`) and every
-        // AltShop import writes to the web account only — so reading one column
-        // silently skipped all of them, with no log line and no counter. The
-        // canonical resolution is `User.email ?? WebAccount.email`, used by the
-        // email bridge, support and the block flow alike.
-        select: { telegramId: true, email: true, webAccount: { select: { email: true } } },
+        // `webAccount` comes along because `User.email` alone is NOT where
+        // this codebase keeps a VERIFIED address. Every OAuth sign-up
+        // deliberately leaves `User.email` unset (see `external-auth.service.ts`)
+        // and every AltShop import writes to the web account only — so reading
+        // one column silently skipped all of them. The canonical resolution is
+        // `WebAccount.email` with `emailVerifiedAt`, exactly what the
+        // notification fanout has always required (see `deliverEmail`).
+        //
+        // `notificationPrefs` is the subscriber's own «Рассылки» switch. The
+        // fanout here used to bypass every switch: it wrote a pre-rendered row
+        // straight into the feed and mailed the address on file, so a customer
+        // who had turned broadcasts off still got both.
+        select: {
+          telegramId: true,
+          notificationPrefs: true,
+          webAccount: { select: { email: true, emailVerifiedAt: true } },
+        },
       });
       if (!user) {
         await this.markFailed(message.id, 'User not found');
         failed++;
         continue;
       }
+
+      /**
+       * «Рассылки» is OFF for this subscriber.
+       *
+       * The cabinet feed row is still written below, exactly like every other
+       * switch in `SUBSCRIBER_MUTABLE_NOTIFICATION_TYPES`: the switch means
+       * "stop pushing this at me", not "hide it". What stops are the two legs
+       * that reach OUT — the Telegram DM and the letter.
+       */
+      const wantsBroadcasts = isSubscriberNotificationEnabled(user.notificationPrefs, 'broadcast');
 
       // ── Additive channel: email ──────────────────────────────────────
       //
@@ -923,12 +1161,34 @@ export class BroadcastDeliveryService {
       // different transport with a different failure, and cutting it along with
       // Telegram left healthy mail unsent for the rest of every batch.
       //
-      // Still best-effort for the message's own SENT/FAILED verdict — the app
-      // fanout below decides that — but the attempt is now COUNTED, so an
+      // Only a VERIFIED address, and only while the subscriber has not turned
+      // «Рассылки» off. Best-effort for the message's own SENT/FAILED verdict —
+      // the app fanout below decides that — but the attempt is COUNTED, so an
       // operator can tell "no mail was sent" from "mail was sent".
-      const emailAddress = user.email ?? user.webAccount?.email ?? null;
-      if (emailEnabled && emailAddress && this.emailDeliveryService) {
-        emailAttempted++;
+      // ── A LETTER IS COUNTED ONCE PER RECIPIENT PER BROADCAST ─────────────
+      //
+      // The attempt tally is per batch and per recipient; the broadcast's own
+      // `emailAttempted` is written from it by `recordEmailAttempts`, because an
+      // email attempt leaves no row of its own to count later. (Whether a
+      // letter was DELIVERED is a separate fact, written by the mail worker
+      // once SMTP accepts it.) The same recipient CAN come back — the batch
+      // job's own retry after a relay timeout, or the operator's "retry failed"
+      // — and his letter has already been queued with a stable key
+      // (`dedupeKey: broadcast:<message id>`), which the mail queue collapses.
+      // Counting it again would report 50 letters to a 25-person audience,
+      // which is the one thing a counter must not do.
+      //
+      // The feed row written on an earlier pass is the proof. It is written
+      // BEFORE the Telegram leg and after this one, so a row that already has
+      // it has already been through the email leg.
+      const feedRowExists = messagesWithFeedRow.has(message.id);
+      const emailAddress = verifiedEmailOf(user);
+      const unsubscribeUrl =
+        emailEnabled && emailAddress !== null
+          ? this.broadcastUnsubscribeUrl(message.userId)
+          : null;
+      if (emailEnabled && emailSmtpEnabled && wantsBroadcasts && emailAddress !== null && this.emailDeliveryService) {
+        if (!feedRowExists) emailAttempted++;
         try {
           await this.emailDeliveryService.send({
             to: emailAddress,
@@ -937,15 +1197,23 @@ export class BroadcastDeliveryService {
             variables: {},
             // RAW text for the HTML part: the shortcodes have to survive as far
             // as the image substitution, which runs after the sanitiser.
-            rawHtml: renderBroadcastEmailHtml(title, text, emailEmoji),
-            text: renderBroadcastEmailText(emailTitle, emailBody),
+            rawHtml: renderBroadcastEmailHtml(title, text, emailEmoji, unsubscribeUrl),
+            text: renderBroadcastEmailText(emailTitle, emailBody, unsubscribeUrl),
+            // The mailbox's own «Отписаться» control, when there is an address
+            // to point it at.
+            ...(unsubscribeUrl === null ? {} : { headers: unsubscribeHeaders(unsubscribeUrl) }),
             // One letter per recipient per broadcast, whatever happens to the
             // batch job. The message row id is stable across every retry,
             // resume and "retry failed" press — the same property the relay
             // key relies on for the Telegram leg.
             dedupeKey: `broadcast:${message.id}`,
+            // For the ONE thing this batch cannot know: whether SMTP took the
+            // letter. The worker records that on the broadcast when it does
+            // (`Broadcast.emailSent`), so «писем: отправлено N из M» means
+            // delivered, not queued.
+            broadcastId,
           });
-          emailSent++;
+          if (!feedRowExists) emailSent++;
         } catch (err: unknown) {
           this.logger.warn(
             `Broadcast email failed for ${message.userId}: ${
@@ -975,7 +1243,7 @@ export class BroadcastDeliveryService {
       // stand in for it and could not: `retryBatch` clears the field, so an
       // operator pressing "retry failed" made every already-delivered feed row
       // look absent and minted a second one — every press, one duplicate.
-      const feedRowExists = messagesWithFeedRow.has(message.id);
+      // `feedRowExists` is read above the email leg, which counts on it.
       let feedOk = feedRowExists;
       if (!feedRowExists) {
         try {
@@ -1007,6 +1275,33 @@ export class BroadcastDeliveryService {
             }`,
           );
         }
+      }
+
+      // ── «РАССЫЛКИ» OFF: NOTHING LEAVES THIS BUILDING ─────────────────────
+      //
+      // Handled BEFORE the Telegram verdict, because a MEDIA broadcast with no
+      // Telegram leg is recorded as FAILED ('no Telegram account: media cannot
+      // be delivered') and would then sit in the retry button for ever — for
+      // somebody who asked, in the cabinet, to stop receiving broadcasts. The
+      // feed row above is the delivery; `errorMessage` says why nothing else
+      // happened, so the operator sees a reason instead of a mystery.
+      if (!wantsBroadcasts) {
+        if (feedOk) {
+          await this.prismaService.broadcastMessage.update({
+            where: { id: message.id },
+            data: {
+              status: BroadcastMessageStatus.SENT,
+              telegramMessageId: null,
+              sentAt: new Date(),
+              errorMessage: 'broadcasts_opted_out',
+            },
+          });
+          sent++;
+        } else {
+          await this.markFailed(message.id, 'Delivery failed on all channels');
+          failed++;
+        }
+        continue;
       }
 
       // Media Telegram delivery, in one of two shapes: the relay (a cabinet that
@@ -1047,7 +1342,7 @@ export class BroadcastDeliveryService {
               text: telegramText,
               mediaType: mediaType ?? 'none',
               mediaFileId,
-              parseMode,
+              parseMode: captionParseMode,
               ...(menuButton ? { replyMarkup: buildMenuInlineKeyboard() } : {}),
             });
             mediaOk = result.ok;
@@ -1645,7 +1940,7 @@ export class BroadcastDeliveryService {
     // A text broadcast is always sent as HTML, so its edit renders custom emoji
     // as `<tg-emoji>` tags too; a media caption follows whatever the operator
     // chose. Same split as `deliverBatch`.
-    const rendersHtml = isMedia ? parseMode === 'HTML' : true;
+    const rendersHtml = isMedia ? parseMode !== 'MarkdownV2' : true;
     const telegramText = await this.composeTelegram(title, newText, rendersHtml);
 
     const messages = await this.prismaService.broadcastMessage.findMany({
@@ -1688,7 +1983,9 @@ export class BroadcastDeliveryService {
       // a transport default leak into the stored payload.
       if (isMedia) {
         body.caption = telegramText;
-        if (parseMode) body.parse_mode = parseMode;
+        // Only what the operator asked for: an absent / `none` mode is a plain
+        // caption, and a legacy stored MarkdownV2 keeps that mode.
+        if (parseMode === 'HTML' || parseMode === 'MarkdownV2') body.parse_mode = parseMode;
       } else {
         body.text = telegramText;
         body.parse_mode = 'HTML';
@@ -1946,7 +2243,13 @@ export class BroadcastDeliveryService {
     broadcastId: string,
     messageIds: string[],
     options?: { readonly isFinalAttempt?: boolean },
-  ): Promise<{ sent: number; failed: number; unresolved: number }> {
+  ): Promise<{
+    sent: number;
+    failed: number;
+    unresolved: number;
+    emailAttempted: number;
+    emailSent: number;
+  }> {
     // Reset failed messages back to PENDING
     await this.prismaService.broadcastMessage.updateMany({
       where: { id: { in: messageIds }, broadcastId, status: 'FAILED' },
@@ -1960,6 +2263,40 @@ export class BroadcastDeliveryService {
   // ═══════════════════════════════════════════════════════════════════════════
   //  FINALIZATION
   // ═══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Add one batch's email ATTEMPT tally to the broadcast's stored counters.
+   *
+   * Only attempts: whether a letter was actually delivered is decided later, by
+   * the mail worker, and written by the mail path itself
+   * (`EmailDeliveryService` increments `Broadcast.emailSent` on SMTP acceptance).
+   * Counting a delivery here would make the column say "sent" the moment the
+   * queue took the job — the defect this face of the counter exists to remove.
+   *
+   * `increment`, not `set`: two batches of the same broadcast run concurrently
+   * (processor concurrency 2) and a read-then-write would lose one of them.
+   * Zero is not written at all — a batch that mailed nobody has nothing to add.
+   *
+   * Never throws. This is bookkeeping AFTER the recipients' rows are settled, so
+   * letting a counter write fail the job would make BullMQ re-run a batch that
+   * has nothing left to deliver and, on the final attempt, could turn a finished
+   * broadcast into a failure over a number on a screen.
+   */
+  public async recordEmailAttempts(broadcastId: string, attempted: number): Promise<void> {
+    const attempts = Number.isFinite(attempted) ? Math.max(0, Math.trunc(attempted)) : 0;
+    if (attempts === 0) return;
+    try {
+      await this.prismaService.broadcast.update({
+        where: { id: broadcastId },
+        data: { emailAttempted: { increment: attempts } },
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Broadcast ${broadcastId}: email attempts not recorded (attempted=${attempts}): ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
 
   /** Check if all messages processed; if so, mark broadcast COMPLETED. */
   public async checkAndFinalize(broadcastId: string): Promise<void> {
@@ -2524,8 +2861,70 @@ export class BroadcastDeliveryService {
       where,
       select: { id: true },
     });
-    return users.map((u) => u.id);
+    // ── SUBSCRIBER «Рассылки» OPT-OUT ──────────────────────────────────────
+    //
+    // Read as its own — tiny — query and subtracted here. Expressing it as a
+    // `NOT` on the JSON path instead would empty the whole audience: the
+    // comparison is NULL for every user whose `notificationPrefs` is null or
+    // has no `broadcast` key, and NULL in a WHERE means "not matched", so the
+    // NOT would drop them all.
+    const optedOutRows = await this.prismaService.user.findMany({
+      where: { notificationPrefs: { path: ['broadcast'], equals: false } },
+      select: { id: true },
+    });
+    if (optedOutRows.length === 0) return users.map((u) => u.id);
+    const optedOut = new Set(optedOutRows.map((row) => row.id));
+    return users.map((u) => u.id).filter((id) => !optedOut.has(id));
   }
+}
+
+/**
+ * The `parse_mode` a media caption actually goes out with.
+ *
+ * The default is HTML (`'HTML'`), which is what the compose form promises and
+ * what the operator chooses there; `'none'` — an explicit "no markup" — and an
+ * absent value both mean the caption is sent unformatted, which is what every
+ * draft written before the switch existed asked for and what a caption
+ * carrying a bare `<` or `&` NEEDS (Telegram refuses an unparseable HTML
+ * message, once per recipient). `MarkdownV2` is a legacy stored value the DTO
+ * no longer accepts; it keeps the mode it asked for.
+ */
+function captionParseModeOf(
+  hasMedia: boolean,
+  parseMode: string | undefined,
+): 'HTML' | 'MarkdownV2' | undefined {
+  if (!hasMedia) return undefined;
+  return parseMode === 'HTML' || parseMode === 'MarkdownV2' ? parseMode : undefined;
+}
+
+/**
+ * The address a broadcast may mail: the web account's, and only once it is
+ * verified.
+ *
+ * `User.email` is not a candidate. It has no verification column, so an
+ * imported or social sign-up address is unproven — and a broadcast is mass
+ * mail under the service's own name. This is the same rule the notification
+ * fanout has always applied (`UserNotificationsService.deliverEmail`).
+ */
+function verifiedEmailOf(user: {
+  readonly webAccount?: {
+    readonly email: string | null;
+    readonly emailVerifiedAt: Date | null;
+  } | null;
+}): string | null {
+  const account = user.webAccount;
+  if (account === null || account === undefined) return null;
+  if (account.email === null || account.emailVerifiedAt === null) return null;
+  const email = account.email.trim();
+  return email.length > 0 ? email : null;
+}
+
+/** The RFC 8058 declaration a mailbox provider reads for its own «Отписаться». */
+function unsubscribeHeaders(url: string): Record<string, string> {
+  return {
+    'List-Unsubscribe': `<${url}>`,
+    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+  };
 }
 
 function sleep(ms: number): Promise<void> {

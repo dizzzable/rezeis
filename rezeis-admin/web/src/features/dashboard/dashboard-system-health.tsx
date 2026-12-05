@@ -309,6 +309,31 @@ function ProcessMetrics({ health }: { readonly health: SystemHealthResponse }): 
         <span className="text-muted-foreground">PID</span>
         <span className="font-mono text-xs">{proc.pid}</span>
       </div>
+      {/* The worker is a SEPARATE container and has its own Redis heartbeat.
+          `kill -0 1` (its compose healthcheck) says only that PID 1 exists;
+          this says whether scheduled work — backups, reconciliation — is
+          actually running. Absent on reiwa's payload: no worker of ours. */}
+      {health.worker ? (
+        <div className="flex items-center justify-between text-sm" data-worker-heartbeat={health.worker.status}>
+          <span className="text-muted-foreground">{t('dashboardPage.systemHealth.worker')}</span>
+          <span
+            className={cn(
+              'font-mono text-xs',
+              health.worker.status === 'up' ? 'text-emerald-500' : 'text-destructive',
+            )}
+          >
+            {health.worker.lastTickSecondsAgo === null
+              ? t('dashboardPage.systemHealth.workerMissing')
+              : health.worker.status === 'up'
+                ? t('dashboardPage.systemHealth.workerLastTick', {
+                    seconds: health.worker.lastTickSecondsAgo,
+                  })
+                : t('dashboardPage.systemHealth.workerDown', {
+                    seconds: health.worker.lastTickSecondsAgo,
+                  })}
+          </span>
+        </div>
+      ) : null}
     </>
   )
 }

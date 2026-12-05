@@ -18,6 +18,7 @@ import {
   type UndeliveredRecord,
   type UndeliveredRecorder,
 } from './undelivered-record';
+import { processorWorkerRoleOptions } from '../../common/runtime/process-role.util';
 
 /**
  * The one place a `telegram.direct_undelivered` record becomes a system event.
@@ -100,7 +101,7 @@ export function telegramDirectBackoffStrategy(attemptsMade: number, _type?: stri
  * operator card was a `logger.warn` in an in-memory ring buffer that a restart
  * erases.
  */
-@Processor(TELEGRAM_DIRECT_QUEUE, {
+@Processor(TELEGRAM_DIRECT_QUEUE, { ...processorWorkerRoleOptions(),
   concurrency: TELEGRAM_DIRECT_CONCURRENCY,
   settings: { backoffStrategy: telegramDirectBackoffStrategy },
 })

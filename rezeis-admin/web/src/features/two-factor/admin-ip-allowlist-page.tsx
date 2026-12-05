@@ -1,10 +1,18 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Trash2, Plus, ShieldOff, ShieldCheck } from 'lucide-react'
+import { Loader2, Trash2, Plus, ShieldOff, ShieldCheck, AlertTriangle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -46,6 +54,15 @@ export default function AdminIpAllowlistPage({ embedded = false }: AdminIpAllowl
   const [address, setAddress] = useState('')
   const [label, setLabel] = useState('')
   const [error, setError] = useState<string | null>(null)
+  /**
+   * The first entry switches the allowlist ON for every admin, so it is the one
+   * save that can lock the operator out of the panel. Held here until the
+   * dialog below confirms it; no other entry asks.
+   */
+  const [pendingFirstEntry, setPendingFirstEntry] = useState<{
+    readonly address: string
+    readonly label: string
+  } | null>(null)
 
   const createMutation = useMutation({
     mutationFn: createAdminIpAllowlistEntry,
@@ -106,6 +123,19 @@ export default function AdminIpAllowlistPage({ embedded = false }: AdminIpAllowl
             </>
           )}
         </CardContent>
+        {/* The operator's own address. The class comment above has promised
+            this since the page was written and the response carried no field
+            to render — the first active entry would otherwise lock the person
+            filling the form out of their own panel. */}
+        <CardContent className="border-t pt-3">
+          <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span>{t('ipAllowlistPage.yourIp')}</span>
+            <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
+              {data.clientIp ?? t('ipAllowlistPage.yourIpUnknown')}
+            </code>
+            <span>{t('ipAllowlistPage.yourIpHint')}</span>
+          </p>
+        </CardContent>
       </Card>
 
       <Card>
@@ -119,7 +149,13 @@ export default function AdminIpAllowlistPage({ embedded = false }: AdminIpAllowl
             onSubmit={(e) => {
               e.preventDefault()
               if (!address.trim()) return
-              createMutation.mutate({ address: address.trim(), label: label.trim() })
+              const payload = { address: address.trim(), label: label.trim() }
+              // First active entry turns the allowlist on for everyone: ask.
+              if (!allowlistActive) {
+                setPendingFirstEntry(payload)
+                return
+              }
+              createMutation.mutate(payload)
             }}
           >
             <div className="flex-1 min-w-[200px] space-y-2">
@@ -206,6 +242,48 @@ export default function AdminIpAllowlistPage({ embedded = false }: AdminIpAllowl
           )}
         </CardContent>
       </Card>
+
+      <Dialog
+        open={pendingFirstEntry !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingFirstEntry(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 text-amber-600" />
+              {t('ipAllowlistPage.firstEntry.title')}
+            </DialogTitle>
+            <DialogDescription>{t('ipAllowlistPage.firstEntry.description')}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 rounded-md border bg-muted/40 p-3 text-sm">
+            <p className="font-mono">{pendingFirstEntry?.address}</p>
+            <p className="text-xs text-muted-foreground">
+              {t('ipAllowlistPage.yourIp')}: {data.clientIp ?? t('ipAllowlistPage.yourIpUnknown')}
+            </p>
+            {data.clientIp === null || data.clientIp === undefined ? (
+              <p className="text-xs text-destructive">{t('ipAllowlistPage.firstEntry.noClientIp')}</p>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" type="button" onClick={() => setPendingFirstEntry(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                const payload = pendingFirstEntry
+                setPendingFirstEntry(null)
+                if (payload) createMutation.mutate(payload)
+              }}
+              disabled={createMutation.isPending}
+            >
+              {t('ipAllowlistPage.firstEntry.confirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

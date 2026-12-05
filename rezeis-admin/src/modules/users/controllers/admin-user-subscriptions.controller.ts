@@ -40,6 +40,7 @@ import {
   SubscriptionStatus,
   SyncAction,
   SyncJobStatus,
+  TrialClaimStatus,
 } from '@prisma/client';
 import { Request } from 'express';
 
@@ -90,6 +91,7 @@ import {
   stampRemnawaveProfileFacts,
 } from '../../remnawave/utils/remnawave-profile-facts.util';
 import { selectGrantableTrialPlan } from '../../subscriptions/services/grantable-trial-plan.util';
+import { countCommittedTrialClaimUnits } from '../../subscriptions/services/trial-claim-ledger.util';
 import type {
   PlanInheritedLimitKey,
   QuantityLimits,
@@ -105,9 +107,11 @@ import type { AlignTailOptions } from '../../add-on-entitlements/services/subscr
 import { numericColumnsFromProjection } from '../../plans/migrations/plan-migration-compute.util';
 import { SubscriptionDeletionService } from '../../subscriptions/services/subscription-deletion.service';
 import { SubscriptionMutationsService } from '../../subscriptions/services/subscription-mutations.service';
+import { SubscriptionQuoteService } from '../../subscriptions/services/subscription-quote.service';
 import { SystemEventsService, EVENT_TYPES } from '../../../common/services/system-events.service';
 import { planNamesMetadata } from '../../../common/utils/plan-snapshot.util';
 import { buildPlanSnapshot } from '../utils/plan-snapshot.util';
+import { GiveSubscriptionDto } from '../dto/give-subscription.dto';
 import { PLAN_ASSIGNMENT_REFUSAL_CODES } from './plan-assignment-refusals';
 import type { SubscriptionSyncPanelLimits, SubscriptionSyncReadback } from './subscription-sync-readback';
 import { SUBSCRIPTION_SYNC_REFUSAL_CODES } from './subscription-sync-refusals';
@@ -524,6 +528,19 @@ export class AdminUserSubscriptionsController {
     private readonly subscriptionDeletionService: SubscriptionDeletionService,
     private readonly subscriptionMutationsService: SubscriptionMutationsService,
     private readonly subscriptionTermHooks: SubscriptionTermHooksService,
+    /**
+     * The customer's own subscription cap, read from the service that answers
+     * the cabinet's action policy — so the cap the operator is refused against
+     * and the cap the customer is shown are one number, not two.
+     *
+     * OPTIONAL IN THE TYPE ONLY. Nest injects it (`UsersModule` imports
+     * `SubscriptionsModule`, which exports it, and a missing provider fails at
+     * boot); the `?` exists so the dozen specs that construct this controller
+     * with the seven arguments it had before the cap check still compile —
+     * making it required rewrote other slices' test files for a field they do
+     * not exercise.
+     */
+    private readonly subscriptionQuoteService?: SubscriptionQuoteService,
   ) {}
 
   // ── Subscription Mutations ─────────────────────────────────────────────
@@ -1741,7 +1758,7 @@ export class AdminUserSubscriptionsController {
   @RequirePermission('subscriptions', 'create')
   public async giveSubscription(
     @Param('telegramId') telegramId: string,
-    @Body() body: { planId: string; durationDays: number; isTrial?: boolean },
+    @Body() body: GiveSubscriptionDto,
     @CurrentAdmin() admin: CurrentAdminInterface,
     @Req() req: Request,
   ) {
@@ -1767,6 +1784,33 @@ export class AdminUserSubscriptionsController {
         isTrial: true,
       });
       return subscription;
+    }
+
+    // ── THE CAP THE CUSTOMER IS TOLD ABOUT ────────────────────────────────
+    //
+    // `User.maxSubscriptions` drives the action policy the cabinet shows and the
+    // checkout's own guard (`SubscriptionQuoteService.getSubscriptionCapacity`),
+    // so a customer is refused a fourth subscription at checkout. This button
+    // ignored it entirely: an operator could hand out a fifth one, and the
+    // cabinet then told the customer they had reached a limit they plainly had
+    // not. Same count, same ceiling, one function — and an explicit
+    // `confirmAboveLimit` for the cases where exceeding it IS the point (a
+    // good-will extra subscription), so the refusal can be overridden on
+    // purpose rather than by not having a check.
+    if (body.confirmAboveLimit !== true) {
+      const capacity = await this.subscriptionQuoteService?.getSubscriptionCapacity(user.id);
+      if (capacity !== undefined && !capacity.capacityAvailable) {
+        throw new ConflictException({
+          statusCode: HttpStatus.CONFLICT,
+          code: 'SUBSCRIPTION_LIMIT_REACHED',
+          message:
+            `The customer already has ${capacity.activeSubscriptionCount} of ` +
+            `${capacity.effectiveMaxSubscriptions} allowed subscriptions. ` +
+            'Confirm to grant one above the limit.',
+          activeSubscriptionCount: capacity.activeSubscriptionCount,
+          maxSubscriptions: capacity.effectiveMaxSubscriptions,
+        });
+      }
     }
 
     const startedAt = new Date();
@@ -1855,6 +1899,121 @@ export class AdminUserSubscriptionsController {
     });
 
     return subscription;
+  }
+
+  // ── Trial claim ledger ──────────────────────────────────────────────────
+
+  /**
+   * «Пробные попытки» — the trial quota the panel never showed.
+   *
+   * `TrialClaim` is what actually decides whether «Выдать триал» works: the
+   * grant counts CONSUMED and unresolved RESERVED units against the plan's
+   * `maxClaims`. When the counter was full the button answered a refusal
+   * naming no way out — the operator could neither see what had consumed the
+   * quota (a paid trial abandoned mid-checkout counts, because its reservation
+   * is still live) nor clear a stale one.
+   *
+   * `committedUnits` is counted by the same function the grant path uses, so
+   * the number on the card and the number that decides the next refusal are one
+   * number.
+   */
+  @Get(':telegramId/trial-claims')
+  @RequirePermission('subscriptions', 'view')
+  public async listTrialClaims(@Param('telegramId') telegramId: string) {
+    const user = await this.findUserByTelegramId(telegramId);
+    const [claims, committedUnits] = await Promise.all([
+      this.prismaService.trialClaim.findMany({
+        where: { userId: user.id },
+        orderBy: [{ reservedAt: 'desc' }, { id: 'desc' }],
+        take: 100,
+        select: {
+          id: true,
+          planId: true,
+          status: true,
+          source: true,
+          units: true,
+          reservedAt: true,
+          consumedAt: true,
+          releasedAt: true,
+          releaseReason: true,
+          subscriptionId: true,
+          transactionId: true,
+        },
+      }),
+      countCommittedTrialClaimUnits(this.prismaService, user.id),
+    ]);
+    return {
+      committedUnits,
+      claims: claims.map((claim) => ({
+        id: claim.id,
+        planId: claim.planId,
+        status: claim.status,
+        source: claim.source,
+        units: claim.units,
+        reservedAt: claim.reservedAt?.toISOString() ?? null,
+        consumedAt: claim.consumedAt?.toISOString() ?? null,
+        releasedAt: claim.releasedAt?.toISOString() ?? null,
+        releaseReason: claim.releaseReason,
+        subscriptionId: claim.subscriptionId,
+        transactionId: claim.transactionId,
+      })),
+    };
+  }
+
+  /**
+   * Clears one unresolved trial reservation — the only honest "reset".
+   *
+   * A CONSUMED claim is history and stays: it records a trial the customer
+   * actually received, and rewriting it would both lie in the trail and hand out
+   * a second free trial by erasing the evidence of the first. A RESERVED claim
+   * is an attempt that never completed — an abandoned checkout holds the quota
+   * for as long as its draft lives — and releasing it changes no history: the
+   * claim row stays with `releasedAt` set and a reason, and the payment path
+   * revives it by itself if that draft is ever paid
+   * (`consumePaidTrialClaim` handles a RELEASED row).
+   */
+  @Post(':telegramId/trial-claims/:claimId/release')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('subscriptions', 'edit')
+  public async releaseTrialClaim(
+    @Param('telegramId') telegramId: string,
+    @Param('claimId') claimId: string,
+    @CurrentAdmin() admin: CurrentAdminInterface,
+    @Req() req: Request,
+  ) {
+    const user = await this.findUserByTelegramId(telegramId);
+    const claim = await this.prismaService.trialClaim.findFirst({
+      where: { id: claimId, userId: user.id },
+      select: { id: true, status: true },
+    });
+    if (claim === null) throw new NotFoundException('Trial claim not found');
+    if (claim.status !== TrialClaimStatus.RESERVED) {
+      throw new BadRequestException(
+        'Only an unresolved trial reservation can be released — a consumed trial is history',
+      );
+    }
+    const released = await this.prismaService.trialClaim.update({
+      where: { id: claim.id },
+      data: {
+        status: TrialClaimStatus.RELEASED,
+        releasedAt: new Date(),
+        releaseReason: 'admin_release',
+      },
+      select: { id: true, status: true, releasedAt: true, releaseReason: true },
+    });
+    await this.auditLog(admin, req, 'user.trial_claim.released', {
+      userId: user.id,
+      claimId: released.id,
+      previousStatus: claim.status,
+      releaseReason: released.releaseReason,
+    });
+    return {
+      id: released.id,
+      status: released.status,
+      releasedAt: released.releasedAt?.toISOString() ?? null,
+      releaseReason: released.releaseReason,
+      committedUnits: await countCommittedTrialClaimUnits(this.prismaService, user.id),
+    };
   }
 
   // ── Mass sync ──────────────────────────────────────────────────────────

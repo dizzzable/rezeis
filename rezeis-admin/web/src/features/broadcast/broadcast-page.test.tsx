@@ -6,6 +6,7 @@ import { usePermissionStore } from '@/features/rbac'
 import { api } from '@/lib/api'
 import { loadFeatureBundle } from '@/i18n/i18n'
 import { renderWithProviders } from '@/test/test-utils'
+import { emojiStudioPayload, packsPayload } from '@/features/custom-emoji/emoji-catalog.fixtures'
 import BroadcastPage from './broadcast-page'
 
 describe('BroadcastPage create form validation', () => {
@@ -124,6 +125,10 @@ describe('BroadcastPage create form validation', () => {
           text: 'Hello subscribers',
           mediaType: 'photo',
           mediaFileId: 'https://cdn.example.com/banner.jpg',
+          // The caption format is always sent now: HTML by default, which is
+          // what the compose hint promises. Before it existed the form sent no
+          // format at all and Telegram printed `<b>` as literal tags.
+          parseMode: 'HTML',
           emailEnabled: false,
           telegramChannelChatId: '',
           // «Кнопка «Меню» под постом» is on for a new broadcast.
@@ -268,5 +273,175 @@ describe('BroadcastPage create form validation', () => {
     await waitFor(() => {
       expect(deleteSpy).toHaveBeenCalledWith('/admin/broadcast/broadcast-1')
     })
+  })
+
+  it('offers an explicit test recipient, a caption format and a Telegram-shaped preview', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      if (path === '/admin/broadcast/drafts') return { data: [] }
+      if (path === '/admin/custom-emoji/packs') return packsPayload([])
+      if (path === '/admin/bot-config/emoji-studio') return emojiStudioPayload(true)
+      return { data: {} }
+    })
+    const postSpy = vi.spyOn(api, 'post').mockImplementation(async (path: string) => {
+      if (path === '/admin/broadcast/drafts') return { data: { id: 'broadcast-1' } }
+      if (path.endsWith('/test')) return { data: { addressed: true, draftRemoved: true } }
+      return { data: {} }
+    })
+    await loadFeatureBundle('broadcast')
+
+    renderWithProviders(<BroadcastPage />)
+
+    await user.click(screen.getByRole('button', { name: 'New broadcast' }))
+    await user.type(screen.getByPlaceholderText(/Enter your message here/), 'Hello <b>bold</b>')
+
+    // The preview draws the markup the way Telegram does — the tags must not be
+    // readable as characters on the screen checked before a send.
+    const previewLabel = await screen.findByText('Preview — as in Telegram')
+    const bubble = previewLabel.nextElementSibling as HTMLElement
+    await waitFor(() => expect(within(bubble).getByText('bold')).toHaveStyle({ fontWeight: '600' }))
+    expect(bubble.textContent).not.toContain('<b>')
+
+    // A media broadcast offers the caption format, HTML selected.
+    await user.click(screen.getByRole('button', { name: /Photo/ }))
+    expect(screen.getByRole('button', { name: 'HTML' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'No markup' })).toBeInTheDocument()
+
+    // …and the test send can go to the operator's own Telegram account.
+    await user.click(screen.getByRole('button', { name: 'URL' }))
+    await user.type(screen.getByPlaceholderText('https://example.com/Photo.jpg'), 'https://cdn.example.com/banner.jpg')
+    await user.type(screen.getByPlaceholderText('Telegram ID, e.g. 123456789'), '123456789')
+    await user.click(screen.getByRole('button', { name: 'Test (dev)' }))
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith('/admin/broadcast/broadcast-1/test', {
+        telegramId: '123456789',
+      })
+    })
+  })
+
+  it('shows «писем: отправлено N из M» for a broadcast with mail on', async () => {
+    // The email leg had no number of its own anywhere on this screen. «Отправлено»
+    // is the Telegram side, so a broadcast whose letters SMTP refused, and one
+    // whose SMTP was off entirely, both read as a clean send.
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      if (path === '/admin/broadcast/drafts') {
+        return {
+          data: [
+            {
+              id: 'broadcast-1',
+              audience: 'ALL',
+              status: 'COMPLETED',
+              successCount: 40,
+              totalCount: 40,
+              failedCount: 0,
+              emailAttempted: 40,
+              emailSent: 37,
+              payload: { emailEnabled: true },
+              createdAt: '2026-06-04T10:00:00.000Z',
+            },
+          ],
+        }
+      }
+      return { data: {} }
+    })
+    await loadFeatureBundle('broadcast')
+
+    renderWithProviders(<BroadcastPage />)
+
+    expect(await screen.findByText('letters: 37 of 40 sent')).toBeInTheDocument()
+  })
+
+  it('shows the zero when mail was asked for but nothing was attempted', async () => {
+    // SMTP switched off is the state this number exists to make visible: the
+    // draft asked for mail, the panel completed, and no letter left.
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      if (path === '/admin/broadcast/drafts') {
+        return {
+          data: [
+            {
+              id: 'broadcast-1',
+              audience: 'ALL',
+              status: 'COMPLETED',
+              successCount: 40,
+              totalCount: 40,
+              failedCount: 0,
+              emailAttempted: 0,
+              emailSent: 0,
+              payload: { emailEnabled: true },
+              createdAt: '2026-06-04T10:00:00.000Z',
+            },
+          ],
+        }
+      }
+      return { data: {} }
+    })
+    await loadFeatureBundle('broadcast')
+
+    renderWithProviders(<BroadcastPage />)
+
+    expect(await screen.findByText('letters: 0 of 0 sent')).toBeInTheDocument()
+  })
+
+  it('shows no email line for a broadcast that never asked for mail', async () => {
+    // A Telegram-only broadcast must not grow a «letters: 0 of 0» line that
+    // reads like a failed email channel.
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      if (path === '/admin/broadcast/drafts') {
+        return {
+          data: [
+            {
+              id: 'broadcast-1',
+              audience: 'ALL',
+              status: 'COMPLETED',
+              successCount: 5,
+              totalCount: 5,
+              failedCount: 0,
+              emailAttempted: 0,
+              emailSent: 0,
+              payload: { emailEnabled: false },
+              createdAt: '2026-06-04T10:00:00.000Z',
+            },
+          ],
+        }
+      }
+      return { data: {} }
+    })
+    await loadFeatureBundle('broadcast')
+
+    renderWithProviders(<BroadcastPage />)
+
+    expect(await screen.findByText('broadcast-1')).toBeInTheDocument()
+    expect(screen.queryByText(/letters:/)).not.toBeInTheDocument()
+  })
+
+  it('shows no email line when the API predates the counters', async () => {
+    // An older panel API answers without either field; inventing «0 of 0»
+    // would claim letters were not sent by a server that never counted them.
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      if (path === '/admin/broadcast/drafts') {
+        return {
+          data: [
+            {
+              id: 'broadcast-1',
+              audience: 'ALL',
+              status: 'COMPLETED',
+              successCount: 5,
+              totalCount: 5,
+              failedCount: 0,
+              payload: { emailEnabled: true },
+              createdAt: '2026-06-04T10:00:00.000Z',
+            },
+          ],
+        }
+      }
+      return { data: {} }
+    })
+    await loadFeatureBundle('broadcast')
+
+    renderWithProviders(<BroadcastPage />)
+
+    expect(await screen.findByText('broadcast-1')).toBeInTheDocument()
+    expect(screen.queryByText(/letters:/)).not.toBeInTheDocument()
   })
 })

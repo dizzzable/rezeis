@@ -14,6 +14,9 @@ export const en = {
     search: 'Search…',
     administrator: 'Administrator',
     signOut: 'Sign out',
+    signOutAll: 'Sign out everywhere',
+    signOutAllSuccess: 'Sessions on other devices were ended',
+    signOutAllFailed: 'Could not end the other sessions',
     telegramAria: 'Open Telegram channel',
     topbarLandmark: 'Admin toolbar',
     accountMenu: 'Admin account menu',
@@ -2017,6 +2020,36 @@ export const en = {
     createCode: 'Create code',
     createFirst: 'Create first code',
     createTitle: 'Create promocode',
+    editTitle: 'Edit promocode',
+    editHint:
+      'Editing {{code}}: the term, activation limit, rewards and plan binding change in place — the code itself stays the same.',
+    updated: 'Promocode saved',
+    updateFailed: 'Failed to save promocode',
+    activationsTitle: 'Activations',
+    activationsHint: 'Who redeemed this code, and when',
+    activationsEmpty: 'Nobody has redeemed this code yet',
+    activationsFailed: 'Failed to load the activation history',
+    activationsCount: 'Total activations: {{count}}',
+    activationsTelegram: 'Telegram',
+    applyNeedsSubscription:
+      'The code needs a specific subscription and the customer has several. Apply it from the subscription card.',
+    applyNeedsNewSubscription:
+      'The customer has no eligible subscription and the code grants a new one. Give a subscription first, then apply the code.',
+    applyErrors: {
+      NOT_FOUND: 'No such promocode',
+      INACTIVE: 'The promocode is switched off',
+      EXPIRED: 'The promocode has expired',
+      DEPLETED: 'The promocode is used up',
+      ALREADY_ACTIVATED: 'This customer has already redeemed the code',
+      NOT_AVAILABLE_FOR_USER: 'The code is not available to this customer',
+      PLAN_NOT_ELIGIBLE: "The customer's plan does not accept this code",
+      SUBSCRIPTION_NOT_FOUND: 'Subscription not found',
+      SUBSCRIPTION_NOT_ACTIVE: 'The subscription is not active',
+      SUBSCRIPTION_FOREIGN: 'That subscription belongs to another customer',
+      NO_ELIGIBLE_SUBSCRIPTION: 'The customer has no eligible subscription',
+      REWARD_NOT_APPLICABLE: 'The reward could not be applied — check the code settings',
+      INTERNAL_ERROR: 'Internal error while applying the promocode',
+    },
     empty: 'No promocodes yet',
     created: 'Promocode created',
     createFailed: 'Failed to create',
@@ -2079,6 +2112,8 @@ export const en = {
     },
     aria: {
       toggleActive: 'Toggle promocode active state',
+      edit: 'Edit promocode',
+      activations: 'Promocode activation history',
       apply: 'Apply promocode to user',
       delete: 'Archive promocode',
     },
@@ -2196,7 +2231,7 @@ export const en = {
       usernameMin: 'Username must be at least 3 characters',
       passwordLabel: 'Password',
       passwordPlaceholder: 'Min 8 characters',
-      passwordMin: 'Password must be at least 8 characters',
+      passwordMin: 'Password must be at least 10 characters',
       confirmLabel: 'Confirm Password',
       confirmMismatch: 'Passwords do not match',
       submit: 'Create Account',
@@ -3298,6 +3333,9 @@ export const en = {
     addCurrency: 'Add currency',
     addCurrencyAria: 'Add currency to duration {{index}}',
     durationDaysAria: 'Duration {{index}} days',
+    durationActiveAria: 'Duration {{index}} is on sale',
+    durationActive: 'On sale',
+    durationRetired: 'Retired',
     removeDurationAria: 'Remove duration {{index}}',
     currencyAria: 'Duration {{duration}} price {{index}} currency',
     priceAria: 'Duration {{duration}} price {{index}} amount',
@@ -3522,6 +3560,13 @@ export const en = {
       INVITED: 'Invited',
       ALLOWED: 'Allowed',
     },
+    allowedTelegramIds: 'Available to (Telegram IDs)',
+    allowedTelegramIdsPlaceholder: '123456789\n987654321',
+    allowedTelegramIdsHint:
+      'One ID per line or comma-separated. Currently listed: {{count}}. With no list, nobody can redeem the code.',
+    allowedTelegramIdsRequired:
+      '«Allowed» is selected — add at least one Telegram ID, otherwise nobody can redeem the code.',
+    allowedTelegramIdsInvalid: 'A Telegram ID contains digits only.',
     lifetime: 'Lifetime (days)',
     lifetimeHint:
       'How many days the promo code itself stays valid after creation. -1 = never expires.',
@@ -3606,6 +3651,16 @@ export const en = {
     add: 'Add',
     entries: 'Entries ({{count}})',
     empty: 'No entries yet.',
+    yourIp: 'Your IP:',
+    yourIpUnknown: 'unknown',
+    yourIpHint: 'Include it before saving the first entry, or you will lock yourself out.',
+    firstEntry: {
+      title: 'This turns the allowlist on for everyone',
+      description:
+        'The first active entry switches the panel into allowlist mode: every request from an address not on the list will be refused, including yours if it is not covered.',
+      confirm: 'Enable the allowlist',
+      noClientIp: 'The server could not determine your address — add your IP manually.',
+    },
     columns: {
       address: 'Address',
       label: 'Label',
@@ -3758,10 +3813,14 @@ export const en = {
     },
     fields: {
       username: 'Username',
+      email: 'Email',
+      emailPlaceholder: 'admin@example.com',
+      emailHint:
+        'Optional. Used for OAuth email sign-in and for finding the administrator in the audit log.',
       displayName: 'Display name',
       displayNamePlaceholder: 'Optional, e.g. "John Doe"',
       password: 'Password',
-      passwordPlaceholder: 'Min. 8 characters',
+      passwordPlaceholder: 'Min. 10 characters',
       role: 'Role',
       status: 'Status',
       rbacRole: 'Access role (RBAC)',
@@ -4655,6 +4714,9 @@ export const en = {
     },
   },
   authProviders: {
+    signInUnavailable: 'Sign-in not implemented',
+    signInUnavailableHint:
+      'The provider can be configured in advance, but it cannot be enabled: signing in through it is not implemented yet. Only GitHub can sign an operator into the panel today.',
     providerDescriptions: {
       TELEGRAM: 'Telegram Login Widget (HMAC-SHA256)',
       GITHUB: 'GitHub OAuth2 (user:email scope)',
@@ -4757,6 +4819,7 @@ export const en = {
     creating: 'Creating…',
     dbOnly: 'DB only',
     full: 'Full',
+    assetsOnly: 'Files only',
     refresh: 'Refresh',
     stats: {
       total: 'Total backups',
@@ -4808,7 +4871,9 @@ export const en = {
       restoreFailed: 'Failed to start restore',
       uploadRestoreStarted: 'Restore from file enqueued',
       uploadRestoreFailed: 'Failed to restore from file',
-      uploadInvalidFile: 'Invalid file. Upload a .sql.gz backup',
+      uploadInvalidFile: 'Invalid file. Upload a .sql.gz or .tar.gz backup',
+      uploadAssetsNeedsPermission:
+        'A .tar.gz assets archive overwrites the server uploads and support-attachment volumes and requires the admins:edit permission.',
     },
     restore: 'Restore',
     restoreUpload: 'Restore from file',
@@ -4816,13 +4881,15 @@ export const en = {
       title: 'Restore database?',
       description:
         'Current data will be overwritten with backup data. This action is irreversible. We recommend creating a fresh backup before restoring.',
+      foreignWarning:
+        'The server cannot prove this archive was produced by this deployment. Restoring it needs a separate acknowledgement and the admins:edit permission.',
       cancel: 'Cancel',
       confirm: 'Restore',
     },
     uploadRestoreDialog: {
       title: 'Restore from uploaded file?',
       description:
-        'The database will be fully overwritten with the contents of "{{filename}}". This action is irreversible. We recommend creating a fresh backup before restoring.',
+        'The contents of "{{filename}}" will replace current data: the database for a .sql.gz, the files (images and attachments) for a .tar.gz. This action is irreversible. We recommend creating a fresh backup before restoring.',
       cancel: 'Cancel',
       confirm: 'Restore',
     },
@@ -4872,6 +4939,13 @@ export const en = {
     updateFailed: 'Failed to update add-on',
     deleted: 'Add-on deleted',
     deleteFailed: 'Failed to delete add-on',
+    archived: 'Add-on archived',
+    archiveFailed: 'Failed to archive add-on',
+    archivedBadge: 'Archived',
+    archiveConfirmTitle: 'Archive this add-on?',
+    archiveConfirmText:
+      'The add-on leaves the catalog and the cabinet but stays in the database: everyone who already bought it keeps the entitlement. It cannot be un-archived — only a new one can be created.',
+    archiveConfirm: 'Archive',
     deleteConfirmTitle: 'Delete add-on?',
     deleteConfirmText: 'This action cannot be undone. The add-on will be permanently deleted.',
     deleteConfirm: 'Delete',
@@ -4893,6 +4967,7 @@ export const en = {
     aria: {
       toggleActive: 'Toggle add-on active state',
       edit: 'Edit add-on',
+      archive: 'Archive add-on',
       delete: 'Delete add-on',
     },
     tabs: {
@@ -6028,9 +6103,13 @@ export const en = {
       },
       issued: 'Issued',
       pending: 'Pending',
+      revoked: 'Revoked',
       issueTitle: 'Issue reward',
       issueSuccess: 'Reward marked as issued',
       issueFailed: 'Failed to issue',
+      revokeTitle: 'Revoke reward',
+      revokeSuccess: 'Reward revoked',
+      revokeFailed: 'Failed to revoke the reward',
       bulkSelectAria: 'Select all rewards for issuing',
       bulkRowAria: 'Select reward',
       bulkIssueButton: 'Issue ({{count}})',
@@ -6572,6 +6651,7 @@ export const en = {
     subtitle: 'Admin actions and system events',
     tabs: {
       audit: 'Log',
+      loginAttempts: 'Sign-ins',
       systemEvents: 'System events',
       userEvents: 'User events',
       systemLogs: 'System logs',
@@ -6590,11 +6670,14 @@ export const en = {
       allKinds: 'All kinds',
       allActors: 'All actors',
       allTargets: 'All targets',
+      from: 'From',
+      to: 'To',
     },
     events: {
       title: 'Events',
       countShown: '{{count}} events shown',
       empty: 'No audit events found.',
+      exportTxt: 'Download .txt',
       columns: {
         time: 'Time',
         event: 'Event',
@@ -6612,6 +6695,27 @@ export const en = {
       payload: {
         show: 'Show',
         hide: 'Hide',
+      },
+    },
+    loginAttempts: {
+      title: 'Sign-in attempts',
+      subtitle: 'Successful and failed panel sign-ins: login, address, refusal reason',
+      empty: 'No sign-in attempts found.',
+      filters: {
+        loginPlaceholder: 'Login',
+        ipPlaceholder: 'IP address',
+        outcomePlaceholder: 'Outcome',
+        allOutcomes: 'All sign-ins',
+      },
+      outcome: {
+        success: 'Success',
+        failed: 'Refused',
+      },
+      columns: {
+        login: 'Login',
+        outcome: 'Outcome',
+        reason: 'Reason',
+        userAgent: 'Client',
       },
     },
     systemEvents: {

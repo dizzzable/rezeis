@@ -66,6 +66,8 @@ export interface PlanFormDraft {
   readonly cashbackPercent: string
   readonly durations: {
     readonly days: string
+    /** Whether this term is on sale. Off = retired, prices kept. */
+    readonly isActive: boolean
     /** Read under FIXED only, where empty means 0; dropped on submit under any other mode. */
     readonly cashbackPoints: string
     readonly prices: {
@@ -99,6 +101,8 @@ export interface PlanFormData {
   readonly cashbackPercent: number | null
   readonly durations: {
     days: number
+    /** Whether the term is sellable; `false` retires it without deleting its prices. */
+    isActive: boolean
     /** Set under FIXED only — `null` otherwise. */
     cashbackPoints: number | null
     prices: { currency: string; price: string }[]
@@ -145,6 +149,9 @@ export function createPlanFormSchema(messages: PlanFormValidationMessages) {
 
   const durationSchema = z.object({
     days: integerString({ min: 1, message: messages.durationDaysInvalid }),
+    // A term the operator switched off stays in the list with its prices;
+    // `PlanDuration.isActive` is what keeps it out of the catalog.
+    isActive: z.boolean(),
     cashbackPoints: z.string().trim(),
     prices: z.array(priceSchema).min(1, messages.priceRequired),
   })
@@ -263,6 +270,7 @@ export function createPlanFormSchema(messages: PlanFormValidationMessages) {
         cashbackPercent: values.cashbackMode === 'PERCENT' ? parseInteger(values.cashbackPercent) : null,
         durations: values.durations.map((duration) => ({
           days: parseInteger(duration.days),
+          isActive: duration.isActive,
           cashbackPoints:
             values.cashbackMode === 'FIXED' ? parseCashbackPoints(duration.cashbackPoints) : null,
           prices: duration.prices.map((price) => ({

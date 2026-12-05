@@ -73,6 +73,7 @@ import {
 import { ProfileSyncQueueService } from './profile-sync-queue.service';
 import { RemnawaveProfileNamingService } from './remnawave-profile-naming.service';
 import { readResetTrafficParts } from './traffic-reset-parts.util';
+import { processorWorkerRoleOptions } from '../../common/runtime/process-role.util';
 
 interface ProfileSyncJobData {
   readonly syncJobId: string;
@@ -105,7 +106,7 @@ interface ProfileSyncJobData {
  * panel answers to for NOBODY — see {@link ProfileSyncProcessor.handleDelete}
  * and `stale-panel-link.ts`.
  */
-@Processor(PROFILE_SYNC_QUEUE, { concurrency: PROFILE_SYNC_CONCURRENCY })
+@Processor(PROFILE_SYNC_QUEUE, { ...processorWorkerRoleOptions(), concurrency: PROFILE_SYNC_CONCURRENCY })
 export class ProfileSyncProcessor extends WorkerHost {
   private readonly logger = new Logger(ProfileSyncProcessor.name);
 

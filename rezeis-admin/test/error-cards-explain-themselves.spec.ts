@@ -137,8 +137,11 @@ describe('every ERROR card says why it matters and what to check next', () => {
     assert.equal(perFile('modules/profile-sync/profile-sync.processor.ts'), 5);
     // `this.systemEvents.error(…)`
     assert.equal(perFile('modules/broadcast/services/broadcast-reconciler.service.ts'), 2);
-    // `this.systemEventsService.error(…)` and `.emit({ severity: 'ERROR' })`
-    assert.equal(perFile('modules/backup/backup.processor.ts'), 3);
+    // `this.systemEventsService.error(…)` and `.emit({ severity: 'ERROR' })`.
+    // Four since the assets restore got its own failure path: a FULL backup's
+    // companion volume, and its standalone restore job, fail separately from
+    // the database restore and each carry their own `why`/`nextSteps`.
+    assert.equal(perFile('modules/backup/backup.processor.ts'), 4);
     // `this.systemEvents?.emit({ severity: cond ? 'ERROR' : 'WARNING' })`
     assert.equal(perFile('modules/push/services/web-push.service.ts'), 1);
     // `this.events.warn(EVENT_TYPES.REIWA_ERROR, …)` — an incident card at

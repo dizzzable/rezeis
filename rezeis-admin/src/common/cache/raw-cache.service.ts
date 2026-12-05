@@ -66,6 +66,28 @@ export class RawCacheService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * `SET … EX <ttl> NX`: claim a key, or report who already holds it.
+   *
+   * `'unavailable'` is deliberately distinct from `'exists'`: the cache being
+   * down must not be mistaken for "somebody else owns this", or a worker that
+   * boots before Redis would silently give up its schedules for ever. The
+   * caller decides what an unavailable cache means for its lease.
+   */
+  async setIfAbsent(
+    key: string,
+    value: unknown,
+    ttlSeconds?: number,
+  ): Promise<'set' | 'exists' | 'unavailable'> {
+    if (!this.isReady()) return 'unavailable';
+    const raw = JSON.stringify(value);
+    const result =
+      ttlSeconds !== undefined && ttlSeconds > 0
+        ? await this.redis.set(key, raw, 'EX', ttlSeconds, 'NX')
+        : await this.redis.set(key, raw, 'NX');
+    return result === 'OK' ? 'set' : 'exists';
+  }
+
+  /**
    * Reads a key and removes it in ONE step, so exactly one caller ever receives
    * its value — the primitive for single-use secrets such as bot sign-in tokens.
    *

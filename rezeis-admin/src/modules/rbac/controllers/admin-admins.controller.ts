@@ -23,6 +23,7 @@ import { Prisma, UserRole } from '@prisma/client';
 import { Request } from 'express';
 import {
   IsBoolean,
+  IsEmail,
   IsEnum,
   IsOptional,
   IsString,
@@ -42,6 +43,7 @@ import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
 import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.interface';
 import { PasswordHashService } from '../../auth/services/password-hash.service';
 import { loginPolicy } from '../../auth/utils/login-policy.util';
+import { passwordPolicy } from '../../auth/utils/password-policy.util';
 import { extractRequestMetadata } from '../../auth/utils/request-metadata.util';
 import { RequirePermission } from '../decorators/require-permission.decorator';
 import { RbacGuard } from '../guards/rbac.guard';
@@ -93,12 +95,24 @@ class CreateAdminDto {
   public readonly username!: string;
 
   @IsString()
-  @MinLength(8)
-  @MaxLength(128)
+  @MinLength(passwordPolicy.minLength)
+  @MaxLength(passwordPolicy.maxLength)
   public readonly password!: string;
 
   @IsEnum(ROLE_VALUES)
   public readonly role!: AssignableRole;
+
+  /**
+   * Optional email. Until it was accepted here, the only way an admin could
+   * ever have one was `bootstrapFirstAdmin` — and that refuses once any admin
+   * row exists. The column drives OAuth auto-linking
+   * (`oauth-login.service.ts`) and the audit actor search, so every admin
+   * created from the panel was invisible to both.
+   */
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(320)
+  public readonly email?: string;
 
   @IsOptional()
   @IsString()
@@ -124,8 +138,8 @@ class CreateAdminDto {
 class UpdateAdminDto {
   @IsOptional()
   @IsString()
-  @MinLength(8)
-  @MaxLength(128)
+  @MinLength(passwordPolicy.minLength)
+  @MaxLength(passwordPolicy.maxLength)
   public readonly password?: string;
 
   @IsOptional()
@@ -135,6 +149,12 @@ class UpdateAdminDto {
   @IsOptional()
   @IsBoolean()
   public readonly isActive?: boolean;
+
+  /** An empty string clears the email; anything else must be a valid address. */
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(320)
+  public readonly email?: string;
 
   @IsOptional()
   @IsString()
@@ -160,6 +180,7 @@ class UpdateAdminDto {
 interface AdminListItem {
   readonly id: string;
   readonly username: string;
+  readonly email: string | null;
   readonly name: string | null;
   readonly role: UserRole;
   readonly isActive: boolean;
@@ -175,6 +196,7 @@ interface AdminListItem {
 const adminProjection = Prisma.validator<Prisma.AdminUserSelect>()({
   id: true,
   login: true,
+  email: true,
   name: true,
   role: true,
   isActive: true,
@@ -207,6 +229,7 @@ function toApi(admin: AdminProjection): AdminListItem {
   return {
     id: admin.id,
     username: admin.login,
+    email: admin.email,
     name: admin.name,
     role: admin.role,
     isActive: admin.isActive,
@@ -327,6 +350,7 @@ export class AdminAdminsController {
       throw new BadRequestException('Invalid login');
     }
     const normalizedLogin = loginPolicy.normalizeLogin(sanitizedLogin);
+    const normalizedEmail = normalizeOptionalEmail(dto.email);
 
     const existing = await this.prismaService.adminUser.findUnique({
       where: { loginNormalized: normalizedLogin },
@@ -334,6 +358,15 @@ export class AdminAdminsController {
     });
     if (existing !== null) {
       throw new ConflictException('Admin with this login already exists');
+    }
+    if (normalizedEmail !== null) {
+      const existingEmail = await this.prismaService.adminUser.findUnique({
+        where: { email: normalizedEmail },
+        select: { id: true },
+      });
+      if (existingEmail !== null) {
+        throw new ConflictException('Admin with this email already exists');
+      }
     }
 
     const rbacRoleId = normalizeRoleId(dto.rbacRoleId);
@@ -349,6 +382,15 @@ export class AdminAdminsController {
       rbacRoleId,
     });
 
+    // Authority first, input second — the same order `update` uses. With the
+    // password check ahead of the grant check, an actor who may not mint a DEV
+    // was answered "Password is too common" instead of "Only a DEV administrator
+    // can grant the DEV role": a refusal by the wrong rail, and one that let the
+    // caller probe the policy with a request they may not make at all. The
+    // password is still validated before it is hashed (the refusal has to name
+    // the rule, not spend an Argon2 run).
+    assertAdminPassword(dto.password, [sanitizedLogin, normalizedLogin, normalizedEmail]);
+
     // ADMIN: `adminUser.create` below. Operator credential, operator cost —
     // this endpoint mints the accounts that hold every permission in the panel.
     const passwordHash = await this.passwordHashService.hashPassword({
@@ -360,6 +402,7 @@ export class AdminAdminsController {
       data: {
         login: sanitizedLogin,
         loginNormalized: normalizedLogin,
+        email: normalizedEmail,
         passwordHash,
         role: dto.role,
         name: dto.name?.trim() || null,
@@ -374,6 +417,7 @@ export class AdminAdminsController {
       login: created.login,
       role: created.role,
       rbacRoleId,
+      ...(created.email !== null ? { email: created.email } : {}),
     });
     return toApi(created);
   }
@@ -391,6 +435,9 @@ export class AdminAdminsController {
       where: { id: adminId },
       select: {
         id: true,
+        login: true,
+        loginNormalized: true,
+        email: true,
         role: true,
         isActive: true,
         rbacRoleId: true,
@@ -456,7 +503,27 @@ export class AdminAdminsController {
         data.rbacRole = { disconnect: true };
       }
     }
+    if (typeof dto.email === 'string') {
+      const normalizedEmail = normalizeOptionalEmail(dto.email);
+      if (normalizedEmail !== null) {
+        const existingEmail = await this.prismaService.adminUser.findUnique({
+          where: { email: normalizedEmail },
+          select: { id: true },
+        });
+        if (existingEmail !== null && existingEmail.id !== adminId) {
+          throw new ConflictException('Admin with this email already exists');
+        }
+      }
+      data.email = normalizedEmail;
+    }
     if (typeof dto.password === 'string' && dto.password.length > 0) {
+      assertAdminPassword(dto.password, [
+        target.login,
+        target.loginNormalized,
+        typeof dto.email === 'string'
+          ? normalizeOptionalEmail(dto.email)
+          : target.email,
+      ]);
       // ADMIN: same row as `create` — an operator's password, set by another
       // operator. Not a subscriber credential despite living beside the users
       // screens in the UI.
@@ -766,4 +833,27 @@ function normalizeRoleId(value: string | null | undefined): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+/** Trims and lower-cases an email; an empty string means "no email". */
+function normalizeOptionalEmail(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Applies the shared admin password policy to a credential this controller is
+ * about to hash. `create` and the password reset in `update` are the two
+ * operator-minted credential sites on this controller, and both went through
+ * `@MinLength(8)` alone before this.
+ */
+function assertAdminPassword(
+  password: string,
+  identifiers: readonly (string | null | undefined)[],
+): void {
+  const violations = passwordPolicy.validate({ password, identifiers });
+  if (violations.length > 0) {
+    throw new BadRequestException(violations[0]);
+  }
 }

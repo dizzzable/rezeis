@@ -1396,6 +1396,73 @@ describe('SubscriptionQuoteService', () => {
     });
   });
 
+  // ── A retired term is not for sale, and not quotable ──────────────────────
+  //
+  // `PlanDuration.isActive` is written by the plan editor now. The catalogue
+  // card drops such a term; a quote that still priced it would let the panel —
+  // and then the cabinet — buy a term an operator had switched off, which is
+  // the whole reason the flag exists instead of a delete. Both halves are
+  // pinned: the plan projection leaves the term out, and asking for it by its
+  // days is refused by name (`DURATION_NOT_AVAILABLE`) rather than priced.
+  it('leaves a retired term out of the quote and refuses it by name when asked for', async () => {
+    const planWithTerms = {
+      ...createPlan({ id: 'plan-1', availability: PlanAvailability.ALL }),
+      durations: [
+        {
+          id: 'term-retired',
+          planId: 'plan-1',
+          days: 7,
+          isActive: false,
+          prices: [
+            { id: 'price-retired', planDurationId: 'term-retired', currency: Currency.USD, price: { toString: () => '3' } },
+          ],
+        },
+        {
+          id: 'term-live',
+          planId: 'plan-1',
+          days: 30,
+          isActive: true,
+          prices: [
+            { id: 'price-live', planDurationId: 'term-live', currency: Currency.USD, price: { toString: () => '10' } },
+          ],
+        },
+      ],
+    };
+    const quoteFor = async (durationDays: number) => {
+      const service = createService({
+        user: createUser({ maxSubscriptions: 1 }),
+        subscriptions: [],
+        plans: [planWithTerms],
+      });
+      return service.getQuote({
+        userId: 'user-1',
+        purchaseType: PurchaseType.NEW,
+        planId: 'plan-1',
+        durationDays,
+        channel: PurchaseChannel.WEB,
+      });
+    };
+
+    const live = await quoteFor(30);
+    assert.equal(live.isEligible, true);
+    assert.equal(live.selectedDuration?.days, 30);
+    // One term in the projection, the one on sale: a picker built from it
+    // cannot offer the retired one at all.
+    assert.deepStrictEqual(
+      live.availablePlans.find((plan) => plan.id === 'plan-1')?.durations.map((duration) => duration.days),
+      [30],
+    );
+
+    const retired = await quoteFor(7);
+    assert.equal(retired.selectedDuration, null);
+    assert.equal(retired.price, null);
+    assert.equal(retired.isEligible, false);
+    assert.deepStrictEqual(
+      retired.warnings.map((warning) => warning.code),
+      ['DURATION_NOT_AVAILABLE'],
+    );
+  });
+
   it("keeps the trial offered while the buyer's own attempt is unpaid", async () => {
     // The reported bug: an abandoned checkout holds a RESERVED claim, the quota
     // counter treats RESERVED as spent, and the buyer was told the trial was
@@ -1945,6 +2012,13 @@ function createPlan(input: {
         id: `${input.id}-duration-1`,
         planId: input.id,
         days: 30,
+        // `PlanDuration.isActive` became meaningful when the plan editor learned
+        // to write it: the quote's plan projection and its duration selection
+        // now skip a retired term, exactly as the catalog card does. A fixture
+        // without the column is a term the quote cannot price — the column is
+        // NOT NULL with a default of ON in the database, so a real row always
+        // carries `true` here unless an operator switched that term off.
+        isActive: true,
         prices: [
           {
             id: `${input.id}-price-1`,

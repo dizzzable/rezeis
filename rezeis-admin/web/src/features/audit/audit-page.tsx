@@ -1,7 +1,7 @@
 import { Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ClipboardList, AlertCircle, ChevronDown, Filter, ScrollText, X, Activity, Bell, Download } from 'lucide-react';
+import { ClipboardList, AlertCircle, ChevronDown, Filter, ScrollText, X, Activity, Bell, Download, LogIn } from 'lucide-react';
 import { api } from '@/lib/api';
 import { formatDateTime, cn, truncate } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -42,6 +42,11 @@ interface AuditEvent {
   id: string;
   kind: string;
   actorId: string | null;
+  /**
+   * The actor's login, when the row is bound to an admin. The column used to
+   * print `actorId` — a cuid — because the projection never carried this.
+   */
+  actorLogin: string | null;
   actorIp: string | null;
   targetType: string | null;
   targetId: string | null;
@@ -54,9 +59,15 @@ interface AuditResponse {
   nextCursor: string | null;
 }
 
+/** One selectable actor: `id` filters, `login` is what the operator reads. */
+interface AuditActorFacet {
+  id: string;
+  login: string;
+}
+
 interface Facets {
   kinds: string[];
-  actors: string[];
+  actors: AuditActorFacet[];
   targetTypes: string[];
 }
 
@@ -70,10 +81,40 @@ async function fetchFacets(signal?: AbortSignal): Promise<Facets> {
   return res.data;
 }
 
-/** Download events as a .txt file (system-only or full audit). */
-async function downloadEventsTxt(systemOnly: boolean): Promise<void> {
+interface LoginAttempt {
+  id: string;
+  login: string;
+  ipAddress: string;
+  success: boolean;
+  reason: string | null;
+  userAgent: string | null;
+  createdAt: string;
+}
+
+interface LoginAttemptsResponse {
+  items: LoginAttempt[];
+  nextCursor: string | null;
+}
+
+async function fetchLoginAttempts(
+  params: Record<string, string>,
+  signal?: AbortSignal,
+): Promise<LoginAttemptsResponse> {
+  const res = await api.get<LoginAttemptsResponse>('/admin/login-attempts', { params, signal });
+  return res.data;
+}
+
+/**
+ * Download events as a .txt file, applying the filters currently on screen.
+ *
+ * The route filters by everything the audit list does and the SPA used to call
+ * it with nothing but `systemOnly`, so "download this incident" downloaded the
+ * last 5000 rows of everything instead. `q`/`kind`/`actorId`/`targetType`/
+ * `from`/`to` are all forwarded now.
+ */
+async function downloadEventsTxt(params: Record<string, string>, systemOnly = false): Promise<void> {
   const res = await api.get('/admin/audit/export', {
-    params: systemOnly ? { systemOnly: 'true' } : {},
+    params: systemOnly ? { systemOnly: 'true' } : params,
     responseType: 'blob',
   });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -183,6 +224,10 @@ export default function AuditPage() {
             <ClipboardList className="h-3.5 w-3.5" />
             {t('auditPage.tabs.audit')}
           </TabsTrigger>
+          <TabsTrigger value="login-attempts" className="gap-1.5">
+            <LogIn className="h-3.5 w-3.5" />
+            {t('auditPage.tabs.loginAttempts')}
+          </TabsTrigger>
           <TabsTrigger value="system-events" className="gap-1.5">
             <Activity className="h-3.5 w-3.5" />
             {t('auditPage.tabs.systemEvents')}
@@ -199,6 +244,10 @@ export default function AuditPage() {
 
         <TabsContent value="audit" className="pt-2">
           <AuditLogTab />
+        </TabsContent>
+
+        <TabsContent value="login-attempts" className="pt-2">
+          <LoginAttemptsTab />
         </TabsContent>
 
         <TabsContent value="system-events" className="pt-2">
@@ -225,6 +274,8 @@ function AuditLogTab() {
   const [kind, setKind] = useState('');
   const [actorId, setActorId] = useState('');
   const [targetType, setTargetType] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [cursors, setCursors] = useState<string[]>([]);
 
@@ -233,6 +284,8 @@ function AuditLogTab() {
   if (kind) params.kind = kind;
   if (actorId) params.actorId = actorId;
   if (targetType) params.targetType = targetType;
+  if (from) params.from = new Date(`${from}T00:00:00.000Z`).toISOString();
+  if (to) params.to = new Date(`${to}T23:59:59.999Z`).toISOString();
   if (cursor) params.cursor = cursor;
 
   const { data, isLoading, error } = useQuery({
@@ -265,11 +318,13 @@ function AuditLogTab() {
     setKind('');
     setActorId('');
     setTargetType('');
+    setFrom('');
+    setTo('');
     setCursor(undefined);
     setCursors([]);
   }
 
-  const hasFilters = q || kind || actorId || targetType;
+  const hasFilters = q || kind || actorId || targetType || from || to;
 
   if (error)
     return (
@@ -282,13 +337,24 @@ function AuditLogTab() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-end">
+      <div className="flex items-center justify-end gap-2">
+        <PermissionGate resource="audit" action="export">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void downloadEventsTxt(params)}
+          >
+            <Download className="mr-1.5 h-4 w-4" />
+            {t('auditPage.events.exportTxt')}
+          </Button>
+        </PermissionGate>
         <ExportDropdown
           filename="audit-log"
           rows={data?.items ?? []}
           columns={[
             { header: 'createdAt', accessor: (e) => e.createdAt },
             { header: 'kind', accessor: (e) => e.kind },
+            { header: 'actorLogin', accessor: (e) => e.actorLogin ?? '' },
             { header: 'actorId', accessor: (e) => e.actorId ?? '' },
             { header: 'actorIp', accessor: (e) => e.actorIp ?? '' },
             { header: 'targetType', accessor: (e) => e.targetType ?? '' },
@@ -304,14 +370,16 @@ function AuditLogTab() {
           <div className="flex items-center gap-2">
             <Filter className="h-4 w-4 text-muted-foreground" />
             <CardTitle className="text-base">{t('auditPage.filters.title')}</CardTitle>
-            <SavedFiltersBar<{ q: string; kind: string; actorId: string; targetType: string }>
+            <SavedFiltersBar<{ q: string; kind: string; actorId: string; targetType: string; from: string; to: string }>
               pageKey="audit"
-              current={{ q, kind, actorId, targetType }}
+              current={{ q, kind, actorId, targetType, from, to }}
               onLoad={(value) => {
                 setQ(value.q ?? '');
                 setKind(value.kind ?? '');
                 setActorId(value.actorId ?? '');
                 setTargetType(value.targetType ?? '');
+                setFrom(value.from ?? '');
+                setTo(value.to ?? '');
                 setCursor(undefined);
                 setCursors([]);
               }}
@@ -325,7 +393,7 @@ function AuditLogTab() {
           </div>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <Input
               placeholder={t('auditPage.filters.searchPlaceholder')}
               value={q}
@@ -355,7 +423,7 @@ function AuditLogTab() {
               <SelectContent>
                 <SelectItem value="all">{t('auditPage.filters.allActors')}</SelectItem>
                 {facets?.actors.map((a) => (
-                  <SelectItem key={a} value={a}>{a}</SelectItem>
+                  <SelectItem key={a.id} value={a.id}>{a.login}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -373,6 +441,25 @@ function AuditLogTab() {
                 ))}
               </SelectContent>
             </Select>
+            {/* Period. Both bounds are inclusive; the grid reads as one row on
+                desktop and the labels carry the meaning (a bare date input has
+                no placeholder to translate). */}
+            <div className="space-y-1">
+              <span className="text-xs text-muted-foreground">{t('auditPage.filters.from')}</span>
+              <Input
+                type="date"
+                value={from}
+                onChange={(e) => { setFrom(e.target.value); setCursor(undefined); setCursors([]); }}
+              />
+            </div>
+            <div className="space-y-1">
+              <span className="text-xs text-muted-foreground">{t('auditPage.filters.to')}</span>
+              <Input
+                type="date"
+                value={to}
+                onChange={(e) => { setTo(e.target.value); setCursor(undefined); setCursors([]); }}
+              />
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -425,7 +512,9 @@ function AuditLogTab() {
                         </Badge>
                       </TableCell>
                       <TableCell className="text-sm">
-                        {event.actorId ?? <span className="text-muted-foreground">{t('auditPage.events.systemActor')}</span>}
+                        {event.actorLogin ?? event.actorId ?? (
+                          <span className="text-muted-foreground">{t('auditPage.events.systemActor')}</span>
+                        )}
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground font-mono">
                         {event.actorIp ?? '—'}
@@ -468,6 +557,203 @@ function AuditLogTab() {
                   size="sm"
                   onClick={handleNextPage}
                   disabled={!data.nextCursor}
+                >
+                  {t('auditPage.events.pagination.next')}
+                </Button>
+              </div>
+            </>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+/**
+ * «Входы» — the `AdminLoginAttempt` rows.
+ *
+ * Both outcomes are kept by the sign-in paths (that is why the table has a
+ * `success` column), so the tab renders failures and successes with the same
+ * filters. Read-only: rows are produced by sign-in, never by an operator.
+ */
+function LoginAttemptsTab() {
+  const { t } = useTranslation();
+  const [login, setLogin] = useState('');
+  const [ip, setIp] = useState('');
+  const [success, setSuccess] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [cursor, setCursor] = useState<string | undefined>(undefined);
+  const [cursors, setCursors] = useState<string[]>([]);
+
+  const params: Record<string, string> = { limit: '50' };
+  if (login) params.login = login;
+  if (ip) params.ip = ip;
+  if (success) params.success = success;
+  if (from) params.from = new Date(`${from}T00:00:00.000Z`).toISOString();
+  if (to) params.to = new Date(`${to}T23:59:59.999Z`).toISOString();
+  if (cursor) params.cursor = cursor;
+
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['login-attempts', params],
+    queryFn: ({ signal }) => fetchLoginAttempts(params, signal),
+    placeholderData: keepPreviousData,
+  });
+
+  function handleNextPage() {
+    if (data?.nextCursor) {
+      setCursors((prev) => [...prev, cursor ?? '']);
+      setCursor(data.nextCursor);
+    }
+  }
+
+  function handlePrevPage() {
+    const prev = cursors[cursors.length - 1];
+    setCursors((c) => c.slice(0, -1));
+    setCursor(prev || undefined);
+  }
+
+  if (error)
+    return (
+      <Alert variant="destructive">
+        <AlertCircle className="h-4 w-4" />
+        <AlertTitle>{t('auditPage.error.title')}</AlertTitle>
+        <AlertDescription>{t('auditPage.error.body')}</AlertDescription>
+      </Alert>
+    );
+
+  const items = data?.items ?? [];
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex items-center gap-2">
+            <Filter className="h-4 w-4 text-muted-foreground" />
+            <CardTitle className="text-base">{t('auditPage.filters.title')}</CardTitle>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <Input
+              placeholder={t('auditPage.loginAttempts.filters.loginPlaceholder')}
+              value={login}
+              onChange={(e) => { setLogin(e.target.value); setCursor(undefined); setCursors([]); }}
+            />
+            <Input
+              placeholder={t('auditPage.loginAttempts.filters.ipPlaceholder')}
+              value={ip}
+              onChange={(e) => { setIp(e.target.value); setCursor(undefined); setCursors([]); }}
+            />
+            <Select
+              value={success || 'all'}
+              onValueChange={(v) => { setSuccess(v === 'all' ? '' : v); setCursor(undefined); setCursors([]); }}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder={t('auditPage.loginAttempts.filters.outcomePlaceholder')} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t('auditPage.loginAttempts.filters.allOutcomes')}</SelectItem>
+                <SelectItem value="true">{t('auditPage.loginAttempts.outcome.success')}</SelectItem>
+                <SelectItem value="false">{t('auditPage.loginAttempts.outcome.failed')}</SelectItem>
+              </SelectContent>
+            </Select>
+            <div className="space-y-1">
+              <span className="text-xs text-muted-foreground">{t('auditPage.filters.from')}</span>
+              <Input
+                type="date"
+                value={from}
+                onChange={(e) => { setFrom(e.target.value); setCursor(undefined); setCursors([]); }}
+              />
+            </div>
+            <div className="space-y-1">
+              <span className="text-xs text-muted-foreground">{t('auditPage.filters.to')}</span>
+              <Input
+                type="date"
+                value={to}
+                onChange={(e) => { setTo(e.target.value); setCursor(undefined); setCursors([]); }}
+              />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <LogIn className="h-5 w-5 text-muted-foreground" />
+            <CardTitle>{t('auditPage.loginAttempts.title')}</CardTitle>
+          </div>
+          <CardDescription>{t('auditPage.loginAttempts.subtitle')}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="space-y-2">
+              {Array.from({ length: 8 }).map((_, i) => (
+                <Skeleton key={i} className="h-12 w-full" />
+              ))}
+            </div>
+          ) : items.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 py-12 text-muted-foreground">
+              <LogIn className="h-10 w-10 opacity-30" />
+              <p>{t('auditPage.loginAttempts.empty')}</p>
+            </div>
+          ) : (
+            <>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t('auditPage.events.columns.time')}</TableHead>
+                    <TableHead>{t('auditPage.loginAttempts.columns.login')}</TableHead>
+                    <TableHead>{t('auditPage.events.columns.ip')}</TableHead>
+                    <TableHead>{t('auditPage.loginAttempts.columns.outcome')}</TableHead>
+                    <TableHead>{t('auditPage.loginAttempts.columns.reason')}</TableHead>
+                    <TableHead>{t('auditPage.loginAttempts.columns.userAgent')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {items.map((attempt) => (
+                    <TableRow key={attempt.id}>
+                      <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                        {formatDateTime(attempt.createdAt)}
+                      </TableCell>
+                      <TableCell className="text-sm">{attempt.login || '—'}</TableCell>
+                      <TableCell className="text-xs font-mono">{attempt.ipAddress || '—'}</TableCell>
+                      <TableCell>
+                        <Badge variant={attempt.success ? 'success' : 'destructive'} className="text-xs">
+                          {attempt.success
+                            ? t('auditPage.loginAttempts.outcome.success')
+                            : t('auditPage.loginAttempts.outcome.failed')}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {attempt.reason ?? '—'}
+                      </TableCell>
+                      <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
+                        {attempt.userAgent || '—'}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+
+              <div className="flex items-center justify-between mt-4">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handlePrevPage}
+                  disabled={cursors.length === 0}
+                >
+                  {t('auditPage.events.pagination.previous')}
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  {t('auditPage.events.pagination.page', { page: cursors.length + 1 })}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleNextPage}
+                  disabled={!data?.nextCursor}
                 >
                   {t('auditPage.events.pagination.next')}
                 </Button>
@@ -571,7 +857,7 @@ function SystemEventsTab() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => void downloadEventsTxt(true)}
+                  onClick={() => void downloadEventsTxt({}, true)}
                 >
                   <Download className="mr-1.5 h-4 w-4" />
                   {t('auditPage.systemEvents.exportTxt')}

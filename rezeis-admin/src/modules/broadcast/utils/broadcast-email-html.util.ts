@@ -191,6 +191,18 @@ export function renderBroadcastEmailHtml(
   title: string | null,
   text: string,
   emoji?: ReadonlyMap<string, EmailEmojiInterface>,
+  /**
+   * The signed «Отписаться» address, or `null` when this deployment has no
+   * public panel address to point at.
+   *
+   * A broadcast is the one letter that is not a reply to something the
+   * customer did. Without a way out the only options left to them are the
+   * mailbox's «спам» and a support ticket, and the first one costs every later
+   * letter — including the receipts. The link is rendered from the panel's own
+   * signed token, so it works with no login; the same address goes in the
+   * `List-Unsubscribe` header.
+   */
+  unsubscribeUrl?: string | null,
 ): string {
   const trimmedTitle = title?.trim() ?? '';
   // ── NO COLOURS OF ITS OWN ─────────────────────────────────────────────
@@ -212,7 +224,16 @@ export function renderBroadcastEmailHtml(
     emoji === undefined
       ? renderOperatorHtml(text)
       : substituteEmailEmoji(renderOperatorHtml(text), emoji);
-  return `${headingHtml}<div style="font-size:15px;line-height:1.6;">${bodyHtml}</div>`;
+  // Both languages on one line, like every other customer-visible string in
+  // the product: the letter is operator copy in whatever language they chose,
+  // and this footer is the panel's own text, so it cannot guess.
+  const unsubscribeHtml =
+    typeof unsubscribeUrl === 'string' && unsubscribeUrl.length > 0
+      ? `<p style="margin:24px 0 0 0;padding-top:12px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;">` +
+        `<a href="${escapeAttribute(unsubscribeUrl)}" target="_blank" rel="noopener noreferrer" style="color:#6b7280;">` +
+        'Отписаться от рассылок · Unsubscribe from broadcasts</a></p>'
+      : '';
+  return `${headingHtml}<div style="font-size:15px;line-height:1.6;">${bodyHtml}</div>${unsubscribeHtml}`;
 }
 
 /**
@@ -222,7 +243,12 @@ export function renderBroadcastEmailHtml(
  * with spam filters, and a reader whose client refuses HTML currently gets
  * nothing at all.
  */
-export function renderBroadcastEmailText(title: string | null, text: string): string {
+export function renderBroadcastEmailText(
+  title: string | null,
+  text: string,
+  /** The same signed unsubscribe address the HTML part carries. */
+  unsubscribeUrl?: string | null,
+): string {
   const stripped = text
     .replace(/<tg-emoji[^>]*>([\s\S]*?)<\/tg-emoji>/gi, '$1')
     .replace(/<br\s*\/?>/gi, '\n')
@@ -232,5 +258,10 @@ export function renderBroadcastEmailText(title: string | null, text: string): st
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&');
   const trimmedTitle = title?.trim() ?? '';
-  return trimmedTitle.length > 0 ? `${trimmedTitle}\n\n${stripped}` : stripped;
+  const body = trimmedTitle.length > 0 ? `${trimmedTitle}\n\n${stripped}` : stripped;
+  // The text alternative is the copy a client shows when it refuses HTML —
+  // exactly where a reader with no rendered link needs the address written out.
+  return typeof unsubscribeUrl === 'string' && unsubscribeUrl.length > 0
+    ? `${body}\n\nОтписаться от рассылок · Unsubscribe from broadcasts:\n${unsubscribeUrl}`
+    : body;
 }

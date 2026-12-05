@@ -43,10 +43,23 @@ import { isRetryableRelayOutcome } from '../backup-delivery-retry.util';
 import { signBackupDownloadToken } from '../utils/backup-download-token.util';
 import {
   type ArchiveProvenance,
+  buildProvenanceSidecar,
   buildProvenanceTrailer,
   describeForeignReason,
   readArchiveProvenance,
+  readSidecarProvenance,
 } from '../utils/backup-provenance.util';
+import {
+  assetsCompanionFilename,
+  createAssetsArchive as writeAssetsArchive,
+  extractAssetsArchive,
+  inspectAssetsArchive,
+  isAssetsArchiveFilename,
+  listAssetsArchiveMembers,
+  provenanceSidecarPath,
+  resolveSupportAttachmentsDirectory,
+  resolveUploadsDirectory,
+} from '../utils/backup-assets.util';
 import type { BackupCreateJobData, BackupDeliverTelegramJobData, BackupRestoreJobData } from '../backup.processor';
 
 const DEFAULT_BACKUP_LOCATION = '/app/data/backups';
@@ -125,6 +138,12 @@ export interface RestoreEnqueueResult {
   readonly jobId: string;
   /** What the admission check concluded, for the audit row and the response. */
   readonly provenance: ArchiveProvenance;
+}
+
+/** An uploaded assets archive: adopted under a `.tar.gz` name before enqueueing. */
+export interface AssetsUploadRestoreResult extends RestoreEnqueueResult {
+  /** The name the upload was adopted under in the backup directory. */
+  readonly filename: string;
 }
 
 /** Operator-managed backup settings (persisted in `Settings.systemNotifications.backup`). */
@@ -367,12 +386,14 @@ export class BackupService implements OnModuleInit {
   // ── Public write API (enqueue jobs) ────────────────────────────────────
 
   public async createBackup(input: CreateBackupInput): Promise<BackupRecordDto> {
-    if (input.scope === BackupScope.ASSETS) {
-      throw new BadRequestException('ASSETS scope is not implemented yet');
-    }
-
     const ts = new Date().toISOString().replace(/[:.]/g, '-');
-    const filename = `rezeis-${input.scope.toLowerCase()}-${ts}.sql.gz`;
+    // ASSETS is a `tar.gz` of the upload volume and has no SQL in it; DB and
+    // FULL stay `.sql.gz` because that is what `psql` consumes. FULL additionally
+    // writes a companion `…assets.tar.gz` next to the dump (see `runDump`).
+    const filename =
+      input.scope === BackupScope.ASSETS
+        ? `rezeis-assets-${ts}.tar.gz`
+        : `rezeis-${input.scope.toLowerCase()}-${ts}.sql.gz`;
     const record = await this.prismaService.backupRecord.create({
       data: {
         filename,
@@ -481,6 +502,13 @@ export class BackupService implements OnModuleInit {
       throw new BadRequestException('Invalid backup filename');
     }
     const fullPath = path.resolve(this.getBackupLocation(), filename);
+    if (isAssetsArchiveFilename(filename)) {
+      return readSidecarProvenance(
+        provenanceSidecarPath(fullPath),
+        fullPath,
+        process.env.REZEIS_CRYPT_KEY ?? '',
+      );
+    }
     return readArchiveProvenance(fullPath, process.env.REZEIS_CRYPT_KEY ?? '');
   }
 
@@ -625,7 +653,21 @@ export class BackupService implements OnModuleInit {
       select: { filename: true },
     });
     if (!record) throw new NotFoundException('Backup not found');
-    const fullPath = path.resolve(this.getBackupLocation(), record.filename);
+    await this.removeArchiveArtifacts(record.filename);
+    await this.prismaService.backupRecord.delete({ where: { id } });
+  }
+
+  /**
+   * Remove every file a record owns: the archive, the companion of a FULL dump
+   * and the assets provenance sidecar.
+   *
+   * A record used to reap exactly one path, so retention and the delete button
+   * both left a FULL dump's `…assets.tar.gz` and every `.provenance` sidecar
+   * behind — files no row names and no `readdir` ever reclaims.
+   */
+  private async removeArchiveArtifacts(filename: string): Promise<void> {
+    const dir = this.getBackupLocation();
+    const fullPath = path.resolve(dir, filename);
     try {
       await fsp.unlink(fullPath);
     } catch (err) {
@@ -633,7 +675,15 @@ export class BackupService implements OnModuleInit {
         this.logger.warn(`Backup file removal failed: ${(err as Error).message}`);
       }
     }
-    await this.prismaService.backupRecord.delete({ where: { id } });
+    const companion = assetsCompanionFilename(filename);
+    if (companion !== filename) {
+      const companionPath = path.resolve(dir, companion);
+      await fsp.unlink(companionPath).catch((): void => undefined);
+      await fsp.unlink(provenanceSidecarPath(companionPath)).catch((): void => undefined);
+    }
+    if (isAssetsArchiveFilename(filename)) {
+      await fsp.unlink(provenanceSidecarPath(fullPath)).catch((): void => undefined);
+    }
   }
 
   public async enqueueDeliverTelegram(recordId: string, filename: string): Promise<void> {
@@ -650,6 +700,75 @@ export class BackupService implements OnModuleInit {
   }
 
   // ── Cron ───────────────────────────────────────────────────────────────
+
+  /** Last time the staleness card was raised; the watch runs hourly. */
+  private lastStaleAlertAt: number | null = null;
+
+  /** How rarely the staleness card may repeat while the condition holds. */
+  private static readonly STALE_ALERT_COOLDOWN_MS = 12 * 3_600_000;
+
+  /**
+   * «Бэкап устарел» — the one check nothing performed.
+   *
+   * `runScheduled` above is the only producer of automatic dumps, and it runs
+   * in the worker process. If that process is down (a crash loop, a stopped
+   * container, a wrong `RUID_PROCESS_ROLE`) no dump happens and NOTHING is
+   * said: every other backup event is emitted BY a run, so the failure mode is
+   * silence, indistinguishable from a schedule that is working. This reads the
+   * newest successful record instead of waiting to be told.
+   *
+   * Edge-triggered with a 12-hour cooldown: the condition is a state, not an
+   * event, and one card per hour would train the operator to ignore it. Skipped
+   * entirely when automatic backups are off — then there is no schedule to be
+   * late for. A panel that has never backed up at all is not warned about here;
+   * the first card would otherwise greet every fresh install.
+   */
+  @Cron(CronExpression.EVERY_HOUR)
+  public async checkBackupFreshness(): Promise<void> {
+    if (!shouldRunSchedules()) return;
+    const cfg = await this.readBackupConfig();
+    if (!cfg.autoEnabled) return;
+
+    const last = await this.prismaService.backupRecord.findFirst({
+      where: { errorMessage: null, sizeBytes: { gt: 0n } },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true, filename: true },
+    });
+    if (last === null) return;
+
+    const ageMs = Date.now() - last.createdAt.getTime();
+    // One hour of grace on top of the interval: the watcher itself ticks
+    // hourly, so a backup taken exactly `intervalHours` ago may still be the
+    // newest one for up to another hour without anything being wrong.
+    const maxAgeMs = cfg.intervalHours * 3_600_000 + 3_600_000;
+    if (ageMs <= maxAgeMs) return;
+    if (
+      this.lastStaleAlertAt !== null &&
+      Date.now() - this.lastStaleAlertAt < BackupService.STALE_ALERT_COOLDOWN_MS
+    ) {
+      return;
+    }
+    this.lastStaleAlertAt = Date.now();
+
+    const ageHours = Math.floor(ageMs / 3_600_000);
+    this.systemEventsService.warn(
+      EVENT_TYPES.SYSTEM_BACKUP_STALE,
+      'SYSTEM',
+      `The newest successful backup is ${ageHours} h old (interval ${cfg.intervalHours} h)`,
+      {
+        filename: last.filename,
+        lastSuccessfulAt: last.createdAt.toISOString(),
+        ageHours,
+        intervalHours: cfg.intervalHours,
+        reason: 'backup_stale',
+        note:
+          `Свежайшая удачная копия — «${last.filename}» от ${last.createdAt.toISOString()} ` +
+          `(${ageHours} ч назад), а интервал — ${cfg.intervalHours} ч. ` +
+          'Автобэкап не создаётся: проверьте контейнер воркера (он выполняет расписания) и ' +
+          'значение RUID_PROCESS_ROLE, затем нажмите «Создать бэкап» на странице «Бэкапы».',
+      },
+    );
+  }
 
   @Cron(CronExpression.EVERY_HOUR)
   public async runScheduled(): Promise<void> {
@@ -685,34 +804,81 @@ export class BackupService implements OnModuleInit {
     filename: string,
     scope: string,
     initiatedBy: string | null,
-    /**
-     * Whether the caller is going to hand this archive to Telegram — and
-     * therefore whether the completion card should stay quiet because the
-     * archive will carry the news itself.
-     *
-     * PASSED IN, not read here. It used to be read here AND again in the
-     * processor, which is two answers to one question with a window between
-     * them: flip the setting in that window and the operator gets either two
-     * messages about one archive or none at all. One reading, one decision,
-     * handed down.
-     */
     willDeliverFile: boolean,
-  ): Promise<{ sizeBytes: number; checksum: string }> {
+  ): Promise<{
+    sizeBytes: number;
+    checksum: string;
+    assets: { readonly filename: string; readonly sizeBytes: number } | null;
+  }> {
     const dir = this.getBackupLocation();
     await fsp.mkdir(dir, { recursive: true });
     const fullPath = path.join(dir, filename);
 
     try {
+      // ASSETS has no database half at all. It exists so the uploads volume
+      // can be swept on its own (before moving hosts, say); FULL writes the
+      // same archive beside the dump and restores both.
+      if (scope === BackupScope.ASSETS) {
+        const assets = await this.writeAssetsArchiveFor(fullPath);
+        const checksum = await sha256OfFile(fullPath);
+        await this.prismaService.backupRecord.update({
+          where: { id: recordId },
+          data: { sizeBytes: BigInt(assets.sizeBytes), checksum, deliveredAt: new Date() },
+        });
+        this.systemEventsService.emit({
+          type: EVENT_TYPES.SYSTEM_BACKUP_COMPLETED,
+          category: 'SYSTEM',
+          severity: 'INFO',
+          message: `Assets backup completed: ${filename} (${formatBytes(assets.sizeBytes)})`,
+          metadata: {
+            backupId: recordId,
+            filename,
+            scope,
+            sizeBytes: assets.sizeBytes,
+            checksum,
+            initiatedBy,
+            kind: 'assets',
+            assetsFiles: assets.files,
+          },
+          adminId: initiatedBy,
+          skipTelegram: willDeliverFile,
+        });
+        await this.applyRetention();
+        return { sizeBytes: assets.sizeBytes, checksum, assets: { filename, sizeBytes: assets.sizeBytes } };
+      }
+
       await this.spawnPgDumpToFile(fullPath);
       const stamped = await this.stampProvenance(fullPath);
       const sizeBytes = (await fsp.stat(fullPath)).size;
       const checksum = await sha256OfFile(fullPath);
 
+      // FULL = the dump above PLUS the upload volume. The assets travel in a
+      // companion file rather than inside the `.sql.gz`, so the existing
+      // restore path (gunzip → psql) and the provenance trailer keep working
+      // untouched. A missing companion on a FULL record just means it was
+      // taken before assets were included; the DB restore still runs.
+      let assets: { readonly filename: string; readonly sizeBytes: number } | null = null;
+      let assetsError: string | null = null;
+      if (scope === BackupScope.FULL) {
+        const companionName = assetsCompanionFilename(filename);
+        try {
+          const written = await this.writeAssetsArchiveFor(path.join(dir, companionName));
+          assets = { filename: companionName, sizeBytes: written.sizeBytes };
+        } catch (err) {
+          // The database half is already written and verified. Throwing here
+          // would delete a perfectly good dump because the uploads volume
+          // could not be tarred (no tar in the image, a permission on one
+          // directory) — and the operator would have NO backup instead of a
+          // database-only one. Keep the dump, and say the files are missing.
+          assetsError = err instanceof Error ? err.message : String(err);
+          this.logger.error(`Assets companion for ${filename} failed: ${assetsError}`);
+        }
+      }
+
       await this.prismaService.backupRecord.update({
         where: { id: recordId },
         data: { sizeBytes: BigInt(sizeBytes), checksum, deliveredAt: new Date() },
       });
-
       // `emit` rather than `info`, for the one field `info` cannot carry:
       // `adminId`. Every backup/restore completion used to land in the audit
       // log with `adminUserId: null` and `ipAddress: 'system'`, so the audit
@@ -730,13 +896,47 @@ export class BackupService implements OnModuleInit {
         category: 'SYSTEM',
         severity: 'INFO',
         message: `Backup completed: ${filename} (${formatBytes(sizeBytes)})`,
-        metadata: { backupId: recordId, filename, scope, sizeBytes, checksum, initiatedBy, stamped },
+        metadata: {
+          backupId: recordId,
+          filename,
+          scope,
+          sizeBytes,
+          checksum,
+          initiatedBy,
+          stamped,
+          ...(assets === null ? {} : { assetsFilename: assets.filename, assetsSizeBytes: assets.sizeBytes }),
+          ...(assetsError === null ? {} : { assetsError }),
+        },
         adminId: initiatedBy,
         skipTelegram: willDeliverFile,
       });
 
+      if (assetsError !== null) {
+        // Its own card: a FULL backup without its files is not a FULL backup,
+        // and silence about it reads like the files are in the archive.
+        this.systemEventsService.warn(
+          EVENT_TYPES.SYSTEM_ERROR,
+          'SYSTEM',
+          `Backup ${filename} was written without the uploads volume: ${assetsError}`,
+          {
+            backupId: recordId,
+            filename,
+            scope,
+            assetsError,
+            reason: 'backup_assets_failed',
+            why:
+              `База сохранена в «${filename}», но файлы (картинки, вложения поддержки) в бэкап не ` +
+              'попали: архив файлов собрать не удалось.',
+            nextSteps:
+              'Проверьте, что в контейнере есть tar и что каталог /app/data/uploads доступен на чтение, ' +
+              'затем создайте бэкап «Полный» ещё раз. Для восстановления файлов подойдёт отдельный ' +
+              'бэкап «Только файлы».',
+          },
+        );
+      }
+
       await this.applyRetention();
-      return { sizeBytes, checksum };
+      return { sizeBytes, checksum, assets };
     } catch (err) {
       const message = (err as Error).message;
       await this.prismaService.backupRecord
@@ -774,6 +974,288 @@ export class BackupService implements OnModuleInit {
     const payloadSha256 = await sha256OfFile(fullPath);
     await fsp.appendFile(fullPath, buildProvenanceTrailer(payloadSha256, cryptKey));
     return true;
+  }
+
+  /**
+   * Write the assets archive and stamp it with a SIDECAR provenance file.
+   *
+   * A `.tar.gz` cannot take the gzip-member trailer the SQL dump uses — `tar`
+   * would read the appended member as more tar data — so the same line is
+   * written next to the archive instead. Without `REZEIS_CRYPT_KEY` there is
+   * nothing to sign: the archive is still usable, restoring it just demands the
+   * explicit acknowledgement, exactly like an unstamped dump.
+   */
+  private async writeAssetsArchiveFor(
+    destination: string,
+  ): Promise<{ readonly sizeBytes: number; readonly files: number }> {
+    await writeAssetsArchive(destination);
+    const files = (await listAssetsArchiveMembers(destination).catch((): string[] => []))
+      .filter((member) => !member.endsWith('/')).length;
+    const cryptKey = process.env.REZEIS_CRYPT_KEY ?? '';
+    if (cryptKey.length === 0) {
+      this.logger.warn(
+        'REZEIS_CRYPT_KEY is not set — the assets archive cannot be stamped, and restoring it later '
+          + 'will require an explicit foreign-archive acknowledgement',
+      );
+    } else {
+      const payloadSha256 = await sha256OfFile(destination);
+      await fsp.writeFile(
+        provenanceSidecarPath(destination),
+        buildProvenanceSidecar(payloadSha256, cryptKey),
+        { mode: BACKUP_FILE_MODE },
+      );
+    }
+    const stat = await fsp.stat(destination);
+    return { sizeBytes: stat.size, files };
+  }
+
+  /**
+   * Decide whether an assets archive may be extracted.
+   *
+   * Same admission shape as {@link admitArchiveForRestore}, and just as
+   * deliberately at the seam rather than inside: extraction happens after this
+   * answer. The sidecar is checked first, then every member is validated by
+   * `inspectAssetsArchive` — a tarball can name any path it likes, and a
+   * signature proves who built it, not that its members stay inside the two
+   * asset directories.
+   */
+  private async admitAssetsArchive(
+    fullPath: string,
+    allowForeignArchive: boolean,
+  ): Promise<ArchiveProvenance> {
+    const provenance = await readSidecarProvenance(
+      provenanceSidecarPath(fullPath),
+      fullPath,
+      process.env.REZEIS_CRYPT_KEY ?? '',
+    );
+    if (provenance.status === 'foreign' && !allowForeignArchive) {
+      throw new BadRequestException(
+        `Refusing to restore an assets archive this deployment cannot verify: ${describeForeignReason(provenance.reason)}. `
+          + 'Re-send the request with "acknowledgeForeignArchive": true (requires admins:edit).',
+      );
+    }
+    if (provenance.status === 'foreign') {
+      this.logger.warn(
+        `Restoring an assets archive this deployment cannot verify (${provenance.reason}) — acknowledged by the operator`,
+      );
+    }
+    // Member validation is independent of provenance: even a stamped archive is
+    // refused if it names a path outside the two asset directories.
+    await inspectAssetsArchive(fullPath);
+    return provenance;
+  }
+
+  /**
+   * Restore the uploads volume from a `.tar.gz` produced by ASSETS or FULL.
+   *
+   * Returns the number of files copied. The database is untouched — an assets
+   * restore has no SQL in it at all.
+   */
+  public async runRestoreAssets(
+    filename: string,
+    options: RestoreOptions = {},
+  ): Promise<{ readonly files: number }> {
+    if (!isSafeFilename(filename) || !isAssetsArchiveFilename(filename)) {
+      throw new BadRequestException('Not an assets archive (.tar.gz)');
+    }
+    const fullPath = path.resolve(this.getBackupLocation(), filename);
+    try {
+      await fsp.access(fullPath);
+    } catch {
+      throw new NotFoundException('Assets archive not found for restore');
+    }
+    await this.admitAssetsArchive(fullPath, options.allowForeignArchive === true);
+    return extractAssetsArchive(fullPath);
+  }
+
+  /**
+   * Restore the companion assets archive of a FULL dump, when one exists.
+   *
+   * Returns `null` for a DB-only record, or a FULL record taken before assets
+   * were included: a missing companion must never fail a database restore that
+   * already succeeded.
+   */
+  public async restoreCompanionAssets(
+    dumpFilename: string,
+    allowForeignArchive: boolean,
+  ): Promise<{ readonly files: number } | null> {
+    const companion = assetsCompanionFilename(dumpFilename);
+    if (companion === dumpFilename || !isSafeFilename(companion)) return null;
+    const fullPath = path.resolve(this.getBackupLocation(), companion);
+    try {
+      await fsp.access(fullPath);
+    } catch {
+      return null;
+    }
+    return this.runRestoreAssets(companion, { allowForeignArchive });
+  }
+
+  /** Enqueue an assets-only restore (ASSETS scope, or the companion of a FULL dump). */
+  public async restoreAssetsBackup(
+    filename: string,
+    initiatedBy: string | null,
+    options: RestoreOptions = {},
+  ): Promise<RestoreEnqueueResult> {
+    if (!isSafeFilename(filename) || !isAssetsArchiveFilename(filename)) {
+      throw new BadRequestException('Not an assets archive (.tar.gz)');
+    }
+    const fullPath = path.resolve(this.getBackupLocation(), filename);
+    try {
+      await fsp.access(fullPath);
+    } catch {
+      throw new NotFoundException('Assets archive not found');
+    }
+    const allowForeignArchive = options.allowForeignArchive === true;
+    const provenance = await this.admitAssetsArchive(fullPath, allowForeignArchive);
+    const job = await this.backupQueue.add(
+      BACKUP_JOBS.RESTORE_ASSETS,
+      { filename, initiatedBy, allowForeignArchive } satisfies BackupRestoreJobData,
+      {
+        attempts: 1,
+        removeOnComplete: { age: 86_400 },
+        removeOnFail: { age: 604_800 },
+      },
+    );
+    return { jobId: job.id ?? filename, provenance };
+  }
+
+  /**
+   * Adopt an UPLOADED assets archive and enqueue its restore.
+   *
+   * This is the file half of disaster recovery: the upload route only knows
+   * "a gzip arrived", the DB path would feed a tarball to `psql`, and the
+   * operator had no way to bring the uploads volume onto a new host at all.
+   *
+   * The upload is renamed to a `.tar.gz` name (the route names everything
+   * `uploaded-db-*.sql.gz`), its member list is validated BEFORE a record
+   * exists, and it is then listed like any other upload so retention can prune
+   * it and the operator can restore it again. Provenance is `foreign` by
+   * definition — we did not produce it — and the job is enqueued with the
+   * acknowledgement already made by the operator's own upload: extraction is
+   * bounded to the two asset directories by the member check.
+   */
+  public async restoreAssetsFromUpload(
+    file: { readonly filename?: string; readonly path?: string; readonly size?: number },
+    initiatedBy: string | null,
+  ): Promise<AssetsUploadRestoreResult> {
+    const source = file.path;
+    if (source === undefined || source.length === 0) {
+      throw new BadRequestException('Uploaded file was not stored');
+    }
+    const ts = new Date().toISOString().replace(/[:.]/g, '-');
+    const filename = `uploaded-assets-${ts}.tar.gz`;
+    const fullPath = path.resolve(this.getBackupLocation(), filename);
+
+    try {
+      await fsp.rename(source, fullPath);
+    } catch {
+      await this.safeUnlink(source);
+      throw new BadRequestException('Uploaded assets archive could not be stored');
+    }
+
+    try {
+      await inspectAssetsArchive(fullPath);
+    } catch (err) {
+      await this.safeUnlink(fullPath);
+      throw new BadRequestException(
+        `Uploaded file is not a valid assets archive: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    try {
+      const stat = await fsp.stat(fullPath);
+      const checksum = await sha256OfFile(fullPath);
+      await this.prismaService.backupRecord.create({
+        data: {
+          filename,
+          scope: BackupScope.ASSETS,
+          sizeBytes: BigInt(stat.size),
+          checksum,
+          deliveryChannel: 'uploaded',
+          deliveryRecipient: initiatedBy,
+          deliveredAt: new Date(),
+        },
+      });
+    } catch (err) {
+      await this.safeUnlink(fullPath);
+      throw err;
+    }
+
+    await this.applyRetention().catch((err: unknown): void => {
+      this.logger.warn(
+        `Retention after assets upload failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
+
+    const job = await this.backupQueue.add(
+      BACKUP_JOBS.RESTORE_ASSETS,
+      { filename, initiatedBy, allowForeignArchive: true } satisfies BackupRestoreJobData,
+      {
+        attempts: 1,
+        removeOnComplete: { age: 86_400 },
+        removeOnFail: { age: 604_800 },
+      },
+    );
+    return {
+      jobId: job.id ?? filename,
+      filename,
+      provenance: { status: 'foreign', reason: 'unstamped' },
+    };
+  }
+
+  /**
+   * Count database rows that point at an upload file that is not on disk.
+   *
+   * This is the report a restore is missing: after restoring the database alone
+   * (or an archive taken before assets were included), `FaqItem.mediaUrls`,
+   * `BotFlowScreen.mediaUrl` and `SupportAttachment.storedName` may reference
+   * files that were never restored. Nothing in the panel noticed, so the first
+   * symptom was a broken image. Best-effort: a query failure reports zero and
+   * never turns a completed restore into a failed one.
+   */
+  public async countMissingAssetReferences(): Promise<{
+    readonly total: number;
+    readonly byFeature: Readonly<Record<string, number>>;
+  }> {
+    try {
+      const [faqItems, screens, attachments] = await Promise.all([
+        this.prismaService.faqItem.findMany({ select: { mediaUrls: true } }),
+        this.prismaService.botFlowScreen.findMany({
+          where: { mediaUrl: { not: null } },
+          select: { mediaUrl: true },
+        }),
+        this.prismaService.supportAttachment.findMany({
+          where: { purgedAt: null },
+          select: { storedName: true },
+        }),
+      ]);
+
+      const byFeature: Record<string, number> = { faq: 0, 'bot-flow': 0, 'support-attachments': 0 };
+
+      for (const item of faqItems) {
+        for (const url of item.mediaUrls ?? []) {
+          const local = localUploadPath(url);
+          if (local !== null && !(await fileExists(resolveUploadsDirectory(), local))) byFeature.faq += 1;
+        }
+      }
+      for (const screen of screens) {
+        const local = localUploadPath(screen.mediaUrl ?? '');
+        if (local !== null && !(await fileExists(resolveUploadsDirectory(), local))) byFeature['bot-flow'] += 1;
+      }
+      for (const attachment of attachments) {
+        if (!(await fileExists(resolveSupportAttachmentsDirectory(), attachment.storedName))) {
+          byFeature['support-attachments'] += 1;
+        }
+      }
+
+      const total = Object.values(byFeature).reduce((sum, value) => sum + value, 0);
+      return { total, byFeature };
+    } catch (err) {
+      this.logger.warn(
+        `Could not check restored asset references: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { total: 0, byFeature: {} };
+    }
   }
 
   /**
@@ -1327,13 +1809,20 @@ export class BackupService implements OnModuleInit {
     const b = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
     const tg = typeof b.telegram === 'object' && b.telegram !== null ? (b.telegram as Record<string, unknown>) : {};
     const envMaxKeep = Number.parseInt(process.env.BACKUP_MAX_KEEP ?? '', 10);
+    // `BACKUP_INTERVAL_HOURS` is documented and validated in `env.schema.ts`,
+    // and used to be read by nobody: the settings default fell to the hardcoded
+    // 24 h whatever the operator set. It is the DEFAULT only — a value saved in
+    // Settings still wins, so the field on the page remains the source of truth.
+    const envIntervalHours = Number.parseInt(process.env.BACKUP_INTERVAL_HOURS ?? '', 10);
     return {
       autoEnabled:
         typeof b.autoEnabled === 'boolean' ? b.autoEnabled : process.env.BACKUP_AUTO_ENABLED !== 'false',
       intervalHours:
         typeof b.intervalHours === 'number' && b.intervalHours > 0
           ? clampInt(b.intervalHours, 1, 168)
-          : INTERVAL_HOURS_FALLBACK,
+          : Number.isFinite(envIntervalHours) && envIntervalHours > 0
+            ? clampInt(envIntervalHours, 1, 168)
+            : INTERVAL_HOURS_FALLBACK,
       maxKeep:
         typeof b.maxKeep === 'number' && b.maxKeep > 0
           ? clampInt(b.maxKeep, 1, 100)
@@ -1506,8 +1995,7 @@ export class BackupService implements OnModuleInit {
     const stale = ordered.slice(keep);
 
     for (const row of stale) {
-      const fullPath = path.resolve(this.getBackupLocation(), row.filename);
-      await fsp.unlink(fullPath).catch((): void => undefined);
+      await this.removeArchiveArtifacts(row.filename);
       await this.prismaService.backupRecord.delete({ where: { id: row.id } }).catch((): void => undefined);
       if (cfg.telegram.enabled && !isDeliveredOffsite(row.deliveryChannel)) {
         // The operator asked for off-site copies and this one never got there.
@@ -1612,6 +2100,29 @@ function toDto(row: {
 
 function isSafeFilename(name: string): boolean {
   return /^[A-Za-z0-9._-]+$/.test(name) && !name.includes('..');
+}
+
+/**
+ * A stored `/uploads/<feature>/<file>` reference, as a path relative to the
+ * uploads directory; `null` for anything else (an external https URL, a bad
+ * value, a path trying to escape).
+ */
+function localUploadPath(url: string): string | null {
+  const match = /^\/uploads\/([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*)$/.exec(url.trim());
+  if (match === null) return null;
+  const relative = match[1] ?? '';
+  return relative.split('/').some((segment) => segment === '..' || segment === '')
+    ? null
+    : relative;
+}
+
+async function fileExists(root: string, relative: string): Promise<boolean> {
+  try {
+    await fsp.access(path.join(root, relative));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

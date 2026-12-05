@@ -1,4 +1,5 @@
 import { Fragment, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useForm, type Resolver } from 'react-hook-form'
@@ -77,6 +78,13 @@ interface NotificationTemplate {
   type: string
   title: string
   body: string
+  /**
+   * The English copy the template has always carried and this dialog could not
+   * edit — it sent `{ title, body }` and nothing else, so an English customer
+   * got the Russian text and only the bot-map editor could change it.
+   */
+  titleEn?: string | null
+  bodyEn?: string | null
   isActive: boolean
 }
 
@@ -293,7 +301,12 @@ const EVENT_TYPE_CATALOG: Readonly<Record<string, readonly string[]>> = {
     'remnawave.hwid_average_high',
   ],
   SYSTEM: [
-    'system.startup', 'system.backup_completed', 'system.broadcast_sent', 'system.error',
+    'system.startup', 'system.backup_completed',
+    // The backup-staleness watchdog, not a backup run: raised hourly when no
+    // successful backup exists inside the configured interval. Without this
+    // tick-box the type was registered but undeliverable in `selected` mode.
+    'system.backup_stale',
+    'system.broadcast_sent', 'system.error',
     'system.remnawave_sync', 'settings.email.updated', 'notification.template.created',
     'notification.template.updated', 'notification.template.deleted', 'notification.template.seeded',
     'system.restore_completed', 'system.bulk_users_executed', 'system.web_push_unconfigured',
@@ -405,6 +418,12 @@ function UserNotificationsTab() {
   const [editTemplate, setEditTemplate] = useState<NotificationTemplate | null>(null)
   const [editTitle, setEditTitle] = useState('')
   const [editBody, setEditBody] = useState('')
+  // The same two fields in English and the active flag. The panel replaces the
+  // bot-map-only editor; without them the operator could not fix an English
+  // letter from this screen at all.
+  const [editTitleEn, setEditTitleEn] = useState('')
+  const [editBodyEn, setEditBodyEn] = useState('')
+  const [editIsActive, setEditIsActive] = useState(true)
   const titleRef = useRef<HTMLInputElement>(null)
   const bodyRef = useRef<HTMLTextAreaElement>(null)
 
@@ -466,8 +485,23 @@ function UserNotificationsTab() {
   })
 
   const updateTemplateMutation = useMutation({
-    mutationFn: (data: { id: string; title: string; body: string }) =>
-      api.patch(`/admin/notifications/templates/${data.id}`, { title: data.title, body: data.body }),
+    mutationFn: (data: {
+      id: string
+      title: string
+      body: string
+      titleEn: string
+      bodyEn: string
+      isActive: boolean
+    }) =>
+      api.patch(`/admin/notifications/templates/${data.id}`, {
+        title: data.title,
+        body: data.body,
+        // Empty string clears the translation: the renderer falls back to the
+        // Russian copy, which is what an operator means by "delete it".
+        titleEn: data.titleEn,
+        bodyEn: data.bodyEn,
+        isActive: data.isActive,
+      }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: adminQueryKeys.notifications.templates })
       setEditTemplate(null)
@@ -610,7 +644,14 @@ function UserNotificationsTab() {
                       <RotateCcw className="h-3.5 w-3.5 mr-1" />{' '}
                       {t('notificationsPage.templates.restoreButton')}
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => { setEditTemplate(tpl); setEditTitle(tpl.title); setEditBody(tpl.body) }}>
+                    <Button variant="ghost" size="sm" onClick={() => {
+                      setEditTemplate(tpl)
+                      setEditTitle(tpl.title)
+                      setEditBody(tpl.body)
+                      setEditTitleEn(tpl.titleEn ?? '')
+                      setEditBodyEn(tpl.bodyEn ?? '')
+                      setEditIsActive(tpl.isActive)
+                    }}>
                       <Edit2 className="h-3.5 w-3.5 mr-1" /> {t('notificationsPage.templates.editButton')}
                     </Button>
                   </div>
@@ -676,11 +717,66 @@ function UserNotificationsTab() {
                 {t('notificationsPage.templates.bodyHint')}
               </p>
             </div>
+
+            {/* ── ENGLISH (optional) ─────────────────────────────────────
+                The template has carried `titleEn`/`bodyEn` since it was
+                seeded, and this dialog never sent them — so an English
+                customer got the Russian copy and only the bot-map editor
+                could change it. Empty means "fall back to Russian". */}
+            <div className="space-y-1.5">
+              <Label>{t('notificationsPage.templates.titleEnLabel')}</Label>
+              <Input
+                value={editTitleEn}
+                onChange={(e) => setEditTitleEn(e.target.value)}
+                placeholder={t('notificationsPage.templates.titleEnPlaceholder')}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>{t('notificationsPage.templates.bodyEnLabel')}</Label>
+              <Textarea
+                value={editBodyEn}
+                onChange={(e) => setEditBodyEn(e.target.value)}
+                placeholder={t('notificationsPage.templates.bodyEnPlaceholder')}
+                className="font-mono text-xs min-h-24"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <Label htmlFor="template-active" className="text-sm font-normal">
+                  {t('notificationsPage.templates.activeLabel')}
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  {t('notificationsPage.templates.activeHint')}
+                </p>
+              </div>
+              <Switch
+                id="template-active"
+                checked={editIsActive}
+                onCheckedChange={setEditIsActive}
+                aria-label={t('notificationsPage.templates.activeLabel')}
+              />
+            </div>
+            {/* The buttons and the banner have their own editor, and this
+                dialog can never show what they produce — the customer's
+                Telegram message. Say so, and point at the place that can. */}
+            <p className="text-xs text-muted-foreground">
+              {t('notificationsPage.templates.buttonsAndBannerHint')}{' '}
+              <Link to="/bot-map" className="underline underline-offset-2">
+                {t('notificationsPage.templates.openBotMap')}
+              </Link>
+            </p>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditTemplate(null)}>{t('notificationsPage.templates.cancel')}</Button>
             <Button
-              onClick={() => editTemplate && updateTemplateMutation.mutate({ id: editTemplate.id, title: editTitle, body: editBody })}
+              onClick={() => editTemplate && updateTemplateMutation.mutate({
+                id: editTemplate.id,
+                title: editTitle,
+                body: editBody,
+                titleEn: editTitleEn,
+                bodyEn: editBodyEn,
+                isActive: editIsActive,
+              })}
               disabled={updateTemplateMutation.isPending}
             >
               {updateTemplateMutation.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}

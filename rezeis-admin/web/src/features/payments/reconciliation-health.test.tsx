@@ -31,7 +31,7 @@ const HEALTH = {
 function mockGet(health: unknown = HEALTH) {
   return vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
     if (path.startsWith('/admin/payments/transactions?')) return { data: { items: [], total: 0 } }
-    if (path === '/admin/payments/webhooks/events?limit=30') return { data: [] }
+    if (path === '/admin/payments/webhooks/events?limit=100&offset=0') return { data: [] }
     if (path === '/admin/payments/reconciliation/health') return { data: health }
     return { data: {} }
   })

@@ -18,12 +18,28 @@ import { RequestTimeoutMiddleware } from './common/middleware/request-timeout.mi
 import { AdminIoAdapter } from './common/realtime/admin-io.adapter';
 import { configureBigIntJsonSerialization } from './common/runtime/bigint-json';
 import { warnOnUnreachableCrossHostUrls } from './common/runtime/cross-host-url-check';
+import {
+  assertValidProcessRole,
+  getProcessRole,
+  shouldExposeHttp,
+} from './common/runtime/process-role.util';
 import { printRezeisBanner } from './common/runtime/startup-banner';
 import { SystemLogsService } from './modules/system-logs/services/system-logs.service';
 
 configureBigIntJsonSerialization();
 
 async function bootstrap(): Promise<void> {
+  // A misspelt role must not silently become `all` in both containers: refuse
+  // before any module (and any queue worker) is constructed.
+  assertValidProcessRole();
+  if (!shouldExposeHttp()) {
+    throw new Error(
+      `The API entrypoint was started with RUID_PROCESS_ROLE="${getProcessRole()}", which does not ` +
+        'serve HTTP. Run dist/worker.js for that role, or unset RUID_PROCESS_ROLE for a ' +
+        'single-container install.',
+    );
+  }
+
   // Loaded HERE, not at module scope. `AppModule` runs
   // `ConfigModule.forRoot({ validate })` while its own module body executes,
   // so a STATIC import validated the whole environment as a side effect of

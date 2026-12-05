@@ -1,7 +1,8 @@
 /**
  * What the user card's «Автосписание» reads (`user-autopay-section.tsx`):
- * `GET /admin/payments/autopay/users/:userId`, and the paths its two buttons
- * post to.
+ * `GET /admin/payments/autopay/users/:userId`, and the paths its buttons use —
+ * cancelling a provider's subscription, switching off every saved ЮKassa method
+ * at once, and the per-method switch and unbind the cabinet also offers.
  */
 
 /** `OperatorProviderSubscriptionInterface` on the server. */

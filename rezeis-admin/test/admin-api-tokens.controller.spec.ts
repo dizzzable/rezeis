@@ -119,10 +119,18 @@ describe('AdminApiTokensController', () => {
       expiresAt: '2026-12-01T00:00:00.000Z',
       createdAt: '2026-06-03T00:00:00.000Z',
     });
-    await controller.delete('token-2');
+    await controller.delete('token-2', admin);
     assert.deepStrictEqual(calls, [
       'list',
-      ['create', { name: 'Monitor', createdBy: 'admin-1' }],
+      [
+        'create',
+        {
+          name: 'Monitor',
+          createdBy: 'admin-1',
+          ttlDays: undefined,
+          audit: { id: 'admin-1', login: 'root' },
+        },
+      ],
       ['delete', 'token-2'],
     ]);
   });

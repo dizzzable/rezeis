@@ -45,6 +45,51 @@ export interface TransactionRow {
    * payment; absent from a server older than the delay.
    */
   readonly delayGrant?: DelayGrant | null
+  /**
+   * Set once a refund or a chargeback took the money back, with the refunds the
+   * panel knows of. A refunded payment is CANCELED — the same status an
+   * abandoned checkout has — so this mark is what tells them apart.
+   */
+  readonly refund?: RefundSummary | null
+  /**
+   * Set while the payment waits for an operator: an invoice the provider
+   * reported as paid for the wrong sum (or frozen), or a completion the
+   * provider refused to confirm. Such a row is never expired by the sweep.
+   */
+  readonly manualReview?: ManualReview | null
+}
+
+/** `AdminPaymentRefundSummaryInterface` on the server. */
+export interface RefundSummary {
+  /** When the money went back. */
+  readonly refundedAt: string
+  /** What the panel records as given back in total; null when no writer said. */
+  readonly refundedTotal: string | null
+  /** One entry per refund the panel knows by the provider's own id, oldest first. */
+  readonly refunds: ReadonlyArray<{ readonly refundId: string; readonly amount: string; readonly at: string }>
+  /**
+   * When the refund was booked as declined: a provider's notice of a declined
+   * refund, or Platega's silent one that the watch found (no callback for a
+   * full Platega refund that never went through). The money did not go back —
+   * the purchase may already be undone, which the card says. Absent on a
+   * server older than the mark.
+   */
+  readonly declinedAt?: string | null
+  /** The provider's id of the refund that was declined. */
+  readonly declinedRefundId?: string | null
+  /** The provider's own last answer about the payment, as the watch read it. */
+  readonly providerStatus?: string | null
+  /** When the provider was last asked about the refund. */
+  readonly checkedAt?: string | null
+}
+
+/** `AdminPaymentManualReviewInterface` on the server. */
+export interface ManualReview {
+  readonly reason: 'AMOUNT_MISMATCH' | 'PROVIDER_NOT_CONFIRMED' | 'OTHER'
+  readonly amountMismatchAt: string | null
+  readonly notifiedAmount: string | null
+  readonly providerStatus: string | null
+  readonly providerVerificationReason: string | null
 }
 
 /** `delayGrant` on the server: the days given, and the sum the first charge will be. */
@@ -309,5 +354,37 @@ export function statusVariant(status: string): 'success' | 'warning' | 'destruct
       return 'secondary'
     default:
       return 'outline'
+  }
+}
+
+/**
+ * Whether this row is a refund (`refunded = true`) rather than a payment that
+ * stands. Read off the mark, not the status: a refunded payment and an
+ * abandoned checkout are both CANCELED.
+ *
+ * A refund the provider DECLINED is not one, whatever the reversal stamp says:
+ * the panel had already undone the purchase when it booked the refund as money
+ * back, and the decline is the news that the customer never got it. That row
+ * keeps its `refund` mark — the journal, the decline and the operator's card
+ * live on it — but it goes back to being a payment whose money can be returned
+ * again («Вернуть»), and it is not counted as refunded in the list.
+ */
+export function isRefunded(transaction: Pick<TransactionRow, 'refund'>): boolean {
+  return transaction.refund !== null && transaction.refund !== undefined && transaction.refund.declinedAt == null
+}
+
+/**
+ * The i18n key of a manual-review reason — the sentence the list and the
+ * payment's details show. Kept as a key, not a sentence, so both places say the
+ * same thing in the operator's language.
+ */
+export function manualReviewReasonKey(review: ManualReview): string {
+  switch (review.reason) {
+    case 'AMOUNT_MISMATCH':
+      return 'paymentsPage.manualReview.reasons.AMOUNT_MISMATCH'
+    case 'PROVIDER_NOT_CONFIRMED':
+      return 'paymentsPage.manualReview.reasons.PROVIDER_NOT_CONFIRMED'
+    default:
+      return 'paymentsPage.manualReview.reasons.OTHER'
   }
 }

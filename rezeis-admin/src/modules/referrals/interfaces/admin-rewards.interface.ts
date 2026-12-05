@@ -12,6 +12,10 @@ export interface AdminReferralRewardInterface {
   readonly isIssued: boolean;
   readonly issuedAt: string | null;
   readonly issuedBy: string | null;
+  /** When the reward was called back; `null` for a live one. */
+  readonly revokedAt: string | null;
+  /** Why it was revoked — the operator's own words, or the failing payment. */
+  readonly revokeReason: string | null;
   readonly createdAt: string;
 }
 

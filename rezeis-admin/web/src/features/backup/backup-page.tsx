@@ -16,7 +16,12 @@ import { Separator } from '@/components/ui/separator';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { useHasPermission } from '@/features/rbac';
-import { getBackupSettings, saveBackupSettings, type BackupSettings } from './backup-api';
+import {
+  getBackupProvenance,
+  getBackupSettings,
+  saveBackupSettings,
+  type BackupSettings,
+} from './backup-api';
 import { getBackupSettingsFormKey } from './backup-settings-form-key';
 import {
   Select,
@@ -139,7 +144,7 @@ function BackupStatusBadge({ record }: { record: BackupRecord }) {
 export default function BackupPage() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [scope, setScope] = useState<'DB' | 'FULL'>('DB');
+  const [scope, setScope] = useState<'DB' | 'FULL' | 'ASSETS'>('DB');
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [restoreFilename, setRestoreFilename] = useState<string | null>(null);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
@@ -162,6 +167,14 @@ export default function BackupPage() {
   // admin password hashes — so a permission that promises "may see the list"
   // must not also hand it over. Listing stays on `view`; the file needs `export`.
   const canExportBackups = useHasPermission('backups', 'export');
+
+  // Read the archive's provenance before offering the destructive button, so a
+  // foreign archive is announced in the dialog instead of as a 400 afterwards.
+  const { data: restoreProvenance } = useQuery({
+    queryKey: ['admin', 'backup', 'provenance', restoreFilename],
+    queryFn: () => getBackupProvenance(restoreFilename ?? ''),
+    enabled: restoreFilename !== null && canRunBackups,
+  });
 
   const { data, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: adminQueryKeys.backups.all,
@@ -272,8 +285,20 @@ export default function BackupPage() {
     // Reset the input so picking the same file again still fires onChange.
     e.target.value = '';
     if (!file) return;
-    if (!/\.(sql\.)?gz$/i.test(file.name)) {
+    // `.sql.gz` (database) or `.tar.gz` (the files half of a FULL backup).
+    if (!/\.(sql|tar\.)?gz$/i.test(file.name)) {
       toast.error(t('backupPage.toasts.uploadInvalidFile'));
+      return;
+    }
+    // A `.tar.gz` is copied over this deployment's `uploads/` and
+    // `support-attachments/` volumes, and an archive we did not produce can
+    // never be signed by us — so the backend charges `admins:edit` on top of
+    // `backups:run` for it (`assertAssetsArchiveUploadAllowed`). Refuse HERE
+    // rather than after the operator has spent minutes pushing up to 2 GiB
+    // through the panel: a 403 at the end of that upload tells them nothing the
+    // filename did not already say.
+    if (/\.tar\.gz$/i.test(file.name) && !canAcknowledgeForeignArchive) {
+      toast.error(t('backupPage.toasts.uploadAssetsNeedsPermission'));
       return;
     }
     setUploadFile(file);
@@ -330,13 +355,14 @@ export default function BackupPage() {
         </div>
         <div className="flex items-center gap-2">
           {canCreateBackups ? (
-            <Select value={scope} onValueChange={(v) => setScope(v as 'DB' | 'FULL')}>
+            <Select value={scope} onValueChange={(v) => setScope(v as 'DB' | 'FULL' | 'ASSETS')}>
               <SelectTrigger className="w-28" aria-label={t('backupPage.table.columns.scope')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="DB">{t('backupPage.dbOnly')}</SelectItem>
                 <SelectItem value="FULL">{t('backupPage.full')}</SelectItem>
+                <SelectItem value="ASSETS">{t('backupPage.assetsOnly')}</SelectItem>
               </SelectContent>
             </Select>
           ) : null}
@@ -360,7 +386,7 @@ export default function BackupPage() {
               <input
                 ref={uploadInputRef}
                 type="file"
-                accept=".gz,.sql.gz,application/gzip"
+                accept=".gz,.sql.gz,.tar.gz,application/gzip"
                 className="hidden"
                 onChange={onUploadInputChange}
               />
@@ -556,8 +582,20 @@ export default function BackupPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('backupPage.restoreDialog.title')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('backupPage.restoreDialog.description')}
+            <AlertDialogDescription asChild>
+              <div className="space-y-3">
+                <p>{t('backupPage.restoreDialog.description')}</p>
+                {restoreProvenance?.status === 'foreign' ? (
+                  <p className="font-medium text-destructive" data-foreign-archive-warning>
+                    {t('backupPage.restoreDialog.foreignWarning')}
+                    {restoreProvenance.reason ? (
+                      <span className="mt-1 block font-mono text-[11px] font-normal text-muted-foreground">
+                        {restoreProvenance.reason}
+                      </span>
+                    ) : null}
+                  </p>
+                ) : null}
+              </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

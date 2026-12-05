@@ -11,9 +11,17 @@ import {
   API_TOKEN_JWT_AUDIENCE,
   API_TOKEN_JWT_EXPIRES_IN,
   API_TOKEN_JWT_TYPE,
-  API_TOKEN_TTL_MS,
+  API_TOKEN_TTL_DAYS,
+  API_TOKEN_TTL_DAYS_MAX,
+  API_TOKEN_TTL_DAYS_MIN,
 } from '../../auth/constants/api-token-auth.constants';
 import { hashApiToken } from '../../auth/utils/api-token-hash.util';
+
+/** Who issued/revoked the token, for the audit row. Omitted by specs. */
+export interface ApiTokenAuditActorInterface {
+  readonly id: string;
+  readonly login: string;
+}
 
 export interface ApiTokenListItemInterface {
   readonly id: string;
@@ -38,6 +46,10 @@ export interface ApiTokenCreateResultInterface {
 interface CreateApiTokenInput {
   readonly name: string;
   readonly createdBy: string;
+  /** Optional lifetime override, clamped to the constants above. */
+  readonly ttlDays?: number;
+  /** Present when the request knows who issued it — writes the audit row. */
+  readonly audit?: ApiTokenAuditActorInterface;
 }
 
 /**
@@ -68,12 +80,13 @@ export class ApiTokensService {
   public async create(input: CreateApiTokenInput): Promise<ApiTokenCreateResultInterface> {
     try {
       const tokenId = generateTokenId();
-      const expiresAt = new Date(Date.now() + API_TOKEN_TTL_MS);
+      const ttlDays = resolveTtlDays(input.ttlDays);
+      const expiresAt = new Date(Date.now() + ttlDays * DAY_MS);
       const token = await this.jwtService.signAsync(
         { sub: tokenId, type: API_TOKEN_JWT_TYPE, name: input.name },
         {
           secret: this.authConfiguration.jwtSecret,
-          expiresIn: API_TOKEN_JWT_EXPIRES_IN,
+          expiresIn: ttlDays === API_TOKEN_TTL_DAYS ? API_TOKEN_JWT_EXPIRES_IN : `${ttlDays}d`,
           audience: API_TOKEN_JWT_AUDIENCE,
         },
       );
@@ -93,6 +106,11 @@ export class ApiTokensService {
       });
 
       this.logger.log(`API token "${input.name}" created by ${input.createdBy}`);
+      await this.recordAudit(input.audit, 'admin.api_token.created', {
+        tokenId: record.id,
+        tokenName: record.name,
+        expiresAt: record.expiresAt.toISOString(),
+      });
 
       return {
         id: record.id,
@@ -133,7 +151,10 @@ export class ApiTokensService {
   /**
    * Deletes (revokes) an API token by id.
    */
-  public async delete(tokenId: string): Promise<void> {
+  public async delete(
+    tokenId: string,
+    audit?: ApiTokenAuditActorInterface,
+  ): Promise<void> {
     const existing = await this.prismaService.apiToken.findUnique({
       where: { id: tokenId },
       select: { id: true, name: true },
@@ -143,8 +164,51 @@ export class ApiTokensService {
     }
     await this.prismaService.apiToken.delete({ where: { id: tokenId } });
     this.logger.log(`API token "${existing.name}" (${tokenId}) revoked`);
+    await this.recordAudit(audit, 'admin.api_token.revoked', {
+      tokenId: existing.id,
+      tokenName: existing.name,
+    });
   }
 
+  /**
+   * One audit row per issue/revoke, when a request actor is known.
+   *
+   * These two mutations wrote `logger.log` and nothing else, so the audit page
+   * could not answer "who minted the token that the cabinet is using" — the
+   * single most useful question during an incident involving an integration.
+   */
+  private async recordAudit(
+    actor: ApiTokenAuditActorInterface | undefined,
+    action: string,
+    metadata: Record<string, unknown>,
+  ): Promise<void> {
+    if (!actor) return;
+    const delegate = (this.prismaService as unknown as {
+      adminAuditLog?: {
+        create: (args: { readonly data: Record<string, unknown> }) => PromiseLike<unknown>;
+      };
+    }).adminAuditLog;
+    if (!delegate) return;
+    await delegate.create({
+      data: {
+        action,
+        metadata: { ...metadata, actorLogin: actor.login },
+        adminUser: { connect: { id: actor.id } },
+      },
+    });
+  }
+}
+
+/** Milliseconds in one day. */
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Clamps a requested lifetime into the supported window. */
+function resolveTtlDays(requested: number | undefined): number {
+  if (typeof requested !== 'number' || !Number.isFinite(requested)) {
+    return API_TOKEN_TTL_DAYS;
+  }
+  const rounded = Math.trunc(requested);
+  return Math.min(Math.max(rounded, API_TOKEN_TTL_DAYS_MIN), API_TOKEN_TTL_DAYS_MAX);
 }
 
 function generateTokenId(): string {

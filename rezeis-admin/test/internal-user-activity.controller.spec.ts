@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 
 import { RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { TransactionStatus } from '@prisma/client';
 
 import { InternalUserController } from '../src/modules/internal-user/controllers/internal-user.controller';
 
@@ -28,9 +29,9 @@ describe('InternalUserController activity endpoints', () => {
     const controller = new InternalUserController(
       {} as never,
       {
-        listNotifications: async (reference: string) => {
-          calls.push(['notifications', reference]);
-          return { notifications: [] };
+        listNotifications: async (input: { readonly reference: string }) => {
+          calls.push(['notifications', input.reference]);
+          return { notifications: [], total: 0, page: 1, limit: 50 };
         },
         getUnreadCount: async (reference: string) => {
           calls.push(['unread', reference]);
@@ -44,9 +45,14 @@ describe('InternalUserController activity endpoints', () => {
           calls.push(['read-all', reference]);
           return { updated: 1 };
         },
-        listTransactions: async (reference: string) => {
-          calls.push(['transactions', reference]);
-          return { transactions: [] };
+        listTransactions: async (input: {
+          readonly reference: string;
+          readonly page?: number;
+          readonly limit?: number;
+          readonly status?: string;
+        }) => {
+          calls.push(['transactions', input]);
+          return { transactions: [], total: 0, page: 1, limit: 50 };
         },
       } as never,
       {} as never,
@@ -58,13 +64,25 @@ describe('InternalUserController activity endpoints', () => {
     await controller.readOne('notification-1', { telegramId: '123456789' });
     await controller.readAll({ userId: 'cmphfcr6i007v01jg0lcu653h' });
     await controller.listTransactions({ telegramId: '123456789' });
+    // The page and the state filter are the cabinet's, and they reach the
+    // service — this endpoint answered its first fifty rows and nothing else.
+    await controller.listTransactions({
+      telegramId: '123456789',
+      page: 2,
+      limit: 20,
+      status: TransactionStatus.REFUNDED,
+    });
 
     assert.deepStrictEqual(calls, [
       ['notifications', 'cmphfcr6i007v01jg0lcu653h'],
       ['unread', '123456789'],
       ['read-one', { reference: '123456789', notificationId: 'notification-1' }],
       ['read-all', 'cmphfcr6i007v01jg0lcu653h'],
-      ['transactions', '123456789'],
+      ['transactions', { reference: '123456789' }],
+      [
+        'transactions',
+        { reference: '123456789', page: 2, limit: 20, status: TransactionStatus.REFUNDED },
+      ],
     ]);
   });
 });

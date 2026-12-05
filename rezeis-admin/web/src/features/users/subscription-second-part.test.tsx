@@ -160,7 +160,16 @@ describe('the subscription card of a subscription of two parts', () => {
   it('«Сбросить трафик второй части» asks for the second part only; «Сбросить трафик» stays the subscription\'s', async () => {
     const user = userEvent.setup()
     vi.spyOn(api, 'get').mockResolvedValue({ data: buildUser({ ...SUBSCRIPTION, secondPartInfo: SECOND_PART }) })
-    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { reset: true } })
+    // The subscriptions tab now also mounts the quote panel, whose
+    // `/admin/subscriptions/action-policy` lookup is itself a POST. The card
+    // therefore issues two POSTs while it opens, so counting calls would pin
+    // the neighbours' behaviour instead of the reset. Collect them and filter
+    // by route, the way `plan-access-toggle.test.tsx` does.
+    const posts: Array<{ url: string; body: unknown }> = []
+    vi.spyOn(api, 'post').mockImplementation((async (url: string, body?: unknown) => {
+      posts.push({ url, body })
+      return { data: { reset: true } }
+    }) as unknown as typeof api.post)
 
     renderWithProviders(<UserDetailPanel telegramId="12345" />)
     await openQuickEdits(user)
@@ -168,8 +177,11 @@ describe('the subscription card of a subscription of two parts', () => {
     const block = await screen.findByTestId('second-part')
     await user.click(within(block).getByRole('button', { name: 'Сбросить трафик второй части' }))
 
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
-    expect(post).toHaveBeenCalledWith('/admin/users/subscriptions/sub-1/reset-traffic', { part: 'secondary' })
+    const resets = () => posts.filter(({ url }) => url === '/admin/users/subscriptions/sub-1/reset-traffic')
+    await waitFor(() => expect(resets()).toHaveLength(1))
+    expect(resets()).toEqual([
+      { url: '/admin/users/subscriptions/sub-1/reset-traffic', body: { part: 'secondary' } },
+    ])
   })
 
   it('shows no second part for a subscription of one part', async () => {

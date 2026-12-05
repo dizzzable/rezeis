@@ -67,6 +67,10 @@ export const ru = {
     failedCount_few: '{{count}} ошибки',
     failedCount_many: '{{count}} ошибок',
     failedCount_other: '{{count}} ошибок',
+    // The email leg's own counter on a broadcast row. It is not a recipient
+    // status: a letter is an additional channel, so it gets its own line rather
+    // than being folded into «доставлено/ошибок».
+    emailCounters: 'писем: отправлено {{sent}} из {{attempted}}',
     columns: {
       audience: 'Аудитория',
       status: 'Статус',
@@ -162,10 +166,17 @@ export const ru = {
       title: 'Дополнительные каналы (необязательно)',
       hint: 'Работают вместе с основной доставкой (кабинет + web-push + Telegram-ЛС), а не вместо неё.',
       email: 'Отправить также на email',
-      emailHint: 'Каждому получателю с указанным email придёт письмо с этим текстом.',
+      emailHint:
+        'Письмо придёт только получателям с ПОДТВЕРЖДЁННЫМ адресом, и только если они не отключили рассылки в кабинете и на сервере включён SMTP. Адрес, введённый при регистрации без подтверждения, не используется.',
+      testTargetLabel: 'Кому отправить тест',
+      testTargetPlaceholder: 'Telegram ID, напр. 123456789',
+      testTargetHint:
+        'Оставьте пустым — тест уйдёт разработчику (как раньше). Укажите свой Telegram ID, чтобы проверить пост на своём телефоне: тест придёт вам и в ленту кабинета, если этот аккаунт есть в панели.',
       telegramChannel: 'Опубликовать в Telegram-канал/группу',
       telegramChannelPlaceholder: 'напр. -1001234567890 или @my_channel',
       telegramChannelHint: 'Бот должен быть добавлен в канал/группу. Публикуется один раз, отдельно от рассылки по пользователям.',
+      telegramOnlyHint:
+        'Медиа и кнопки получат только те, кому сообщение уходит в Telegram. В ленту кабинета и в письмо попадает только заголовок и текст.',
     },
     statuses: {
       DRAFT: 'Черновик',
@@ -179,7 +190,7 @@ export const ru = {
     toast: {
       created: 'Рассылка запущена',
       draftSaved: 'Черновик сохранён',
-      recallStarted: 'Отзыв поставлен в очередь — сообщения убираются из чатов',
+      recallStarted: 'Отзыв поставлен в очередь — сообщения убираются из чатов и из ленты кабинета',
       recallChannelFailed:
         'Отзыв у получателей запущен, но пост в канале удалить не удалось — уберите его вручную.',
       recallFailed: 'Не удалось запустить отзыв',
@@ -192,6 +203,7 @@ export const ru = {
       deleted: 'Рассылка удалена',
       scheduled: 'Рассылка запланирована',
       testSent: 'Тестовое сообщение отправлено разработчику',
+      testSentAddressed: 'Тест отправлен на указанный Telegram ID',
       testFailed: 'Не удалось отправить тест',
     },
     schedule: {
@@ -249,6 +261,18 @@ export const ru = {
         "Введите сообщение здесь. Поддерживается HTML: <b>жирный</b>, <i>курсив</i>, <a href='...'>ссылка</a>",
       charCount: '{{count}} символов',
       preview: 'Предпросмотр',
+      previewTelegram: 'Предпросмотр — как в Telegram',
+      previewTelegramNote:
+        'Заголовок показан жирным, разметка HTML — как её отрисует Telegram, кнопки — настоящие подписи. Переносы строк внутри абзаца Telegram может свернуть.',
+      previewPromoButton: '🎁 Активировать промокод',
+      previewMenuButton: '🏠 Главное меню',
+      captionFormat: 'Разметка подписи',
+      captionFormatMode: {
+        HTML: 'HTML',
+        none: 'Без разметки',
+      },
+      captionHtmlHint:
+        'Подпись к фото/видео отправляется с HTML-разметкой: <b>жирный</b>, <i>курсив</i>, <a href="…">ссылка</a>. Если в подписи есть символ < или &, выберите «Без разметки» — Telegram не примет разметку, которую не может разобрать.',
       mediaPreview: 'Предпросмотр медиа',
       mediaLabel: 'Медиа (опционально)',
       media: {

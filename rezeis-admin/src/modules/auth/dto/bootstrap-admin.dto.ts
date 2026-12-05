@@ -2,6 +2,7 @@ import { Transform } from 'class-transformer';
 import { IsEmail, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 
 import { loginPolicy } from '../utils/login-policy.util';
+import { passwordPolicy } from '../utils/password-policy.util';
 
 /**
  * Validates the initial DEV admin bootstrap payload.
@@ -22,8 +23,8 @@ export class BootstrapAdminDto {
   public email?: string;
 
   @IsString()
-  @MinLength(8)
-  @MaxLength(128)
+  @MinLength(passwordPolicy.minLength)
+  @MaxLength(passwordPolicy.maxLength)
   public password!: string;
 
   @IsOptional()

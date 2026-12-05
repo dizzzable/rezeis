@@ -36,6 +36,7 @@ describe('AdminBackupController RBAC', () => {
       'download',
       'getSettings',
       'list',
+      'provenance',
       'restore',
       'restoreUpload',
       'updateSettings',
@@ -117,6 +118,20 @@ describe('AdminBackupController RBAC', () => {
       deleteRoute,
     );
 
+    // Read-only: the answer is a yes/no about the archive's origin and reveals
+    // no content, while the restore it explains is gated on `run` below.
+    const provenanceRoute = 'GET admin/backup/provenance/:filename (provenance check)';
+    assertRoute(
+      AdminBackupController.prototype.provenance,
+      { method: RequestMethod.GET, path: 'provenance/:filename' },
+      provenanceRoute,
+    );
+    assertRoutePermission(
+      AdminBackupController.prototype.provenance,
+      { resource: 'backups', action: 'view' },
+      provenanceRoute,
+    );
+
     const restoreRoute = 'POST admin/backup/restore/:filename (restore from stored dump)';
     assertRoute(
       AdminBackupController.prototype.restore,
@@ -129,6 +144,15 @@ describe('AdminBackupController RBAC', () => {
       restoreRoute,
     );
 
+    // `run` is what the ROUTE declares, and it is not the whole gate. Multer
+    // names every upload `uploaded-db-*.sql.gz`, so this route only learns what
+    // it received after the file has landed in the backup directory: a
+    // `.tar.gz` — the uploads volume — additionally costs `admins:edit` inside
+    // the handler (`assertAssetsArchiveUploadAllowed`), because it is `foreign`
+    // by definition and is written over `uploads/` and `support-attachments/`.
+    // Spelling `admins:edit` in this decorator instead would refuse the
+    // `.sql.gz` disaster-recovery upload from an admin who has every right to
+    // perform it. Pinned in `backup-assets-upload-permission.spec.ts`.
     const restoreUploadRoute = 'POST admin/backup/restore-upload (restore from uploaded dump)';
     assertRoute(
       AdminBackupController.prototype.restoreUpload,

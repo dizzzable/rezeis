@@ -67,8 +67,26 @@ export interface ProcessHealthSnapshot {
   readonly eventLoopLagMs: number;
 }
 
+/**
+ * The worker process's liveness, as its Redis heartbeat reports it.
+ *
+ * `lastTickSecondsAgo` is `null` when no beat was ever read — the worker has
+ * never started, or Redis is unreachable. Both are worth showing as "no
+ * heartbeat" rather than as a healthy zero.
+ */
+export interface WorkerHeartbeatSnapshot {
+  readonly status: 'up' | 'down';
+  readonly lastTickSecondsAgo: number | null;
+  readonly role: string | null;
+}
+
 export interface SystemHealthResponse {
   readonly timestamp: string;
   readonly vps: VpsHealthSnapshot;
   readonly process: ProcessHealthSnapshot;
+  /**
+   * Optional: reiwa's payload has no worker of ours, and an older panel build
+   * answering a newer SPA simply omits it.
+   */
+  readonly worker?: WorkerHeartbeatSnapshot;
 }

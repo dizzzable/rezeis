@@ -145,7 +145,19 @@ function runFrames(at: number): void {
     for (let round = 0; round < 50 && frames.length > 0; round += 1) {
       const due = frames
       frames = []
-      for (const frame of due) frame(at)
+      // Recharts stamps each newly scheduled frame with the REAL
+      // `performance.now()` (RequestAnimationFrameTimeoutController), then
+      // compares that stamp with the timestamp the frame is handed here. A
+      // round that starts after real time has already passed `at` would hand a
+      // delayed-0 frame a "now" older than its own start: elapsed time reads
+      // negative, the frame re-queues itself for every round, and the sweep
+      // never leaves t=0 — where all three slices are zero-angle and
+      // `PieSectors` skips every one of them. That is a loaded machine's
+      // flake, not a chart behaviour. No browser delivers a frame in the past,
+      // so neither does this harness: the chosen clock only wins while it is
+      // still ahead of the wall clock.
+      const now = Math.max(at, performance.now() + 1)
+      for (const frame of due) frame(now)
     }
   })
 }

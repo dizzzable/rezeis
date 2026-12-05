@@ -310,6 +310,62 @@ export class PartnersService {
   }
 
   /**
+   * The partner calls back a withdrawal they have not been paid for yet.
+   *
+   * `WithdrawalStatus.CANCELED` existed in the schema and in the panel's status
+   * list and was never written by anything: a customer who asked for a payout
+   * and then changed their mind had to wait for an operator to reject it, while
+   * the money sat taken off their balance. The transition is the guard, exactly
+   * as in {@link processWithdrawalWithBalanceMutation}: `PENDING` and the
+   * OWNING partner ride in the `where` of the update, so one caller can move a
+   * given request and a partner cannot cancel somebody else's.
+   *
+   * The credit-back is the same money write the operator's rejection makes, and
+   * for the same reason: the balance was debited at request time.
+   */
+  public async cancelWithdrawal(input: {
+    readonly partnerId: string;
+    readonly withdrawalId: string;
+  }): Promise<PartnerWithdrawalInterface> {
+    const result = await this.prismaService.$transaction(async (transactionClient) => {
+      const transitioned = await transactionClient.partnerWithdrawal.updateMany({
+        where: {
+          id: input.withdrawalId,
+          partnerId: input.partnerId,
+          status: WithdrawalStatus.PENDING,
+        },
+        data: {
+          status: WithdrawalStatus.CANCELED,
+          processedAt: new Date(),
+        },
+      });
+      if (transitioned.count === 0) {
+        const existing = await transactionClient.partnerWithdrawal.findUnique({
+          where: { id: input.withdrawalId },
+          select: { partnerId: true, status: true },
+        });
+        if (existing === null || existing.partnerId !== input.partnerId) {
+          throw new NotFoundException('Withdrawal not found');
+        }
+        throw new BadRequestException('Only pending withdrawals can be cancelled');
+      }
+      const cancelled = await transactionClient.partnerWithdrawal.findUnique({
+        where: { id: input.withdrawalId },
+        include: WITHDRAWAL_PARTNER_INCLUDE,
+      });
+      if (cancelled === null) {
+        throw new NotFoundException('Withdrawal not found');
+      }
+      await transactionClient.partner.update({
+        where: { id: cancelled.partnerId },
+        data: { balance: { increment: cancelled.amount } },
+      });
+      return mapPartnerWithdrawal(cancelled);
+    });
+    return result;
+  }
+
+  /**
    * Creates a new withdrawal request on behalf of a partner (user-initiated).
    * The amount is deducted from the partner's balance immediately (optimistic
    * debit). If the admin later rejects the withdrawal, the balance is restored.

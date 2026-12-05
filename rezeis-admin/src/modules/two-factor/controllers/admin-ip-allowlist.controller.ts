@@ -8,9 +8,11 @@ import {
   Param,
   Patch,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Request } from 'express';
 
 import { CurrentAdmin } from '../../auth/decorators/current-admin.decorator';
 import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
@@ -21,7 +23,23 @@ import {
   CreateAllowlistEntryDto,
   UpdateAllowlistEntryDto,
 } from '../dto/two-factor.dto';
+import { extractClientIp } from '../guards/admin-ip-allowlist.guard';
 import { AdminIpAllowlistService } from '../services/admin-ip-allowlist.service';
+
+/** What the page needs to render the banner without guessing. */
+interface AdminIpAllowlistListResponse {
+  readonly items: Awaited<ReturnType<AdminIpAllowlistService['list']>>;
+  readonly total: number;
+  /**
+   * The address this request came from.
+   *
+   * The first active entry turns the allowlist ON for every admin, so the
+   * operator's own IP is the one value the form cannot be used safely without.
+   * The page promised to highlight it in its banner and had no field to
+   * highlight: the response carried only `{items, total}`.
+   */
+  readonly clientIp: string | null;
+}
 
 /**
  * Admin IP Allowlist controller.
@@ -39,9 +57,14 @@ export class AdminIpAllowlistController {
 
   @Get()
   @RequirePermission('admins', 'view')
-  @ApiOperation({ summary: 'Lists allowlist entries' })
-  public list() {
-    return this.allowlistService.list().then((entries) => ({ items: entries, total: entries.length }));
+  @ApiOperation({ summary: 'Lists allowlist entries together with the caller IP' })
+  public async list(@Req() request: Request): Promise<AdminIpAllowlistListResponse> {
+    const entries = await this.allowlistService.list();
+    return {
+      items: entries,
+      total: entries.length,
+      clientIp: extractClientIp(request),
+    };
   }
 
   @Post()

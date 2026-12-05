@@ -7,6 +7,11 @@ interface SendLinkedAccountVerificationCodeInput {
   readonly emailAddress: string;
   readonly code: string;
   readonly expiresAt: Date;
+  /**
+   * The recipient's language. The code letter used to ignore it and go out in
+   * Russian to everybody; the caller knows the `User.language` already.
+   */
+  readonly locale?: 'ru' | 'en';
 }
 
 /**
@@ -59,6 +64,7 @@ export class EmailService {
       to: emailAddress,
       code: input.code,
       expiresAt: input.expiresAt,
+      ...(input.locale === undefined ? {} : { locale: input.locale }),
     });
     if (!result.success) {
       throw new EmailDeliveryException(

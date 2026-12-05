@@ -73,6 +73,24 @@ export async function getMeApi(): Promise<AuthUser> {
   return authUserSchema.parse(response.data.admin)
 }
 
+/**
+ * Server-side sign-out. The client clears its own state in every case; this is
+ * what makes the JWT in that state stop validating on the server too.
+ */
+export async function logoutApi(): Promise<void> {
+  await api.post(`${AUTH_BASE}/logout`)
+}
+
+/**
+ * "Sign out everywhere else": the server bumps `tokenVersion` and returns a
+ * fresh token for THIS tab, so other devices are signed out and this one is
+ * not.
+ */
+export async function revokeOtherSessionsApi(): Promise<AuthResponse> {
+  const response = await api.post(`${AUTH_BASE}/sessions/revoke-others`)
+  return authResponseFromUnknown(response.data)
+}
+
 // Back-compat alias for callers that previously imported `AdminProfile`.
 export type AdminProfile = AuthUser
 

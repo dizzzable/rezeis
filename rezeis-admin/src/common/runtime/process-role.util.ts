@@ -48,14 +48,44 @@ export function getProcessRole(): ProcessRole {
 }
 
 /**
+ * Whether this process has been displaced as THE scheduler by another one.
+ *
+ * Two containers both running `@Cron` fire every schedule twice — duplicated
+ * audit rows, two backup dumps, two "mark expired" passes. The roles in compose
+ * are supposed to prevent that, but nothing enforced it: two `all` containers,
+ * or a second worker left running during an upgrade, both ran every tick.
+ *
+ * `WorkerHeartbeatService` claims a short Redis lease and flips this flag when
+ * somebody else holds it; `shouldRunSchedules()` then goes quiet in the loser.
+ * Default `false` (the lease is not lost) so the gap between boot and the first
+ * lease tick behaves exactly as before.
+ */
+let schedulerLeaseLost = false;
+
+/** The lease is ours (again): schedules may run. */
+export function markSchedulerLeaseHeld(): void {
+  schedulerLeaseLost = false;
+}
+
+/** Somebody else holds the scheduler lease: this process stays out of `@Cron`. */
+export function markSchedulerLeaseLost(): void {
+  schedulerLeaseLost = true;
+}
+
+export function isSchedulerLeaseLost(): boolean {
+  return schedulerLeaseLost;
+}
+
+/**
  * Should the current process run scheduled (`@Cron`) jobs?
  *
  * `worker` and `all` run cron; `api` skips it. The function is safe to
- * call from a cron handler — it simply reads the cached role.
+ * call from a cron handler — it simply reads the cached role and lease flag.
  */
 export function shouldRunSchedules(): boolean {
   const role = getProcessRole();
-  return role === 'worker' || role === 'all';
+  if (role !== 'worker' && role !== 'all') return false;
+  return !schedulerLeaseLost;
 }
 
 /**
@@ -70,9 +100,60 @@ export function shouldExposeHttp(): boolean {
 }
 
 /**
+ * Should the current process consume BullMQ jobs?
+ *
+ * `api` does not: the same `AppModule` is loaded by both containers, and every
+ * `@Processor` used to attach its worker in BOTH of them. That made the
+ * API container a second consumer of every queue — backups, broadcasts,
+ * payment reconciliation — so which container ran a job was a race, and a
+ * queue could be drained by the container the operator was about to restart.
+ * `docker-compose.yml` sets `RUID_PROCESS_ROLE` for exactly this distinction;
+ * until now only `@Cron` honours it.
+ *
+ * `worker` and `all` consume: a single-container install has no other process
+ * to do it.
+ */
+export function shouldRunProcessors(): boolean {
+  return getProcessRole() !== 'api';
+}
+
+/**
+ * BullMQ worker options for a `@Processor` decorator.
+ *
+ * Spread into the decorator's options: `{ concurrency: 1, ...processorWorkerRoleOptions() }`.
+ * `autorun: false` builds the worker and its connection but never asks BullMQ
+ * for jobs, which is the only per-decorator switch the library offers — the
+ * decorator's options are evaluated at import time, before Nest exists, so
+ * they read the role from the environment the container started with
+ * (`docker-compose.yml` sets it, and `worker.ts` defaults it before boot).
+ */
+export function processorWorkerRoleOptions(): { readonly autorun: boolean } {
+  return { autorun: shouldRunProcessors() };
+}
+
+/**
+ * Fail fast on a misspelt role.
+ *
+ * `getProcessRole` used to fall back to `all` with a `logger.warn`, so
+ * `RUID_PROCESS_ROLE=wroker` started EVERYTHING in BOTH containers without
+ * anybody reading the warning — schedules fired twice, queues had two
+ * consumers. An unknown value is an operator error worth refusing to boot for;
+ * an EMPTY value stays valid and means `all` (single-container default).
+ */
+export function assertValidProcessRole(raw: string | undefined = process.env.RUID_PROCESS_ROLE): void {
+  const value = (raw ?? '').trim().toLowerCase();
+  if (value === '' || VALID_ROLES.has(value as ProcessRole)) return;
+  throw new Error(
+    `Unknown RUID_PROCESS_ROLE "${value}". Valid values: api, worker, all. ` +
+      'Refusing to boot: a guessed role starts schedules and queue consumers in the wrong container.',
+  );
+}
+
+/**
  * Test-only — clears the cache so subsequent reads pick up a new env
  * variable. Production code never calls this.
  */
 export function _resetProcessRoleCacheForTests(): void {
   cachedRole = null;
+  schedulerLeaseLost = false;
 }

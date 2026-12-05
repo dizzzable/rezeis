@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, Pencil, Trash2, Puzzle, Loader2, BarChart3, List, Activity, Info, SlidersHorizontal } from 'lucide-react'
+import { Plus, Pencil, Trash2, Puzzle, Loader2, BarChart3, List, Activity, Info, SlidersHorizontal, Archive } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { api } from '@/lib/api'
@@ -33,6 +33,7 @@ import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { FadeIn } from '@/lib/motion'
 import { usePlans } from '@/features/plans/plans-api'
+import { PLAN_CURRENCIES } from '@/features/plans/plan-form-schema'
 import { IconPicker } from '@/features/settings/icon-picker'
 import { EmojiTextInput } from '@/features/broadcast/emoji-text-input'
 import { PageTitle } from '@/components/layout/page-title'
@@ -40,7 +41,16 @@ import { AddOnsStatsTab } from './add-ons-stats-tab'
 import { AddOnEntitlementsTab } from './add-on-entitlements-tab'
 import { AddOnSwitchesCard } from './add-on-switches-card'
 
-const CURRENCIES = ['RUB', 'USD', 'USDT', 'TON', 'XTR', 'EUR'] as const
+/**
+ * The currencies an add-on may be priced in.
+ *
+ * This was its own list of six, with `EUR` in it — a value `enum Currency` has
+ * never had, so saving a EUR price was a guaranteed 400 from
+ * `@IsEnum(Currency)` — and without the nine currencies plans already price in
+ * (BTC, ETH, LTC, BNB, DASH, SOL, XMR, USDC, TRX), so an add-on could not be
+ * sold in the currency its own plan is sold in. One list, the plans' own.
+ */
+const CURRENCIES = PLAN_CURRENCIES
 const ADD_ON_TYPES = ['EXTRA_TRAFFIC', 'EXTRA_DEVICES', 'RESET_TRAFFIC'] as const
 /**
  * Points cashback for a purchase of the add-on, in the order the operator
@@ -78,6 +88,12 @@ interface AddOn {
   value: number
   isActive: boolean
   orderIndex: number
+  /**
+   * When the add-on was archived (ISO). An archived add-on is out of the
+   * catalog for good — `archivedAt` is never cleared — so the card states it
+   * instead of offering an edit that leads nowhere. `null`/absent = live.
+   */
+  archivedAt?: string | null
   applicablePlanIds: string[]
   prices: AddOnPrice[]
   /** `RESET_TRAFFIC` only: free uses per subscription term. 0 = always paid. */
@@ -120,6 +136,7 @@ export default function AddOnsPage() {
   const [showDialog, setShowDialog] = useState(false)
   const [editingAddOn, setEditingAddOn] = useState<AddOn | null>(null)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
+  const [archiveConfirmId, setArchiveConfirmId] = useState<string | null>(null)
 
   const { data: addOns, isLoading } = useQuery({
     queryKey: ['admin', 'add-ons'],
@@ -141,6 +158,26 @@ export default function AddOnsPage() {
     mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
       api.patch(`/admin/add-ons/${id}`, { isActive }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'add-ons'] }),
+  })
+
+  /**
+   * ── THE ARCHIVE THE DELETE ALWAYS POINTED AT ─────────────────────────────
+   *
+   * `POST /admin/add-ons/:id/archive` exists and `delete` refuses a sold add-on
+   * with "archive it instead" — a sold add-on must never vanish from the
+   * entitlements that name it. The panel had no archive button, so the only way
+   * to get a retired add-on out of the catalog was the `isActive` switch: which
+   * does NOT archive (the row stays sellable again the moment somebody flips it
+   * back) and is a different statement in every report that reads `archivedAt`.
+   */
+  const archiveMutation = useMutation({
+    mutationFn: (id: string) => api.post(`/admin/add-ons/${id}/archive`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'add-ons'] })
+      toast.success(t('addOnsPage.archived'))
+      setArchiveConfirmId(null)
+    },
+    onError: (err) => toast.error(getErrorMessage(err, t('addOnsPage.archiveFailed'))),
   })
 
   function handleEdit(addOn: AddOn) {
@@ -271,6 +308,17 @@ export default function AddOnsPage() {
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
+                      {addOn.archivedAt ? null : (
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7 text-amber-600"
+                          onClick={() => setArchiveConfirmId(addOn.id)}
+                          aria-label={t('addOnsPage.aria.archive')}
+                        >
+                          <Archive className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
                       <Button
                         size="icon"
                         variant="ghost"
@@ -296,6 +344,14 @@ export default function AddOnsPage() {
                     <Badge variant="outline" className="text-[10px] px-1.5 py-0">
                       {t(`addOnsPage.types.${addOn.type}`)}
                     </Badge>
+                    {/* An archived add-on is out of the catalog for good; the
+                        card says so rather than looking like a live one that
+                        someone switched off. */}
+                    {addOn.archivedAt ? (
+                      <Badge variant="destructive" className="text-[10px] px-1.5 py-0">
+                        {t('addOnsPage.archivedBadge')}
+                      </Badge>
+                    ) : null}
                     <Badge variant="secondary" className="text-[10px] px-1.5 py-0 font-mono">
                       {addOn.value}{' '}
                       {addOn.type === 'EXTRA_TRAFFIC'
@@ -357,6 +413,28 @@ export default function AddOnsPage() {
         onOpenChange={handleCloseDialog}
         addOn={editingAddOn}
       />
+
+      {/* Archive Confirmation */}
+      <Dialog open={!!archiveConfirmId} onOpenChange={() => setArchiveConfirmId(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{t('addOnsPage.archiveConfirmTitle')}</DialogTitle>
+            <DialogDescription>{t('addOnsPage.archiveConfirmText')}</DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setArchiveConfirmId(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              onClick={() => archiveConfirmId && archiveMutation.mutate(archiveConfirmId)}
+              disabled={archiveMutation.isPending}
+            >
+              {archiveMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              {t('addOnsPage.archiveConfirm')}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Delete Confirmation */}
       <Dialog

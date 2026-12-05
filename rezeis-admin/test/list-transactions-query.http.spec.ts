@@ -11,6 +11,7 @@ import request from 'supertest';
 import { AdminJwtAuthGuard } from '../src/modules/auth/guards/admin-jwt-auth.guard';
 import { AdminPaymentTransactionsController } from '../src/modules/payments/controllers/admin-payment-transactions.controller';
 import { ListTransactionsQueryDto } from '../src/modules/payments/dto/list-transactions-query.dto';
+import { PaymentPendingExpiryService } from '../src/modules/payments/services/payment-pending-expiry.service';
 import { PaymentRefundService } from '../src/modules/payments/services/payment-refund.service';
 import { PaymentsTransactionsService } from '../src/modules/payments/services/payments-transactions.service';
 import { RbacGuard } from '../src/modules/rbac/guards/rbac.guard';
@@ -54,12 +55,23 @@ describe('ListTransactionsQueryDto over HTTP', () => {
         throw new Error('this spec never refunds');
       },
     } satisfies Pick<PaymentRefundService, 'getEligibility' | 'refundTransaction'>;
+    // The wave gave the controller «Перепросить статус» (`POST
+    // …/:transactionId/recheck`), so the controller now takes the expiry
+    // service as well. This spec never calls it; the stub is here so Nest can
+    // construct the controller, and it throws loudly the way the two above do
+    // if a case ever reaches it.
+    const recheckService = {
+      recheckPendingPayment: async (): Promise<never> => {
+        throw new Error('this spec never rechecks a payment');
+      },
+    } satisfies Pick<PaymentPendingExpiryService, 'recheckPendingPayment'>;
 
     const testingModule: TestingModule = await Test.createTestingModule({
       controllers: [AdminPaymentTransactionsController],
       providers: [
         { provide: PaymentsTransactionsService, useValue: transactionsService },
         { provide: PaymentRefundService, useValue: refundService },
+        { provide: PaymentPendingExpiryService, useValue: recheckService },
       ],
     })
       .overrideGuard(AdminJwtAuthGuard)
