@@ -62,6 +62,12 @@ type EntryVisual = 'none' | 'globe' | 'globe-mesh' | 'dither' | 'media' | 'brand
  * the number a customer compares across durations — and showPeriodTotal keeps
  * the period's own total beside it, so the rate can be checked.
  */
+interface EntryPlaceForm {
+  readonly code: string
+  readonly city: string | null
+  readonly pingMs: number | null
+}
+
 interface PricingDisplaySettings {
   readonly emr?: boolean
   readonly showPeriodTotal?: boolean
@@ -95,8 +101,8 @@ interface EntryScreenSettings {
   readonly labelColor?: string | null
   /** `#rrggbb` for the routes; `null` follows the markers. */
   readonly routeColor?: string | null
-  /** ISO alpha-2 places the planet shows; empty = the shipped set. */
-  readonly markerCountries?: string[]
+  /** The operator's places; empty = the shipped set. */
+  readonly places?: EntryPlaceForm[]
   /** Route animation speed. */
   readonly routeSpeed?: 'slow' | 'normal' | 'fast'
 }
@@ -659,11 +665,16 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
   // "unset", so the absence travels as an empty value and becomes null on save.
   const [entryLabelColor, setEntryLabelColor] = useState(entry.labelColor ?? '')
   const [entryRouteColor, setEntryRouteColor] = useState(entry.routeColor ?? '')
-  const [entryCountries, setEntryCountries] = useState<string[]>(entry.markerCountries ?? [])
+  const [entryPlaces, setEntryPlaces] = useState<EntryPlaceForm[]>(
+    (entry.places ?? []).map((place) => ({
+      code: place.code,
+      city: place.city ?? '',
+      pingMs: place.pingMs ?? null,
+    })),
+  )
   const [entryRouteSpeed, setEntryRouteSpeed] = useState<'slow' | 'normal' | 'fast'>(
     entry.routeSpeed ?? 'normal',
   )
-  const [countryDraft, setCountryDraft] = useState('')
   // «Цены в кабинете»: OFF / ON, the shipped pair — period total, no rate.
   const pricingDisplay = branding.pricingDisplay ?? {}
   const [pricingEmr, setPricingEmr] = useState(pricingDisplay.emr ?? false)
@@ -708,7 +719,13 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
         showRoutes: entryShowRoutes,
         labelColor: entryLabelColor === '' ? null : entryLabelColor,
         routeColor: entryRouteColor === '' ? null : entryRouteColor,
-        markerCountries: entryCountries,
+        places: entryPlaces
+          .filter((place) => /^[A-Z]{2}$/.test(place.code))
+          .map((place) => ({
+            code: place.code,
+            city: place.city === null || place.city.trim() === '' ? null : place.city.trim(),
+            pingMs: place.pingMs,
+          })),
         routeSpeed: entryRouteSpeed,
       },
       // «Цены в кабинете»: the whole object on every save, merged key by key on
@@ -1139,60 +1156,90 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
             </div>
           </div>
 
-          {/* «Страны на планете» (owner, 05.12.2026): the operator's own list,
-              filled either by hand or from their Remnawave nodes. Stored as
-              ISO codes, so the unauthenticated screen shows a fixed list and no
-              live server data ever leaves the panel. */}
+          {/* «Точки на планете» (owner, 05.12.2026): the operator's own places —
+              a country, a city and a latency, typed by hand or seeded from their
+              Remnawave nodes. Stored as a list, so the unauthenticated screen
+              shows fixed words and numbers and no live server data leaves here. */}
           <div className="space-y-2 rounded-lg border p-3">
-            <Label>{t('settingsPage.entry.countries', { defaultValue: 'Страны на планете' })}</Label>
+            <Label>{t('settingsPage.entry.places', { defaultValue: 'Точки на планете' })}</Label>
             <p className="text-xs text-muted-foreground">
-              {t('settingsPage.entry.countriesHint', {
+              {t('settingsPage.entry.placesHint', {
                 defaultValue:
-                  'Свои страны для входного экрана. Пусто — набор по умолчанию. «Из Remnawave» берёт страны ваших нод и сохраняет их как обычный список.',
+                  'Страна, город и пинг для входного экрана: чип на планете и карточка под ней. Пусто — набор по умолчанию. Пинг — ваши цифры, не замер: экран открыт до входа.',
               })}
             </p>
-            <div className="flex flex-wrap gap-1.5">
-              {entryCountries.map((code) => (
-                <span
-                  key={code}
-                  className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs"
-                >
-                  {code}
-                  <button
-                    type="button"
-                    className="text-muted-foreground hover:text-foreground"
-                    onClick={() => setEntryCountries((prev) => prev.filter((one) => one !== code))}
+            <div className="space-y-1.5">
+              {entryPlaces.map((place, index) => (
+                <div key={place.code} className="flex flex-wrap items-center gap-1.5">
+                  <Input
+                    value={place.code}
+                    onChange={(e) =>
+                      setEntryPlaces((prev) =>
+                        prev.map((one, i) =>
+                          i === index ? { ...one, code: e.target.value.toUpperCase().slice(0, 2) } : one,
+                        ),
+                      )
+                    }
+                    className="w-16"
+                    maxLength={2}
                     disabled={!canEdit}
-                    aria-label={t('settingsPage.entry.removeCountry', { defaultValue: 'Убрать страну' }) + ' ' + code}
+                    aria-label={t('settingsPage.entry.countryCode', { defaultValue: 'Код страны' })}
+                  />
+                  <Input
+                    value={place.city ?? ''}
+                    onChange={(e) =>
+                      setEntryPlaces((prev) =>
+                        prev.map((one, i) => (i === index ? { ...one, city: e.target.value } : one)),
+                      )
+                    }
+                    placeholder={t('settingsPage.entry.cityPlaceholder', { defaultValue: 'Город' })}
+                    className="w-40"
+                    maxLength={40}
+                    disabled={!canEdit}
+                    aria-label={t('settingsPage.entry.city', { defaultValue: 'Город' })}
+                  />
+                  <Input
+                    value={place.pingMs === null ? '' : String(place.pingMs)}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/[^\d]/g, '').slice(0, 4)
+                      setEntryPlaces((prev) =>
+                        prev.map((one, i) =>
+                          i === index
+                            ? { ...one, pingMs: digits === '' ? null : Number.parseInt(digits, 10) }
+                            : one,
+                        ),
+                      )
+                    }}
+                    placeholder={t('settingsPage.entry.pingPlaceholder', { defaultValue: 'мс' })}
+                    className="w-20"
+                    inputMode="numeric"
+                    disabled={!canEdit}
+                    aria-label={t('settingsPage.entry.ping', { defaultValue: 'Пинг, мс' })}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setEntryPlaces((prev) => prev.filter((_one, i) => i !== index))}
+                    disabled={!canEdit}
+                    aria-label={t('settingsPage.entry.removePlace', { defaultValue: 'Убрать точку' })}
                   >
                     ×
-                  </button>
-                </span>
+                  </Button>
+                </div>
               ))}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Input
-                value={countryDraft}
-                onChange={(e) => setCountryDraft(e.target.value.toUpperCase().slice(0, 2))}
-                placeholder={t('settingsPage.entry.countryPlaceholder', { defaultValue: 'FI' })}
-                className="w-24"
-                maxLength={2}
-                disabled={!canEdit}
-                aria-label={t('settingsPage.entry.countryCode', { defaultValue: 'Код страны' })}
-              />
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => {
-                  const code = countryDraft.trim().toUpperCase()
-                  if (!/^[A-Z]{2}$/.test(code) || entryCountries.includes(code)) return
-                  setEntryCountries((prev) => [...prev, code].slice(0, 12))
-                  setCountryDraft('')
-                }}
-                disabled={!canEdit || !/^[A-Z]{2}$/.test(countryDraft.trim().toUpperCase())}
+                onClick={() =>
+                  setEntryPlaces((prev) => [...prev, { code: '', city: '', pingMs: null }].slice(0, 12))
+                }
+                disabled={!canEdit || entryPlaces.length >= 12}
               >
-                {t('settingsPage.entry.addCountry', { defaultValue: 'Добавить' })}
+                {t('settingsPage.entry.addPlace', { defaultValue: 'Добавить точку' })}
               </Button>
               <Button
                 type="button"
@@ -1200,14 +1247,18 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
                 size="sm"
                 onClick={() => {
                   void api
-                    .get<{ countryCode?: string }[]>('/admin/remnawave/nodes')
+                    .get<{ countryCode?: string; name?: string }[]>('/admin/remnawave/nodes')
                     .then((res) => {
-                      const codes = new Set<string>()
+                      const seen = new Set<string>()
+                      const next: EntryPlaceForm[] = []
                       for (const node of res.data ?? []) {
                         const code = (node.countryCode ?? '').trim().toUpperCase()
-                        if (/^[A-Z]{2}$/.test(code)) codes.add(code)
+                        if (!/^[A-Z]{2}$/.test(code) || seen.has(code)) continue
+                        seen.add(code)
+                        next.push({ code, city: null, pingMs: null })
+                        if (next.length >= 12) break
                       }
-                      if (codes.size > 0) setEntryCountries([...codes].slice(0, 12))
+                      if (next.length > 0) setEntryPlaces(next)
                     })
                     .catch(() => undefined)
                 }}
@@ -1219,8 +1270,8 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={() => setEntryCountries([])}
-                disabled={!canEdit || entryCountries.length === 0}
+                onClick={() => setEntryPlaces([])}
+                disabled={!canEdit || entryPlaces.length === 0}
               >
                 {t('settingsPage.entry.countriesReset', { defaultValue: 'По умолчанию' })}
               </Button>

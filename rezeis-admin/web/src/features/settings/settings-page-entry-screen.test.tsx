@@ -123,7 +123,7 @@ describe('Settings → Branding: the entry screen', () => {
       labelColor: null,
       routeColor: null,
       // Empty — the shipped set of places; normal — the shipped speed.
-      markerCountries: [],
+      places: [],
       routeSpeed: 'normal',
     })
   })

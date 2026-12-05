@@ -170,15 +170,32 @@ export interface PlatformEntrySettings {
   /** Colour of the travelling routes; `null` — the marker colour. */
   readonly routeColor: string | null;
   /**
-   * The places the planet shows, as ISO 3166-1 alpha-2 codes. EMPTY means «the
-   * shipped set» — an install that never touched it must keep the screen it
-   * has. «Взять из Remnawave» fills this from the operator's own nodes and then
-   * stores them like any hand-picked list: nothing live is exposed on the
-   * unauthenticated screen.
+   * The places the planet shows and the strip under it (owner, 05.12.2026).
+   * EMPTY means «the shipped set» — an install that never touched the section
+   * keeps the screen it has. «Взять из Remnawave» fills this from the operator's
+   * own nodes and then stores it like any hand-picked list: nothing live is
+   * exposed on the unauthenticated screen.
    */
-  readonly markerCountries: readonly string[];
+  readonly places: readonly EntryPlace[];
   /** How fast the route heads travel. */
   readonly routeSpeed: EntryRouteSpeed;
+}
+
+/**
+ * One place on the entry planet.
+ *
+ * `city` and `pingMs` are the operator's own words and numbers, not a live
+ * probe: the entry screen is unauthenticated, so a real measurement from the
+ * customer's device is not available and a fabricated one would be a lie. They
+ * are printed as typed — «Рига · 99 ms» — exactly like the reference design.
+ */
+export interface EntryPlace {
+  /** ISO 3166-1 alpha-2, upper-cased on read. */
+  readonly code: string;
+  /** «Рига»; `null` falls back to the country's own name. */
+  readonly city: string | null;
+  /** The number after the dot; `null` prints no latency at all. */
+  readonly pingMs: number | null;
 }
 
 export const DEFAULT_PLATFORM_ENTRY: PlatformEntrySettings = {
@@ -206,7 +223,7 @@ export const DEFAULT_PLATFORM_ENTRY: PlatformEntrySettings = {
   showRoutes: false,
   labelColor: null,
   routeColor: null,
-  markerCountries: [],
+  places: [],
   routeSpeed: 'normal',
 };
 

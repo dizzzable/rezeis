@@ -47,6 +47,29 @@ import {
  * «Цены в кабинете» — how a plan's price is printed (owner, 05.12.2026).
  * Both keys optional and merged key by key, like the entry section.
  */
+/**
+ * One place on the entry planet: a country, and the operator's own words for it
+ * («Рига», «99 ms»). The screen is unauthenticated, so the latency is TYPED, not
+ * measured — the DTO bounds it to a four-digit number for that reason.
+ */
+export class EntryPlaceDto {
+  @IsString()
+  @Matches(/^[A-Za-z]{2}$/, { message: 'place.code must be an ISO 3166-1 alpha-2 code' })
+  public code!: string;
+
+  @IsOptional()
+  @ValidateIf((_o: object, value: unknown): boolean => value !== null)
+  @IsString()
+  @MaxLength(40)
+  public city?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_o: object, value: unknown): boolean => value !== null)
+  @IsInt()
+  @Min(0)
+  @Max(9999)
+  public pingMs?: number | null;
+}
 export class PricingDisplayDto {
   /** Show the effective monthly rate beside the period total. */
   @IsOptional()
@@ -160,12 +183,13 @@ ull follows the markers. */
   @Matches(/^#[0-9a-fA-F]{6}$/, { message: 'labelColor must be a #rrggbb colour' })
   public labelColor?: string | null;
 
-  /** The places the planet shows, ISO 3166-1 alpha-2, at most 12. */
+  /** The places the planet shows and the strip under it, at most 12. */
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(12)
-  @Matches(/^[A-Za-z]{2}$/, { each: true, message: 'markerCountries must be ISO alpha-2 codes' })
-  public markerCountries?: string[];
+  @ValidateNested({ each: true })
+  @Type(() => EntryPlaceDto)
+  public places?: EntryPlaceDto[];
 
   /** How fast the route heads travel. */
   @IsOptional()

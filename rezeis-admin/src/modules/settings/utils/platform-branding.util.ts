@@ -22,6 +22,7 @@ import {
   type EntryFormat,
   type EntryRouteSpeed,
   type EntryPanelWidth,
+  type EntryPlace,
   type EntrySheet,
   type EntrySide,
   type EntryVisual,
@@ -149,7 +150,7 @@ export function readPlatformEntry(value: unknown): PlatformEntrySettings {
     showRoutes: readBooleanOr(record['showRoutes'], DEFAULT_PLATFORM_ENTRY.showRoutes),
     labelColor: readHexColor(record['labelColor']),
     routeColor: readHexColor(record['routeColor']),
-    markerCountries: readCountryCodes(record['markerCountries']),
+    places: readEntryPlaces(record['places']),
     routeSpeed: readOneOf(record['routeSpeed'], ENTRY_ROUTE_SPEEDS, DEFAULT_PLATFORM_ENTRY.routeSpeed),
   };
 }
@@ -254,10 +255,7 @@ function mergePlatformEntry(
     showRoutes: patch.showRoutes !== undefined ? patch.showRoutes : current.showRoutes,
     labelColor: patch.labelColor !== undefined ? readHexColor(patch.labelColor) : current.labelColor,
     routeColor: patch.routeColor !== undefined ? readHexColor(patch.routeColor) : current.routeColor,
-    markerCountries:
-      patch.markerCountries !== undefined
-        ? readCountryCodes(patch.markerCountries)
-        : current.markerCountries,
+    places: patch.places !== undefined ? readEntryPlaces(patch.places) : current.places,
     routeSpeed: patch.routeSpeed !== undefined ? patch.routeSpeed : current.routeSpeed,
     width: patch.width !== undefined ? patch.width : current.width,
     density: patch.density !== undefined ? patch.density : current.density,
@@ -306,7 +304,12 @@ export interface PlatformEntryPatch {
   readonly showRoutes?: boolean;
   readonly labelColor?: string | null;
   readonly routeColor?: string | null;
-  readonly markerCountries?: readonly string[];
+  /** Structural: the DTO's optional fields are normalised by eadEntryPlaces. */
+  readonly places?: readonly {
+    readonly code: string;
+    readonly city?: string | null;
+    readonly pingMs?: number | null;
+  }[];
   readonly routeSpeed?: EntryRouteSpeed;
 }
 
@@ -330,18 +333,32 @@ function readHexColor(value: unknown): string | null {
 }
 
 /**
- * The operator's places: ISO alpha-2, upper-cased, de-duplicated, at most 12.
- * Anything else is dropped rather than repaired — a code three letters long is
- * not a country the planet can place.
+ * The operator's places: an ISO alpha-2 code, an optional city and an optional
+ * latency. Codes are upper-cased and de-duplicated, at most 12 — anything else
+ * is dropped rather than repaired, because a three-letter code is not a country
+ * the planet can place.
  */
-function readCountryCodes(value: unknown): string[] {
+function readEntryPlaces(value: unknown): EntryPlace[] {
   if (!Array.isArray(value)) return [];
-  const codes = new Set<string>();
+  const places: EntryPlace[] = [];
+  const seen = new Set<string>();
   for (const entry of value) {
-    if (typeof entry !== 'string') continue;
-    const code = entry.trim().toUpperCase();
-    if (/^[A-Z]{2}$/.test(code)) codes.add(code);
-    if (codes.size >= 12) break;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const code = typeof record['code'] === 'string' ? record['code'].trim().toUpperCase() : '';
+    if (!/^[A-Z]{2}$/.test(code) || seen.has(code)) continue;
+    seen.add(code);
+    const city = readNullableString(record['city']);
+    const ping = record['pingMs'];
+    places.push({
+      code,
+      city: city === null ? null : city.slice(0, 40),
+      pingMs:
+        typeof ping === 'number' && Number.isFinite(ping) && ping >= 0 && ping <= 9999
+          ? Math.round(ping)
+          : null,
+    });
+    if (places.length >= 12) break;
   }
-  return [...codes];
+  return places;
 }
