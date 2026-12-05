@@ -4,6 +4,28 @@ import { describe, it } from 'node:test';
 import { resolveRequestTimeoutMs } from '../src/common/middleware/request-timeout.middleware';
 
 describe('request timeout route policy', () => {
+  it('gives the entry background upload the large-upload budget, not just the upload one', () => {
+    // 100 MB (`AUTH_BACKGROUND_VIDEO_MAX_FILE_SIZE`) does not fit 120 s below
+    // ~7 Mbps, and a phone-recorded clip is exactly the file somebody uploads
+    // from home: at 120 s the request died mid-body while the upload went on.
+    assert.equal(
+      resolveRequestTimeoutMs('/api/admin/settings/branding/auth-background-upload'),
+      300_000,
+    );
+    assert.equal(
+      resolveRequestTimeoutMs('/api/admin/settings/branding/auth-background-upload?x=1'),
+      300_000,
+    );
+  });
+
+  it('does not widen the settings routes beside it', () => {
+    assert.equal(resolveRequestTimeoutMs('/api/admin/settings/branding'), 30_000);
+    assert.equal(
+      resolveRequestTimeoutMs('/api/admin/settings/branding/upload-logo'),
+      30_000,
+    );
+  });
+
   it('gives FAQ media uploads the long upload timeout', () => {
     assert.equal(resolveRequestTimeoutMs('/api/admin/faq/uploads'), 120_000);
     assert.equal(resolveRequestTimeoutMs('/api/admin/faq/uploads?locale=ru'), 120_000);

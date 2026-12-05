@@ -1095,7 +1095,15 @@ export const en = {
       countriesFromRemnawave: 'From Remnawave',
       countriesReset: 'Default',
       mediaUrl: 'Link to the photo or clip',
-      mediaUrlHint: 'An https link to an image or an mp4/webm. The clip plays muted, and pauses under «reduce motion».',
+      mediaUrlHint:
+        'An https link or an uploaded file: an image or an mp4/webm. The clip plays muted and freezes under «reduce motion».',
+      mediaUpload: 'Upload a file',
+      mediaClear: 'Remove',
+      mediaUploadLimit: 'Images up to 8 MB, MP4/WebM up to 100 MB',
+      mediaUploadType: 'Pick a PNG, JPEG, WebP, MP4 or WebM',
+      mediaUploadTooBig: 'The file is larger than {{limit}}',
+      mediaUploaded: 'File uploaded',
+      mediaUploadFailed: 'Could not upload the file',
       mediaScrim: 'Dimming, %',
     },
     // «Цены в кабинете»: the period total, or the effective monthly rate.
@@ -5635,7 +5643,7 @@ export const en = {
         title: 'Entry-screen background',
         description: "A photo or a clip behind the cabinet's sign-in, sign-up and password-recovery forms. A veil in the background colour lies over it so the text stays readable. Empty keeps the screens as they were.",
         label: 'Photo or clip',
-        hint: 'PNG, JPEG, WebP up to 8 MB or MP4, WebM up to 64 MB. A clip plays muted on a loop; the panel tells which one it is from the file itself.',
+        hint: 'PNG, JPEG, WebP up to 8 MB or MP4, WebM up to 100 MB. A clip plays muted on a loop; the panel tells which one it is from the file itself.',
       },
       appBackground: {
         title: 'App Background',

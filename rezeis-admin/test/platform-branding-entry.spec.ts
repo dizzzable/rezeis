@@ -104,6 +104,30 @@ describe('reading the entry section', () => {
     assert.equal(readPlatformBranding({ entry: { mediaScrim: 300 } }).entry.mediaScrim, 35);
     assert.equal(readPlatformBranding({ entry: { mediaScrim: 12.5 } }).entry.mediaScrim, 35);
   });
+
+  it('accepts a file the panel uploaded itself, and nothing that merely looks like one', () => {
+    // «Загрузить файл» stores `/uploads/branding/<random>.<ext>`; the cabinet
+    // relays that path from its own origin, video included — so the read path
+    // must keep it instead of reading it as "not a source" and showing an empty
+    // pane after a successful upload.
+    assert.equal(
+      readPlatformBranding({ entry: { visual: 'media', mediaUrl: '/uploads/branding/a1b2c3.mp4' } })
+        .entry.mediaUrl,
+      '/uploads/branding/a1b2c3.mp4',
+    );
+    for (const refused of [
+      '/uploads/branding/../secret.mp4',
+      '/uploads/branding/nested/a.mp4',
+      '/uploads/branding/a.exe',
+      '/uploads/other/a.mp4',
+    ]) {
+      assert.equal(
+        readPlatformBranding({ entry: { visual: 'media', mediaUrl: refused } }).entry.mediaUrl,
+        null,
+        refused,
+      );
+    }
+  });
 });
 
 describe('merging a patch into the entry section', () => {

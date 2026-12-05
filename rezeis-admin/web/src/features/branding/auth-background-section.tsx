@@ -34,7 +34,7 @@ export function AuthBackgroundSection({
           label={t('brandingPage.sections.authBackground.label', { defaultValue: 'Фото или клип' })}
           hint={t('brandingPage.sections.authBackground.hint', {
             defaultValue:
-              'PNG, JPEG, WebP до 8 МБ или MP4, WebM до 64 МБ. Клип играет без звука по кругу; что загружено, панель определяет по самому файлу.',
+              'PNG, JPEG, WebP до 8 МБ или MP4, WebM до 100 МБ. Клип играет без звука по кругу; что загружено, панель определяет по самому файлу.',
           })}
           accept="image/png,image/jpeg,image/webp,video/mp4,video/webm"
           value={value.url}

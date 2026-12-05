@@ -147,15 +147,18 @@ export class PlatformEntrySettingsDto {
   public visual?: EntryVisual;
 
   /**
-   * Where the media visual comes from. `null` clears it. Only https and
-   * data:image/video can become an `<img>`/`<video>` source on the cabinet.
+   * Where the media visual comes from. `null` clears it. An https URL, a
+   * data:image/video payload, or a file the panel uploaded itself
+   * (`/uploads/branding/<name>.<ext>`, returned by «Загрузить файл» — the
+   * cabinet relays those paths from its own origin, video included).
    */
   @IsOptional()
   @ValidateIf((_o: object, value: unknown): boolean => value !== null)
   @IsString()
   @MaxLength(2048)
-  @Matches(/^(https:\/\/|data:(image|video)\/)/i, {
-    message: 'mediaUrl must be an https:// URL or a data:image/data:video payload',
+  @Matches(/^(?:https:\/\/\S+|data:(?:image|video)\/[^\s]+|\/uploads\/branding\/[A-Za-z0-9][A-Za-z0-9_-]*\.(?:png|jpe?g|webp|mp4|webm))$/i, {
+    message:
+      'mediaUrl must be an https:// URL, a data:image/data:video payload, or an uploaded /uploads/branding file',
   })
   public mediaUrl?: string | null;
 
@@ -176,8 +179,7 @@ export class PlatformEntrySettingsDto {
   @IsBoolean()
   public showRoutes?: boolean;
 
-  /** #rrggbb colour of the names over the planet; 
-ull follows the markers. */
+  /** `#rrggbb` colour of the names over the planet; `null` follows the markers. */
   @IsOptional()
   @ValidateIf((_o: object, value: unknown): boolean => value !== null)
   @Matches(/^#[0-9a-fA-F]{6}$/, { message: 'labelColor must be a #rrggbb colour' })
@@ -196,9 +198,7 @@ ull follows the markers. */
   @IsIn(ENTRY_ROUTE_SPEEDS)
   public routeSpeed?: EntryRouteSpeed;
 
-  /** #rrggbb colour of the routes; 
-ull follows the markers. */
-
+  /** `#rrggbb` colour of the routes; `null` follows the markers. */
   @IsOptional()
   @ValidateIf((_o: object, value: unknown): boolean => value !== null)
   @Matches(/^#[0-9a-fA-F]{6}$/, { message: 'routeColor must be a #rrggbb colour' })

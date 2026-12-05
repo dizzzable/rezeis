@@ -20,6 +20,17 @@ import { Request, Response, NextFunction } from 'express';
  */
 const DEFAULT_TIMEOUT_MS = 30_000;
 const UPLOAD_TIMEOUT_MS = 120_000;
+/**
+ * The one upload that can now be 100 MB (`AUTH_BACKGROUND_VIDEO_MAX_FILE_SIZE`).
+ * At 120 s it fits only links above ~7 Mbps, and a phone-recorded clip is
+ * exactly the file somebody uploads from a home connection: the request would
+ * die mid-body and the operator would see a timeout for an upload that was
+ * still going. 300 s is the backstop, not the expectation.
+ */
+const LARGE_UPLOAD_TIMEOUT_MS = 300_000;
+
+/** Routes that accept a file big enough to need more than the upload budget. */
+const LARGE_UPLOAD_PATTERNS = [/\/admin\/settings\/branding\/auth-background-upload(?:[?]|$)/];
 
 const LONG_TIMEOUT_PATTERNS = [
   // THE FULL CUSTOMER EXPORT. Up to 20 000 rows across 41 columns, plus a walk
@@ -129,6 +140,7 @@ export class RequestTimeoutMiddleware implements NestMiddleware {
 /** Resolve timeout policy independently so special routes are regression-testable. */
 export function resolveRequestTimeoutMs(path: string): number | null {
   if (INFINITE_TIMEOUT_PATTERNS.some((pattern) => pattern.test(path))) return null;
+  if (LARGE_UPLOAD_PATTERNS.some((pattern) => pattern.test(path))) return LARGE_UPLOAD_TIMEOUT_MS;
   if (LONG_TIMEOUT_PATTERNS.some((pattern) => pattern.test(path))) return UPLOAD_TIMEOUT_MS;
   return DEFAULT_TIMEOUT_MS;
 }

@@ -55,7 +55,13 @@ const EXT_BY_MIME: Record<string, string> = {
 };
 
 const AUTH_BACKGROUND_IMAGE_MAX_FILE_SIZE = 8 * 1024 * 1024;
-const AUTH_BACKGROUND_VIDEO_MAX_FILE_SIZE = 64 * 1024 * 1024;
+// 100 MB, not 64: a thirty-second 1080p clip exported from a phone or an editor
+// lands at 70–100 MB, and the old 64 MB ceiling refused a perfectly ordinary
+// loop in the middle of an upload the operator had already waited for. The edge
+// proxy widens this one route to 110m for the same reason (see
+// `deploy/proxies/nginx/nginx.conf`, «Per-path body limits»), and the request
+// timeout middleware gives this path 300s so a slow link can finish.
+const AUTH_BACKGROUND_VIDEO_MAX_FILE_SIZE = 100 * 1024 * 1024;
 const AUTH_BACKGROUND_IMAGE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const AUTH_BACKGROUND_IMAGE_EXT: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' };
 const MP4_BRANDS: ReadonlySet<string> = new Set([

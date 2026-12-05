@@ -19,7 +19,7 @@ import { BrandingTab } from './settings-page'
  */
 
 vi.mock('@/lib/api', () => ({
-  api: { get: vi.fn(), patch: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
 }))
 
 function grant(tokens: readonly string[]): void {
@@ -42,6 +42,7 @@ function settingsWithEntry(entry: Record<string, unknown> | undefined) {
 beforeEach(() => {
   vi.mocked(api.patch).mockReset()
   vi.mocked(api.patch).mockResolvedValue({ data: {} })
+  vi.mocked(api.post).mockReset()
   grant(['settings:view', 'settings:edit'])
 })
 
@@ -149,5 +150,44 @@ describe('Settings → Branding: the entry screen', () => {
       expect(screen.getByRole('switch', { name })).toBeDisabled()
     }
     expect(screen.getByRole('button', { name: 'Save Branding' })).toBeDisabled()
+  })
+
+  it('uploads a clip into the media field and saves the path the panel returned', async () => {
+    // A phone-recorded loop is 70–100 MB, so the field cannot be URL-only: the
+    // operator picks the file here and the panel stores it (`/uploads/branding`
+    // — the cabinet relays those paths from its own origin, video included).
+    vi.mocked(api.post).mockResolvedValue({ data: { url: '/uploads/branding/a1b2c3.mp4' } })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <BrandingTab settings={settingsWithEntry({ format: 'split', visual: 'media' })} />,
+    )
+
+    const input = document.querySelector<HTMLInputElement>('[data-entry-media-input]')
+    expect(input).not.toBeNull()
+    await user.upload(input!, new File(['clip'], 'loop.mp4', { type: 'video/mp4' }))
+
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(api.post).mock.calls[0]?.[0]).toBe(
+      '/admin/settings/branding/auth-background-upload',
+    )
+    expect(screen.getByDisplayValue('/uploads/branding/a1b2c3.mp4')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Save Branding' }))
+    const body = vi.mocked(api.patch).mock.calls[0]?.[1] as {
+      platformBranding: { entry: Record<string, unknown> }
+    }
+    expect(body.platformBranding.entry['mediaUrl']).toBe('/uploads/branding/a1b2c3.mp4')
+  })
+
+  it('refuses a file the server would not take, without spending the round trip', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(
+      <BrandingTab settings={settingsWithEntry({ format: 'split', visual: 'media' })} />,
+    )
+
+    const input = document.querySelector<HTMLInputElement>('[data-entry-media-input]')!
+    await user.upload(input, new File(['x'], 'notes.txt', { type: 'text/plain' }))
+
+    expect(api.post).not.toHaveBeenCalled()
   })
 })

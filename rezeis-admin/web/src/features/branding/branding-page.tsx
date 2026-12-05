@@ -244,7 +244,8 @@ async function uploadAuthBackground(file: File): Promise<string> {
   form.append("file", file);
   const { data } = await api.post<{ url: string }>("/admin/settings/branding/auth-background-upload", form, {
     headers: { "Content-Type": "multipart/form-data" },
-    timeout: 120_000,
+    // The server allows a 100 MB clip 300 s; axios must not give up first.
+    timeout: 300_000,
   });
   return data.url;
 }

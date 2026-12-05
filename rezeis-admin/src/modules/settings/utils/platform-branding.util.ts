@@ -313,11 +313,22 @@ export interface PlatformEntryPatch {
   readonly routeSpeed?: EntryRouteSpeed;
 }
 
-/** https: or a data:image|video payload, or 
-ull: nothing else may become a source. */
+/**
+ * Where the entry screen's media may come from.
+ *
+ * Three shapes and no more: an absolute https URL, an inline `data:` payload,
+ * or a file the panel itself stored (`/uploads/branding/<random>.<ext>`). The
+ * third is what an operator gets from «Загрузить файл» — the cabinet relays
+ * those same paths from its own origin (video included, with Range support), so
+ * a 100 MB clip uploaded here is served from the cabinet's host.
+ */
+export const ENTRY_MEDIA_URL_PATTERN =
+  /^(?:https:\/\/\S+|data:(?:image|video)\/[^\s]+|\/uploads\/branding\/[A-Za-z0-9][A-Za-z0-9_-]*\.(?:png|jpe?g|webp|mp4|webm))$/i;
+
+/** https:, a data:image|video payload, or an uploaded branding file; else null. */
 function readMediaUrl(value: unknown): string | null {
   const url = readNullableString(value);
-  return url !== null && /^(https:\/\/|data:(image|video)\/)/i.test(url) ? url : null;
+  return url !== null && ENTRY_MEDIA_URL_PATTERN.test(url) ? url : null;
 }
 
 /** A whole number inside [min, max]; anything else falls back — a scrim has no meaning at 300 %. */
@@ -325,8 +336,7 @@ function readIntInRange(value: unknown, min: number, max: number, fallback: numb
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : fallback;
 }
 
-/** #rrggbb or 
-ull: a colour a WebGL material can actually be given. */
+/** `#rrggbb`, or null — a colour a WebGL material can actually be given. */
 function readHexColor(value: unknown): string | null {
   const text = readNullableString(value);
   return text !== null && /^#[0-9a-fA-F]{6}$/.test(text) ? text.toLowerCase() : null;

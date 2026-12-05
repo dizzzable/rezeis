@@ -151,6 +151,34 @@ server {
         proxy_read_timeout 3600s;
     }
 
+    # POST /api/admin/settings/branding/auth-background-upload — «Фон экранов
+    # входа» and «Экран входа → своё фото или клип». The application accepts a
+    # 100 MB video (`AUTH_BACKGROUND_VIDEO_MAX_FILE_SIZE`) and 8 MB images; 110m
+    # leaves headroom for multipart framing. Without this block a 100 MB clip hit
+    # the server-level 64m and was refused by the edge with a bare 413, before
+    # the app could say what the real limit is.
+    location ~ ^/api/admin/settings/branding/auth-background-upload/?$ {
+        client_max_body_size 110m;
+
+        proxy_http_version 1.1;
+        # Docker DNS + hostname in a variable: resolved per request, not at
+        # startup. Location-scoped so the server-level OCSP resolver stands.
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        set $rezeis_upstream rezeis:8000;
+        proxy_pass http://$rezeis_upstream;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        # The app gives this one route 300 s (`LARGE_UPLOAD_TIMEOUT_MS`) so a
+        # slow link can finish 100 MB; this is the backstop above it.
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 360s;
+    }
     # POST /api/admin/imports/{3xui,remnashop,altshop,stealthnet} — каждый
     # принимает 100 МБ (FileInterceptor fileSize 100 * 1024 * 1024). 128m
     # оставляет запас на обвязку multipart/form-data. Перечислены поимённо,

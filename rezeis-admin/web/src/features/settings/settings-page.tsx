@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Save, Loader2, Coins } from 'lucide-react'
+import { Save, Loader2, Coins, Upload } from 'lucide-react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
@@ -24,6 +24,19 @@ import { PlatformTimezoneField } from './platform-timezone-field'
 
 const ACCESS_MODES = ['PUBLIC', 'INVITED', 'PURCHASE_BLOCKED', 'REG_BLOCKED', 'RESTRICTED'] as const
 const CURRENCIES = ['RUB', 'USD', 'EUR', 'XTR', 'USDT', 'TON'] as const
+
+/**
+ * The entry pane's media slot. A clip is the reason this exists: a 1080p loop
+ * exported from an editor or a phone is 70–100 MB, and the field used to accept
+ * only an https URL — the operator had to park the file on some host of their
+ * own before the panel would take it. Uploads now land on the same endpoint as
+ * «Фон экранов входа» (`AUTH_BACKGROUND_VIDEO_MAX_FILE_SIZE` = 100 MB on the
+ * server, 110m at the edge, 300 s at the request-timeout middleware) and the
+ * cabinet relays `/uploads/branding/*` from its own origin, video included.
+ */
+const ENTRY_MEDIA_ACCEPT = 'image/png,image/jpeg,image/webp,video/mp4,video/webm'
+const ENTRY_MEDIA_VIDEO_MAX_BYTES = 100 * 1024 * 1024
+const ENTRY_MEDIA_IMAGE_MAX_BYTES = 8 * 1024 * 1024
 
 /**
  * No Telegram templates. «Верификация (RU/EN)» and «Сброс пароля (RU/EN)» were
@@ -675,6 +688,8 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
   const [entryRouteSpeed, setEntryRouteSpeed] = useState<'slow' | 'normal' | 'fast'>(
     entry.routeSpeed ?? 'normal',
   )
+  const entryMediaInputRef = useRef<HTMLInputElement>(null)
+  const [isEntryMediaUploading, setIsEntryMediaUploading] = useState(false)
   // «Цены в кабинете»: OFF / ON, the shipped pair — period total, no rate.
   const pricingDisplay = branding.pricingDisplay ?? {}
   const [pricingEmr, setPricingEmr] = useState(pricingDisplay.emr ?? false)
@@ -687,6 +702,50 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['admin', 'settings'] }); toast.success(t('settingsPage.branding.saved')) },
     onError: () => toast.error(t('settingsPage.branding.saveFailed')),
   })
+
+  /**
+   * Upload the entry pane's still or clip and put its `/uploads/branding/...`
+   * path into the field. Refused locally before the round trip when the file is
+   * over the server's ceiling, so a 300 MB export does not spend a minute on
+   * the wire only to be told no.
+   */
+  const uploadEntryMedia = async (file: File): Promise<void> => {
+    const isVideo = file.type === 'video/mp4' || file.type === 'video/webm'
+    const limit = isVideo ? ENTRY_MEDIA_VIDEO_MAX_BYTES : ENTRY_MEDIA_IMAGE_MAX_BYTES
+    const limitLabel = isVideo ? '100 МБ' : '8 МБ'
+    if (!isVideo && !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      toast.error(t('settingsPage.entry.mediaUploadType', {
+        defaultValue: 'Нужен PNG, JPEG, WebP, MP4 или WebM',
+      }))
+      return
+    }
+    if (file.size > limit) {
+      toast.error(t('settingsPage.entry.mediaUploadTooBig', {
+        defaultValue: 'Файл больше {{limit}}',
+        limit: limitLabel,
+      }))
+      return
+    }
+    setIsEntryMediaUploading(true)
+    try {
+      const form = new FormData()
+      form.append('file', file)
+      const { data } = await api.post<{ url: string }>(
+        '/admin/settings/branding/auth-background-upload',
+        form,
+        // The server allows a 100 MB clip 300 s; axios must not give up first.
+        { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300_000 },
+      )
+      setEntryMediaUrl(data.url)
+      toast.success(t('settingsPage.entry.mediaUploaded', { defaultValue: 'Файл загружен' }))
+    } catch {
+      toast.error(t('settingsPage.entry.mediaUploadFailed', {
+        defaultValue: 'Не удалось загрузить файл',
+      }))
+    } finally {
+      setIsEntryMediaUploading(false)
+    }
+  }
 
   const handleSave = () => {
     mutation.mutate({
@@ -1289,9 +1348,55 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
                   placeholder="https://…"
                   disabled={!canEdit}
                 />
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={entryMediaInputRef}
+                    type="file"
+                    accept={ENTRY_MEDIA_ACCEPT}
+                    className="hidden"
+                    data-entry-media-input=""
+                    onChange={(event) => {
+                      const file = event.target.files?.[0]
+                      // Same field, same file: picking it twice must upload twice.
+                      event.target.value = ''
+                      if (file) void uploadEntryMedia(file)
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => entryMediaInputRef.current?.click()}
+                    disabled={!canEdit || isEntryMediaUploading}
+                  >
+                    {isEntryMediaUploading ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
+                    ) : (
+                      <Upload className="mr-2 h-4 w-4" aria-hidden />
+                    )}
+                    {t('settingsPage.entry.mediaUpload', { defaultValue: 'Загрузить файл' })}
+                  </Button>
+                  {entryMediaUrl.trim() !== '' && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setEntryMediaUrl('')}
+                      disabled={!canEdit}
+                    >
+                      {t('settingsPage.entry.mediaClear', { defaultValue: 'Убрать' })}
+                    </Button>
+                  )}
+                  <span className="text-xs text-muted-foreground">
+                    {t('settingsPage.entry.mediaUploadLimit', {
+                      defaultValue: 'Фото до 8 МБ, MP4/WebM до 100 МБ',
+                    })}
+                  </span>
+                </div>
                 <p className="text-xs text-muted-foreground">
                   {t('settingsPage.entry.mediaUrlHint', {
-                    defaultValue: 'https-ссылка на картинку или mp4/webm. Клип играет без звука и с паузой при «уменьшить движение».',
+                    defaultValue:
+                      'https-ссылка или загруженный файл: картинка либо mp4/webm. Клип играет без звука и замирает при «уменьшить движение».',
                   })}
                 </p>
               </div>
