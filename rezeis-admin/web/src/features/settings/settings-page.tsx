@@ -95,6 +95,10 @@ interface EntryScreenSettings {
   readonly labelColor?: string | null
   /** `#rrggbb` for the routes; `null` follows the markers. */
   readonly routeColor?: string | null
+  /** ISO alpha-2 places the planet shows; empty = the shipped set. */
+  readonly markerCountries?: string[]
+  /** Route animation speed. */
+  readonly routeSpeed?: 'slow' | 'normal' | 'fast'
 }
 
 /**
@@ -655,6 +659,11 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
   // "unset", so the absence travels as an empty value and becomes null on save.
   const [entryLabelColor, setEntryLabelColor] = useState(entry.labelColor ?? '')
   const [entryRouteColor, setEntryRouteColor] = useState(entry.routeColor ?? '')
+  const [entryCountries, setEntryCountries] = useState<string[]>(entry.markerCountries ?? [])
+  const [entryRouteSpeed, setEntryRouteSpeed] = useState<'slow' | 'normal' | 'fast'>(
+    entry.routeSpeed ?? 'normal',
+  )
+  const [countryDraft, setCountryDraft] = useState('')
   // «Цены в кабинете»: OFF / ON, the shipped pair — period total, no rate.
   const pricingDisplay = branding.pricingDisplay ?? {}
   const [pricingEmr, setPricingEmr] = useState(pricingDisplay.emr ?? false)
@@ -699,6 +708,8 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
         showRoutes: entryShowRoutes,
         labelColor: entryLabelColor === '' ? null : entryLabelColor,
         routeColor: entryRouteColor === '' ? null : entryRouteColor,
+        markerCountries: entryCountries,
+        routeSpeed: entryRouteSpeed,
       },
       // «Цены в кабинете»: the whole object on every save, merged key by key on
       // the server like the rest of the column.
@@ -1099,6 +1110,120 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
                   {t('settingsPage.entry.colorAuto', { defaultValue: 'Авто' })}
                 </Button>
               </div>
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="pr-3">
+                <Label htmlFor="settings-entry-route-speed">{t('settingsPage.entry.routeSpeed', { defaultValue: 'Скорость маршрутов' })}</Label>
+                <p className="text-xs text-muted-foreground">
+                  {t('settingsPage.entry.routeSpeedHint', {
+                    defaultValue: 'Как быстро бегут светящиеся головы по путям.',
+                  })}
+                </p>
+              </div>
+              <Select
+                value={entryRouteSpeed}
+                onValueChange={(v) =>
+                  setEntryRouteSpeed(v === 'slow' || v === 'fast' ? v : 'normal')
+                }
+                disabled={!canEdit || entryFormat !== 'split' || !entryShowRoutes}
+              >
+                <SelectTrigger id="settings-entry-route-speed" className="w-40" aria-label={t('settingsPage.entry.routeSpeed', { defaultValue: 'Скорость маршрутов' })}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="slow">{t('settingsPage.entry.routeSpeedSlow', { defaultValue: 'Медленно' })}</SelectItem>
+                  <SelectItem value="normal">{t('settingsPage.entry.routeSpeedNormal', { defaultValue: 'Обычно' })}</SelectItem>
+                  <SelectItem value="fast">{t('settingsPage.entry.routeSpeedFast', { defaultValue: 'Быстро' })}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          {/* «Страны на планете» (owner, 05.12.2026): the operator's own list,
+              filled either by hand or from their Remnawave nodes. Stored as
+              ISO codes, so the unauthenticated screen shows a fixed list and no
+              live server data ever leaves the panel. */}
+          <div className="space-y-2 rounded-lg border p-3">
+            <Label>{t('settingsPage.entry.countries', { defaultValue: 'Страны на планете' })}</Label>
+            <p className="text-xs text-muted-foreground">
+              {t('settingsPage.entry.countriesHint', {
+                defaultValue:
+                  'Свои страны для входного экрана. Пусто — набор по умолчанию. «Из Remnawave» берёт страны ваших нод и сохраняет их как обычный список.',
+              })}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {entryCountries.map((code) => (
+                <span
+                  key={code}
+                  className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs"
+                >
+                  {code}
+                  <button
+                    type="button"
+                    className="text-muted-foreground hover:text-foreground"
+                    onClick={() => setEntryCountries((prev) => prev.filter((one) => one !== code))}
+                    disabled={!canEdit}
+                    aria-label={t('settingsPage.entry.removeCountry', { defaultValue: 'Убрать страну' }) + ' ' + code}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                value={countryDraft}
+                onChange={(e) => setCountryDraft(e.target.value.toUpperCase().slice(0, 2))}
+                placeholder={t('settingsPage.entry.countryPlaceholder', { defaultValue: 'FI' })}
+                className="w-24"
+                maxLength={2}
+                disabled={!canEdit}
+                aria-label={t('settingsPage.entry.countryCode', { defaultValue: 'Код страны' })}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const code = countryDraft.trim().toUpperCase()
+                  if (!/^[A-Z]{2}$/.test(code) || entryCountries.includes(code)) return
+                  setEntryCountries((prev) => [...prev, code].slice(0, 12))
+                  setCountryDraft('')
+                }}
+                disabled={!canEdit || !/^[A-Z]{2}$/.test(countryDraft.trim().toUpperCase())}
+              >
+                {t('settingsPage.entry.addCountry', { defaultValue: 'Добавить' })}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void api
+                    .get<{ countryCode?: string }[]>('/admin/remnawave/nodes')
+                    .then((res) => {
+                      const codes = new Set<string>()
+                      for (const node of res.data ?? []) {
+                        const code = (node.countryCode ?? '').trim().toUpperCase()
+                        if (/^[A-Z]{2}$/.test(code)) codes.add(code)
+                      }
+                      if (codes.size > 0) setEntryCountries([...codes].slice(0, 12))
+                    })
+                    .catch(() => undefined)
+                }}
+                disabled={!canEdit}
+              >
+                {t('settingsPage.entry.countriesFromRemnawave', { defaultValue: 'Из Remnawave' })}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setEntryCountries([])}
+                disabled={!canEdit || entryCountries.length === 0}
+              >
+                {t('settingsPage.entry.countriesReset', { defaultValue: 'По умолчанию' })}
+              </Button>
             </div>
           </div>
 

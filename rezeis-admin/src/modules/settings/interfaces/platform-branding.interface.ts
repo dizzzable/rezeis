@@ -113,6 +113,10 @@ export type EntrySide = (typeof ENTRY_SIDES)[number];
 export const ENTRY_VISUALS = ['none', 'globe', 'globe-mesh', 'dither', 'media', 'brand', 'effect'] as const;
 export type EntryVisual = (typeof ENTRY_VISUALS)[number];
 
+/** Route animation speed; the shader multiplies its base rate by this. */
+export const ENTRY_ROUTE_SPEEDS = ['slow', 'normal', 'fast'] as const;
+export type EntryRouteSpeed = (typeof ENTRY_ROUTE_SPEEDS)[number];
+
 export interface PlatformEntrySettings {
   /** The brand mark above the sheet. */
   readonly showLogo: boolean;
@@ -159,14 +163,22 @@ export interface PlatformEntrySettings {
    */
   readonly showRoutes: boolean;
   /**
-   * Colour of the names over the planet, #rrggbb. 
-ull — the marker colour,
+   * Colour of the names over the planet, `#rrggbb`. `null` — the marker colour,
    * which is what an install that never set one keeps.
    */
   readonly labelColor: string | null;
-  /** Colour of the travelling routes; 
-ull — the marker colour. */
+  /** Colour of the travelling routes; `null` — the marker colour. */
   readonly routeColor: string | null;
+  /**
+   * The places the planet shows, as ISO 3166-1 alpha-2 codes. EMPTY means «the
+   * shipped set» — an install that never touched it must keep the screen it
+   * has. «Взять из Remnawave» fills this from the operator's own nodes and then
+   * stores them like any hand-picked list: nothing live is exposed on the
+   * unauthenticated screen.
+   */
+  readonly markerCountries: readonly string[];
+  /** How fast the route heads travel. */
+  readonly routeSpeed: EntryRouteSpeed;
 }
 
 export const DEFAULT_PLATFORM_ENTRY: PlatformEntrySettings = {
@@ -194,6 +206,8 @@ export const DEFAULT_PLATFORM_ENTRY: PlatformEntrySettings = {
   showRoutes: false,
   labelColor: null,
   routeColor: null,
+  markerCountries: [],
+  routeSpeed: 'normal',
 };
 
 /**

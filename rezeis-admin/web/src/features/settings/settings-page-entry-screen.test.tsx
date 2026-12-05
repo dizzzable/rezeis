@@ -122,6 +122,9 @@ describe('Settings → Branding: the entry screen', () => {
       // Unset colours travel as null: «как у маркеров», not a white of their own.
       labelColor: null,
       routeColor: null,
+      // Empty — the shipped set of places; normal — the shipped speed.
+      markerCountries: [],
+      routeSpeed: 'normal',
     })
   })
 

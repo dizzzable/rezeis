@@ -12,6 +12,7 @@ import {
   DEFAULT_PLATFORM_ENTRY,
   ENTRY_DENSITIES,
   ENTRY_FORMATS,
+  ENTRY_ROUTE_SPEEDS,
   ENTRY_PANEL_WIDTHS,
   ENTRY_SHEETS,
   ENTRY_SIDES,
@@ -19,6 +20,7 @@ import {
   PlatformBrandingInterface,
   type EntryDensity,
   type EntryFormat,
+  type EntryRouteSpeed,
   type EntryPanelWidth,
   type EntrySheet,
   type EntrySide,
@@ -147,6 +149,8 @@ export function readPlatformEntry(value: unknown): PlatformEntrySettings {
     showRoutes: readBooleanOr(record['showRoutes'], DEFAULT_PLATFORM_ENTRY.showRoutes),
     labelColor: readHexColor(record['labelColor']),
     routeColor: readHexColor(record['routeColor']),
+    markerCountries: readCountryCodes(record['markerCountries']),
+    routeSpeed: readOneOf(record['routeSpeed'], ENTRY_ROUTE_SPEEDS, DEFAULT_PLATFORM_ENTRY.routeSpeed),
   };
 }
 
@@ -250,6 +254,11 @@ function mergePlatformEntry(
     showRoutes: patch.showRoutes !== undefined ? patch.showRoutes : current.showRoutes,
     labelColor: patch.labelColor !== undefined ? readHexColor(patch.labelColor) : current.labelColor,
     routeColor: patch.routeColor !== undefined ? readHexColor(patch.routeColor) : current.routeColor,
+    markerCountries:
+      patch.markerCountries !== undefined
+        ? readCountryCodes(patch.markerCountries)
+        : current.markerCountries,
+    routeSpeed: patch.routeSpeed !== undefined ? patch.routeSpeed : current.routeSpeed,
     width: patch.width !== undefined ? patch.width : current.width,
     density: patch.density !== undefined ? patch.density : current.density,
   };
@@ -297,6 +306,8 @@ export interface PlatformEntryPatch {
   readonly showRoutes?: boolean;
   readonly labelColor?: string | null;
   readonly routeColor?: string | null;
+  readonly markerCountries?: readonly string[];
+  readonly routeSpeed?: EntryRouteSpeed;
 }
 
 /** https: or a data:image|video payload, or 
@@ -316,4 +327,21 @@ ull: a colour a WebGL material can actually be given. */
 function readHexColor(value: unknown): string | null {
   const text = readNullableString(value);
   return text !== null && /^#[0-9a-fA-F]{6}$/.test(text) ? text.toLowerCase() : null;
+}
+
+/**
+ * The operator's places: ISO alpha-2, upper-cased, de-duplicated, at most 12.
+ * Anything else is dropped rather than repaired — a code three letters long is
+ * not a country the planet can place.
+ */
+function readCountryCodes(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const codes = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue;
+    const code = entry.trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(code)) codes.add(code);
+    if (codes.size >= 12) break;
+  }
+  return [...codes];
 }

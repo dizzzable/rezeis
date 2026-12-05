@@ -1,6 +1,8 @@
 import { AccessMode, Currency } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsEnum,
   IsIn,
@@ -19,12 +21,14 @@ import {
 import {
   ENTRY_DENSITIES,
   ENTRY_FORMATS,
+  ENTRY_ROUTE_SPEEDS,
   ENTRY_PANEL_WIDTHS,
   ENTRY_SHEETS,
   ENTRY_SIDES,
   ENTRY_VISUALS,
   type EntryDensity,
   type EntryFormat,
+  type EntryRouteSpeed,
   type EntryPanelWidth,
   type EntrySheet,
   type EntrySide,
@@ -156,8 +160,21 @@ ull follows the markers. */
   @Matches(/^#[0-9a-fA-F]{6}$/, { message: 'labelColor must be a #rrggbb colour' })
   public labelColor?: string | null;
 
+  /** The places the planet shows, ISO 3166-1 alpha-2, at most 12. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(12)
+  @Matches(/^[A-Za-z]{2}$/, { each: true, message: 'markerCountries must be ISO alpha-2 codes' })
+  public markerCountries?: string[];
+
+  /** How fast the route heads travel. */
+  @IsOptional()
+  @IsIn(ENTRY_ROUTE_SPEEDS)
+  public routeSpeed?: EntryRouteSpeed;
+
   /** #rrggbb colour of the routes; 
 ull follows the markers. */
+
   @IsOptional()
   @ValidateIf((_o: object, value: unknown): boolean => value !== null)
   @Matches(/^#[0-9a-fA-F]{6}$/, { message: 'routeColor must be a #rrggbb colour' })
