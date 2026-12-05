@@ -18,6 +18,7 @@ import {
   WORKER_HEARTBEAT_STALE_AFTER_SECONDS,
   WorkerHeartbeatService,
 } from '../../../common/runtime/worker-heartbeat.service';
+import { readDiskSpace, type DiskSpaceSnapshot } from '../../../common/utils/disk-space.util';
 
 /**
  * Collects real-time system metrics for the admin dashboard.
@@ -40,10 +41,11 @@ export class SystemHealthService {
   public constructor(private readonly workerHeartbeat: WorkerHeartbeatService) {}
 
   public async getSystemHealth(): Promise<SystemHealthResponse> {
-    const [vps, processHealth, worker] = await Promise.all([
+    const [vps, processHealth, worker, backupDisk] = await Promise.all([
       this.getVpsHealth(),
       this.getProcessHealth(),
       this.getWorkerHeartbeat(),
+      this.getBackupDiskSpace(),
     ]);
 
     return {
@@ -51,7 +53,24 @@ export class SystemHealthService {
       vps,
       process: processHealth,
       worker,
+      backupDisk,
     };
+  }
+
+  /**
+   * Space on the volume the backups live on.
+   *
+   * The `vps.disk*` numbers come from `df /` — the container's root overlay —
+   * and the dumps are written to the `rezeis-data` volume mounted at
+   * `/app/data`. On the very common layout where `/app/data` is a separate
+   * volume (or even a bind mount on another disk) those two are different
+   * filesystems, and the gauge an operator watched could stay at 40 % while the
+   * backup volume was full.
+   */
+  private async getBackupDiskSpace(): Promise<DiskSpaceSnapshot | null> {
+    const location = (process.env.BACKUP_LOCATION ?? '/app/data/backups').trim();
+    if (location.length === 0) return null;
+    return readDiskSpace(location);
   }
 
   /**

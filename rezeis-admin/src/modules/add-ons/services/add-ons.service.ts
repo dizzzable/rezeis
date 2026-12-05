@@ -79,6 +79,35 @@ export class AddOnsService {
       .map(mapAddOn);
   }
 
+  /**
+   * Bulk reorder: writes each add-on's `orderIndex` to its position in
+   * `orderedIds` (index 0 → shown first in the cabinet catalogue). Ids that no
+   * longer exist are skipped and take no slot; rows omitted from `orderedIds`
+   * keep the index they had. Backs the drag-and-drop on the admin Add-ons page
+   * — the same contract the Plans page has had all along.
+   *
+   * `revision` is deliberately NOT bumped: it pins what a buyer is SOLD
+   * (name, type, value, lifetime, prices, plans) and a checkout held against
+   * the previous revision would fail with `ADDON_REVISION_CONFLICT`. Where a
+   * card sits in the list is not part of the offer.
+   */
+  public async reorder(orderedIds: readonly string[]): Promise<readonly AddOnInterface[]> {
+    const existing = await this.prismaService.addOn.findMany({ select: { id: true } });
+    const existingIds = new Set(existing.map((row) => row.id));
+    await this.prismaService.$transaction(async (transactionClient) => {
+      let index = 0;
+      for (const id of orderedIds) {
+        if (!existingIds.has(id)) continue;
+        await transactionClient.addOn.update({
+          where: { id },
+          data: { orderIndex: index },
+        });
+        index += 1;
+      }
+    });
+    return this.listAll();
+  }
+
   /** Create a new add-on. */
   public async create(input: {
     name: string;

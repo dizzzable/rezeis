@@ -109,6 +109,18 @@ export const en = {
         deleteFailed: 'Failed to delete Passkey',
       },
     },
+    /** Panel-wide "2FA required" policy (D2). */
+    policy: {
+      title: 'Mandatory 2FA',
+      description:
+        'Policy for every administrator of the panel. While it is on, signing in works, but no section opens until a second factor is enrolled.',
+      require: 'Require 2FA for every administrator',
+      requireHint:
+        'An administrator without a second factor lands on the 2FA enrolment screen after signing in; every other section stays closed. Enrolled admins sign in as usual.',
+      enabledToast: 'Policy enabled: 2FA is now mandatory',
+      disabledToast: 'Policy disabled: 2FA is optional again',
+      failed: 'Failed to change the policy',
+    },
     authProviders: {
       title: 'Authentication Methods',
       description: 'OAuth2 providers for admin login. Toggle a provider on and fill in its parameters.',

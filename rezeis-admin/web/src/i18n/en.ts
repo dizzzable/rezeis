@@ -559,6 +559,18 @@ export const en = {
     reorderFailed: 'Failed to change plan order',
     orderHint:
       'The card order here sets how tariffs appear to users in their cabinet. Drag a card by the grip on the left to reorder.',
+    // The soft-delete undo window: the row lives until the 04:30 sweep.
+    deletedPlans: {
+      title: 'Deleted tariffs',
+      hint: 'Tariffs hidden by a delete but not yet removed: the row stays while a payment, a promocode or a subscription still names it. The nightly sweep removes it for good once nothing does. While it is listed here, the delete can be undone.',
+      loadFailed: 'Could not load the deleted tariffs',
+      deletedAt: 'Deleted {{date}}',
+      wasOnSale: 'was on sale — returns on sale',
+      wasOffSale: 'was off sale — returns switched off',
+      restore: 'Restore',
+      restored: 'Tariff restored',
+      restoreFailed: 'Could not restore the tariff',
+    },
     squadPropagation: {
       queued_one: 'Squad change queued for {{count}} existing subscription',
       queued_other: 'Squad change queued for {{count}} existing subscriptions',
@@ -2451,6 +2463,19 @@ export const en = {
       'A pop-up has nobody to show itself to: a schedule names no customer. Bind the rule to an event that names one, or run it with "Run now" and pick a customer.',
   },
   auth: {
+    /**
+     * Confirmation of identity before a sensitive action. The server chooses the
+     * factor: the password when no second factor is enrolled, a code when it is.
+     */
+    stepUp: {
+      passwordLabel: 'Your current password',
+      passwordHint: 'Confirm the action by entering your account current password.',
+      totpLabel: '2FA code',
+      totpHint: 'Enter a code from your authenticator app or one of your recovery codes.',
+      required: 'Confirm the action first: enter your password or a 2FA code.',
+    },
+    sessionExpiringSoon:
+      'Your session ends in about {{minutes}} min. Save your work — you will have to sign in again afterwards.',
     sessionCheckTitle: 'Checking admin session',
     sessionCheckDescription: 'Your access token is being verified before the workspace loads.',
     sessionCheckRetryingTitle: 'Retrying session verification',
@@ -3515,6 +3540,7 @@ export const en = {
     discountValidForDays: 'Discount expires after (days)',
     discountValidForDaysPlaceholder: 'never expires',
     generate: 'Generate',
+    generateFailed: 'Could not generate a promocode',
     rewardType: 'Reward type',
     plan: 'Plan',
     planPlaceholder: 'Select a plan',
@@ -3829,6 +3855,8 @@ export const en = {
         'Assign a role so the account only sees the sections it grants. Without a role the account-type defaults apply.',
       mustChangePassword: 'Require password change on sign-in',
       mustChangePasswordHint: 'The account must set a new password on its first sign-in.',
+      twoFactorPolicyHint:
+        'The panel policy requires 2FA: the new administrator can sign in, but no section opens until a second factor is enrolled.',
     },
     access: {
       legacy: 'Account-type',
@@ -3869,6 +3897,25 @@ export const en = {
     actions: {
       edit: 'Edit {{username}}',
       delete: 'Delete {{username}}',
+    },
+    /** DEV-only actions on another account's security posture. */
+    security: {
+      title: 'Account security',
+      description:
+        'Actions for {{username}}. Available to a developer (DEV) only; your own factors live on the Security page.',
+      reset2fa: 'Reset 2FA',
+      reset2faTitle: 'Reset second factor',
+      reset2faDescription:
+        'Reset 2FA for {{username}}? Every session of the account ends, and only the password will be required to sign in until the owner enrols 2FA again.',
+      reset2faConfirm: 'Reset 2FA',
+      reset2faDone: '2FA reset for {{username}}',
+      revokeSessions: 'Revoke sessions',
+      revokeSessionsTitle: 'Revoke sessions',
+      revokeSessionsDescription:
+        'End every active session of {{username}}? The password and 2FA stay as they are, but every device has to sign in again.',
+      revokeSessionsConfirm: 'Revoke',
+      revokeSessionsDone: 'Sessions of {{username}} revoked',
+      failed: 'Failed to perform the action',
     },
     toast: {
       created: 'Administrator created',
@@ -4490,6 +4537,8 @@ export const en = {
       transactions: 'Transactions',
       gateways: 'Gateways',
       webhooks: 'Webhooks',
+      autopay: 'Autopayments',
+      receipts: 'Receipts',
       analytics: 'Analytics',
     },
     statuses: {
@@ -4958,6 +5007,10 @@ export const en = {
     devices: 'devices',
     plansCount: '{{count}} plans',
     noPrices: 'No prices set',
+    // The cabinet's catalogue order (AddOn.orderIndex) — by dragging.
+    orderHint: 'Drag the cards to set the order the customer sees in the cabinet.',
+    reorderFailed: 'Could not save the add-on order',
+    revision: 'revision {{revision}}',
     summary: {
       total: 'Total',
       active: 'Active',
@@ -4969,6 +5022,7 @@ export const en = {
       edit: 'Edit add-on',
       archive: 'Archive add-on',
       delete: 'Delete add-on',
+      drag: 'Drag to reorder',
     },
     tabs: {
       list: 'List',
@@ -6229,7 +6283,9 @@ export const en = {
     saved: 'Positions saved',
     saveError: 'Failed to save positions',
     published: 'Flow published — bot updated',
-    publishError: 'Failed to publish (at least one start screen required)',
+    publishError: 'Failed to publish',
+    publishErrorNoScreens: 'Failed to publish: the flow has no screens.',
+    publishErrorNotDraft: 'Failed to publish: this version is no longer a draft.',
     screenCreated: 'Screen created',
     newScreenAria: 'Create bot screen',
     newScreenHint: 'Press to create a screen, or drag onto the canvas to choose its position.',
@@ -6254,7 +6310,9 @@ export const en = {
       removeMedia: 'Remove screen banner',
       textRuPlaceholder: 'Message text in Russian…',
       textEnPlaceholder: 'Message text in English…',
-      mediaHint: 'Click to upload a screen banner (image or video)',
+      mediaHint: 'Click to upload a screen banner (image, GIF or video)',
+      reservedNameWarning:
+        'The bot finds the help / rules / invite screens by the button word: renaming changes which screen it opens, and buttons with the old word answer “Menu updated”.',
       placeholders: {
         invite:
           'Available placeholders: {{link}} — user referral link, {{web_link}} — the same link to the cabinet website (empty when the cabinet has no https address). The bot adds the system buttons itself — they are listed below, with their conditions. A partner gets a screen of their own (the partner.hub.* texts), not this text.',
@@ -6304,6 +6362,16 @@ export const en = {
       DANGER: 'Red',
     },
     deleteScreen: 'Delete screen',
+    deleteScreenConfirm: 'Screen “{{name}}” and its buttons will be deleted. This cannot be undone.',
+    deleteScreenReferenced:
+      '{{count}} button(s) point at this screen. After the delete they answer “Menu updated”.',
+    deleteScreenRefs: {
+      flow: 'in the flow — {{count}}',
+      menu: 'in the main menu — {{count}}',
+      notifications: 'in notifications — {{count}}',
+    },
+    deleteScreenUnused: 'Nothing points at this screen — deleting it breaks nothing.',
+    deleteScreenError: 'Failed to delete the screen',
     screenDeleted: 'Screen deleted',
     connectionError: 'Failed to save connection',
     deleteEdgeConfirm: 'Delete this connection?',
@@ -6334,6 +6402,8 @@ export const en = {
       fetchBlocksAdded: 'Added {{count}} block(s)',
       fetchBlocksNone: 'All standard blocks are already present',
       fetchBlocksError: 'Failed to fetch blocks',
+      fetchBlocksPresent: 'in place',
+      fetchBlocksAbsent: 'missing — will be restored',
       refreshBot: 'Refresh bot',
       refreshBotHint:
         'Drops the bot cache and forces it to re-fetch the live configuration from admin. Saves trigger this automatically, but the button helps when data was changed outside admin or for debugging.',
@@ -6387,6 +6457,14 @@ export const en = {
         supportUsername: 'Support username',
         supportUsernameHint:
           'Where the Help button leads. Empty — the bot uses the value from its own environment.',
+        subscriptionFormat: 'Subscription format under the greeting',
+        subscriptionFormatHint:
+          'How the bot lays out the subscription summary under the greeting: the full block, one compact line, or the minimum.',
+        subscriptionFormatOptions: {
+          full: 'Full',
+          compact: 'Compact',
+          minimal: 'Minimal',
+        },
         referrals: 'Referral program',
         referralsHint:
           'Off — the invite screen is hidden in the bot, and inline mode shares a plain link with no referral code.',
@@ -6481,6 +6559,22 @@ export const en = {
         buttonId: 'Identifier',
         buttonIdPlaceholder: 'cabinet',
         buttonIdHint: 'Letters, digits, . _ - . Must match the id in reiwa.',
+        buttonIdRenameHint:
+          'The ID is what the bot sends on tap: old messages carrying the previous ID answer “Menu updated”.',
+        callbackWord: 'Ready-made word',
+        callbackWordPlaceholder: 'Choose a word',
+        callbackWordHint:
+          'Pick a word and the button ID becomes it. Type your own above; the bot does not know it and answers “Menu updated”.',
+        callbackWords: {
+          help: 'the help screen',
+          rules: 'the rules screen',
+          invite: 'the invite screen',
+          menuMain: 'the main menu',
+          menu: 'the main menu',
+          menuNew: 'the menu as a new message',
+          backToMenu: 'the main menu',
+          close: 'delete the message',
+        },
         label: 'Label',
         style: 'Style',
         actionType: {

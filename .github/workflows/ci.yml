@@ -167,6 +167,19 @@ jobs:
       - run: npm ci
       - run: npm run prisma:generate
       - run: npx prisma migrate deploy
+      # `pg_dump`/`psql` must not be OLDER than the server they talk to:
+      # pg_dump refuses a server newer than itself, and ubuntu-latest ships
+      # PostgreSQL 16 while the service above is 17. Only
+      # `backup-live-restore-postgres.spec.ts` shells out to them, and it is the
+      # one spec that proves a real dump restores — so the client major has to
+      # match the server major here.
+      - name: Install PostgreSQL 17 client (pg_dump must match the server major)
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
       # Every spec that needs a real database, not a hand-picked two.
       #
       # These files skip silently without TEST_DATABASE_URL, which means they
@@ -256,6 +269,7 @@ jobs:
           test/remnawave-lifetime-postgres.spec.ts
           test/lifetime-restore-postgres.spec.ts
           test/backup-reimport-plan-snapshot-postgres.spec.ts
+          test/backup-live-restore-postgres.spec.ts
           test/subscription-refresh-verdict-postgres.spec.ts
           test/plan-writers-keep-import-keys-postgres.spec.ts
           test/backup-plan-cloner-postgres.spec.ts

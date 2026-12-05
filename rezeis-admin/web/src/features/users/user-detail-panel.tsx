@@ -107,6 +107,7 @@ import { PermissionGate, useHasPermission } from '@/features/rbac'
 import { usersApi, type AccountMergePreview, type AccountMergeChoices, type UserOperation } from './users-api'
 import { SubscriptionQuotePanel } from './subscription-quote-panel'
 import { TrialClaimsSection } from './trial-claims-section'
+import { PendingDiscountsSection } from './pending-discounts-section'
 import { PointsLedgerSheet } from './points-ledger-sheet'
 import { CopyableId, copyTextToClipboard } from '@/components/ui/copyable-id'
 import { clientPaymentsHref, paymentHref } from '@/features/payments/payments-filters'
@@ -2509,6 +2510,10 @@ function SubscriptionsTab({ user, telegramId, queryKey }: { user: UserDetail; te
           (releasing an unresolved RESERVED reservation). ──────────────── */}
       <TrialClaimsSection telegramId={telegramId} queryKey={queryKey} />
 
+      {/* ── The discounts the cabinet prices through: granted by a promocode,
+          spent at a checkout, and revocable until they are. ─────────────── */}
+      <PendingDiscountsSection telegramId={telegramId} queryKey={queryKey} />
+
       <Dialog open={showGiveSub} onOpenChange={setShowGiveSub}>
         <DialogContent className="max-w-md">
           <DialogHeader><DialogTitle>{t('userDetailPanel.subscriptions.giveSubDialog')}</DialogTitle></DialogHeader>
@@ -3068,32 +3073,22 @@ function SubscriptionCard({
       data.trafficLimit = newTraffic
     }
     if (Number.isFinite(newDevices) && newDevices !== sub.deviceLimit) data.deviceLimit = newDevices
-    // A GESTURE THAT EXISTS AND CANNOT BE HONOURED IS NAMED, NOT SWALLOWED.
+    // ── A DESELECTED DATE NOW MEANS LIFETIME ────────────────────────────────
     //
     // `calendar.tsx` does not pass `required`, so clicking the selected day a
-    // second time deselects it: `onSelect(undefined)` runs, `setExpiresAt(
-    // undefined)` and `setDirty(true)` both run, and `if (expiresAt)` below
-    // then treated that identically to "the operator never opened the picker".
-    // Save stayed lit, and if it was their only edit they were told there were
-    // "no changes" about a change they had just made — so they went looking
-    // for the button that makes a subscription unlimited, and there is none.
+    // second time deselects it: `onSelect(undefined)` runs and
+    // `setExpiresAt(undefined)`. That used to be refused with a toast, because
+    // the server excluded `null` from the write (`if (body.expiresAt !==
+    // undefined && body.expiresAt !== null)`), so there was no way to make a
+    // subscription open-ended at all — and the panel said so in its own
+    // comment.
     //
-    // There is none because the SERVER cannot clear an expiry: the write is
-    // guarded by `if (body.expiresAt !== undefined && body.expiresAt !== null)`
-    // (`admin-user-subscriptions.controller.ts:527`), so `null` is explicitly
-    // excluded and writes nothing. Building a UI for it needs a backend change.
-    // What this screen owes the operator meanwhile is the truth, in the same
-    // shape the traffic path a few lines above already uses: refuse by name
-    // rather than discard in silence.
-    //
-    // `dirty` is deliberately left ALONE, exactly as `trafficNeedsValue` leaves
-    // it: the way out is to pick a date, and the Save button has to still be
-    // there when they do.
+    // The server now reads `expiresAt: null` as «без срока», so the gesture
+    // means what it looked like: clear the end date. The tail term and the
+    // add-ons sold «до конца подписки» follow it there on the server side.
     if (expiryOnRecord && expiresAt === undefined) {
-      toast.info(t('userDetailPanel.subscriptions.expiryCannotBeCleared'))
-      return
-    }
-    if (expiresAt) {
+      data.expiresAt = null
+    } else if (expiresAt) {
       // LOCAL on both sides — the calendar the picker, the trigger and the
       // read-only row above all use. See `localCalendarDay`.
       const originalDay = sub.expireAt ? localCalendarDay(new Date(sub.expireAt)) : ''
@@ -3141,6 +3136,46 @@ function SubscriptionCard({
         // are and Save can be pressed again.
       })
     setDirty(false)
+  }
+
+  /**
+   * ── THE RELATIVE MOVE THE SERVER ACCEPTED AND NO BUTTON SENT ─────────────
+   *
+   * `PATCH /admin/users/subscriptions/:id` has taken `expireDays` all along
+   * (`admin-user-subscriptions.controller.ts`): it moves the expiry by whole
+   * days from `max(expiresAt, now)` — never into the past, never from an
+   * invalid date. The panel sent only an absolute date, so «продлить на
+   * неделю» meant counting the days on a calendar and hoping the time of day
+   * matched.
+   *
+   * The answer is adopted through the same `adoptSavedValues` the Save path
+   * uses, so a nudge and a save cannot leave the card showing different dates.
+   */
+  const nudgeExpiry = (days: number) => {
+    const typed = {
+      traffic: trafficLimit,
+      unlimited: unlimitedTraffic,
+      devices: deviceLimit,
+      pickedDay: expiresAt === undefined ? null : expiresAt.getTime(),
+    }
+    void onUpdate({ expireDays: days })
+      .then((saved) => adoptSavedValues({ expiresAt: true }, saved, typed))
+      .catch(() => undefined)
+  }
+
+  /**
+   * «Сделать бессрочной»: `expiresAt: null` — the state the server now writes
+   * and the card's own read-only row already understands (`unlimitedExpiry`).
+   * The local picker is cleared with it, so the editor and the row above agree
+   * the moment the request lands.
+   */
+  const makeLifetime = () => {
+    void onUpdate({ expiresAt: null })
+      .then(() => {
+        setExpiresAt(undefined)
+        setDirty(false)
+      })
+      .catch(() => undefined)
   }
 
   return (
@@ -3399,6 +3434,41 @@ function SubscriptionCard({
                   className="h-6 w-32 text-[11px]"
                 />
               </div>
+              {/*
+                The two moves the API already understood and the screen never
+                offered: a relative extension (`expireDays`, computed on the
+                SERVER from max(expiresAt, now) in whole days) and «без срока»
+                (`expiresAt: null`, a real state of the product). Both save on
+                the press, like the traffic reset above — they say exactly what
+                they will do and need nothing else from the operator.
+              */}
+              <div className="flex items-center justify-end gap-1">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2 text-[10px]"
+                  onClick={() => nudgeExpiry(7)}
+                >
+                  {t('userDetailPanel.subscriptions.quickActions.addDays', { count: 7 })}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2 text-[10px]"
+                  onClick={() => nudgeExpiry(30)}
+                >
+                  {t('userDetailPanel.subscriptions.quickActions.addDays', { count: 30 })}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2 text-[10px]"
+                  onClick={makeLifetime}
+                  disabled={!expiryOnRecord}
+                >
+                  {t('userDetailPanel.subscriptions.makeLifetime')}
+                </Button>
+              </div>
               {assignablePlans.length > 0 && (
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -3595,6 +3665,13 @@ function GiveSubForm({ telegramId, queryKey, onClose }: { telegramId: string; qu
   const [days, setDays] = useState('30')
   const [isTrial, setIsTrial] = useState(false)
   /**
+   * «Бессрочная»: the granted subscription has NO end date (`expiresAt: null`).
+   * A real product state — the card renders it as «без срока», the renewal
+   * tools skip it — which this form could not produce before: `durationDays`
+   * was required and the server always computed a date.
+   */
+  const [lifetime, setLifetime] = useState(false)
+  /**
    * The server's refusal when the grant would exceed the customer's own
    * `maxSubscriptions` — the cap the cabinet shows them and the checkout
    * enforces. Kept as state rather than a toast: it needs an answer, and the
@@ -3613,7 +3690,11 @@ function GiveSubForm({ telegramId, queryKey, onClose }: { telegramId: string; qu
     mutationFn: (confirmAboveLimit: boolean) =>
       api.post(`/admin/users/${telegramId}/give-subscription`, {
         planId,
-        durationDays: parseInt(days),
+        // A lifetime grant sends no term at all; the checkbox overrides the
+        // number rather than depending on the operator clearing the field. A
+        // TRIAL is always dated — `grantTrial` spends days — so the flag is
+        // dropped rather than sent alongside `isTrial`.
+        ...(lifetime && !isTrial ? { lifetime: true } : { durationDays: parseInt(days) }),
         isTrial,
         ...(confirmAboveLimit ? { confirmAboveLimit: true } : {}),
       }),
@@ -3661,7 +3742,23 @@ function GiveSubForm({ telegramId, queryKey, onClose }: { telegramId: string; qu
       </div>
       <div className="space-y-1.5">
         <Label>{t('userDetailPanel.subscriptions.duration')}</Label>
-        <Input type="number" min="1" value={days} onChange={(e) => setDays(e.target.value)} />
+        <Input
+          type="number"
+          min="1"
+          value={lifetime ? '' : days}
+          placeholder={lifetime ? '∞' : undefined}
+          disabled={lifetime}
+          onChange={(e) => setDays(e.target.value)}
+        />
+      </div>
+      <div className="flex items-center gap-2">
+        <Switch
+          checked={lifetime}
+          onCheckedChange={setLifetime}
+          id="lifetime-toggle"
+          disabled={isTrial}
+        />
+        <Label htmlFor="lifetime-toggle">{t('userDetailPanel.subscriptions.lifetimeGrant')}</Label>
       </div>
       <div className="flex items-center gap-2">
         <Switch checked={isTrial} onCheckedChange={setIsTrial} id="trial-toggle" />

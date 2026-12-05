@@ -146,6 +146,34 @@ const REMNAWAVE_WEBHOOK_EVENT_MAP: Record<
   // constant sits in the Remnawave block of `EVENT_TYPES`, and the operator's
   // tick-box lives under «Remnawave» — while the card went to the NODE topic.
   'service.panel_started': { type: EVENT_TYPES.REMNAWAVE_PANEL_STARTED, category: 'REMNAWAVE', severity: 'INFO' },
+  // The panel's SECOND DOOR, and its credentials (D6). A failed login and a
+  // minted/revoked API token are security facts an operator has to hear about
+  // immediately; a successful login is the ordinary case but the audit trail
+  // is worth having. All four reach the bus, the feed and the audit log; the
+  // firehose is bounded by the operator's own tick-boxes.
+  'service.login_attempt_failed': { type: EVENT_TYPES.REMNAWAVE_PANEL_LOGIN_FAILED, category: 'REMNAWAVE', severity: 'WARNING' },
+  'service.login_attempt_success': { type: EVENT_TYPES.REMNAWAVE_PANEL_LOGIN_SUCCESS, category: 'REMNAWAVE', severity: 'INFO' },
+  'service.api_token_created': { type: EVENT_TYPES.REMNAWAVE_API_TOKEN_CREATED, category: 'REMNAWAVE', severity: 'WARNING' },
+  'service.api_token_deleted': { type: EVENT_TYPES.REMNAWAVE_API_TOKEN_DELETED, category: 'REMNAWAVE', severity: 'WARNING' },
+  'service.subpage_config_changed': { type: EVENT_TYPES.REMNAWAVE_SUBPAGE_CONFIG_CHANGED, category: 'REMNAWAVE', severity: 'INFO' },
+  // D6 — a node that is GONE. Not `node.disabled`: the billing line that names
+  // it survives, every host pointed at it reaches nothing, and until now only
+  // the raw feed knew.
+  'node.deleted': { type: EVENT_TYPES.NODE_DELETED, category: 'NODE', severity: 'WARNING' },
+  // D6 — the panel's own per-node billing reminders. An OVERDUE one is the
+  // panel saying the node is about to be cut off for non-payment.
+  'crm.infra_billing_node_payment_in_7_days': { type: EVENT_TYPES.CRM_INFRA_BILLING_NODE_PAYMENT_IN_7_DAYS, category: 'PAYMENT', severity: 'INFO' },
+  'crm.infra_billing_node_payment_in_48hrs': { type: EVENT_TYPES.CRM_INFRA_BILLING_NODE_PAYMENT_IN_48HRS, category: 'PAYMENT', severity: 'INFO' },
+  'crm.infra_billing_node_payment_in_24hrs': { type: EVENT_TYPES.CRM_INFRA_BILLING_NODE_PAYMENT_IN_24HRS, category: 'PAYMENT', severity: 'WARNING' },
+  'crm.infra_billing_node_payment_due_today': { type: EVENT_TYPES.CRM_INFRA_BILLING_NODE_PAYMENT_DUE_TODAY, category: 'PAYMENT', severity: 'WARNING' },
+  'crm.infra_billing_node_payment_overdue_24hrs': { type: EVENT_TYPES.CRM_INFRA_BILLING_NODE_PAYMENT_OVERDUE_24HRS, category: 'PAYMENT', severity: 'WARNING' },
+  'crm.infra_billing_node_payment_overdue_48hrs': { type: EVENT_TYPES.CRM_INFRA_BILLING_NODE_PAYMENT_OVERDUE_48HRS, category: 'PAYMENT', severity: 'WARNING' },
+  'crm.infra_billing_node_payment_overdue_7_days': { type: EVENT_TYPES.CRM_INFRA_BILLING_NODE_PAYMENT_OVERDUE_7_DAYS, category: 'PAYMENT', severity: 'WARNING' },
+  // D6 — hardware devices attached to / detached from a profile, and the
+  // torrent blocker's reports. Both are facts an operator acts on, not noise.
+  'user_hwid_devices.added': { type: EVENT_TYPES.USER_HWID_DEVICE_ADDED, category: 'DEVICE', severity: 'INFO' },
+  'user_hwid_devices.deleted': { type: EVENT_TYPES.USER_HWID_DEVICE_DELETED, category: 'DEVICE', severity: 'INFO' },
+  'torrent_blocker.report': { type: EVENT_TYPES.TORRENT_BLOCKER_REPORT, category: 'FRAUD', severity: 'WARNING' },
 };
 
 /**
@@ -267,6 +295,20 @@ function normalizeRemnawaveEventName(eventType: string): string {
     return `${lower.slice(0, idx)}.${lower.slice(idx + 1)}`;
   }
   return lower;
+}
+
+/**
+ * The forwarded system event a raw panel event name resolves to, or `undefined`
+ * when the event is stored in the feed only.
+ *
+ * Exported so the mapping — which panel events have an operator card, and under
+ * which registered type (D6) — is testable without standing up the whole
+ * webhook service and its database.
+ */
+export function forwardedWebhookEvent(
+  eventType: string,
+): { readonly type: string; readonly category: SystemEventCategory; readonly severity: SystemEventSeverity } | undefined {
+  return REMNAWAVE_WEBHOOK_EVENT_MAP[normalizeRemnawaveEventName(eventType)];
 }
 
 /**

@@ -26,7 +26,7 @@
  *     UNEQUAL and fired a patch that moved the expiry back three hours into
  *     the day before.
  *
- * ── B. "Make it unlimited" is a gesture that exists and does nothing ───────
+ * ── B. "Make it unlimited" was a gesture that existed and did nothing ──────
  *
  * `components/ui/calendar.tsx` does not pass `required`, so react-day-picker's
  * `mode="single"` deselects on a second click of the selected day:
@@ -35,8 +35,14 @@
  * the picker" — Save stayed lit, nothing was sent, and if it was the only edit
  * the operator was told there were no changes about a change they had just
  * made. So they went looking for the button that clears an expiry, and there
- * is not one: `PATCH /admin/users/subscriptions/:id` guards its write with
- * `body.expiresAt !== null`, so no request from this screen can clear it.
+ * was not one: `PATCH /admin/users/subscriptions/:id` guarded its write with
+ * `body.expiresAt !== null`, so no request from this screen could clear it.
+ *
+ * The server now reads `expiresAt: null` as «без срока» (the tail term and the
+ * add-ons sold «до конца подписки» follow it), so the deselect means what it
+ * looked like: the card sends `expiresAt: null` and the subscription becomes
+ * open-ended. What is pinned below is that the gesture reaches the server as
+ * exactly that write — and never as "no changes".
  *
  * ── ANTI-VACUITY, stated plainly ──────────────────────────────────────────
  *
@@ -314,7 +320,7 @@ describe('subscription quick-edit expiry, from a zone east of UTC', () => {
     ).not.toHaveBeenCalled()
   })
 
-  it('refuses the deselect by name instead of discarding it', async () => {
+  it('sends the deselect as a lifetime write instead of discarding it', async () => {
     const user = userEvent.setup()
     vi.spyOn(api, 'get').mockResolvedValue({ data: userWith(SUBSCRIPTION) })
     const patchSpy = vi.spyOn(api, 'patch').mockResolvedValue({ data: {} })
@@ -327,7 +333,7 @@ describe('subscription quick-edit expiry, from a zone east of UTC', () => {
     await user.click(calendarDay(STORED_DAY))
     expect(
       trigger,
-      'the day was not deselected, so the refusal below would be unreachable ' +
+      'the day was not deselected, so the write below would be unreachable ' +
         'and this spec would pass for the wrong reason',
     ).not.toHaveTextContent(/^\d{2}\.\d{2}\.\d{4}$/)
 
@@ -335,21 +341,26 @@ describe('subscription quick-edit expiry, from a zone east of UTC', () => {
     expect(save, 'the deselect did not mark the card dirty').toBeEnabled()
     await user.click(save)
 
-    expect(
-      toastMock.info,
-      'clearing the expiry was swallowed — the operator is left hunting for a ' +
-        'button that makes a subscription unlimited, and there is none',
-    ).toHaveBeenCalledWith(clearRefusalToast())
+    // The gesture reaches the server as exactly one write, and it is the
+    // open-ended one — the server reads `expiresAt: null` as «без срока».
+    await waitFor(() => expect(patchSpy).toHaveBeenCalledOnce())
+    const [url, body] = patchSpy.mock.calls[0] as [string, Record<string, unknown>]
+    expect(url).toBe('/admin/users/subscriptions/sub-1')
+    expect(body).toEqual({ expiresAt: null })
     expect(
       toastMock.info,
       '"no changes" is a lie about a change the operator really did make',
     ).not.toHaveBeenCalledWith(noChangesToast())
-    expect(patchSpy, 'nothing can be sent for this — the server refuses null').not.toHaveBeenCalled()
+    expect(
+      toastMock.info,
+      'the old refusal is gone with the guard that caused it',
+    ).not.toHaveBeenCalledWith(clearRefusalToast())
   })
 
   it('still sends an unrelated edit when the expiry was never touched', async () => {
-    // ANTI-VACUITY for the refusal above: an untouched picker on a
-    // subscription that HAS an expiry must not trip it.
+    // ANTI-VACUITY for the lifetime write above: an untouched picker on a
+    // subscription that HAS an expiry must not be read as a deselect, so the
+    // patch carries the device limit and nothing else.
     const user = userEvent.setup()
     vi.spyOn(api, 'get').mockResolvedValue({ data: userWith(SUBSCRIPTION) })
     const patchSpy = vi

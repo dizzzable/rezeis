@@ -486,6 +486,93 @@ export class PaymentsCheckoutService {
   }
 
   /**
+   * «Выставить счёт» — the same invoice again, made from the panel, with a link
+   * the operator can send to a customer who cannot get through the checkout
+   * themselves.
+   *
+   * The panel had only a draft without a link (`POST transactions/draft`), and
+   * the payable checkout existed on the internal API alone, which only the
+   * cabinet and the bot can call. So support answered "pay in the cabinet".
+   *
+   * Everything that decides what is bought is the SOURCE payment's own: the
+   * customer, the purchase type, the plan and the term (off `plan_snapshot`),
+   * and the subscription a renewal or an upgrade acts on. Only the payment
+   * system may be chosen, because the one that failed may be why it failed.
+   * Everything after that is the ordinary checkout (`checkout`), so pricing,
+   * eligibility, trial rules, blocked-purchaser refusal and delivery are exactly
+   * the cabinet's — no second path to the provider.
+   *
+   * Refused, each for its own reason:
+   *   - a payment that already went through: there is nothing to re-issue;
+   *   - one on the manual-review queue: the payment system reported money
+   *     against it, and a second invoice would ask for it again;
+   *   - an add-on purchase: its basket (the chosen offer) is not on the row —
+   *     `ADDITIONAL` drafts are built from an offer, see `AddOnPurchaseService`;
+   *   - a row whose snapshot names no plan or term: a payment imported from
+   *     another platform often does, and guessing one would charge for
+   *     something nobody chose.
+   *
+   * The answer carries `checkoutUrl` — the field the admin payment interfaces
+   * never had, because the panel never issued one.
+   */
+  public async adminCheckout(input: {
+    readonly transactionId: string;
+    readonly gatewayType?: PaymentGatewayType;
+  }): Promise<InternalPaymentCheckoutInterface> {
+    const source = await this.prismaService.transaction.findUnique({
+      where: { id: input.transactionId },
+    });
+    if (source === null) {
+      throw new NotFoundException({
+        code: 'PAYMENT_CHECKOUT_SOURCE_NOT_FOUND',
+        message: 'Payment not found.',
+      });
+    }
+    if (source.status === TransactionStatus.COMPLETED) {
+      throw new BadRequestException({
+        code: 'PAYMENT_CHECKOUT_SOURCE_SETTLED',
+        message: 'This payment already went through; there is nothing to re-issue.',
+      });
+    }
+    if (readRecord(source.gatewayData)['paymentNeedsManualReview'] === true) {
+      throw new BadRequestException({
+        code: 'PAYMENT_CHECKOUT_SOURCE_NEEDS_REVIEW',
+        message:
+          'This payment is on the manual-review queue: the payment system reported money against it, so a second invoice must not be issued.',
+      });
+    }
+    if (source.purchaseType === PurchaseType.ADDITIONAL) {
+      throw new BadRequestException({
+        code: 'PAYMENT_CHECKOUT_SOURCE_UNSUPPORTED_ADD_ON',
+        message: 'An add-on purchase is built from its offer; it cannot be re-issued from a payment row.',
+      });
+    }
+    const snapshot = readRecord(source.planSnapshot);
+    const planId = readSnapshotFieldString(snapshot, 'id');
+    const durationDays = readSnapshotFieldNumber(snapshot, 'selectedDurationDays');
+    if (planId === null || durationDays === null) {
+      throw new BadRequestException({
+        code: 'PAYMENT_CHECKOUT_SOURCE_INCOMPLETE',
+        message: 'This payment does not name the plan and term it was made for, so it cannot be re-issued.',
+      });
+    }
+    const dto = Object.assign(new InternalPaymentCheckoutDto(), {
+      userId: source.userId,
+      purchaseType: source.purchaseType,
+      planId,
+      durationDays,
+      gatewayType: input.gatewayType ?? source.gatewayType,
+      ...(source.subscriptionId === null ? {} : { subscriptionId: source.subscriptionId }),
+      // A link for a customer to open in a browser: the channel is the panel's,
+      // not the one the failed attempt came from (a Telegram invoice link is
+      // not something an operator can send through support).
+      channel: PurchaseChannel.WEB,
+    } satisfies InternalPaymentCheckoutDto);
+    return this.checkout(dto);
+  }
+
+
+  /**
    * A checkout request can fail after the provider receives it. The local
    * draft is therefore terminal but still revivable by a late provider success;
    * its paid-trial reservation is released so that a provider error cannot
@@ -908,6 +995,18 @@ function readRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+/** A non-empty string field of a JSON snapshot (`plan_snapshot`), or null. */
+function readSnapshotFieldString(snapshot: Record<string, unknown>, key: string): string | null {
+  const value = snapshot[key];
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+}
+
+/** A positive whole-number field of a JSON snapshot, or null. */
+function readSnapshotFieldNumber(snapshot: Record<string, unknown>, key: string): number | null {
+  const value = snapshot[key];
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
 }
 
 function readOptionalString(

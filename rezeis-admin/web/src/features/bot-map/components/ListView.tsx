@@ -33,6 +33,7 @@ export function ListView({ payload, visibleNodes, selectedId, onSelect }: ListVi
   const { t } = useTranslation()
   const groups = useMemo(() => groupNodes(visibleNodes), [visibleNodes])
   const edgesBySource = useMemo(() => indexEdgesBySource(payload.edges), [payload.edges])
+  const incomingCounts = useMemo(() => indexIncomingCounts(payload.edges), [payload.edges])
   const nodesById = useMemo(() => indexNodesById(payload.nodes), [payload.nodes])
 
   return (
@@ -59,6 +60,11 @@ export function ListView({ payload, visibleNodes, selectedId, onSelect }: ListVi
                     <NodeCard
                       node={node}
                       edges={edgesBySource.get(node.id) ?? []}
+                      orphan={
+                        node.kind === 'graph-screen' &&
+                        !node.isRoot &&
+                        (incomingCounts.get(node.id) ?? 0) === 0
+                      }
                       nodesById={nodesById}
                       selected={node.id === selectedId}
                       onSelect={onSelect}
@@ -77,12 +83,14 @@ export function ListView({ payload, visibleNodes, selectedId, onSelect }: ListVi
 interface NodeCardProps {
   readonly node: BotMapNode
   readonly edges: ReadonlyArray<BotMapEdge>
+  /** A graph screen no button reaches (and not the start screen). */
+  readonly orphan: boolean
   readonly nodesById: ReadonlyMap<string, BotMapNode>
   readonly selected: boolean
   readonly onSelect: (nodeId: string) => void
 }
 
-function NodeCard({ node, edges, nodesById, selected, onSelect }: NodeCardProps) {
+function NodeCard({ node, edges, orphan, nodesById, selected, onSelect }: NodeCardProps) {
   const { t } = useTranslation()
   // What the bot adds by itself — the list «Схема» draws, not a copy of it.
   const systemButtons = systemButtonsOfNode(node)
@@ -106,7 +114,17 @@ function NodeCard({ node, edges, nodesById, selected, onSelect }: NodeCardProps)
       <CardHeader className="pb-2">
         <div className="flex items-start justify-between gap-2">
           <CardTitle className="text-sm font-medium">{node.title}</CardTitle>
-          <NodeStatusPill node={node} />
+          <div className="flex flex-wrap items-center justify-end gap-1">
+            {orphan ? (
+              <Badge
+                variant="outline"
+                className="border-amber-500/40 text-[10px] text-amber-700 dark:text-amber-500"
+              >
+                {t('botMapPage.badges.orphan', { defaultValue: 'Никто не ведёт' })}
+              </Badge>
+            ) : null}
+            <NodeStatusPill node={node} />
+          </div>
         </div>
       </CardHeader>
       <CardContent className="space-y-2 pb-3 text-xs">
@@ -225,4 +243,14 @@ function indexNodesById(
   const map = new Map<string, BotMapNode>()
   for (const node of nodes) map.set(node.id, node)
   return map
+}
+
+/** How many edges land on each node — a graph screen with none is unreachable. */
+function indexIncomingCounts(edges: ReadonlyArray<BotMapEdge>): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>()
+  for (const edge of edges) {
+    if (!edge.valid) continue
+    counts.set(edge.target, (counts.get(edge.target) ?? 0) + 1)
+  }
+  return counts
 }

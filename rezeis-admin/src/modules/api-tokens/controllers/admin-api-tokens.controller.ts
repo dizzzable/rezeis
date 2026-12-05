@@ -12,7 +12,9 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { CurrentAdmin } from '../../auth/decorators/current-admin.decorator';
+import { RequireStepUp } from '../../auth/decorators/require-step-up.decorator';
 import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
+import { StepUpGuard } from '../../auth/guards/step-up.guard';
 import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.interface';
 import { RequirePermission } from '../../rbac/decorators/require-permission.decorator';
 import { RbacGuard } from '../../rbac/guards/rbac.guard';
@@ -45,11 +47,27 @@ class CreateApiTokenDto {
   @Min(API_TOKEN_TTL_DAYS_MIN)
   @Max(API_TOKEN_TTL_DAYS_MAX)
   public expiresInDays?: number;
+
+  /**
+   * Step-up credential of the actor — see `StepUpGuard`. An API token is a
+   * credential for every `/api/internal/*` route and outlives the session that
+   * minted it, so it belongs to the same class as a password reset.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  public confirmPassword?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  @MaxLength(20)
+  public confirmCode?: string;
 }
 
 @ApiTags('admin/api-tokens')
 @ApiBearerAuth('JWT')
-@UseGuards(AdminJwtAuthGuard, RbacGuard)
+@UseGuards(AdminJwtAuthGuard, RbacGuard, StepUpGuard)
 @Controller('admin/api-tokens')
 export class AdminApiTokensController {
   public constructor(private readonly apiTokensService: ApiTokensService) {}
@@ -63,6 +81,7 @@ export class AdminApiTokensController {
 
   @Post()
   @RequirePermission('api_tokens', 'create')
+  @RequireStepUp()
   @ApiOperation({ summary: 'Create a new named API token' })
   public create(
     @Body() dto: CreateApiTokenDto,

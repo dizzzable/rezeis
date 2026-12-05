@@ -30,6 +30,7 @@ import {
   parseBotButtonStyle,
 } from '../dto/bot-config.dto';
 import { ReiwaCacheInvalidateInterceptor } from '../interceptors/reiwa-cache-invalidate.interceptor';
+import { ConfigDeliveryViewService, type ConfigDeliveryView } from '../config-versions/config-delivery-view.service';
 import { BotBannerUploadService } from '../services/bot-banner-upload.service';
 import { BotBannerService, type BotBannerView } from '../services/bot-banner.service';
 import { BotButtonsService } from '../services/bot-buttons.service';
@@ -61,6 +62,7 @@ export class AdminBotConfigController {
     private readonly botEmojisService: BotEmojisService,
     private readonly botTextsService: BotTextsService,
     private readonly cacheInvalidator: ReiwaCacheInvalidatorService,
+    private readonly deliveryView: ConfigDeliveryViewService,
     private readonly bannerUploadService: BotBannerUploadService,
     private readonly bannerService: BotBannerService,
   ) {}
@@ -98,6 +100,7 @@ export class AdminBotConfigController {
   public updateButton(@Param('id') id: string, @Body() body: UpdateBotButtonDto) {
     return this.botButtonsService.update({
       id,
+      buttonId: body.buttonId,
       label: body.label,
       style: parseBotButtonStyle(body.style),
       iconCustomEmojiId: body.iconCustomEmojiId,
@@ -153,7 +156,6 @@ export class AdminBotConfigController {
   public updateEmoji(@Param('id') id: string, @Body() body: UpdateBotEmojiDto) {
     return this.botEmojisService.update({
       id,
-      key: body.key,
       unicode: body.unicode,
       tgEmojiId: body.tgEmojiId,
     });
@@ -203,7 +205,6 @@ export class AdminBotConfigController {
   public updateText(@Param('id') id: string, @Body() body: UpdateBotTextDto) {
     return this.botTextsService.update({
       id,
-      key: body.key,
       value: body.value,
       visible: body.visible,
       valueEn: body.valueEn,
@@ -220,6 +221,24 @@ export class AdminBotConfigController {
   }
 
   // ── Manual refresh ─────────────────────────────────────────────────────────
+
+  /**
+   * What the cabinet holds versus what the panel has now — the positive side
+   * of the delivery check: an operator sees that a save arrived, instead of
+   * learning only from the failure card two minutes later.
+   */
+  @Get('delivery')
+  @ApiOperation({
+    summary: 'What each cabinet process holds of every settings group',
+    description:
+      'Reads the same state the delivery check does: the current version of ' +
+      'each group and the last report of `api` and `bot`. A process that never ' +
+      'reported is `reportedAt: null` — not a failure, the panel cannot tell ' +
+      'it from a cabinet older than the version poll.',
+  })
+  public getDelivery(): Promise<ConfigDeliveryView> {
+    return this.deliveryView.view();
+  }
 
   @Post('refresh-bot')
   @HttpCode(HttpStatus.OK)

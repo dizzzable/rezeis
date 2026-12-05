@@ -35,11 +35,23 @@
  */
 import { useEffect, useState, type JSX } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useMutation } from '@tanstack/react-query'
+import { RefreshCw } from 'lucide-react'
+import { toast } from 'sonner'
 
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { api } from '@/lib/api'
 
 export const SUPPORT_USERNAME_KEY = 'bot.support_username'
 export const FEATURE_REFERRALS_KEY = 'bot.feature.referrals'
@@ -49,6 +61,29 @@ export const PROFILE_DESCRIPTION_KEY = 'bot.profile.description'
 export const PROFILE_SHORT_DESCRIPTION_KEY = 'bot.profile.short_description'
 export const MENU_BUTTON_KEY = 'bot.menu_button'
 export const MENU_BUTTON_TEXT_KEY = 'bot.menu_button_text'
+/**
+ * How the bot lays out the subscription summary under the greeting — read by
+ * `internal-bot-config.service.ts` (`full | compact | minimal`, anything else
+ * is `full`). It had no field anywhere, so the only way to change it was to
+ * type the row by hand in «Тексты».
+ */
+export const SUBSCRIPTION_INFO_FORMAT_KEY = 'bot.subscription_info_format'
+
+/** The format values the server accepts, in the order the UI offers them. */
+export const SUBSCRIPTION_INFO_FORMATS = ['full', 'compact', 'minimal'] as const
+export type SubscriptionInfoFormat = (typeof SUBSCRIPTION_INFO_FORMATS)[number]
+
+/**
+ * The stored row read the way `internal-bot-config.service.ts` reads it: the
+ * three known words, case-insensitive; anything else (an empty or hand-typed
+ * row) is the server's own default, `full`.
+ */
+export function normaliseSubscriptionInfoFormat(raw: string | null | undefined): SubscriptionInfoFormat {
+  const value = (raw ?? '').trim().toLowerCase()
+  return (SUBSCRIPTION_INFO_FORMATS as readonly string[]).includes(value)
+    ? (value as SubscriptionInfoFormat)
+    : 'full'
+}
 
 /** Telegram's own limits — the same numbers reiwa refuses to exceed. */
 const LIMITS = {
@@ -253,6 +288,19 @@ export function BotSettingsSection({
   const save = (key: string, value: string): void =>
     onSave({ key, value, row: findRow(rows, key) })
 
+  const readFormat = (): SubscriptionInfoFormat =>
+    normaliseSubscriptionInfoFormat(read(SUBSCRIPTION_INFO_FORMAT_KEY))
+
+  const refreshMutation = useMutation({
+    mutationFn: async (): Promise<{ ok: boolean }> =>
+      (await api.post<{ ok: boolean }>('/admin/bot-config/refresh-bot')).data,
+    onSuccess: (data) => {
+      if (data.ok) toast.success(t('botStudio.toolbar.refreshBotSuccess'))
+      else toast.error(t('botStudio.toolbar.refreshBotUnreachable'))
+    },
+    onError: () => toast.error(t('botStudio.toolbar.refreshBotError')),
+  })
+
   const menuOpensApp = read(MENU_BUTTON_KEY) === 'web_app'
 
   return (
@@ -273,6 +321,38 @@ export function BotSettingsSection({
         disabled={disabled}
         onCommit={(v) => save(SUPPORT_USERNAME_KEY, v)}
       />
+
+      <div className="space-y-1">
+        <Label htmlFor="bot-subscription-format" className="text-xs">
+          {t('botStudio.replyKeyboard.settings.subscriptionFormat', {
+            defaultValue: 'Формат подписки под приветствием',
+          })}
+        </Label>
+        <Select
+          value={readFormat()}
+          onValueChange={(v) => save(SUBSCRIPTION_INFO_FORMAT_KEY, v)}
+          disabled={disabled}
+        >
+          <SelectTrigger id="bot-subscription-format" className="h-8 text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {SUBSCRIPTION_INFO_FORMATS.map((format) => (
+              <SelectItem key={format} value={format} className="text-xs">
+                {t(`botStudio.replyKeyboard.settings.subscriptionFormatOptions.${format}`, {
+                  defaultValue: format,
+                })}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-[10px] leading-snug text-muted-foreground">
+          {t('botStudio.replyKeyboard.settings.subscriptionFormatHint', {
+            defaultValue:
+              'Как бот показывает подписку под приветствием: полный блок, компактная строка или минимум.',
+          })}
+        </p>
+      </div>
 
       <SavedSwitch
         label={t('botStudio.replyKeyboard.settings.referrals')}
@@ -388,6 +468,32 @@ export function BotSettingsSection({
           disabled={disabled}
           onSave={onSave}
         />
+      </div>
+
+      {/* `POST /admin/bot-config/refresh-bot` existed with its copy but no
+          caller: the cache-bust was unreachable from the interface, except by
+          saving something. It pushes what a save would, without a change. */}
+      <div className="flex items-center justify-between gap-2 rounded-md border border-dashed p-2.5">
+        <div className="min-w-0">
+          <Label className="text-xs">{t('botStudio.toolbar.refreshBot')}</Label>
+          <p className="text-[10px] leading-snug text-muted-foreground">
+            {t('botStudio.toolbar.refreshBotHint')}
+          </p>
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => refreshMutation.mutate()}
+          disabled={refreshMutation.isPending}
+          aria-label={t('botStudio.toolbar.refreshBotAria')}
+        >
+          <RefreshCw
+            className={refreshMutation.isPending ? 'mr-1 h-3.5 w-3.5 animate-spin' : 'mr-1 h-3.5 w-3.5'}
+            aria-hidden
+          />
+          {t('botStudio.toolbar.refreshBot')}
+        </Button>
       </div>
     </section>
   )

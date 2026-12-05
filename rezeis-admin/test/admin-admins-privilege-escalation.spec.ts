@@ -437,7 +437,7 @@ describe('AdminAdminsController privilege escalation', () => {
     const store = freshStore([attacker, privileged]);
 
     await refused(
-      () => build(store).delete(privileged.id, actorFrom(attacker), request),
+      () => build(store).delete(privileged.id, {}, actorFrom(attacker), request),
       store,
       'deleting a superadmin',
     );
@@ -533,7 +533,7 @@ describe('AdminAdminsController protected owner', () => {
     const store = freshStore([otherDev]);
 
     await refused(
-      () => build(store).delete(ownerRow.id, actorFrom(otherDev), request),
+      () => build(store).delete(ownerRow.id, {}, actorFrom(otherDev), request),
       store,
       'deleting the owner',
     );
@@ -568,12 +568,12 @@ describe('AdminAdminsController protected owner', () => {
 
     // The newer DEV cannot touch the owner...
     await refused(
-      () => build(store).delete(ownerRow.id, actorFrom(newer), request),
+      () => build(store).delete(ownerRow.id, {}, actorFrom(newer), request),
       store,
       'newer DEV deleting the owner',
     );
     // ...while the owner can still act on the newer account.
-    await build(store).delete(newer.id, actorFrom(ownerRow), request);
+    await build(store).delete(newer.id, {}, actorFrom(ownerRow), request);
     assert.deepStrictEqual(store.writes, ['delete:newer-dev']);
   });
 });

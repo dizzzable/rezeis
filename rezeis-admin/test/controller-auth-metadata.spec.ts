@@ -116,6 +116,12 @@ const SELF_SERVICE_ADMIN_ROUTES: ReadonlyMap<string, string> = new Map([
   ['AdminTwoFactorController.confirm', 'the caller own TOTP enrolment'],
   ['AdminTwoFactorController.disable', 'the caller own TOTP enrolment'],
   ['AdminTwoFactorController.regenerateRecoveryCodes', 'the caller own recovery codes'],
+  // Panel-wide authentication policy. Reading it is baseline for any signed-in
+  // operator: the "create admin" dialog must be able to say that the panel
+  // demands a second factor before it mints an account, and the reader may hold
+  // only `admins:create`. It is a boolean about the panel's own rules, not data.
+  // The WRITE (`PUT`) is gated on `settings:edit` and is asserted as such.
+  ['AdminSecurityPolicyController.getPolicy', 'the panel-wide auth policy, read-only'],
   ['OAuthLinksController.getLinkedProviders', 'the caller own linked identities'],
   ['OAuthLinksController.startLinkAuthorization', 'links an identity to the caller own account'],
   ['OAuthLinksController.unlinkProvider', 'the caller own linked identities'],

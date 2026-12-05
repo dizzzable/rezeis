@@ -54,6 +54,7 @@ import { RbacService } from '../../rbac/services/rbac.service';
 import type { ArchiveProvenance } from '../utils/backup-provenance.util';
 import { isAssetsArchiveFilename, isTarGzFile } from '../utils/backup-assets.util';
 import { BackupRecordDto, BackupService, type BackupSettingsView } from '../services/backup.service';
+import type { BackupJobStatusView, BackupStatsView } from '../services/backup.service';
 
 class ListBackupsQueryDto {
   @IsOptional()
@@ -260,6 +261,62 @@ export class AdminBackupController {
   @ApiOperation({ summary: 'Returns the operator backup settings (schedule + Telegram delivery)' })
   public getSettings(): Promise<BackupSettingsView> {
     return this.backupService.getSettings();
+  }
+
+  /**
+   * The page's cards, over the whole table: how many are ready, how many
+   * failed, the newest RESTORABLE copy and the volume's real footprint.
+   *
+   * `getStats()` existed but nothing exposed it, so the SPA computed
+   * "ready/processing/failed" from the first fifty rows it had loaded — the
+   * totals of a sample, presented as totals.
+   */
+  @Get('stats')
+  @RequirePermission('backups', 'view')
+  @ApiOperation({ summary: 'Backup counters, the last successful copy and the disk footprint' })
+  public getStats(): Promise<BackupStatsView> {
+    return this.backupService.getStats();
+  }
+
+  /**
+   * The state of a backup/restore/delivery job.
+   *
+   * `restore` and `restore-upload` answer `202 { jobId }`; until this route
+   * existed the SPA could not read that job back, so a restore in flight and a
+   * finished one looked the same and the outcome arrived only via Telegram or a
+   * system event.
+   */
+  @Get('jobs/:id')
+  @RequirePermission('backups', 'view')
+  @ApiOperation({ summary: 'Returns one BullMQ backup job: state, progress, failure reason' })
+  public getJob(@Param('id') id: string): Promise<BackupJobStatusView> {
+    return this.backupService.getJobStatus(id);
+  }
+
+  /**
+   * Send an already-written archive to Telegram again.
+   *
+   * `backups:create` rather than a new action: this route hands out exactly
+   * what taking a backup and having it delivered already hands out, and the
+   * same permission already writes the chat id the delivery goes to (see the
+   * `PATCH settings` comment above).
+   */
+  @Post(':id/deliver')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @RequirePermission('backups', 'create')
+  @ApiOperation({ summary: 'Re-enqueues Telegram delivery of an existing backup archive' })
+  public async deliver(
+    @Param('id') id: string,
+    @CurrentAdmin() admin: CurrentAdminInterface,
+    @Req() request: Request,
+  ): Promise<{ jobId: string; filename: string; message: string }> {
+    const result = await this.backupService.redeliverTelegram(id);
+    await this.audit(admin, request, 'backup.delivery_requested', {
+      backupId: id,
+      filename: result.filename,
+      jobId: result.jobId,
+    });
+    return { ...result, message: 'Delivery job enqueued' };
   }
 
   /**

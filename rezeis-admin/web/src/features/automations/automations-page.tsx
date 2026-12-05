@@ -10,11 +10,12 @@
  * realtime hook turns into an `['admin', 'automations']` invalidation
  * (we add the key here so the list refreshes when something fires).
  */
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as SelectPrimitive from '@radix-ui/react-select';
 import {
+  AlertTriangle,
   BookOpen,
   Check,
   CheckCircle2,
@@ -25,6 +26,7 @@ import {
   MessageSquare,
   PlayCircle,
   Plus,
+  ScanSearch,
   Sparkles,
   Trash2,
   XCircle,
@@ -77,8 +79,10 @@ import {
 } from './action-permissions';
 import { ArrivalTemplateCard } from './arrival-template-card';
 import { translateAutomationError } from './automation-errors';
+import { cronProblem } from './cron-spec';
 import { findHintCollisionsWithCompanions } from './hint-collision';
-import { getEventCatalog } from './event-catalog-api';
+import { getEventCatalog, type CatalogEvent } from './event-catalog-api';
+import { parseConditionsField, parseParamsField } from './json-field';
 import { audiencePickerItems } from './popup-audience';
 import { ACTION_LABEL_KEYS, actionLabel } from './rule-action-labels';
 import { ButtonTip } from './rule-button-tip';
@@ -90,10 +94,12 @@ import {
 } from './rule-companions';
 import { RuleCompanionsNotice } from './rule-companions-notice';
 import { RuleHintWarnings } from './rule-hint-warnings';
+import { RulePreviewDialog } from './rule-preview-dialog';
 import { RuleRunDialog } from './rule-run-dialog';
 import { actionsForSave, isUrlHidden, paramsWithHeaderKept, paramsWithoutHeader, savedUrlFor } from './saved-header';
-import { actionResultText, executionLogNote, runHadNoAnswer, runToastText } from './run-result-copy';
+import { actionResultText, executionLogNote, executionNoteText, runHadNoAnswer, runToastText } from './run-result-copy';
 import { ExecutionStatusBadge } from './run-status-badge';
+import { neverFired } from './stale-trigger';
 import { TriggerCatalogHint } from './trigger-catalog-hint';
 import { TriggerMapCard } from './trigger-map-card';
 import { useRuleDraft } from './use-rule-draft';
@@ -236,10 +242,66 @@ export default function AutomationsPage() {
     queryFn: getCatalog,
     staleTime: 5 * 60 * 1000,
   });
+  // ── ЧТО ТРИГГЕРЫ ЗДЕСЬ РЕАЛЬНО ДЕЛАЛИ (B32) ───────────────────────────────
+  //
+  // Тот же запрос, что рисует подсказку под полем шаблона события в редакторе,
+  // но нужен он и списку: правило, привязанное к событию, которого здесь не
+  // бывает, выглядит в списке «Включено» годами, потому что строки запуска у
+  // него нет. Ответ — счётчики по аудит-логу за окно, поэтому берётся один раз
+  // на вкладку и живёт десять минут.
+  const eventCatalogQuery = useQuery({
+    queryKey: ['admin', 'automations', 'events'],
+    queryFn: getEventCatalog,
+    enabled: activeTab === 'rules',
+    staleTime: 10 * 60 * 1000,
+  });
+  // ── ГРУППОВОЕ ВКЛЮЧЕНИЕ И ВЫКЛЮЧЕНИЕ (D6) ─────────────────────────────────
+  //
+  // По одному правилу за раз, тем же маршрутом, что и переключатель в списке:
+  // включение правила проверяется как сохранение (действия, условия, адреса), и
+  // свой массовый маршрут завёл бы вторую такую проверку. Отказ одного правила
+  // не отменяет остальные, а ответ называет, сколько вышло и что сказал первый.
+  const bulkToggle = useMutation({
+    mutationFn: async (input: { readonly ids: readonly string[]; readonly isEnabled: boolean }) => {
+      const results = await Promise.allSettled(input.ids.map((id) => toggleRule(id, input.isEnabled)));
+      const changed: string[] = [];
+      const failed: unknown[] = [];
+      for (const [index, result] of results.entries()) {
+        if (result.status === 'fulfilled') changed.push(input.ids[index]);
+        else failed.push(result.reason);
+      }
+      return { isEnabled: input.isEnabled, changed, failed };
+    },
+    onSuccess: ({ isEnabled, changed, failed }) => {
+      if (failed.length === 0) {
+        toast.success(
+          t('automationsPage.list.bulkDone', {
+            enabled: isEnabled ? changed.length : 0,
+            disabled: isEnabled ? 0 : changed.length,
+          }),
+        );
+      } else {
+        toast.error(
+          t('automationsPage.list.bulkPartly', {
+            enabled: isEnabled ? changed.length : 0,
+            disabled: isEnabled ? 0 : changed.length,
+            failed: failed.length,
+            message: translateAutomationError(t, failed[0]),
+          }),
+        );
+      }
+      queryClient.invalidateQueries({ queryKey: RULES_KEY });
+      for (const id of changed) {
+        void queryClient.invalidateQueries({ queryKey: ['admin', 'automations', 'rule', id], exact: true });
+      }
+    },
+  });
   // What each action needs beyond the automations permissions — the server's
   // own map, so the page greys out exactly what a save, the switch and a run
   // would be refused for (`action-permissions.ts`).
   const actionPermissions = catalogQuery.data?.actionPermissions;
+  const catalogEvents: readonly CatalogEvent[] = eventCatalogQuery.data?.events ?? [];
+  const catalogWindowDays = eventCatalogQuery.data?.windowDays ?? 0;
 
   // (see `editorTarget` below — the selection and the open draft are one state)
   // THE UNSAVED DRAFT LIVES HERE, not in the query cache.
@@ -611,6 +673,10 @@ export default function AutomationsPage() {
           loading={rulesQuery.isLoading}
           actionPermissions={actionPermissions}
           selectedId={selectedId}
+          events={catalogEvents}
+          windowDays={catalogWindowDays}
+          bulkPending={bulkToggle.isPending}
+          onBulkToggle={(ids, isEnabled) => bulkToggle.mutate({ ids, isEnabled })}
           onSelect={(id) => setEditorTarget((current) => ({ ...current, selectedId: id }))}
           onToggle={(id, enabled) => {
             void toggleRule(id, enabled)
@@ -985,6 +1051,10 @@ function RuleList({
   loading,
   actionPermissions,
   selectedId,
+  events,
+  windowDays,
+  bulkPending,
+  onBulkToggle,
   onSelect,
   onToggle,
 }: {
@@ -992,6 +1062,11 @@ function RuleList({
   loading: boolean;
   actionPermissions: ActionPermissionMap | undefined;
   selectedId: string | null;
+  /** Что каждый триггер здесь реально делал за окно каталога (B32). */
+  events: readonly CatalogEvent[];
+  windowDays: number;
+  bulkPending: boolean;
+  onBulkToggle: (ids: readonly string[], isEnabled: boolean) => void;
   onSelect: (id: string) => void;
   onToggle: (id: string, isEnabled: boolean) => void;
 }) {
@@ -1000,6 +1075,44 @@ function RuleList({
   // switching it OFF asks for nothing. So the switch of a rule that is off, and
   // that this role could not switch on, is held — and says why.
   const missingFor = useMissingActionPermissions(actionPermissions);
+  // ── ПОИСК, ОТБОР И ГРУППОВЫЕ ДЕЙСТВИЯ (D6) ────────────────────────────────
+  //
+  // Список — единственный вход к правилам, а параметров у `GET rules` нет: всё
+  // сокращение происходит здесь, по уже прочитанному списку. При десятках правил
+  // раньше нечем было сократить список, а выключать лишние — по одному.
+  const [search, setSearch] = useState('');
+  const [stateFilter, setStateFilter] = useState<'all' | 'on' | 'off'>('all');
+  const [kindFilter, setKindFilter] = useState<'ALL' | AutomationTriggerKind>('ALL');
+  const [neverFiredOnly, setNeverFiredOnly] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+
+  const query = search.trim().toLowerCase();
+  const shown = rules.filter((rule) => {
+    if (query.length > 0) {
+      const haystack = `${rule.name} ${rule.triggerSpec}`.toLowerCase();
+      if (!haystack.includes(query)) return false;
+    }
+    if (stateFilter === 'on' && !rule.isEnabled) return false;
+    if (stateFilter === 'off' && rule.isEnabled) return false;
+    if (kindFilter !== 'ALL' && rule.triggerKind !== kindFilter) return false;
+    if (neverFiredOnly && !neverFired(rule, events, windowDays)) return false;
+    return true;
+  });
+  // Only the rules still on screen: a filter must not leave an invisible rule
+  // selected, where «Включить выбранные» acts on something the operator cannot
+  // see.
+  const visibleIds = new Set(shown.map((rule) => rule.id));
+  const selectedIds = [...selected].filter((id) => visibleIds.has(id));
+
+  const toggleSelection = (id: string): void => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   if (loading) {
     return (
       <Card>
@@ -1013,16 +1126,109 @@ function RuleList({
   }
   return (
     <Card>
-      <CardContent className="p-2 space-y-1">
+      <CardContent className="p-2 space-y-2">
+        <div className="space-y-1.5 px-1 pt-1">
+          <Input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={t('automationsPage.list.searchPlaceholder')}
+            aria-label={t('automationsPage.list.searchAria')}
+            className="h-8 text-xs"
+          />
+          <div className="flex gap-1.5">
+            <Select
+              value={kindFilter}
+              onValueChange={(value) => setKindFilter(value as 'ALL' | AutomationTriggerKind)}
+            >
+              <SelectTrigger className="h-8 flex-1 text-xs" aria-label={t('automationsPage.list.filterKindAria')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">{t('automationsPage.list.filterKindAll')}</SelectItem>
+                <SelectItem value="REALTIME">{t('automationsPage.triggers.realtime')}</SelectItem>
+                <SelectItem value="CRON">{t('automationsPage.triggers.cron')}</SelectItem>
+                <SelectItem value="MANUAL">{t('automationsPage.triggers.manual')}</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={stateFilter} onValueChange={(value) => setStateFilter(value as 'all' | 'on' | 'off')}>
+              <SelectTrigger className="h-8 flex-1 text-xs" aria-label={t('automationsPage.list.filterStateAria')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t('automationsPage.list.filterStateAll')}</SelectItem>
+                <SelectItem value="on">{t('automationsPage.list.filterStateOn')}</SelectItem>
+                <SelectItem value="off">{t('automationsPage.list.filterStateOff')}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={neverFiredOnly}
+              onChange={(event) => setNeverFiredOnly(event.target.checked)}
+            />
+            {t('automationsPage.list.filterNeverFired')}
+          </label>
+        </div>
+
+        {selectedIds.length > 0 && (
+          <div className="space-y-1.5 rounded-md border bg-muted/40 p-2">
+            <p className="text-xs font-medium">
+              {t('automationsPage.list.selected', { count: selectedIds.length })}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                disabled={bulkPending}
+                onClick={() => onBulkToggle(selectedIds, true)}
+              >
+                {t('automationsPage.list.enableSelected')}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                disabled={bulkPending}
+                onClick={() => onBulkToggle(selectedIds, false)}
+              >
+                {t('automationsPage.list.disableSelected')}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 text-xs"
+                disabled={bulkPending}
+                onClick={() => setSelected(new Set())}
+              >
+                {t('automationsPage.list.clearSelection')}
+              </Button>
+            </div>
+          </div>
+        )}
+
         {rules.length === 0 ? (
           <div className="py-8 text-center text-sm text-muted-foreground">
             {t('automationsPage.list.empty')}
           </div>
+        ) : shown.length === 0 ? (
+          <div className="py-8 text-center text-sm text-muted-foreground">
+            {t('automationsPage.list.noMatches')}
+          </div>
         ) : (
-          rules.map((rule) => {
+          shown.map((rule) => {
             const active = rule.id === selectedId;
             const missing = rule.isEnabled ? [] : missingFor(rule.actions);
             const switchOnBlocked = missing.length > 0;
+            // ── «ТРИГГЕР ЗДЕСЬ НЕ СРАБАТЫВАЛ» (B32) ──────────────────────────
+            //
+            // Только для правила на событие, чей шаблон выбирает известные
+            // события, и ни одно из них не случалось за окно каталога. Это факт
+            // о собственной истории установки, а не утверждение, что панель
+            // событие не отправляет.
+            const stale = neverFired(rule, events, windowDays);
+            const lastNote = rule.lastRunMessage === null ? null : executionNoteText(t, rule.lastRunMessage) ?? rule.lastRunMessage;
             return (
               <div
                 key={rule.id}
@@ -1031,6 +1237,15 @@ function RuleList({
                   active ? 'bg-primary text-primary-foreground' : 'hover:bg-accent',
                 )}
               >
+                <div className="flex items-center pl-2">
+                  <input
+                    type="checkbox"
+                    checked={selected.has(rule.id)}
+                    onChange={() => toggleSelection(rule.id)}
+                    aria-label={t('automationsPage.list.selectBoxAria', { name: rule.name })}
+                    className="h-3.5 w-3.5"
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={() => onSelect(rule.id)}
@@ -1056,6 +1271,28 @@ function RuleList({
                         })
                       : ''}
                   </p>
+                  {stale && (
+                    <p
+                      className={cn(
+                        'flex items-start gap-1 text-[11px] mt-0.5',
+                        active ? 'text-primary-foreground/90' : 'text-amber-600 dark:text-amber-400',
+                      )}
+                    >
+                      <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                      {t('automationsPage.list.neverFired', { count: windowDays })}
+                    </p>
+                  )}
+                  {/* ПОСЛЕДНЕЕ СЛОВО ДВИЖКА. `lastRunMessage` не читал никто:
+                      упавший запуск выглядел в списке одинаково с успешным, и
+                      причину приходилось искать в журнале правила. */}
+                  {lastNote !== null && (
+                    <p
+                      className={cn('text-[11px] truncate mt-0.5', active ? 'text-primary-foreground/70' : 'text-muted-foreground')}
+                      title={lastNote}
+                    >
+                      {t('automationsPage.list.lastMessage', { note: lastNote })}
+                    </p>
+                  )}
                 </button>
                 <div className="flex items-center pr-3">
                   <ButtonTip
@@ -1163,9 +1400,35 @@ function RuleEditorBody({
   const missingFor = useMissingActionPermissions(actionPermissions);
   const [runDialogOpen, setRunDialogOpen] = useState(false);
   const [runConfirmOpen, setRunConfirmOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  // ── ЧТО В ФОРМЕ НЕ РАЗОБРАНО (B29) ────────────────────────────────────────
+  //
+  // Поле на экране и значение в черновике — разные вещи, как только JSON не
+  // разбирается. Раньше невалидный ввод молча отбрасывался, поле продолжало
+  // показывать одно, а «Сохранить» отправляло другое. Здесь собираются ошибки
+  // полей по имени: пока хоть одна есть, кнопка сохранения недоступна и говорит
+  // почему.
+  const [fieldErrors, setFieldErrors] = useState<Readonly<Record<string, string>>>({});
+  const reportFieldError = useCallback(
+    (field: string, token: string | null): void => {
+      setFieldErrors((current) => {
+        if (token === null) {
+          if (!Object.hasOwn(current, field)) return current;
+          const next = { ...current };
+          delete next[field];
+          return next;
+        }
+        if (current[field] === token) return current;
+        return { ...current, [field]: token };
+      });
+    },
+    [],
+  );
+  const fieldBroken = Object.keys(fieldErrors).length > 0;
   // Where keyboard focus goes when the run dialog closes: back to the button it
   // was opened from, which Radix cannot do for a dialog with no trigger.
   const runButton = useRef<HTMLButtonElement>(null);
+  const previewButton = useRef<HTMLButtonElement>(null);
   const switchId = useId();
 
   // The rule under THIS id and the draft taken from it, as one value — never a
@@ -1389,10 +1652,25 @@ function RuleEditorBody({
   //
   // Read off the SAVED rule, like `runAsksForCustomer`: the run executes what
   // is on the server, not what is typed into the editor.
-  const runNeedsConfirming = !isNew && !runAsksForCustomer && rule.isEnabled === false;
+  //
+  // ── AND NOT ONLY FOR A SWITCHED-OFF RULE (B27) ─────────────────────────────
+  //
+  // The switch was the only reason to ask, so a rule that IS on — with an
+  // audience action that reaches up to five hundred customers, or with a block
+  // — ran on one press with no question at all. The copy that warns about
+  // exactly that lived inside this dialog, which that case never opened. Now the
+  // question is asked for mass and blocking actions too, switch or no switch.
   const blockingActions = rule.actions
     .filter((action) => action.type === 'block_user' || action.type === 'block_ip')
     .map((action) => actionLabel(t, action.type));
+  const massActions = rule.actions
+    .filter((action) => action.type === 'show_hint_to_audience')
+    .map((action) => actionLabel(t, action.type));
+  const runTouchesMany = blockingActions.length > 0 || massActions.length > 0;
+  const runNeedsConfirming =
+    !isNew && !runAsksForCustomer && (rule.isEnabled === false || runTouchesMany);
+  // Which question this is: «выключено» reads differently from «затронет многих».
+  const confirmForSwitch = !isNew && rule.isEnabled === false;
   // AN AUDIENCE ACTION WITH NO AUDIENCE. The server refuses the whole rule for
   // it, and the refusal names neither the action nor the field, so the operator
   // was left to guess which of several actions it meant. The panel knows before
@@ -1442,7 +1720,11 @@ function RuleEditorBody({
                       : runAsksForCustomer
                         ? t('automationsPage.tips.runNowDialog')
                         : runNeedsConfirming
-                          ? t('automationsPage.tips.runNowOffConfirm')
+                          ? t(
+                              confirmForSwitch
+                                ? 'automationsPage.tips.runNowOffConfirm'
+                                : 'automationsPage.tips.runNowManyConfirm',
+                            )
                           : t('automationsPage.tips.runNow')
                 }
                 disabled={runBlocked}
@@ -1495,9 +1777,20 @@ function RuleEditorBody({
                   }}
                 >
                   <AlertDialogHeader>
-                    <AlertDialogTitle>{t('automationsPage.runConfirm.title')}</AlertDialogTitle>
+                    <AlertDialogTitle>
+                      {t(
+                        confirmForSwitch
+                          ? 'automationsPage.runConfirm.title'
+                          : 'automationsPage.runConfirm.titleActions',
+                      )}
+                    </AlertDialogTitle>
                     <AlertDialogDescription>
-                      {t('automationsPage.runConfirm.body', { name: rule.name })}
+                      {t(
+                        confirmForSwitch
+                          ? 'automationsPage.runConfirm.body'
+                          : 'automationsPage.runConfirm.bodyActions',
+                        { name: rule.name },
+                      )}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   {/* The switch in the editor is not the switch that decides:
@@ -1521,6 +1814,13 @@ function RuleEditorBody({
                       {t('automationsPage.runConfirm.blockWarning', { actions: blockingActions.join(', ') })}
                     </p>
                   )}
+                  {/* A mass action is the other half of «this is not one
+                      customer»: it queues the hint for its whole audience. */}
+                  {massActions.length > 0 && (
+                    <p className="text-sm font-medium text-destructive">
+                      {t('automationsPage.runConfirm.audienceWarning')}
+                    </p>
+                  )}
                   <AlertDialogFooter>
                     <ButtonTip tip={t('automationsPage.runConfirm.cancelTip')}>
                       <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
@@ -1534,26 +1834,48 @@ function RuleEditorBody({
                 </AlertDialogContent>
               </AlertDialog>
             )}
+            {/* ── ПРОВЕРИТЬ, НЕ ВЫПОЛНЯЯ (D5) ───────────────────────────────
+                Правило с условиями нельзя было испытать до включения: «Запустить
+                сейчас» — настоящий запуск. Кнопка открывает сухой прогон: условия
+                считаются на введённых данных, действия только перечисляются. */}
+            {!isNew && (
+              <ButtonTip tip={t('automationsPage.preview.tip')}>
+                <Button ref={previewButton} variant="outline" size="sm" onClick={() => setPreviewOpen(true)}>
+                  <ScanSearch className="mr-2 h-4 w-4" />
+                  {t('automationsPage.preview.button')}
+                </Button>
+              </ButtonTip>
+            )}
+            {!isNew && (
+              <RulePreviewDialog
+                open={previewOpen}
+                onOpenChange={setPreviewOpen}
+                rule={rule}
+                returnFocusTo={previewButton}
+              />
+            )}
             <ButtonTip
               tip={
-                audienceMissing
-                  ? t('automationsPage.tips.saveNeedsAudience')
-                  : saveMissing.length > 0
-                    ? t('automationsPage.tips.saveNeedsPermission', {
-                        actions: actionsNeedingPermission(t, draft.actions, missingFor),
-                        permissions: permissionList(t, saveMissing),
-                      })
-                    : isNew
-                      ? companions.length > 0
-                        ? t('automationsPage.tips.createWithCompanions')
-                        : t('automationsPage.tips.create')
-                      : t('automationsPage.tips.save')
+                fieldBroken
+                  ? t('automationsPage.tips.saveNeedsJson')
+                  : audienceMissing
+                    ? t('automationsPage.tips.saveNeedsAudience')
+                    : saveMissing.length > 0
+                      ? t('automationsPage.tips.saveNeedsPermission', {
+                          actions: actionsNeedingPermission(t, draft.actions, missingFor),
+                          permissions: permissionList(t, saveMissing),
+                        })
+                      : isNew
+                        ? companions.length > 0
+                          ? t('automationsPage.tips.createWithCompanions')
+                          : t('automationsPage.tips.create')
+                        : t('automationsPage.tips.save')
               }
-              disabled={saveMutation.isPending || audienceMissing || saveMissing.length > 0}
+              disabled={saveMutation.isPending || audienceMissing || saveMissing.length > 0 || fieldBroken}
             >
               <Button
                 onClick={() => saveMutation.mutate()}
-                disabled={saveMutation.isPending || audienceMissing || saveMissing.length > 0}
+                disabled={saveMutation.isPending || audienceMissing || saveMissing.length > 0 || fieldBroken}
               >
                 {saveMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 {isNew ? t('automationsPage.editor.create') : t('automationsPage.editor.save')}
@@ -1625,6 +1947,7 @@ function RuleEditorBody({
               savedActions={isNew ? [] : rule.actions}
               companions={companions}
               disabled={saving}
+              onFieldError={reportFieldError}
             />
           </TabsContent>
           {!isNew && (
@@ -1647,6 +1970,7 @@ function ConfigEditor({
   savedActions,
   companions,
   disabled,
+  onFieldError,
 }: {
   draft: UpsertRulePayload;
   setDraft: (next: UpsertRulePayload) => void;
@@ -1661,6 +1985,8 @@ function ConfigEditor({
   companions: readonly DraftCompanion[];
   /** True while the rule is being saved: every control here takes no input. */
   disabled: boolean;
+  /** Сообщает наверх, что поле не разобрано: пока так, «Сохранить» недоступно (B29). */
+  onFieldError: (field: string, token: string | null) => void;
 }) {
   const { t } = useTranslation();
   /** The accessible name of the (i) beside a field: «Подробнее: Название». */
@@ -1680,10 +2006,29 @@ function ConfigEditor({
     staleTime: 10 * 60 * 1000,
   });
   const eventCatalog = eventCatalogQuery.data;
-  const conditionsText = useMemo(
-    () => (draft.conditions ? JSON.stringify(draft.conditions, null, 2) : ''),
-    [draft.conditions],
-  );
+  // ── ВВЕДЁННЫЙ ТЕКСТ ОТДЕЛЬНО ОТ ЗНАЧЕНИЯ (B29) ────────────────────────────
+  //
+  // `null` — «в поле лежит значение черновика». Как только оператор что-то
+  // набрал, текст живёт здесь и НЕ выбрасывается, даже если не разбирается:
+  // иначе поле показывало бы одно, а «Сохранить» отправляло другое.
+  const [conditionsRaw, setConditionsRaw] = useState<string | null>(null);
+  const conditionsText =
+    conditionsRaw ?? (draft.conditions ? JSON.stringify(draft.conditions, null, 2) : '');
+  const conditionsProblem = (() => {
+    if (conditionsRaw === null) return null;
+    const parsed = parseConditionsField(conditionsRaw);
+    return parsed.ok ? null : parsed.problem;
+  })();
+  // Cron проверяется здесь, а не только сервером (B30): сервер отвечает
+  // по-английски уже после нажатия «Сохранить».
+  const cronCheck = draft.triggerKind === 'CRON' ? cronProblem(draft.triggerSpec) : null;
+  const cronToken = cronCheck === null ? null : cronCheck.code;
+  useEffect(() => {
+    onFieldError('conditions', conditionsProblem);
+  }, [conditionsProblem, onFieldError]);
+  useEffect(() => {
+    onFieldError('cron', cronToken);
+  }, [cronToken, onFieldError]);
 
   return (
     <div className="space-y-4">
@@ -1713,7 +2058,18 @@ function ConfigEditor({
           </LabelWithInfo>
           <Select
             value={draft.triggerKind}
-            onValueChange={(v) => setDraft({ ...draft, triggerKind: v as AutomationTriggerKind })}
+            onValueChange={(v) => {
+              const kind = v as AutomationTriggerKind;
+              // ── ПЕРЕХОД В «ТОЛЬКО ВРУЧНУЮ» ЧИСТИТ ШАБЛОН (B26) ─────────────
+              //
+              // Поле шаблона при MANUAL скрыто, а `triggerSpec` оставался — и
+              // сохранение падало на «MANUAL triggers must have an empty
+              // triggerSpec», хотя оператор видел только пустую форму. Обратно в
+              // REALTIME/CRON шаблон придётся набрать заново: прежний уже
+              // ничего не значит, а оставленный «на всякий случай» — это тот же
+              // отказ при следующем сохранении.
+              setDraft({ ...draft, triggerKind: kind, triggerSpec: kind === 'MANUAL' ? '' : draft.triggerSpec });
+            }}
             disabled={disabled}
           >
             <SelectTrigger aria-label={t('automationsPage.config.trigger')}>
@@ -1773,8 +2129,23 @@ function ConfigEditor({
                 : t('automationsPage.config.cronPlaceholder')
             }
             maxLength={256}
+            aria-invalid={cronCheck === null ? undefined : true}
+            aria-describedby={cronCheck === null ? undefined : 'automation-trigger-spec-error'}
             disabled={disabled}
           />
+          {/* ── CRON ПРОВЕРЯЕТСЯ ДО СОХРАНЕНИЯ (B30) ──────────────────────────
+              «61 * * * *», «0 25 * * *» и «abc» раньше сохранялись и потом не
+              запускались ни разу. Сервер теперь отказывает настоящим парсером, но
+              узнавать об этом после нажатия «Сохранить» и по-английски — поздно. */}
+          {cronCheck !== null && (
+            <p id="automation-trigger-spec-error" className="text-xs text-destructive">
+              {t('automationsPage.config.cronInvalid', {
+                problem: t(`automationsPage.config.cronProblems.${cronCheck.code}`, {
+                  value: cronCheck.code === 'outOfRange' || cronCheck.code === 'chars' ? cronCheck.value : '',
+                }),
+              })}
+            </p>
+          )}
           {/* WHAT THIS TRIGGER HAS ACTUALLY DONE HERE. The field is free text
               against a panel that declares 115 event types and emits fewer, and
               a rule bound to one nothing emits fails in perfect silence — no
@@ -1804,25 +2175,42 @@ function ConfigEditor({
           value={conditionsText}
           onChange={(e) => {
             const raw = e.target.value;
-            if (raw.trim().length === 0) {
-              setDraft({ ...draft, conditions: null });
-              return;
-            }
-            try {
-              setDraft({ ...draft, conditions: JSON.parse(raw) });
-            } catch {
-              // Ignore parse errors mid-typing — the user gets a chance to
-              // finish the JSON. We could highlight the error but for now
-              // we just keep the previous valid value.
-            }
+            setConditionsRaw(raw);
+            const parsed = parseConditionsField(raw);
+            // ── НЕВАЛИДНЫЙ ВВОД ОСТАЁТСЯ ВИДИМЫМ (B29) ──────────────────────
+            //
+            // Разбирается — уходит в черновик; не разбирается — черновик НЕ
+            // трогается (уходит прежнее значение), но текст остаётся на экране и
+            // поле помечено ошибкой, а «Сохранить» недоступно. Раньше ошибка
+            // глоталась: поле показывало опечатку, отправлялось старое значение.
+            if (parsed.ok) setDraft({ ...draft, conditions: parsed.value });
           }}
           rows={6}
+          aria-invalid={conditionsProblem === null ? undefined : true}
+          aria-describedby={
+            conditionsProblem === null
+              ? 'automation-conditions-fields'
+              : 'automation-conditions-error'
+          }
           placeholder={t('automationsPage.config.examplePlaceholder', {
-            example: `{\n  "and": [\n    { "==": ["$severity", "HIGH"] },\n    { ">": ["$score", 70] }\n  ]\n}`,
+            example: `{\n  "and": [\n    { "==": ["$severity", "ERROR"] },\n    { ">": ["$metadata.score", 70] }\n  ]\n}`,
           })}
           className="font-mono text-xs"
           disabled={disabled}
         />
+        {conditionsProblem === null ? (
+          <p id="automation-conditions-fields" className="text-xs text-muted-foreground">
+            {t('automationsPage.config.conditionsFields')}
+          </p>
+        ) : (
+          <p id="automation-conditions-error" className="text-xs text-destructive">
+            {t(
+              conditionsProblem === 'notObject'
+                ? 'automationsPage.config.invalidJsonObject'
+                : 'automationsPage.config.invalidJson',
+            )}
+          </p>
+        )}
       </div>
 
       <Separator />
@@ -1837,6 +2225,7 @@ function ConfigEditor({
         triggerSpec={draft.triggerSpec}
         companions={companions}
         disabled={disabled}
+        onFieldError={onFieldError}
       />
 
       <HintCollisionNotice
@@ -1934,6 +2323,7 @@ function ActionsEditor({
   triggerSpec,
   companions,
   disabled,
+  onFieldError,
 }: {
   actions: AutomationActionDef[];
   /** The actions as saved: a kept `Authorization` header may not leave its saved URL's origin. */
@@ -1948,10 +2338,26 @@ function ActionsEditor({
   /** The companion rules: they show the same hint, each on its own event. */
   companions: readonly DraftCompanion[];
   disabled: boolean;
+  /** Что не разобрано в поле параметров — наверх, чтобы «Сохранить» было недоступно (B29). */
+  onFieldError: (field: string, token: string | null) => void;
 }) {
   const { t } = useTranslation();
   const idPrefix = useId();
   const infoAria = (subject: string): string => t('automationsPage.infoAria', { subject });
+  // ── ВВЕДЁННЫЙ ТЕКСТ ПАРАМЕТРОВ ОТДЕЛЬНО ОТ ЗНАЧЕНИЯ (B29) ─────────────────
+  //
+  // По индексу действия: `undefined` — параметры рисуются из черновика. Как
+  // только оператор что-то набрал, текст остаётся здесь, даже не разбираясь, —
+  // иначе поле показывало бы одно, а «Сохранить» отправляло другое.
+  const [paramsRaw, setParamsRaw] = useState<Readonly<Record<number, string>>>({});
+  const setRaw = (idx: number, text: string | null): void => {
+    setParamsRaw((current) => {
+      const next = { ...current };
+      if (text === null) delete next[idx];
+      else next[idx] = text;
+      return next;
+    });
+  };
   // The hint library, for the picker below. Loaded here rather than passed in:
   // only this editor needs it, and only when a `show_hint` action is present.
   const hintsQuery = useQuery({
@@ -1965,6 +2371,9 @@ function ActionsEditor({
     onChange(copy);
   }
   function remove(idx: number) {
+    // Позиции после удалённой сдвигаются, поэтому набранные тексты сбрасываются:
+    // иначе текст второго действия показался бы у третьего.
+    setParamsRaw({});
     onChange(actions.filter((_, i) => i !== idx));
   }
   function add() {
@@ -1976,6 +2385,30 @@ function ActionsEditor({
       { type: allowed ?? actionCatalog[0] ?? 'notify_telegram', params: {} },
     ]);
   }
+
+  // Что не разобрано — одним куском на весь список действий: ошибки полей
+  // собираются здесь и уходят наверх двумя эффектами (в `map` хуки нельзя).
+  const windowToken =
+    actions
+      .map((action, idx) => {
+        if (action.type !== 'show_hint_to_audience') return null;
+        const after = numberParam(action.params?.afterHours);
+        const before = numberParam(action.params?.beforeHours);
+        return after !== null && before !== null && after >= before ? String(idx) : null;
+      })
+      .filter((token): token is string => token !== null)
+      .join(',') || null;
+  const paramsToken =
+    Object.entries(paramsRaw)
+      .filter(([, raw]) => !parseParamsField(raw).ok)
+      .map(([idx]) => idx)
+      .join(',') || null;
+  useEffect(() => {
+    onFieldError('windows', windowToken);
+  }, [onFieldError, windowToken]);
+  useEffect(() => {
+    onFieldError('action-params', paramsToken);
+  }, [onFieldError, paramsToken]);
 
   return (
     <div className="space-y-3">
@@ -2006,10 +2439,31 @@ function ActionsEditor({
           const hintKey = typeof action.params?.hintKey === 'string' ? action.params.hintKey : '';
           const hintPickerId = `${idPrefix}-hint-${idx}`;
           const audiencePickerId = `${idPrefix}-audience-${idx}`;
+          const windowAfterId = `${idPrefix}-after-${idx}`;
+          const windowBeforeId = `${idPrefix}-before-${idx}`;
+          const userIdId = `${idPrefix}-user-${idx}`;
           // Nothing picked yet — the state «Сохранить» waits for.
           const audienceEmpty =
             action.type === 'show_hint_to_audience' &&
             (typeof action.params?.audience !== 'string' || action.params.audience.trim().length === 0);
+          // ── ОКНО АУДИТОРИИ (B25) ────────────────────────────────────────────
+          //
+          // Сервер читает `afterHours`/`beforeHours` (дефолт 24 и 72), а задать их
+          // было нечем: JSON-поле этим действиям не рисуется. Пустое окно
+          // («от» не меньше «до») сервер встречает отказом аудитории на каждом
+          // запуске, поэтому оно видно и здесь. Наверх ошибка уходит одним
+          // `useEffect` на весь список (`windowToken` ниже) — хук внутри `map`
+          // нарушил бы правила хуков, когда список меняет длину.
+          const afterHours = numberParam(action.params?.afterHours);
+          const beforeHours = numberParam(action.params?.beforeHours);
+          const windowBroken =
+            action.type === 'show_hint_to_audience' &&
+            afterHours !== null &&
+            beforeHours !== null &&
+            afterHours >= beforeHours;
+          const paramsRawText = paramsRaw[idx];
+          const paramsParsed = paramsRawText === undefined ? null : parseParamsField(paramsRawText);
+          const paramsProblem = paramsParsed === null || paramsParsed.ok ? null : paramsParsed.problem;
           return (
           <Card key={idx} className="bg-muted/30">
             <CardContent className="p-3 space-y-2">
@@ -2124,6 +2578,33 @@ function ActionsEditor({
                     triggerSpec={triggerSpec}
                     companions={companions}
                   />
+                  {/* ── КОМУ (B25) ────────────────────────────────────────────
+                      Пин `params.userId` сервер читает первым, но у `show_hint`
+                      его нечем было ни задать, ни убрать: JSON-поле этому
+                      действию не рисуется. Пусто — клиент берётся из события. */}
+                  {action.type === 'show_hint' && (
+                    <>
+                      <LabelWithInfo
+                        htmlFor={userIdId}
+                        info={t('automationsPage.actions.userIdHint')}
+                        infoLabel={infoAria(t('automationsPage.actions.userIdLabel'))}
+                      >
+                        {t('automationsPage.actions.userIdLabel')}
+                      </LabelWithInfo>
+                      <Input
+                        id={userIdId}
+                        value={typeof action.params?.userId === 'string' ? action.params.userId : ''}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          const params = { ...action.params };
+                          if (raw.length === 0) delete params.userId;
+                          else params.userId = raw;
+                          update(idx, { ...action, params });
+                        }}
+                        disabled={disabled}
+                      />
+                    </>
+                  )}
                   {action.type === 'show_hint_to_audience' && (
                     <>
                       <LabelWithInfo
@@ -2167,6 +2648,45 @@ function ActionsEditor({
                           {t('automationsPage.actions.audienceMissing')}
                         </p>
                       )}
+                      {/* Окно, часы. Пусто — серверные 24 и 72. */}
+                      <LabelWithInfo
+                        info={t('automationsPage.actions.windowHint')}
+                        infoLabel={infoAria(t('automationsPage.actions.windowLabel'))}
+                      >
+                        {t('automationsPage.actions.windowLabel')}
+                      </LabelWithInfo>
+                      <div className="flex gap-2">
+                        <Input
+                          id={windowAfterId}
+                          type="number"
+                          min={1}
+                          value={afterHours ?? ''}
+                          onChange={(e) => update(idx, { ...action, params: withHours(action.params, 'afterHours', e.target.value) })}
+                          placeholder="24"
+                          aria-label={t('automationsPage.actions.windowAfter')}
+                          aria-invalid={windowBroken || undefined}
+                          disabled={disabled}
+                        />
+                        <Input
+                          id={windowBeforeId}
+                          type="number"
+                          min={1}
+                          value={beforeHours ?? ''}
+                          onChange={(e) => update(idx, { ...action, params: withHours(action.params, 'beforeHours', e.target.value) })}
+                          placeholder="72"
+                          aria-label={t('automationsPage.actions.windowBefore')}
+                          aria-invalid={windowBroken || undefined}
+                          disabled={disabled}
+                        />
+                      </div>
+                      {windowBroken && (
+                        <p className="text-xs text-destructive">
+                          {t('automationsPage.actions.windowInvalid', {
+                            after: afterHours ?? '',
+                            before: beforeHours ?? '',
+                          })}
+                        </p>
+                      )}
                     </>
                   )}
                 </div>
@@ -2177,21 +2697,34 @@ function ActionsEditor({
                   neither show nor let anyone retype (`saved-header.ts`). The
                   field below holds it; an edit here puts it back unchanged. */}
               <Textarea
-                value={JSON.stringify(paramsWithoutHeader(action.params), null, 2)}
+                value={paramsRawText ?? JSON.stringify(paramsWithoutHeader(action.params), null, 2)}
                 onChange={(e) => {
-                  try {
-                    const typed = JSON.parse(e.target.value) as Record<string, unknown>;
-                    update(idx, { ...action, params: paramsWithHeaderKept(typed, action.params) });
-                  } catch {
-                    // Keep last valid params; a parse error mid-typing
-                    // would otherwise discard the user's input.
+                  const raw = e.target.value;
+                  // Введённый текст остаётся на экране при любой ошибке (B29);
+                  // черновик обновляется только разобранным значением, поэтому
+                  // «Сохранить» с невалидным полем недоступно (см. `paramsToken`).
+                  setRaw(idx, raw);
+                  const parsed = parseParamsField(raw);
+                  if (parsed.ok) {
+                    update(idx, { ...action, params: paramsWithHeaderKept(parsed.value, action.params) });
                   }
                 }}
                 rows={5}
                 className="font-mono text-xs"
+                aria-invalid={paramsProblem === null ? undefined : true}
+                aria-describedby={paramsProblem === null ? undefined : `${idPrefix}-params-${idx}-error`}
                 placeholder={t('automationsPage.config.examplePlaceholder', { example: '{ "text": "Hello" }' })}
                 disabled={disabled}
               />
+              {paramsProblem !== null && (
+                <p id={`${idPrefix}-params-${idx}-error`} className="text-xs text-destructive">
+                  {t(
+                    paramsProblem === 'notObject'
+                      ? 'automationsPage.config.invalidJsonObject'
+                      : 'automationsPage.actions.paramsInvalidJson',
+                  )}
+                </p>
+              )}
               {action.type === 'webhook_post' && isUrlHidden(action.params) && (
                 <p className="text-xs text-muted-foreground">{t('automationsPage.actions.urlHidden')}</p>
               )}
@@ -2248,13 +2781,62 @@ function ForbiddenActionItem({ value, label, reason }: { value: string; label: s
   );
 }
 
+/**
+ * Часы из параметра действия — так же, как их читает сервер (`readNumber`):
+ * число, числовая строка, только положительное; всё прочее — «не задано».
+ */
+function numberParam(value: unknown): number | null {
+  const numeric = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  if (typeof numeric !== 'number' || !Number.isFinite(numeric) || numeric <= 0) return null;
+  return numeric;
+}
+
+/** Пишет час окна в параметры; пустое поле убирает ключ, а не пишет ноль. */
+function withHours(
+  params: Record<string, unknown>,
+  key: 'afterHours' | 'beforeHours',
+  raw: string,
+): Record<string, unknown> {
+  const next = { ...params };
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    delete next[key];
+    return next;
+  }
+  const numeric = Number(trimmed);
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    // Недописанное значение («-», «e») не превращается в ноль: ключ снимается,
+    // и поле показывает пусто, пока число не набрано.
+    delete next[key];
+    return next;
+  }
+  next[key] = numeric;
+  return next;
+}
+
+/**
+ * Журнал запусков правила — по КУРСОРУ (B28).
+ *
+ * Было ровно 50 строк и ни строкой больше: `nextCursor` сервер отдавал, а его не
+ * читал никто. Здесь страницы копятся, «Показать ещё» идёт по курсору, а данные
+ * запуска раскрываются в строке — до этого `triggerPayload` в выдаче был и на
+ * экран не попадал, поэтому «почему правило так поступило» приходилось выяснять
+ * в другом месте.
+ */
 function ExecutionsList({ ruleId }: { ruleId: string }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useQuery({
+  const query = useInfiniteQuery({
     queryKey: ['admin', 'automations', 'executions', ruleId],
-    queryFn: () => listExecutions(ruleId, { limit: 50 }),
+    queryFn: ({ pageParam }) =>
+      listExecutions(ruleId, {
+        limit: 50,
+        ...(pageParam === null ? {} : { cursor: pageParam }),
+      }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
   });
-  if (isLoading || !data) {
+  const data = query.data;
+  if (query.isLoading || !data) {
     return (
       <div className="space-y-2">
         {Array.from({ length: 4 }).map((_, idx) => (
@@ -2263,12 +2845,13 @@ function ExecutionsList({ ruleId }: { ruleId: string }) {
       </div>
     );
   }
-  if (data.items.length === 0) {
+  const items = data.pages.flatMap((page) => page.items);
+  if (items.length === 0) {
     return <p className="text-sm text-muted-foreground py-6 text-center">{t('automationsPage.executions.empty')}</p>;
   }
   return (
     <div className="space-y-2">
-      {data.items.map((exec) => (
+      {items.map((exec) => (
         <div key={exec.id} className="rounded-md border p-3 text-sm space-y-1">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -2310,8 +2893,45 @@ function ExecutionsList({ ruleId }: { ruleId: string }) {
               ))}
             </ul>
           )}
+          {/* ── ДАННЫЕ ЗАПУСКА (B28) ──────────────────────────────────────────
+              `triggerPayload` приходил в каждом ответе и не рисовался нигде:
+              «правило сработало на событии, которого мы не ждали» оставалось
+              догадкой. Свёрнуто, чтобы не удлинять журнал. */}
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer select-none">
+              {t('automationsPage.executions.payloadTitle')}
+            </summary>
+            {Object.keys(exec.triggerPayload ?? {}).length === 0 ? (
+              <p>{t('automationsPage.executions.payloadEmpty')}</p>
+            ) : (
+              <pre className="mt-1 max-h-64 overflow-auto rounded bg-muted/50 p-2 text-[11px]">
+                {JSON.stringify(exec.triggerPayload, null, 2)}
+              </pre>
+            )}
+          </details>
         </div>
       ))}
+      {query.hasNextPage && (
+        <div className="space-y-1 pt-1">
+          <Button
+            variant="outline"
+            size="sm"
+            className="w-full"
+            onClick={() => void query.fetchNextPage()}
+            disabled={query.isFetchingNextPage}
+          >
+            {query.isFetchingNextPage && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {t('automationsPage.executions.showMore')}
+          </Button>
+          {query.isFetchNextPageError && (
+            <p className="text-xs text-destructive">
+              {t('automationsPage.executions.loadMoreFailed', {
+                message: translateAutomationError(t, query.error),
+              })}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }

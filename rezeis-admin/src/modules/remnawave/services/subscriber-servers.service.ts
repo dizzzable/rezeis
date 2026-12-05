@@ -10,6 +10,7 @@ import { readPlanSecondPart } from '../../plans/utils/plan-second-part.util';
 import { expectedSecondProfileUsername } from '../../profile-sync/second-profile-ownership.util';
 import { readPanelUserStatus } from '../../profile-sync/panel-answer-status';
 import { secondPanelProfileRef } from './second-panel-profile';
+import { isNumericPanelIdentity } from './panel-user-address';
 import {
   RemnawaveExternalSquadHostOverrideInterface,
   RemnawaveHostInterface,
@@ -68,6 +69,33 @@ export class SubscriberServersService {
     private readonly remnawaveApiService: RemnawaveApiService,
     private readonly cacheService: RawCacheService,
   ) {}
+
+  /**
+   * The servers behind the subscription that owns one PANEL profile (C2).
+   *
+   * The admin surface already holds a numeric panel id — that is what the
+   * «Пользователи» card is resolved by — while the subscriber route takes a
+   * subscription id. This is the join between the two, and it reuses
+   * {@link getForSubscription} so the operator preview and the customer's
+   * screen can never disagree about which servers exist.
+   *
+   * A profile that belongs to no live subscription answers an empty list, the
+   * same quiet answer the subscriber route gives: this is a preview, and there
+   * is nothing to preview.
+   */
+  public async getForPanelProfile(panelId: string): Promise<SubscriberServersInterface> {
+    const id = panelId.trim();
+    if (!isNumericPanelIdentity(id)) return { servers: [], recommendedServerId: null };
+    const subscription = await this.prismaService.subscription.findFirst({
+      where: {
+        OR: [{ remnawaveId: id }, { secondRemnawaveId: id }],
+        status: { not: SubscriptionStatus.DELETED },
+      },
+      select: { id: true, userId: true },
+    });
+    if (subscription === null) return { servers: [], recommendedServerId: null };
+    return this.getForSubscription(subscription.userId, subscription.id);
+  }
 
   /**
    * The servers behind one subscription of one user.

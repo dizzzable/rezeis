@@ -17,6 +17,7 @@ import {
 } from '../src/modules/remnawave/services/remnawave-metrics-collector.service';
 import { RemnawaveVersionService } from '../src/modules/remnawave/services/remnawave-version.service';
 import { RemnawaveWebhookService } from '../src/modules/remnawave/services/remnawave-webhook.service';
+import { SubscriberServersService } from '../src/modules/remnawave/services/subscriber-servers.service';
 
 /**
  * The online card's query, through the real router and the real pipe.
@@ -55,6 +56,7 @@ describe('GET admin/remnawave/metrics/online-* — the query', () => {
         { provide: RemnawaveApiService, useValue: {} },
         { provide: RemnawaveWebhookService, useValue: {} },
         { provide: RemnawaveVersionService, useValue: {} },
+        { provide: SubscriberServersService, useValue: {} },
       ],
     })
       .overrideGuard(AdminJwtAuthGuard)

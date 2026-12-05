@@ -33,8 +33,11 @@ describe('AdminBackupController RBAC', () => {
     assertRouteHandlers(AdminBackupController, [
       'create',
       'delete',
+      'deliver',
       'download',
+      'getJob',
       'getSettings',
+      'getStats',
       'list',
       'provenance',
       'restore',
@@ -181,6 +184,51 @@ describe('AdminBackupController RBAC', () => {
       AdminBackupController.prototype.download,
       { resource: 'backups', action: 'export' },
       downloadRoute,
+    );
+
+    // Counters and the volume's footprint: nothing but totals, so `view` is
+    // the whole of it. Before this route the SPA presented the totals of the
+    // fifty rows it had loaded as the totals.
+    const statsRoute = 'GET admin/backup/stats (counters and disk footprint)';
+    assertRoute(
+      AdminBackupController.prototype.getStats,
+      { method: RequestMethod.GET, path: 'stats' },
+      statsRoute,
+    );
+    assertRoutePermission(
+      AdminBackupController.prototype.getStats,
+      { resource: 'backups', action: 'view' },
+      statsRoute,
+    );
+
+    // The job `restore` / `restore-upload` / `deliver` answer `202 { jobId }`
+    // with. It names a state and a failure reason — no archive content — so it
+    // is a read like any other.
+    const jobRoute = 'GET admin/backup/jobs/:id (one backup job)';
+    assertRoute(
+      AdminBackupController.prototype.getJob,
+      { method: RequestMethod.GET, path: 'jobs/:id' },
+      jobRoute,
+    );
+    assertRoutePermission(
+      AdminBackupController.prototype.getJob,
+      { resource: 'backups', action: 'view' },
+      jobRoute,
+    );
+
+    // Re-delivery hands out exactly what taking a backup and having it
+    // delivered already hands out, so it rides on `create` rather than on a new
+    // action — and that permission already writes the chat id it goes to.
+    const deliverRoute = 'POST admin/backup/:id/deliver (re-send to Telegram)';
+    assertRoute(
+      AdminBackupController.prototype.deliver,
+      { method: RequestMethod.POST, path: ':id/deliver' },
+      deliverRoute,
+    );
+    assertRoutePermission(
+      AdminBackupController.prototype.deliver,
+      { resource: 'backups', action: 'create' },
+      deliverRoute,
     );
   });
 

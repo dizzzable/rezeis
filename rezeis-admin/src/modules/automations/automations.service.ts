@@ -18,7 +18,7 @@ import { checkOutboundUrl, describeOutboundUrlRefusal } from '../../common/net/o
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { buildAdminAuditLogData } from '../../common/utils/admin-audit-log.util';
 import { RequestMetadataInterface } from '../auth/interfaces/request-metadata.interface';
-import { HINT_AUDIENCES } from '../user-hints/services/hint-audience.service';
+import { HINT_AUDIENCES, HintAudienceService } from '../user-hints/services/hint-audience.service';
 import { InvalidCronSpecError, loadCronParser, nextCronFire } from './automation-event-bridge.service';
 import { AutomationExecutorService, type AuthorizeRule } from './automation-executor.service';
 import { CUSTOM_EVENT_TYPE_RULE, isCustomEventType, systemEventTypeOf } from './custom-event-type';
@@ -34,7 +34,9 @@ import {
 } from './interfaces/automation-action.interface';
 import {
   AutomationExecutionInterface,
+  AutomationPreviewAudience,
   AutomationRuleInterface,
+  AutomationRulePreview,
   ListExecutionsResult,
 } from './interfaces/automation-rule.interface';
 import {
@@ -43,7 +45,7 @@ import {
   describeBlockProtection,
 } from './services/block-ip-safety.service';
 import { describeConditionProblem, findConditionProblem } from './utils/condition-validator';
-import { LogicExpression } from './utils/expression-evaluator';
+import { evaluateCondition, LogicExpression } from './utils/expression-evaluator';
 import { parseBlockEntry } from './utils/network-address.util';
 
 /**
@@ -113,6 +115,14 @@ export class AutomationsService {
      */
     @Optional()
     private readonly blockIpSafety?: BlockIpSafetyService,
+    /**
+     * The audience a `show_hint_to_audience` would reach, for «Проверить на
+     * примере». A dry run resolves it and queues nothing. Optional for the same
+     * reason as the check above: a service built by hand in a spec still
+     * constructs, and then the preview says it cannot count rather than guessing.
+     */
+    @Optional()
+    private readonly hintAudience?: HintAudienceService,
   ) {}
 
   // ── Rule CRUD ──────────────────────────────────────────────────────────
@@ -410,6 +420,145 @@ export class AutomationsService {
     const items = rows.slice(0, limit).map(mapExecution);
     const nextCursor = rows.length > limit ? items[items.length - 1].id : null;
     return { items, nextCursor };
+  }
+
+  // ── Dry run ────────────────────────────────────────────────────────────
+
+  /**
+   * «Проверить на примере»: what this rule would do with the payload given,
+   * and nothing done.
+   *
+   * A REAL RUN IS THE ONLY OTHER WAY TO ASK. «Запустить сейчас» executes every
+   * action — a webhook leaves, a customer is blocked, a hint is queued — so a
+   * rule with conditions could not be tried before it was switched on: the way
+   * to find out whether the conditions matched was to let the actions happen
+   * and read the log afterwards.
+   *
+   * Here the condition gate is evaluated with the very function the executor
+   * uses (`evaluateCondition`) against a payload the operator types, every
+   * action is named, and a `show_hint_to_audience` reports the audience it
+   * would reach — resolved through the action's own service, which is a read.
+   * Nothing is written: no execution row, no `lastRun*`, no `runCount`.
+   */
+  public async previewRule(input: {
+    readonly ruleId: string;
+    readonly triggerData: Readonly<Record<string, unknown>>;
+  }): Promise<AutomationRulePreview> {
+    const rule = await this.prismaService.automationRule.findUnique({
+      where: { id: input.ruleId },
+    });
+    if (!rule) throw new NotFoundException('Rule not found');
+
+    const conditions = (rule.conditions ?? null) as LogicExpression | null;
+    const configured = conditions !== null;
+    // A stored rule was validated on save, but an import writes the column
+    // directly — so the expression is read the way the validator reads it, and
+    // a broken one is REPORTED rather than silently answering "no match".
+    const found = configured ? findConditionProblem(conditions) : null;
+    const problem = found === null ? null : describeConditionProblem(found);
+    const matched = problem === null && evaluateCondition(conditions, input.triggerData);
+
+    const actionDefs = Array.isArray(rule.actions) ? (rule.actions as unknown as readonly ActionShape[]) : [];
+    const actions = actionDefs.map((action, index) => {
+      const known = typeof action.type === 'string' && (AUTOMATION_ACTION_TYPES as readonly string[]).includes(action.type);
+      const why =
+        !known
+          ? `Unknown action type: ${String(action.type)}`
+          : problem !== null
+            ? `the rule's conditions cannot be read: ${problem}`
+            : matched
+              ? null
+              : 'conditions did not match';
+      return {
+        index,
+        type: String(action.type),
+        wouldRun: why === null,
+        why,
+      };
+    });
+
+    const audiences: AutomationPreviewAudience[] = [];
+    for (const [index, action] of actionDefs.entries()) {
+      if (action.type !== 'show_hint_to_audience') continue;
+      const params = isRecord(action.params) ? action.params : {};
+      const hintKey = typeof params['hintKey'] === 'string' ? params['hintKey'].trim() : null;
+      const audience = typeof params['audience'] === 'string' ? params['audience'].trim() : null;
+      audiences.push(
+        await this.previewAudienceAction({
+          index,
+          hintKey: hintKey !== null && hintKey.length > 0 ? hintKey : null,
+          audience: audience !== null && audience.length > 0 ? audience : null,
+          afterHours: numericParam(params['afterHours']),
+          beforeHours: numericParam(params['beforeHours']),
+        }),
+      );
+    }
+
+    return {
+      conditions: { configured, matched, problem },
+      wouldRun: matched,
+      actions,
+      audiences,
+    };
+  }
+
+  /**
+   * The audience one action would reach — a READ. `HintAudienceService.resolve`
+   * writes nothing; the queueing its caller does is the action's, not this one.
+   */
+  private async previewAudienceAction(input: {
+    readonly index: number;
+    readonly hintKey: string | null;
+    readonly audience: string | null;
+    readonly afterHours?: number;
+    readonly beforeHours?: number;
+  }): Promise<AutomationPreviewAudience> {
+    const base = {
+      index: input.index,
+      hintKey: input.hintKey,
+      audience: input.audience,
+      truncated: false,
+      cause: null,
+      limit: null,
+      reason: null,
+    };
+    if (this.hintAudience === undefined) {
+      return {
+        ...base,
+        kind: 'unavailable',
+        matched: null,
+        reason: 'this panel cannot resolve hint audiences',
+      };
+    }
+    const audience = input.audience;
+    if (audience === null || !(HINT_AUDIENCES as readonly string[]).includes(audience)) {
+      return {
+        ...base,
+        kind: 'blind',
+        matched: null,
+        reason: 'the action names no audience this panel knows',
+      };
+    }
+    const outcome = await this.hintAudience.resolve({
+      audience: audience as (typeof HINT_AUDIENCES)[number],
+      ...(input.afterHours === undefined ? {} : { afterHours: input.afterHours }),
+      ...(input.beforeHours === undefined ? {} : { beforeHours: input.beforeHours }),
+    });
+    switch (outcome.kind) {
+      case 'ok':
+        return { ...base, kind: 'resolved', matched: outcome.userIds.length, truncated: outcome.truncated };
+      case 'blind':
+        return { ...base, kind: 'blind', matched: null, reason: outcome.reason };
+      case 'refused':
+        return {
+          ...base,
+          kind: 'refused',
+          matched: null,
+          cause: outcome.cause,
+          limit: outcome.limit,
+          reason: outcome.reason,
+        };
+    }
   }
 
   // ── Validators ─────────────────────────────────────────────────────────
@@ -759,6 +908,21 @@ function pinnedBlockAddress(params: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * A window bound as the action reads it: a finite positive number, or absent.
+ *
+ * Mirrors `readNumber` in `action-registry.ts` exactly — a numeric string
+ * counts, zero and negatives are "not set" — so a preview cannot report an
+ * audience the action itself would not resolve. Kept as a copy rather than
+ * exported from the registry because that helper is private to the action and
+ * the preview must not reach into the registry for it.
+ */
+function numericParam(value: unknown): number | undefined {
+  const numeric = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  if (typeof numeric !== 'number' || !Number.isFinite(numeric) || numeric <= 0) return undefined;
+  return numeric;
 }
 
 // ── Audit ────────────────────────────────────────────────────────────────

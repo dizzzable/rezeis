@@ -109,7 +109,9 @@ describe('the emoji slot of the second traffic line', () => {
 
     const payload = await install.service.getConfig();
     assert.deepEqual(payload.botEmojis[SLOT], { unicode: GLYPH, tgEmojiId: null });
-    assert.equal(SLOT in payload.menuTextCustomEmojiIds, false);
+    // The flat id map is gone from the payload (completeness `cabinet-bot` C2);
+    // the glyph-and-id pair above is the whole contract now.
+    assert.equal('menuTextCustomEmojiIds' in payload, false);
   });
 
   it('reaches an install seeded before the slot existed, and touches nothing else there', async () => {
@@ -138,7 +140,8 @@ describe('the emoji slot of the second traffic line', () => {
     assert.deepEqual(install.created, []);
     const payload = await install.service.getConfig();
     assert.deepEqual(payload.botEmojis[SLOT], { unicode: '🚀', tgEmojiId: '5251203410396458957' });
-    assert.equal(payload.menuTextCustomEmojiIds[SLOT], '5251203410396458957');
+    // `botEmojis` carries the premium id; the removed flat map used to repeat it.
+    assert.equal(payload.botEmojis[SLOT].tgEmojiId, '5251203410396458957');
   });
 
   it('is used where the first line’s is — the studio says so on its row', async () => {
@@ -150,6 +153,9 @@ describe('the emoji slot of the second traffic line', () => {
       { settings: { findFirst: async () => null } } as never,
       install.emojisService as never,
       { listAll: async () => [] } as never,
+      // The studio also scans the active flow's screen texts; this case has no
+      // flow, so an empty one keeps the slot's usage to the code sites.
+      { getActive: async () => ({ screens: [] }) } as never,
     );
 
     const slot = (await studio.getStudio()).slots.find((entry) => entry.key === SLOT);

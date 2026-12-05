@@ -9,6 +9,7 @@ import { IMPORT_QUEUE } from '../../modules/imports/imports.constants';
 import { WorkerHeartbeatService } from '../runtime/worker-heartbeat.service';
 import { QueueMaintenanceService } from './queue-maintenance.service';
 import { GracefulShutdownService } from './graceful-shutdown.service';
+import { SerialQueuePolicyService } from './serial-queue-policy.service';
 import { buildBoundedBullMqDefaultJobOptions } from './bullmq-enqueue-options';
 
 /**
@@ -40,7 +41,14 @@ import { buildBoundedBullMqDefaultJobOptions } from './bullmq-enqueue-options';
       { name: IMPORT_QUEUE },
     ),
   ],
-  providers: [QueueMaintenanceService, GracefulShutdownService, WorkerHeartbeatService],
+  providers: [
+    QueueMaintenanceService,
+    GracefulShutdownService,
+    WorkerHeartbeatService,
+    // Applies the serial policy the codebase declared and never wired: backups
+    // and bulk imports must not run twice at once, across replicas included.
+    SerialQueuePolicyService,
+  ],
   exports: [QueueMaintenanceService, WorkerHeartbeatService],
 })
 export class QueueModule {}

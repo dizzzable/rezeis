@@ -109,6 +109,8 @@ function botConfigController(written: Written): AdminBotConfigController {
     null as never,
     null as never,
     null as never,
+    // The banner service this controller gained; this case saves buttons only.
+    null as never,
   );
 }
 

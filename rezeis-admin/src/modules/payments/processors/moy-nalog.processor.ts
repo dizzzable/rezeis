@@ -1,9 +1,10 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Logger } from '@nestjs/common';
+import { Logger, Optional } from '@nestjs/common';
 import { PaymentGatewayType, Prisma, Transaction, TransactionStatus } from '@prisma/client';
 import { Job } from 'bullmq';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { EVENT_TYPES, SystemEventsService } from '../../../common/services/system-events.service';
 import { processorWorkerRoleOptions } from '../../../common/runtime/process-role.util';
 import { MOY_NALOG_JOBS, MOY_NALOG_QUEUE } from '../constants/moy-nalog.constant';
 import { MoyNalogApiService, MoyNalogAuth } from '../services/moy-nalog-api.service';
@@ -31,11 +32,98 @@ export class MoyNalogProcessor extends WorkerHost {
     private readonly prismaService: PrismaService,
     private readonly moyNalogApiService: MoyNalogApiService,
     private readonly moyNalogQueueService: MoyNalogQueueService,
+    /**
+     * Where the operator learns that a receipt could not be filed. Last and
+     * `@Optional()`: the specs that build this processor positionally predate
+     * it, and DI always supplies it.
+     */
+    @Optional()
+    private readonly systemEvents?: SystemEventsService,
   ) {
     super();
   }
 
   public override async process(job: Job): Promise<void> {
+    try {
+      await this.processJob(job);
+    } catch (error: unknown) {
+      // Every failure is re-thrown so BullMQ keeps its own schedule. Only the
+      // LAST one is also told to the operator: a card per retry would be one
+      // incident rendered as five, and a tax service down for an hour would
+      // bury everything else in «Системные события».
+      await this.reportFinalFailure(job, error);
+      throw error;
+    }
+  }
+
+  /**
+   * The one card a receipt failure raises, at the last attempt.
+   *
+   * Best-effort itself: a database or event hiccup here must not replace the
+   * job's own error, which is what BullMQ records and what the queue screen
+   * shows.
+   */
+  private async reportFinalFailure(job: Job, error: unknown): Promise<void> {
+    if (this.systemEvents === undefined) return;
+    const attempts = job.opts.attempts ?? 1;
+    if (job.attemptsMade + 1 < attempts) return;
+    const transactionId = readTransactionIdOrNull(job.data);
+    const transaction =
+      transactionId === null
+        ? null
+        : await this.prismaService.transaction
+            .findUnique({
+              where: { id: transactionId },
+              select: {
+                paymentId: true,
+                userId: true,
+                gatewayType: true,
+                amount: true,
+                currency: true,
+              },
+            })
+            .catch(() => null);
+    const reason = error instanceof Error ? error.message : String(error);
+    try {
+      this.systemEvents.error(
+        EVENT_TYPES.PAYMENT_RECEIPT_FAILED,
+        'PAYMENT',
+        job.name === MOY_NALOG_JOBS.CANCEL_INCOME
+          ? 'Чек «Мой налог» не отменён: попытки кончились'
+          : 'Чек «Мой налог» не зарегистрирован: попытки кончились',
+        {
+          ...(transactionId === null ? {} : { transactionId }),
+          ...(transaction === null
+            ? {}
+            : {
+                paymentId: transaction.paymentId,
+                userId: transaction.userId,
+                gatewayType: transaction.gatewayType,
+                amount: transaction.amount.toString(),
+                currency: transaction.currency,
+              }),
+          jobId: String(job.id ?? ''),
+          jobName: job.name,
+          attempts,
+          note: reason.slice(0, 300),
+          why:
+            'Оплата прошла, а чек в «Мой налог» не подан: доход не задекларирован, и налоговая увидит ' +
+            'расхождение. Подписка при этом уже выдана — деньги получены, но не оформлены.',
+          nextSteps:
+            'Откройте «Платежи» → «Чеки», найдите платёж по ID и нажмите «Повторить». Если очередь падает ' +
+            'снова — проверьте настройки шлюза YooKassa: ИНН, пароль или refresh-токен «Мой налог».',
+        },
+      );
+    } catch (reportError: unknown) {
+      this.logger.warn(
+        `МойНалог failure card could not be raised for job ${String(job.id ?? '?')}: ${
+          reportError instanceof Error ? reportError.message : String(reportError)
+        }`,
+      );
+    }
+  }
+
+  private async processJob(job: Job): Promise<void> {
     if (job.name === MOY_NALOG_JOBS.CANCEL_INCOME) {
       await this.processCancelIncome(job);
       return;
@@ -301,6 +389,17 @@ function readTransactionId(data: unknown): string {
     throw new Error('МойНалог job transactionId is missing');
   }
   return transactionId;
+}
+
+/**
+ * The same id, or null — for the failure card, which must still be raised when
+ * the payload is what failed (that is exactly the case where nothing else will
+ * ever mention it).
+ */
+function readTransactionIdOrNull(data: unknown): string | null {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
+  const transactionId = (data as Record<string, unknown>).transactionId;
+  return typeof transactionId === 'string' && transactionId.length > 0 ? transactionId : null;
 }
 
 function readString(value: unknown): string | undefined {

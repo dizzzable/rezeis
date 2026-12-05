@@ -57,6 +57,8 @@ export const createBotButtonSchema = z.object({
 export type CreateBotButtonPayload = z.infer<typeof createBotButtonSchema>
 
 export const updateBotButtonSchema = z.object({
+  /** Rename only. The bot sends the ID as the callback, so old messages answer the old word. */
+  buttonId: z.string().min(1).max(64).regex(/^[a-z0-9._-]+$/i, 'invalid format').optional(),
   label: z.string().min(1).max(120).optional(),
   style: botButtonStyleSchema.optional(),
   iconCustomEmojiId: z.string().max(120).nullable().optional(),
@@ -87,7 +89,8 @@ export const createBotEmojiSchema = z.object({
 export type CreateBotEmojiPayload = z.infer<typeof createBotEmojiSchema>
 
 export const updateBotEmojiSchema = z.object({
-  key: z.string().min(1).max(64).regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'invalid format').optional(),
+  // No `key`: a slot's key is the `{{KEY}}` copy points at; the server's PATCH
+  // refuses a rename and no editor offers one (B24).
   unicode: z.string().min(1).max(16).optional(),
   tgEmojiId: z.string().max(120).nullable().optional(),
 })
@@ -122,7 +125,8 @@ export const createBotTextSchema = z.object({
 export type CreateBotTextPayload = z.infer<typeof createBotTextSchema>
 
 export const updateBotTextSchema = z.object({
-  key: z.string().min(1).max(160).regex(/^[a-z0-9._-]+$/i, 'invalid format').optional(),
+  // No `key`, same rule as the emoji slots above: bot copy is looked up by its
+  // key (`bot.welcome_message`, `<key>@en`), and the server's PATCH takes none.
   value: z.string().min(1).max(8_000).optional(),
   visible: z.boolean().optional(),
   valueEn: z.string().max(8_000).nullable().optional(),
@@ -157,6 +161,30 @@ export const emojiStudioSchema = z.object({
 })
 export type EmojiStudioView = z.infer<typeof emojiStudioSchema>
 
+// ── Config delivery (which version the cabinet holds) ────────────────────────
+
+export const configDeliveryConsumerSchema = z.object({
+  consumer: z.enum(['api', 'bot']),
+  held: z.string().nullable(),
+  reportedAt: z.number().nullable(),
+  fresh: z.boolean(),
+  delivered: z.boolean(),
+})
+export type ConfigDeliveryConsumer = z.infer<typeof configDeliveryConsumerSchema>
+
+export const configDeliveryGroupSchema = z.object({
+  key: z.string(),
+  current: z.string().nullable(),
+  consumers: z.array(configDeliveryConsumerSchema),
+})
+export type ConfigDeliveryGroup = z.infer<typeof configDeliveryGroupSchema>
+
+export const configDeliverySchema = z.object({
+  checkedAt: z.string(),
+  groups: z.array(configDeliveryGroupSchema),
+})
+export type ConfigDeliveryView = z.infer<typeof configDeliverySchema>
+
 // ── Query keys ─────────────────────────────────────────────────────────────
 //
 // Single source of truth for invalidations. Importers pass the constant in
@@ -168,6 +196,7 @@ export const BOT_CONFIG_KEYS = {
   emojis: ['admin', 'bot-config', 'emojis'] as const,
   emojiStudio: ['admin', 'bot-config', 'emoji-studio'] as const,
   texts: ['admin', 'bot-config', 'texts'] as const,
+  delivery: ['admin', 'bot-config', 'delivery'] as const,
 } as const
 
 // ── API surface ────────────────────────────────────────────────────────────
@@ -219,6 +248,22 @@ export const botConfigApi = {
   async setEmojiOwnerPremium(enabled: boolean): Promise<{ ownerHasPremium: boolean }> {
     const response = await api.put('/admin/bot-config/emoji-studio/owner-premium', { enabled })
     return z.object({ ownerHasPremium: z.boolean() }).parse(response.data)
+  },
+
+  // Delivery -------------------------------------------------------------
+  /**
+   * What the cabinet holds of each settings group. Read-only: the panel's
+   * positive confirmation, where the delivery check only warns on failure.
+   */
+  async getDelivery(): Promise<ConfigDeliveryView> {
+    const response = await api.get('/admin/bot-config/delivery')
+    return configDeliverySchema.parse(response.data)
+  },
+
+  /** Push a cache-bust to the cabinet; `ok: false` means it did not answer. */
+  async refreshBot(): Promise<{ ok: boolean }> {
+    const response = await api.post('/admin/bot-config/refresh-bot')
+    return z.object({ ok: z.boolean() }).parse(response.data)
   },
 
   // Texts ----------------------------------------------------------------

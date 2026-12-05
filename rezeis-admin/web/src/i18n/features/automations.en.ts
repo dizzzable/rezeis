@@ -89,6 +89,37 @@ export const en = {
       lastRun: ' · last: {{status}}',
       toggleAria: 'Toggle {{name}}',
       selectAria: 'Open rule {{name}}',
+      // ── Search, filters and bulk actions (D6) ──────────────────────────
+      searchPlaceholder: 'Find by name or event',
+      searchAria: 'Search rules',
+      // The filter's name must not equal the editor's «Trigger» field name: two
+      // controls with one accessible name on a page is not a name any more.
+      filterKindAria: 'Filter by trigger',
+      filterKindAll: 'Any trigger',
+      filterStateAria: 'Filter by state',
+      filterStateAll: 'All',
+      filterStateOn: 'Enabled',
+      filterStateOff: 'Disabled',
+      // Marks a rule bound to an event that never happened here inside the
+      // catalogue window (B32). `count` is days, hence the plural forms.
+      filterNeverFired: 'Never fired',
+      neverFired_one: 'The trigger has not fired here in {{count}} day',
+      neverFired_few: 'The trigger has not fired here in {{count}} days',
+      neverFired_many: 'The trigger has not fired here in {{count}} days',
+      neverFired_other: 'The trigger has not fired here in {{count}} days',
+      // The last run's own message, as the engine recorded it (`lastRunMessage`) —
+      // nothing showed it before.
+      lastMessage: 'Last run: {{note}}',
+      selectBoxAria: 'Select {{name}}',
+      selected: 'Selected: {{count}}',
+      enableSelected: 'Enable selected',
+      disableSelected: 'Disable selected',
+      clearSelection: 'Clear selection',
+      // A bulk action goes one rule at a time, through the same switch as the
+      // list, so one refusal does not undo the others.
+      bulkDone: 'Enabled: {{enabled}}, disabled: {{disabled}}.',
+      bulkPartly: 'Enabled: {{enabled}}, disabled: {{disabled}}, failed: {{failed}}. First refusal: {{message}}',
+      noMatches: 'No rule matches this filter.',
     },
     editor: {
       newTitle: 'New rule',
@@ -142,6 +173,25 @@ export const en = {
       eventPatternHint: 'Match an event type. Wildcards: "*" matches anything, "payment.*" matches the namespace.',
       cronHint: 'Standard 5-field cron expression evaluated in UTC.',
       conditionsLabel: 'Conditions (JSON-logic-ish, optional)',
+      // THE FIELD REFERENCE: the example above used to promise fields an event
+      // does not have (`$severity: "HIGH"`, a top-level `$score`) — such a
+      // condition can never match. These are the real payload fields.
+      conditionsFields:
+        'The event’s fields: type, category, severity (INFO, WARNING or ERROR), message, metadata, timestamp. Nested values by dot: $metadata.score. A field the event does not carry matches nothing.',
+      // A JSON parse error. While the box does not parse, Save is unavailable:
+      // an invalid entry used to be dropped silently and the old value sent.
+      invalidJson: 'Invalid JSON: check the quotes, commas and brackets — a value that does not parse cannot be saved.',
+      invalidJsonObject: 'A JSON object is expected: an action’s params are { "key": value, … }.',
+      cronProblems: {
+        empty: 'Enter a five-field cron expression.',
+        fieldCount: 'A cron expression needs five fields: minute, hour, day of month, month, day of week.',
+        outOfRange: 'The value "{{value}}" is outside its field’s range.',
+        chars: 'The field "{{value}}" has characters it cannot take.',
+      },
+      cronInvalid: 'The cron expression does not parse: {{problem}}',
+      // The panel refuses in English (`Invalid cron expression: …`); said before
+      // saving, here (B30).
+      cronRejected: 'The panel refused the cron expression: {{reason}}',
     },
     triggers: {
       realtime: 'Realtime event',
@@ -152,6 +202,22 @@ export const en = {
       pickHint: 'Pick a hint',
       pickAudience: 'Whom to pick',
       audienceMissing: 'Pick an audience — the rule cannot be saved without one.',
+      // ── The audience window and the pinned customer (B25) ───────────────
+      //
+      // The panel reads `afterHours`/`beforeHours` (defaults 24 and 72) and a
+      // pinned `params.userId`, and neither could be set: the JSON box is not
+      // drawn for these two actions. The fields now sit above the hint and the
+      // audience.
+      windowLabel: 'Window, hours: from and to',
+      windowAfter: 'From (hours since purchase)',
+      windowBefore: 'To (hours since purchase)',
+      windowHint:
+        'Picks customers who bought no earlier than "from" and no later than "to" hours ago. Empty means 24 and 72. The window is empty when "from" is not less than "to", and the rule then picks nobody.',
+      windowInvalid: 'The window is empty: "from" ({{after}}) must be less than "to" ({{before}}).',
+      userIdLabel: 'Whom (customer ID, optional)',
+      userIdHint:
+        'Leave it empty and the hint goes to the customer the event named. A pinned ID wins over the event and is needed when the rule is run by hand or the event names no customer.',
+      paramsInvalidJson: 'The params are invalid JSON: check the quotes, commas and brackets.',
       audienceNeedsCron: 'This action picks its own recipients, so the rule needs a scheduled trigger rather than an event one. Once a day is plenty: a hint is never delivered to the same person twice.',
       hintNeedsCustomer: 'A hint can only go on an event the panel actually emits and that names a customer. The list is closed: if the event you want is not on it, saving is refused and the refusal names the ones that work.',
       heading: 'Actions',
@@ -204,6 +270,12 @@ export const en = {
     },
     executions: {
       empty: 'No executions yet.',
+      // The cursor-paged log (B28): it used to be exactly 50 rows and not one
+      // more — nothing read `nextCursor`.
+      showMore: 'Show more',
+      loadMoreFailed: 'Could not load the next page: {{message}}',
+      payloadTitle: 'Trigger payload',
+      payloadEmpty: 'This execution has no payload.',
     },
     statuses: {
       SUCCEEDED: 'SUCCEEDED',
@@ -250,10 +322,13 @@ export const en = {
       runNowDialog: "Opens the run dialog: you pick a customer, and the rule's actions really run for them, as if the event had happened to them.",
       runNowForbidden: 'Your role is not allowed to run rules (automations:run).',
       runNowOffConfirm: 'The rule is switched off, and a manual run executes it regardless of the switch. The panel asks first and shows exactly what will run.',
+      runNowManyConfirm:
+        'This run reaches many people or blocks somebody: a mass action, a block. The panel asks first and shows exactly what will run.',
       create: 'Saves the draft as a rule. It is switched on only if the Enabled switch in the header is on.',
       createWithCompanions:
         'Saves the draft as a rule, and the rules listed below along with it. They are switched on only if the Enabled switch in the header is on.',
       save: 'Writes the changes, the Enabled switch included. Until then the rule keeps working as before.',
+      saveNeedsJson: 'Cannot be saved yet: a field holds JSON that does not parse, or an invalid cron expression. The field is marked in red and says what to fix.',
       saveNeedsAudience: 'Cannot be saved yet: the action "Show a hint on a schedule" has no audience picked. Choose one in the Audience field — it is marked in red.',
       delete: 'Deletes the rule and its run log. The hint text on the Hints tab stays.',
       addAction: 'Adds one more action at the end of the list. Saved together with the rule.',
@@ -277,6 +352,14 @@ export const en = {
     runConfirm: {
       title: 'This rule is switched off. Run it anyway?',
       body: 'The rule "{{name}}" is switched off: it does not fire on its own. "Run now" executes it regardless of the switch — once, right now, for real. It does not switch the rule back on.',
+      // The same question for a rule that IS switched on, where a manual run
+      // reaches many people or blocks somebody (B27): the dialog used to open
+      // only for a switched-off rule, and this copy was unreachable.
+      titleActions: 'This action reaches many people. Run it anyway?',
+      bodyActions:
+        'The rule "{{name}}" is switched on, but "Run now" is a manual run on top of that: the actions happen once, right now, for real. The rule itself does not change.',
+      audienceWarning:
+        'The "Show a hint on a schedule" action queues its hint for its whole audience rather than one customer — up to five hundred people in one run.',
       unsavedSwitch: 'The Enabled switch in the editor is already on, but that is not saved yet: what runs is the saved rule, which is switched off.',
       actionsTitle: 'What will run:',
       blockWarning: 'One of the actions is a block: {{actions}}. It applies to real people and addresses, and this dialog cannot undo it — it has to be lifted by hand.',
@@ -329,6 +412,42 @@ export const en = {
       cancelTip: 'Closes the dialog without running anything.',
       doneTip: 'Closes the dialog. The result stays on the Executions tab.',
     },
+    // ── «Try it on a payload» (D5): a dry run ────────────────────────────────
+    //
+    // The conditions could not be tried before the rule was switched on: "Run
+    // now" is a real run, so the only way to learn whether they matched was to
+    // let the actions happen. Here they are evaluated on a payload the operator
+    // types and the actions are only named.
+    preview: {
+      button: 'Try it on a payload',
+      tip: 'Evaluates the conditions on the data you enter and shows what would run. Nothing runs: no webhook, no block, no hint.',
+      title: 'Check rule "{{name}}"',
+      what: 'Enter event data — the rule evaluates its conditions on it and says which actions would have run. This is not a run: nothing happens.',
+      payloadLabel: 'Event data (JSON)',
+      payloadHint: 'For example: { "userId": "…", "severity": "ERROR", "metadata": { "score": 80 } }. Empty means a run with no data.',
+      payloadInvalid: 'That is not JSON: {{message}}',
+      run: 'Check',
+      checking: 'Checking…',
+      resultTitle: 'What came out',
+      conditionsTitle: 'Conditions',
+      conditionsNone: 'No conditions — the rule would fire on any data.',
+      conditionsMatched: 'The conditions matched.',
+      conditionsMissed: 'The conditions did not match: the run would be skipped and no action would run.',
+      conditionsBroken: 'The rule’s conditions cannot be read: {{problem}}',
+      actionsTitle: 'Actions',
+      actionWouldRun: 'would run',
+      actionWouldNot: 'would not run',
+      audiencesTitle: 'Audience',
+      audienceMatched: '"{{audience}}": {{count}} people would match; the hint "{{hintKey}}" was queued for nobody.',
+      audienceTruncated: 'More matched than one run takes — some would be left out.',
+      audienceBlind: 'The audience "{{audience}}" cannot be worked out right now, so the action would stand down.',
+      audienceRefused: 'The audience "{{audience}}" is too large for a hint (limit {{limit}}) — the action would refuse.',
+      audienceUnavailable: 'This panel cannot resolve audiences, so there is nothing to check with.',
+      failed: 'The check failed: {{message}}',
+      close: 'Close',
+      runTip: 'Evaluates the conditions and lists the actions. Nothing runs and nothing is recorded.',
+      runTipInvalid: 'First fix the JSON in the event-data field.',
+    },
     // An action result in words, from the code the server writes
     // (`run-result-copy.ts`). No code — the server's message is shown.
     runResults: {
@@ -375,6 +494,10 @@ export const en = {
       block_address_protected: '{{address}} was not blocked: it covers {{protection}}.',
       block_address_unverified:
         "{{address}} was not blocked: it could not be checked against the administrators' addresses, and nothing is blocked unchecked.",
+      // `block_user` on an already-blocked customer: the cascade stood down
+      // rather than acting — it used to be a green success and `runCount++` (B31).
+      block_user_already_blocked:
+        'Skipped: the user {{userId}} is already blocked — the rule did not repeat the block.',
       // webhook_post: refused before a socket was opened, and at the moment of connecting.
       webhook_url_refused: 'Nothing was sent: {{problem}}.',
       webhook_address_refused: 'Nothing was sent: {{host}} resolves to {{kind}} ({{address}}), and the panel never sends requests there.',
@@ -424,7 +547,7 @@ export const en = {
         payment: 'Successful payment → send a webhook to an external accounting system.',
         daily: 'Every morning via cron → ping an external service health-check.',
       },
-      conditionsHint: 'Conditions use JSON-logic; event variables are prefixed with $, e.g.: { "and": [ { "==": ["$severity", "ERROR"] }, { ">": ["$score", 70] } ] }. Empty = always fire.',
+      conditionsHint: 'Conditions use JSON-logic; event variables are prefixed with $, e.g.: { "and": [ { "==": ["$severity", "ERROR"] }, { ">": ["$metadata.score", 70] } ] }. Empty = always fire.',
       templatesTitle: 'Ready-made templates (one click)',
       useTemplate: 'Use',
     },
@@ -829,6 +952,20 @@ export const en = {
       conditionsAt: 'at {{pointer}}',
       action: 'Action {{index}} ({{action}}): {{problem}}',
       ruleChanged: 'The rule changed — reload the page.',
+      // ── Three refusals that reached the operator in English (B30) ────────
+      //
+      // The dictionary could not translate them by construction: each carries a
+      // value (the action type, the expression itself, the event list), and
+      // `errors.<sentence>` is an exact-match lookup. They are parsed by shape in
+      // `automation-errors.ts`.
+      unknownAction:
+        'The panel does not know the action "{{type}}". It knows: a Telegram notice, a webhook, a block of an address or a customer, a hint, a system event.',
+      cronRejected:
+        'The cron expression "{{expr}}" was refused: the panel could not parse it. Check the five fields — minute, hour, day of month, month, day of week (UTC); {{detail}}',
+      cronRejectedNoDetail:
+        'The cron expression "{{expr}}" was refused: the panel could not parse it. Check the five fields — minute, hour, day of month, month, day of week (UTC).',
+      popupUnsupported:
+        '"{{event}}" cannot show a pop-up: nothing emits it, or it does not name a customer, so the rule would stay silent. A hint can go on: {{events}}.',
     },
     conditionProblems: {
       unknownOperator: 'unknown operator "{{operator}}"; the ones that work are ==, !=, >, >=, <, <=, in, and, or, not',

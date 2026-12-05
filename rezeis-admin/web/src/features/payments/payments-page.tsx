@@ -57,6 +57,8 @@ import {
 import { lazyWithChunkRecovery as lazy } from '@/lib/lazy-chunk'
 
 const PaymentsAnalyticsTab = lazy(() => import('./payments-analytics-tab'))
+const AutopayRegistryTab = lazy(() => import('./autopay-registry-tab'))
+const MoyNalogReceiptsTab = lazy(() => import('./moy-nalog-receipts-tab'))
 
 /**
  * Tab values addressable by `#hash`, and the fifth page to join the pattern
@@ -238,6 +240,8 @@ function PaymentsWorkspace({
         <TabsList>
           <TabsTrigger value="transactions">{t('paymentsPage.tabs.transactions')}</TabsTrigger>
           <TabsTrigger value="webhooks">{t('paymentsPage.tabs.webhooks')}</TabsTrigger>
+          <TabsTrigger value="autopay">{t('paymentsPage.tabs.autopay')}</TabsTrigger>
+          <TabsTrigger value="receipts">{t('paymentsPage.tabs.receipts')}</TabsTrigger>
           <TabsTrigger value="analytics">{t('paymentsPage.tabs.analytics')}</TabsTrigger>
         </TabsList>
 
@@ -246,6 +250,16 @@ function PaymentsWorkspace({
         </TabsContent>
         <TabsContent value="webhooks">
           <WebhooksTab onOpenPayment={openPayment} />
+        </TabsContent>
+        <TabsContent value="autopay">
+          <Suspense fallback={<Skeleton className="h-96 w-full mt-4" />}>
+            <AutopayRegistryTab onOpenPayment={openPayment} />
+          </Suspense>
+        </TabsContent>
+        <TabsContent value="receipts">
+          <Suspense fallback={<Skeleton className="h-96 w-full mt-4" />}>
+            <MoyNalogReceiptsTab />
+          </Suspense>
         </TabsContent>
         <TabsContent value="analytics">
           <Suspense fallback={<Skeleton className="h-96 w-full mt-4" />}>
@@ -443,6 +457,36 @@ function TransactionsTab({
                 <SelectContent>
                   <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
                   <SelectItem value="true">{t('paymentsPage.filters.needsReviewOnly')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">{t('paymentsPage.filters.stuckPending')}</Label>
+              <Select
+                value={filters.stuckPending === 'true' ? 'true' : ALL}
+                onValueChange={(v) => setFilters({ stuckPending: v === ALL ? '' : v, page: '' })}
+              >
+                <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.stuckPending')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
+                  <SelectItem value="true">{t('paymentsPage.filters.stuckPendingOnly')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">{t('paymentsPage.filters.missingWebhook')}</Label>
+              <Select
+                value={filters.missingWebhook === 'true' ? 'true' : ALL}
+                onValueChange={(v) => setFilters({ missingWebhook: v === ALL ? '' : v, page: '' })}
+              >
+                <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.missingWebhook')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
+                  <SelectItem value="true">{t('paymentsPage.filters.missingWebhookOnly')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>

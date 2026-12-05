@@ -549,6 +549,13 @@ describe('Mini App pages on «Карта бота»', () => {
     '/events',
     '/activity',
     '/settings',
+    '/settings/privacy',
+    '/settings/notifications',
+    '/settings/notifications/feed',
+    '/settings/notifications/settings',
+    '/settings/payment-methods',
+    '/settings/add-ons',
+    '/settings/promocodes',
     '/settings/transactions',
     '/settings/faq',
     '/support',
@@ -959,7 +966,9 @@ describe('a main-menu button on «Список»', () => {
       updatedAt: now,
     };
     const composer = new BotMapComposerService(
-      { getDraft: async () => null } as never,
+      // `build()` reads the draft and what the bot serves — neither may create
+      // a flow, so neither stub is `getDraft`.
+      { findDraft: async () => null, getActive: async () => null } as never,
       { listAll: async () => [button] } as never,
       { listAll: async () => [] } as never,
       { listAll: async () => [{ key: 'bot.support_username', value: ' 123456789 ' }] } as never,
@@ -1000,6 +1009,137 @@ describe('a screen’s «CALLBACK» button on «Список»', () => {
     assert.deepStrictEqual(edgeFor('menu:main').destination, { kind: 'mainMenu' });
     assert.equal(edgeFor('screen:sc_help').target, 'screen-help');
     assert.equal(edgeFor('nothing_answers_this').reason, 'unanswered-callback');
+  });
+});
+
+/**
+ * What the bot actually serves, and what the map draws.
+ *
+ * The map read only the draft (`getDraft`, which creates one when missing), so
+ * after the first publish it drew edits the customer never saw, and every
+ * badge read «DRAFT» while the bot was on «PUBLISHED». Opening the map also
+ * wrote a flow and seeded three screens — a GET that mutated.
+ */
+describe('«Карта бота» reads the draft and what the bot serves', () => {
+  const draftFlow = {
+    ...(PUBLISHED_FLOW as unknown as Record<string, unknown>),
+    id: 'flow-draft',
+    status: BotFlowStatus.DRAFT,
+    version: 3,
+    publishedAt: null,
+  };
+  const publishedFlow = {
+    ...(PUBLISHED_FLOW as unknown as Record<string, unknown>),
+    id: 'flow-published',
+    status: BotFlowStatus.PUBLISHED,
+    version: 2,
+  };
+
+  it('never creates a flow: it reads the draft and the active version', async () => {
+    const calls: string[] = [];
+    const composer = new BotMapComposerService(
+      {
+        findDraft: async () => {
+          calls.push('findDraft');
+          return draftFlow;
+        },
+        getActive: async () => {
+          calls.push('getActive');
+          return publishedFlow;
+        },
+        // The old read. `getDraft` creates and seeds — a spec that returns it
+        // would hide exactly the mutation being removed.
+        getDraft: async () => {
+          calls.push('getDraft');
+          throw new Error('build() must not create a flow');
+        },
+      } as never,
+      { listAll: async () => [] } as never,
+      { listAll: async () => [] } as never,
+      { listAll: async () => [] } as never,
+    );
+
+    const out = await composer.build();
+    assert.deepEqual(calls.sort(), ['findDraft', 'getActive']);
+    assert.equal(out.meta.flowStatus, 'DRAFT', 'the map draws the editable draft');
+    assert.equal(out.meta.deliveredFlowStatus, 'PUBLISHED', 'the bot serves the published version');
+    assert.equal(out.meta.draftVersion, 3);
+    assert.equal(out.meta.deliveredVersion, 2);
+  });
+
+  it('falls back to the published version in the meta when no draft exists yet', () => {
+    const out = makeComposer().compose({
+      flow: publishedFlow as never,
+      deliveredFlow: publishedFlow as never,
+      draftFlow: null,
+      replyButtons: [],
+      templates: [],
+    });
+    assert.equal(out.meta.flowStatus, 'PUBLISHED');
+    assert.equal(out.meta.deliveredFlowStatus, 'PUBLISHED');
+    assert.equal(out.meta.draftVersion, null);
+    assert.equal(out.meta.deliveredVersion, 2);
+  });
+
+  it('a draft the bot serves itself matches the delivered state (no publish yet)', () => {
+    const out = makeComposer().compose({
+      flow: draftFlow as never,
+      deliveredFlow: draftFlow as never,
+      draftFlow: draftFlow as never,
+      replyButtons: [],
+      templates: [],
+    });
+    assert.equal(out.meta.flowStatus, 'DRAFT');
+    assert.equal(out.meta.deliveredFlowStatus, 'DRAFT');
+  });
+});
+
+/**
+ * A «Чат с поддержкой» on a screen: the bot drops it entirely when the support
+ * handle is not a public @username — unlike a main-menu button, which falls
+ * back to the help screen. The map drew it green (`valid: true`) and the
+ * customer saw no button at all.
+ */
+describe('a screen’s «Чат с поддержкой» button on «Список»', () => {
+  const edgeWith = (supportUsername: string | null) => {
+    const screen = {
+      ...(HELP_SCREEN as unknown as Record<string, unknown>),
+      buttons: [
+        {
+          ...(HELP_SCREEN as unknown as { buttons: Array<Record<string, unknown>> }).buttons[0],
+          id: 'btn-support',
+          actionType: BotFlowButtonAction.SUPPORT_URL,
+          targetScreenId: null,
+          url: null,
+          webAppUrl: null,
+          callbackAction: null,
+        },
+      ],
+    };
+    const flow = { ...(PUBLISHED_FLOW as unknown as Record<string, unknown>), screens: [screen] };
+    const edge = makeComposer()
+      .compose({ flow: flow as never, replyButtons: [], templates: [], supportUsername })
+      .edges.find((e) => e.id === 'flow-btn:btn-support');
+    assert.ok(edge, String(supportUsername));
+    return edge;
+  };
+
+  it('is the chat with a public @username', () => {
+    const edge = edgeWith('@support_team');
+    assert.equal(edge.valid, true);
+    assert.deepStrictEqual(edge.destination, { kind: 'chat' });
+  });
+
+  it('is red when the handle is a numeric id — the bot leaves the button out', () => {
+    const edge = edgeWith('123456789');
+    assert.equal(edge.valid, false);
+    assert.equal(edge.reason, 'support-without-username');
+  });
+
+  it('stays the chat when the panel cannot tell (empty — reiwa’s .env decides)', () => {
+    const edge = edgeWith(null);
+    assert.equal(edge.valid, true);
+    assert.deepStrictEqual(edge.destination, { kind: 'chat' });
   });
 });
 

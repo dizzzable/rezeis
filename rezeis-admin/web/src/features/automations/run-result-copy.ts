@@ -45,6 +45,7 @@ export const RESULT_CODES = [
   'block_address_invalid',
   'block_address_protected',
   'block_address_unverified',
+  'block_user_already_blocked',
   'webhook_url_refused',
   'webhook_address_refused',
   'webhook_header_invalid',
@@ -234,6 +235,10 @@ export function resultCodeText(t: TFunction, result: AutomationActionResult): st
       )
     case 'block_address_unverified':
       return String(t(key, { address: text(details, 'address') }))
+    case 'block_user_already_blocked':
+      // The cascade stood down: the customer is blocked already, so re-running
+      // it would only walk the `user.blocked` feedback loop again.
+      return String(t(key, { userId: text(details, 'userId') }))
     case 'webhook_url_refused':
       return String(
         t(key, {

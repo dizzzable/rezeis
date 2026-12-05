@@ -11,6 +11,7 @@ import {
   isUnreadableConnectFilter,
   normalizeAudienceFilter,
   resolveAudienceWhere,
+  withPlanScope,
   type BroadcastAudienceFilter,
   type BroadcastConnectFilter,
   type UnreadableConnectFilter,
@@ -713,7 +714,12 @@ export class BroadcastService {
     if (connect === undefined) {
       return {
         ...base,
-        totalRecipients: await this.countAudience({ audience: broadcast.audience, filter, now }),
+        totalRecipients: await this.countAudience({
+          audience: broadcast.audience,
+          filter,
+          now,
+          planId: broadcast.audiencePlanId,
+        }),
       };
     }
     // «Подключение VPN»: ONE pass gives the people, both counts and the
@@ -728,6 +734,7 @@ export class BroadcastService {
             filter,
             now,
             connectUserIds: resolved.userIds,
+            planId: broadcast.audiencePlanId,
           });
     return { ...base, totalRecipients, connect: resolved.view };
   }
@@ -745,13 +752,21 @@ export class BroadcastService {
     readonly now: Date;
     /** «Подключение VPN» already resolved; otherwise it is resolved here. */
     readonly connectUserIds?: readonly string[];
+    /**
+     * «Тариф» (`audiencePlanId`): the legacy single-plan narrowing, applied by
+     * the same where the delivery path applies it with (`withPlanScope`).
+     */
+    readonly planId?: string | null;
   }): Promise<number> {
-    const where = await resolveAudienceWhere(
-      input.audience,
-      input.filter,
-      async (connect) =>
-        input.connectUserIds ?? (await this.connectAudience.userIds(connectQuery(connect, input.now))),
-      input.now,
+    const where = withPlanScope(
+      await resolveAudienceWhere(
+        input.audience,
+        input.filter,
+        async (connect) =>
+          input.connectUserIds ?? (await this.connectAudience.userIds(connectQuery(connect, input.now))),
+        input.now,
+      ),
+      input.planId,
     );
     // The audience SIZE the operator is shown before sending. Delivery would
     // skip a holder anyway — no chat id, no browser subscribed — so without

@@ -197,7 +197,7 @@ async function webAuthService(db: ReturnType<typeof accounts>) {
       { provide: ReferralManualAttachService, useValue: {} },
       { provide: SettingsService, useValue: {} },
       { provide: AccessModeGuard, useValue: {} },
-      { provide: SystemEventsService, useValue: {} },
+      { provide: SystemEventsService, useValue: { info: () => undefined } },
       { provide: EmailDeliveryService, useValue: {} },
       { provide: RegistrationSnapshotService, useValue: {} },
       { provide: LegalDocumentsService, useValue: {} },

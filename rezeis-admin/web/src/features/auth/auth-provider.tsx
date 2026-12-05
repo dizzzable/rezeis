@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 
 import { startAdminClientSession, endAdminClientSession } from '@/lib/admin-session'
 import { logClientDiagnostic } from '@/lib/client-logger'
+import { readTokenExpiryMs } from '@/lib/session-expiry'
 import { usePermissionStore } from '@/features/rbac'
 import { useAuthStore } from '@/stores/auth-store'
 import { getMeApi, type AdminProfile } from './auth-api'
@@ -22,6 +23,11 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
+
+/** How long before expiry the operator is warned. */
+const SESSION_EXPIRY_WARNING_MS = 5 * 60 * 1000
+/** `setTimeout` fires immediately for delays above 2^31-1 ms. */
+const MAX_TIMEOUT_MS = 2_147_483_647
 
 function isUnauthorizedError(error: unknown): boolean {
   if (typeof error !== 'object' || error === null || !('response' in error)) return false
@@ -67,6 +73,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       endAdminClientSession(queryClient)
     }
   }, [authErrorIsUnauthorized, queryClient, token])
+
+  /**
+   * Warn shortly before the token expires.
+   *
+   * The lifetime is the operator's (`REZEIS_ADMIN_SESSION_TTL`), so a panel set
+   * to 8 hours would otherwise drop a mid-task operator with no notice — the
+   * 401 arrives on the next request and the SPA clears the session. `exp` comes
+   * from the token itself, which also covers a session restored from storage.
+   * The timeout is skipped above `setTimeout`'s ~24.8-day ceiling: such a token
+   * was issued by a deliberately long-lived deployment, and warning a month ahead
+   * is not useful.
+   */
+  useEffect(() => {
+    if (!token) return
+    const expiresAt = readTokenExpiryMs(token)
+    if (expiresAt === null) return
+    const delay = expiresAt - Date.now() - SESSION_EXPIRY_WARNING_MS
+    if (delay <= 0 || delay > MAX_TIMEOUT_MS) return
+    const timer = window.setTimeout(() => {
+      toast.warning(t('auth.sessionExpiringSoon', { minutes: 5 }))
+    }, delay)
+    return () => window.clearTimeout(timer)
+  }, [token, t])
 
   const handlePermissionLoadFailure = useCallback((err: unknown) => {
     // Surface the failure: without permissions, the workspace stays locked

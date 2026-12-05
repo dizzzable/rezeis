@@ -998,6 +998,21 @@ export class WebAuthService {
       // parameters are already current.
       rewriteRegardless: verified.legacy,
     });
+    // ── THE SIGN-IN ITSELF, WHICH NOTHING ANNOUNCED ───────────────────────
+    //
+    // `AUTH_WEB_LOGIN` was declared, catalogued as an automation trigger, offered
+    // as a webhook and as a Telegram tick-box, and emitted by nobody: an operator
+    // could bind a rule or an alert to "somebody signed in to the cabinet" and it
+    // fired never — one of the two dead triggers this release gives an emitter.
+    // Fired AFTER the password was verified and after a legacy hash was upgraded,
+    // so a refused or failed sign-in announces nothing, and never for the
+    // blocked-account branch above.
+    this.systemEventsService.info(EVENT_TYPES.AUTH_WEB_LOGIN, 'AUTH', 'Web cabinet sign-in', {
+      userId: webAccount.userId,
+      // The web account's login IS its e-mail — there is no separate login
+      // column on the row, and the event's consumer reads this as «who».
+      login: webAccount.email,
+    });
     return {
       userId: webAccount.userId,
       requiresPasswordChange: webAccount.requiresPasswordChange,
@@ -1190,6 +1205,23 @@ export class WebAuthService {
     // Clear the operator-viewable temporary password — the user has set their
     // own, so it must no longer be retrievable from the admin panel.
     await this.cacheService.del(tempPasswordCacheKey(webAccount.id));
+    // ── THE PASSWORD CHANGE ITSELF ────────────────────────────────────────
+    //
+    // `AUTH_PASSWORD_CHANGED` had the same defect as `AUTH_WEB_LOGIN`: declared,
+    // offered everywhere, emitted nowhere — so a rule, a webhook or a Telegram
+    // alert about "somebody changed their cabinet password" could be saved and
+    // never fired. The recovery link's own event (`AUTH_PASSWORD_RECOVERY`) is
+    // separate and stays so: a reset by link and a change by the owner are
+    // different acts, and the panel already words them apart.
+    //
+    // After the write, so it names only changes that happened. No password, no
+    // hash: the metadata is who and when.
+    this.systemEventsService.info(
+      EVENT_TYPES.AUTH_PASSWORD_CHANGED,
+      'AUTH',
+      'Password changed in the web cabinet',
+      { userId: input.userId, sessionsRevokedAt: now.toISOString() },
+    );
     return { success: true, sessionsRevokedAt: now.toISOString() };
   }
 

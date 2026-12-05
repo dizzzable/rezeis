@@ -142,6 +142,22 @@ api.interceptors.response.use(
         forceEndAdminSession();
       }
     }
+    // Account-state 403s are not permission refusals: the session is valid, it
+    // just may not be used until the operator finishes a setup step. Send them
+    // to the screen that finishes it, otherwise the SPA shows "access denied"
+    // and the operator asks for permissions they already hold.
+    if (error.response?.status === 403) {
+      const code = (error.response.data as { code?: unknown } | undefined)?.code;
+      if (code === "password_change_required") {
+        if (!window.location.pathname.endsWith("/change-password")) {
+          window.location.href = "/change-password";
+        }
+      } else if (code === "two_factor_enrollment_required") {
+        if (!window.location.pathname.startsWith("/settings/panel")) {
+          window.location.href = "/settings/panel#security";
+        }
+      }
+    }
     return Promise.reject(error);
   },
 );

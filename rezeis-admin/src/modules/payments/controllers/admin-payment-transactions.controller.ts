@@ -21,9 +21,12 @@ import { extractRequestMetadata } from '../../auth/utils/request-metadata.util';
 import { RequirePermission } from '../../rbac/decorators/require-permission.decorator';
 import { RbacGuard } from '../../rbac/guards/rbac.guard';
 import { CreateTransactionDraftDto } from '../dto/create-transaction-draft.dto';
+import { AdminPaymentCheckoutDto } from '../dto/admin-payment-checkout.dto';
 import { ListTransactionsQueryDto } from '../dto/list-transactions-query.dto';
 import { RefundTransactionDto } from '../dto/refund-transaction.dto';
 import { AdminPaymentTransactionInterface } from '../interfaces/admin-payment-transaction.interface';
+import { InternalPaymentCheckoutInterface } from '../interfaces/internal-payment-checkout.interface';
+import { PaymentsCheckoutService } from '../services/payments-checkout.service';
 import {
   PaymentRefundService,
   ProviderRefundRecordResultInterface,
@@ -37,6 +40,7 @@ import {
   PlategaRefundStatusService,
 } from '../services/platega-refund-status.service';
 import {
+  PaymentCancelResultInterface,
   PaymentPendingExpiryService,
   PaymentRecheckResultInterface,
 } from '../services/payment-pending-expiry.service';
@@ -49,6 +53,8 @@ export class AdminPaymentTransactionsController {
     private readonly paymentRefundService: PaymentRefundService,
     private readonly paymentPendingExpiryService: PaymentPendingExpiryService,
     private readonly plategaRefundStatusService: PlategaRefundStatusService,
+    /** «Выставить счёт» only: the same checkout path the cabinet uses. */
+    private readonly paymentsCheckoutService: PaymentsCheckoutService,
   ) {}
 
   @Get()
@@ -99,6 +105,51 @@ export class AdminPaymentTransactionsController {
     @Param('transactionId') transactionId: string,
   ): Promise<RefundEligibilityInterface> {
     return this.paymentRefundService.getEligibility(transactionId);
+  }
+
+  /**
+   * «Отменить счёт» — an unpaid checkout cancelled by an operator instead of by
+   * the buyer, who has had this in the cabinet all along
+   * (`internal-payments.controller.ts` → `abandonPendingCheckout`). Without it
+   * the operator waited out the 30-minute sweep while a paid-trial reservation
+   * stayed held, which is exactly the harm the cabinet's own version documents.
+   *
+   * `payments:edit`, not `payments:refund`: no money moves — the invoice has not
+   * been paid. What it may cancel is narrow on purpose (see
+   * `PaymentPendingExpiryService.cancelPendingPayment`): only a row with no
+   * provider invoice yet, never one on the manual-review queue, never one whose
+   * provider-create request is in flight.
+   */
+  @Post(':transactionId/cancel')
+  @RequirePermission('payments', 'edit')
+  @HttpCode(HttpStatus.OK)
+  public async cancelTransaction(
+    @Param('transactionId') transactionId: string,
+  ): Promise<PaymentCancelResultInterface> {
+    return this.paymentPendingExpiryService.cancelPendingPayment(transactionId);
+  }
+
+  /**
+   * «Выставить счёт» — a link to pay, made by the panel for the customer
+   * support is talking to (the same invoice again, through the cabinet's own
+   * checkout path). The response carries `checkoutUrl`, which no admin payment
+   * interface had because the panel never issued one.
+   *
+   * `payments:create`: it creates a checkout, as `draft` does. It moves no money
+   * — whether the customer pays is theirs, and the ordinary webhook path
+   * delivers it when they do.
+   */
+  @Post(':transactionId/checkout')
+  @RequirePermission('payments', 'create')
+  @HttpCode(HttpStatus.OK)
+  public async checkoutTransaction(
+    @Param('transactionId') transactionId: string,
+    @Body() input: AdminPaymentCheckoutDto,
+  ): Promise<InternalPaymentCheckoutInterface> {
+    return this.paymentsCheckoutService.adminCheckout({
+      transactionId,
+      ...(input.gatewayType === undefined ? {} : { gatewayType: input.gatewayType }),
+    });
   }
 
   /**

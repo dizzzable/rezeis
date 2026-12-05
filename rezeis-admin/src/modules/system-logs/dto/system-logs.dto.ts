@@ -38,3 +38,15 @@ export class SetLogLevelDto {
   @IsIn(['fatal', 'error', 'warn', 'log', 'debug', 'verbose'])
   public level!: 'fatal' | 'error' | 'warn' | 'log' | 'debug' | 'verbose';
 }
+
+/** How much of the shared log file to bring back. */
+export class SystemLogFileTailQueryDto {
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? Number.parseInt(value, 10) : value,
+  )
+  @IsInt()
+  @Min(1)
+  @Max(2_000)
+  public lines?: number;
+}

@@ -251,7 +251,9 @@ describe('SUBSCRIBER mint sites write the subscriber parameter block', () => {
       null as never,
       null as never,
       { del: async () => undefined } as never,
-      null as never,
+      // The rotation itself announces `AUTH_PASSWORD_CHANGED`; the sink is not
+      // the subject of this spec, so it only has to accept the call.
+      { info: () => undefined } as never,
       null as never,
       null as never,
       null as never,

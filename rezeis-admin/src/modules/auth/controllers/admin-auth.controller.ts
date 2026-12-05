@@ -88,6 +88,15 @@ export class AdminAuthController {
 
   @Post('register')
   @Public()
+  /**
+   * The same 5/60 s cap as the sign-in form, and for a sharper reason than
+   * symmetry: while the admin table is empty this route runs an scrypt hash and
+   * a transaction per call, and every concurrent caller is racing for "first
+   * DEV". The global throttle (600/60 s) left that expensive path effectively
+   * unmetered. Once the first admin exists the route refuses with 409 before it
+   * hashes anything, so the tighter cap costs honest operators nothing.
+   */
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Registers the first DEV admin when the admin table is empty',

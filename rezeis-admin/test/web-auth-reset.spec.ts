@@ -1236,7 +1236,7 @@ describe('an account imported without a password: first sign-in', () => {
         { provide: SettingsService, useValue: {} },
         { provide: AccessModeGuard, useValue: {} },
         { provide: RawCacheService, useValue: {} },
-        { provide: SystemEventsService, useValue: {} },
+        { provide: SystemEventsService, useValue: { info: () => undefined } },
         { provide: RegistrationSnapshotService, useValue: {} },
         { provide: LegalDocumentsService, useValue: {} },
       ],

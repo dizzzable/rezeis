@@ -183,6 +183,48 @@ describe('a main-menu button’s address, as saved', () => {
   });
 });
 
+/**
+ * Renaming a button's ID: the bot sends `btn.id` as the callback data, so the
+ * ID is the button's word. The API accepted no `buttonId` on PATCH at all —
+ * and the create field demanded the operator type it by heart. A duplicate or
+ * an illegal ID must still be refused.
+ */
+describe('a main-menu button rename', () => {
+  function renameService(): BotButtonsService {
+    const rows = new Map<string, { id: string; buttonId: string; label: string }>([
+      ['b1', { id: 'b1', buttonId: 'help', label: 'Помощь' }],
+      ['b2', { id: 'b2', buttonId: 'support', label: 'Поддержка' }],
+    ]);
+    const prisma = {
+      botButton: {
+        findUnique: async ({ where }: { where: { id?: string; buttonId?: string } }) => {
+          if (where.id !== undefined) return rows.get(where.id) ?? null;
+          return [...rows.values()].find((row) => row.buttonId === where.buttonId) ?? null;
+        },
+        update: async ({ data }: { data: Record<string, unknown> }) => data,
+      },
+    };
+    return new BotButtonsService(prisma as never);
+  }
+
+  it('saves a new free ID and nothing else', async () => {
+    const saved = await renameService().update({ id: 'b1', buttonId: 'rules' });
+    assert.equal((saved as unknown as { buttonId?: string }).buttonId, 'rules');
+  });
+
+  it('refuses a duplicate and an illegal ID, and leaves the row untouched without one', async () => {
+    const svc = renameService();
+    await assert.rejects(svc.update({ id: 'b1', buttonId: 'support' }), BadRequestException);
+    await assert.rejects(svc.update({ id: 'b1', buttonId: 'not a valid id' }), BadRequestException);
+    const unchanged = await svc.update({ id: 'b1', label: 'Новая подпись' });
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(unchanged, 'buttonId'),
+      false,
+      'a PATCH without buttonId does not rename',
+    );
+  });
+});
+
 function throughFilter(error: unknown): { readonly message?: unknown } {
   let body: unknown = null;
   const response = {

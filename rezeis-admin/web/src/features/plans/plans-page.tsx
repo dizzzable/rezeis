@@ -24,6 +24,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { useHasPermission } from '@/features/rbac'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { getErrorMessage } from '@/lib/http-errors'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -38,8 +39,10 @@ import {
   deletePlan,
   plansQueryKeys,
   reorderPlans,
+  restorePlan,
   unarchivePlan,
   updatePlan,
+  useDeletedPlans,
   usePlanSquadPropagation,
   usePlans,
   type Plan,
@@ -94,6 +97,8 @@ export default function PlansPage() {
   // `plans:delete` on the route; showing the button to an operator without it
   // would offer a destructive action that can only answer 403.
   const canDeletePlans = useHasPermission('plans', 'delete')
+  // «Восстановить» is a write: offered only to an account that may edit plans.
+  const canEditPlans = useHasPermission('plans', 'edit')
   // Kept after the dialog closes, so its content stays put while it animates
   // away; `deleteDialogOpen` alone decides whether it is showing.
   const [planToDelete, setPlanToDelete] = useState<Plan | null>(null)
@@ -381,6 +386,15 @@ export default function PlansPage() {
           </DndContext>
         </>
       )}
+
+      {/*
+        THE UNDO WINDOW. A plan deleted while something still used it is
+        soft-deleted: gone from every listing, still a row, and removed for good
+        by the 04:30 sweep once the same guard finds nothing. Nothing in the
+        panel mentioned those rows, so a mistaken delete had no way back even
+        while the data was still there.
+      */}
+        <DeletedPlansSection canRestore={canEditPlans} />
         </TabsContent>
 
         <TabsContent value="stats">
@@ -691,5 +705,91 @@ function SquadPropagationBanner({
         </CardContent>
       </Card>
     </FadeIn>
+  )
+}
+
+/**
+ * ── THE PLANS A DELETE HID AND NOTHING COULD BRING BACK ───────────────────
+ *
+ * `deletePlan` is soft whenever something still names the plan: the row keeps
+ * `deletedAt`, every listing filters it out, and the nightly sweep removes it
+ * at 04:30 once the reference guard finds nothing. That window is the whole
+ * undo story, and the panel showed none of it — a mistaken delete looked
+ * exactly like a permanent one.
+ *
+ * Read-only until the operator presses «Восстановить»: a restore clears the
+ * stamp, puts the plan back at the end of the order, and returns it ON SALE
+ * only if it was on sale when it was deleted (`deletedWhileOnSale`). A plan
+ * that had already been archived or switched off comes back visible but off
+ * sale — undoing a delete must not quietly resume selling it.
+ */
+function DeletedPlansSection({ canRestore }: { canRestore: boolean }) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const { data, isLoading, isError } = useDeletedPlans()
+
+  const restoreMutation = useMutation({
+    mutationFn: (planId: string) => restorePlan(planId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: plansQueryKeys.all })
+      toast.success(t('plansPage.deletedPlans.restored'))
+    },
+    onError: (err) => toast.error(getErrorMessage(err, t('plansPage.deletedPlans.restoreFailed'))),
+  })
+
+  const rows = data ?? []
+  // Nothing deleted, or the read failed: this is a diagnostic block, not a
+  // page. Saying "no deleted plans" about a failed read would be a lie, so an
+  // error gets one muted line instead of the silence an empty list gets.
+  if (isLoading) return null
+  if (isError) {
+    return (
+      <p className="text-xs text-muted-foreground">{t('plansPage.deletedPlans.loadFailed')}</p>
+    )
+  }
+  if (rows.length === 0) return null
+
+  return (
+    <Card>
+      <CardContent className="space-y-2 pt-4">
+        <p className="flex items-center gap-2 text-sm font-medium">
+          <Archive className="h-4 w-4" /> {t('plansPage.deletedPlans.title')}
+        </p>
+        <p className="text-xs text-muted-foreground">{t('plansPage.deletedPlans.hint')}</p>
+        <div className="divide-y rounded-md border">
+          {rows.map((plan) => (
+            <div key={plan.id} className="flex items-center justify-between gap-2 px-3 py-2">
+              <div className="min-w-0 space-y-0.5">
+                <p className="truncate text-sm font-medium">{plan.name}</p>
+                <p className="truncate text-xs text-muted-foreground">
+                  {t('plansPage.deletedPlans.deletedAt', {
+                    date: new Date(plan.deletedAt).toLocaleString(),
+                  })}
+                  {plan.deletedWhileOnSale
+                    ? ` · ${t('plansPage.deletedPlans.wasOnSale')}`
+                    : ` · ${t('plansPage.deletedPlans.wasOffSale')}`}
+                </p>
+              </div>
+              {canRestore ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 shrink-0 text-xs"
+                  onClick={() => restoreMutation.mutate(plan.id)}
+                  disabled={restoreMutation.isPending}
+                >
+                  {restoreMutation.isPending && restoreMutation.variables === plan.id ? (
+                    <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ArchiveRestore className="mr-1 h-3.5 w-3.5" />
+                  )}
+                  {t('plansPage.deletedPlans.restore')}
+                </Button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
   )
 }

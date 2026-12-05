@@ -113,27 +113,17 @@ export interface InternalBotConfigVisualInterface {
 /**
  * Feature switches shipped to reiwa.
  *
- * Only TWO of these are read by reiwa, and only those two are
- * operator-controlled (`bot.feature.*` rows). The rest are emitted from a
- * constant and have deliberately no control anywhere: grep reiwa for them and
- * you find the type declaration and nothing else. Wiring a switch to one of
- * them would produce a setting that visibly does nothing, which is worse than
- * an absent one — so if you are about to add that switch, wire the READER
- * first.
+ * Both are read by reiwa and are operator-controlled (`bot.feature.*` rows).
+ * Two more were emitted from a constant for years with no reader anywhere in
+ * reiwa; they were removed on 06.12.2026 rather than wired to a control with
+ * nothing behind it (completeness `cabinet-bot` C2). Add a flag here only
+ * together with its reader.
  */
 export interface InternalBotConfigFeaturesInterface {
   /** Read by the invite hub and by inline mode. Operator-controlled. */
   readonly referralsEnabled: boolean;
   /** Read by `/start` and the menu. Operator-controlled. */
   readonly miniAppEnabled: boolean;
-  /** Not read by reiwa. Constant. */
-  readonly promoCodesEnabled: boolean;
-  /** Not read by reiwa. Constant. */
-  readonly trialEnabled: boolean;
-  /** Not read by reiwa. Constant. */
-  readonly activityFeedEnabled: boolean;
-  /** Not read by reiwa. Constant. */
-  readonly partnersEnabled: boolean;
 }
 
 /**
@@ -206,9 +196,6 @@ export interface InternalBotEmojiEntry {
  */
 export type InternalBotEmojiMap = Readonly<Record<string, InternalBotEmojiEntry>>;
 
-/** Flat `EMOJI_KEY → custom_emoji_id` map (premium ids only). */
-export type InternalCustomEmojiIdMap = Readonly<Record<string, string>>;
-
 /**
  * Operator custom-emoji library (imported packs) projected for bot copy.
  * Keyed by `slug` (the `:slug:` shortcode operators insert in texts). Each
@@ -272,7 +259,12 @@ export interface InternalBotConfigScreenInterface {
   readonly name: string;
   readonly textRu: string;
   readonly textEn: string;
-  readonly parseMode: 'html' | 'markdown' | 'plain';
+  /**
+   * How the screen's text is rendered. `markdown` is gone (06.12.2026): the bot
+   * sent it as plain text, never as MarkdownV2, so the storage enum no longer
+   * holds the value (completeness `cabinet-bot` B2).
+   */
+  readonly parseMode: 'html' | 'plain';
   readonly mediaType: 'photo' | 'video' | 'document' | 'animation' | null;
   readonly mediaFileId: string | null;
   readonly mediaUrl: string | null;
@@ -292,13 +284,6 @@ export interface InternalBotConfigInterface {
   /** Additive — an older reiwa ignores it and leaves the button alone. */
   readonly menuButton: InternalBotConfigMenuButtonInterface;
   readonly botEmojis: InternalBotEmojiMap;
-  /**
-   * Subset of `botEmojis` that reiwa renders inside menu copy text rather
-   * than on buttons. Currently identical to `botEmojis`; the field stays
-   * separate so we can diverge if the operator marks emojis as
-   * "button-only" / "text-only" in a future bot-config UI revision.
-   */
-  readonly menuTextCustomEmojiIds: InternalCustomEmojiIdMap;
   readonly translations: InternalBotTextMap;
   /**
    * Operator custom-emoji library (`:slug:` shortcodes → id/fallback).

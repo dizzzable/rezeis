@@ -671,7 +671,21 @@ export class AdminUserSubscriptionsController {
       }
       data.expiresAt = newExpiry;
     }
-    if (body.expiresAt !== undefined && body.expiresAt !== null) {
+    if (body.expiresAt === null) {
+      // ── LIFETIME, AS A WRITE ────────────────────────────────────────────
+      //
+      // `expiresAt = null` is a real state of the product, and this branch
+      // used to exclude it outright (`!== null` in the guard), so the only
+      // write that could produce it came from an import. The panel could
+      // therefore shorten or extend a subscription but never make it
+      // open-ended, and its own card said so ("the SERVER cannot clear an
+      // expiry").
+      //
+      // Read as "make it lifetime": the tail term and the add-ons sold with it
+      // follow through `followExpiryInTransaction` below, exactly as they do
+      // for any other move of the column.
+      data.expiresAt = null;
+    } else if (body.expiresAt !== undefined) {
       // `new Date('abc')` is an Invalid Date, not a throw, and Prisma rejects it
       // at the driver — a 500 for a typo. There is no `Number()` in this branch
       // to blame; `String()` is just as generous.
@@ -1814,7 +1828,18 @@ export class AdminUserSubscriptionsController {
     }
 
     const startedAt = new Date();
-    const expiresAt = new Date(startedAt.getTime() + body.durationDays * 24 * 60 * 60 * 1000);
+    // ── LIFETIME IS `expiresAt = null`, NOT A VERY LONG TERM ────────────────
+    //
+    // The whole product distinguishes the two: a lifetime subscription never
+    // expires (the cabinet has no countdown, the renewal tools skip it, and
+    // add-ons sold «до конца подписки» have no end to bind to either). Writing
+    // a far-future date instead would be a dated subscription a hundred years
+    // long, which every expiry sweep, reminder and renewal preview would then
+    // treat as real.
+    const lifetime = body.lifetime === true;
+    const expiresAt = lifetime
+      ? null
+      : new Date(startedAt.getTime() + body.durationDays * 24 * 60 * 60 * 1000);
     // The stage switches, read BEFORE the transaction opens (review R2b-07).
     const termFlags = await this.subscriptionTermHooks.readFlags();
 
@@ -1845,7 +1870,8 @@ export class AdminUserSubscriptionsController {
       userId: user.id,
       subscriptionId: subscription.id,
       planId: plan.id,
-      durationDays: body.durationDays,
+      durationDays: lifetime ? null : body.durationDays,
+      lifetime,
     });
 
     // Enqueue sync-job so the worker creates the Remnawave profile.
@@ -2013,6 +2039,130 @@ export class AdminUserSubscriptionsController {
       releasedAt: released.releasedAt?.toISOString() ?? null,
       releaseReason: released.releaseReason,
       committedUnits: await countCommittedTrialClaimUnits(this.prismaService, user.id),
+    };
+  }
+
+  // ── Pending discounts ───────────────────────────────────────────────────
+
+  /**
+   * ── THE DISCOUNT THE CABINET SHOWS AND THE PANEL COULD NOT ──────────────
+   *
+   * A promocode of the discount types writes a `UserPendingDiscount` grant:
+   * a percent, the plans it may be spent on, and its own expiry. The cabinet
+   * prices a purchase through it (`plan-catalog.service.ts`), while the panel
+   * showed only `user.purchaseDiscount` — which a RESTRICTED grant
+   * deliberately does not mirror (`promocode-rewards.service.ts`), so the
+   * customer's card read 0 % for a discount they held, and no screen could
+   * take it back.
+   *
+   * Rows are returned newest first, with the plan names the grant names, so
+   * the operator reads "15 % on Pro, until 12.01" rather than a list of ids.
+   */
+  @Get(':telegramId/pending-discounts')
+  @RequirePermission('users', 'view')
+  public async listPendingDiscounts(@Param('telegramId') telegramId: string) {
+    const user = await this.findUserByTelegramId(telegramId);
+    const grants = await this.prismaService.userPendingDiscount.findMany({
+      where: { userId: user.id },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 100,
+      select: {
+        id: true,
+        percent: true,
+        allowedPlanIds: true,
+        expiresAt: true,
+        consumedAt: true,
+        sourcePromocodeId: true,
+        createdAt: true,
+      },
+    });
+    const planIds = [...new Set(grants.flatMap((grant) => grant.allowedPlanIds))];
+    const plans =
+      planIds.length === 0
+        ? []
+        : await this.prismaService.plan.findMany({
+            where: { id: { in: planIds } },
+            select: { id: true, name: true },
+          });
+    const planNames = new Map(plans.map((plan) => [plan.id, plan.name]));
+    const now = Date.now();
+    return {
+      discounts: grants.map((grant) => ({
+        id: grant.id,
+        percent: grant.percent,
+        allowedPlanIds: grant.allowedPlanIds,
+        allowedPlans: grant.allowedPlanIds.map((planId) => ({
+          id: planId,
+          // A deleted plan keeps its grant readable: the id still names it.
+          name: planNames.get(planId) ?? planId,
+        })),
+        expiresAt: grant.expiresAt?.toISOString() ?? null,
+        consumedAt: grant.consumedAt?.toISOString() ?? null,
+        sourcePromocodeId: grant.sourcePromocodeId,
+        createdAt: grant.createdAt.toISOString(),
+        // What the cabinet's own reader would do with this row right now: an
+        // expired or spent grant is not spendable. Computed here so the card
+        // cannot disagree with the checkout about which green badge is live.
+        spendable: grant.consumedAt === null && (grant.expiresAt === null || grant.expiresAt.getTime() > now),
+      })),
+    };
+  }
+
+  /**
+   * Takes back a grant the customer has not spent yet.
+   *
+   * The row is NOT deleted: `UserPendingDiscount` has no `revokedAt` column (and
+   * adding one is a migration for a diagnostic nicety), and deleting it would
+   * erase the fact that a promocode ever granted it. Expiring it now is the
+   * honest revocation — the checkout filters unspent grants by their own date
+   * (`plan-catalog.service.ts`), so it stops being spendable, and the audit row
+   * below records who took it back and why.
+   *
+   * A grant somebody already spent cannot be revoked here: the discount is
+   * already inside a paid invoice, and reversing THAT is a refund, not a
+   * discount edit.
+   */
+  @Post(':telegramId/pending-discounts/:grantId/revoke')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('users', 'edit')
+  public async revokePendingDiscount(
+    @Param('telegramId') telegramId: string,
+    @Param('grantId') grantId: string,
+    @CurrentAdmin() admin: CurrentAdminInterface,
+    @Req() req: Request,
+  ) {
+    const user = await this.findUserByTelegramId(telegramId);
+    const grant = await this.prismaService.userPendingDiscount.findFirst({
+      where: { id: grantId, userId: user.id },
+      select: { id: true, percent: true, expiresAt: true, consumedAt: true },
+    });
+    if (grant === null) throw new NotFoundException('Pending discount not found');
+    if (grant.consumedAt !== null) {
+      throw new BadRequestException(
+        'This discount has already been spent — reversing it is a refund, not a discount edit',
+      );
+    }
+    const now = new Date();
+    if (grant.expiresAt !== null && grant.expiresAt.getTime() <= now.getTime()) {
+      // Already dead by its own date: nothing to take back, and saying so is
+      // better than a 200 for a write that changed nothing.
+      throw new BadRequestException('This discount has already expired');
+    }
+    const revoked = await this.prismaService.userPendingDiscount.update({
+      where: { id: grant.id },
+      data: { expiresAt: now },
+      select: { id: true, expiresAt: true },
+    });
+    await this.auditLog(admin, req, 'user.pending_discount.revoked', {
+      userId: user.id,
+      grantId: revoked.id,
+      percent: grant.percent,
+      previousExpiresAt: grant.expiresAt?.toISOString() ?? null,
+      expiresAt: revoked.expiresAt?.toISOString() ?? null,
+    });
+    return {
+      id: revoked.id,
+      expiresAt: revoked.expiresAt?.toISOString() ?? null,
     };
   }
 

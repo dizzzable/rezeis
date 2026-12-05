@@ -266,43 +266,85 @@ export class AdminAuthService {
       password: input.password,
       identifiers: [normalizedLogin, normalizedEmail],
     });
-    const createdAdmin: AdminUserProfileRecord = await this.prismaService.$transaction(
-      async (transactionClient): Promise<AdminUserProfileRecord> => {
-        const existingAdminsCount: number = await transactionClient.adminUser.count();
-        if (existingAdminsCount > 0) {
-          throw new ConflictException('Bootstrap DEV admin is already created');
-        }
-        // ADMIN: this row lands in `AdminUser` and is verified by
-        // `loginAdmin`. The bootstrap account is a DEV operator.
-        const passwordHash: string = await this.passwordHashService.hashPassword({
-          plainTextPassword: input.password,
-          audience: 'admin',
-        });
-        const adminUser: AdminUserProfileRecord = await transactionClient.adminUser.create({
-          data: {
-            login: loginPolicy.sanitizeLogin(input.login),
-            loginNormalized: normalizedLogin,
-            email: normalizedEmail,
-            passwordHash,
-            name: normalizedName,
-            role: UserRole.DEV,
-          },
-          select: adminUserProfileSelect,
-        });
-        await transactionClient.adminAuditLog.create({
-          data: buildAuditLogData({
-            adminUserId: adminUser.id,
-            action: 'admin.bootstrap',
-            login: normalizedLogin,
-            email: normalizedEmail,
-            name: normalizedName,
-            requestMetadata: input.requestMetadata,
-          }),
-        });
-        return adminUser;
-      },
-    );
+    const createdAdmin: AdminUserProfileRecord = await this.runBootstrapTransaction(input);
     return mapCurrentAdmin(createdAdmin);
+  }
+
+  /**
+   * One bootstrap attempt under SERIALIZABLE isolation.
+   *
+   * WHY THE ISOLATION LEVEL AND NOT ONLY THE COUNT. `count()` then `create()`
+   * inside the default READ COMMITTED transaction is a textbook race: two
+   * concurrent requests with different logins both read `count = 0`, neither
+   * blocks the other (the unique index is only on `loginNormalized`), and both
+   * insert a DEV account — the role that bypasses RBAC entirely. The public
+   * registration route made that reachable by anyone who could address the
+   * service during setup.
+   *
+   * SERIALIZABLE turns the read-then-write pair into a serialization conflict:
+   * PostgreSQL's SSI aborts one of the two transactions, Prisma surfaces that as
+   * `P2034`, and this method answers exactly what the losing caller would have
+   * got had it arrived a millisecond later — `409 Bootstrap DEV admin is already
+   * created`. No retry loop is needed, because the "success" outcome of a retry
+   * is the very duplicate this exists to prevent.
+   *
+   * Bounded by the caller's expectations: bootstrap is a one-shot operation on an
+   * empty table, so holding a serializable transaction for one scrypt hash is
+   * fine, and the loser gets a clear refusal instead of a second DEV.
+   */
+  private async runBootstrapTransaction(
+    input: BootstrapFirstAdminInput,
+  ): Promise<AdminUserProfileRecord> {
+    const normalizedLogin: string = loginPolicy.normalizeLogin(input.login);
+    const normalizedEmail: string | null = normalizeOptionalEmail(input.email);
+    const normalizedName: string | null = normalizeName(input.name);
+    try {
+      return await this.prismaService.$transaction(
+        async (transactionClient): Promise<AdminUserProfileRecord> => {
+          const existingAdminsCount: number = await transactionClient.adminUser.count();
+          if (existingAdminsCount > 0) {
+            throw new ConflictException('Bootstrap DEV admin is already created');
+          }
+          // ADMIN: this row lands in `AdminUser` and is verified by
+          // `loginAdmin`. The bootstrap account is a DEV operator.
+          const passwordHash: string = await this.passwordHashService.hashPassword({
+            plainTextPassword: input.password,
+            audience: 'admin',
+          });
+          const adminUser: AdminUserProfileRecord = await transactionClient.adminUser.create({
+            data: {
+              login: loginPolicy.sanitizeLogin(input.login),
+              loginNormalized: normalizedLogin,
+              email: normalizedEmail,
+              passwordHash,
+              name: normalizedName,
+              role: UserRole.DEV,
+            },
+            select: adminUserProfileSelect,
+          });
+          await transactionClient.adminAuditLog.create({
+            data: buildAuditLogData({
+              adminUserId: adminUser.id,
+              action: 'admin.bootstrap',
+              login: normalizedLogin,
+              email: normalizedEmail,
+              name: normalizedName,
+              requestMetadata: input.requestMetadata,
+            }),
+          });
+          return adminUser;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+    } catch (error) {
+      // The concurrent caller won the empty-table race and committed. This
+      // caller's transaction was rolled back with nothing written, which is the
+      // outcome the endpoint promises; report it as the ordinary conflict.
+      if (isPrismaSerializationFailure(error)) {
+        throw new ConflictException('Bootstrap DEV admin is already created');
+      }
+      throw error;
+    }
   }
 
   /**
@@ -826,4 +868,22 @@ function normalizeName(name?: string): string | null {
   }
   const normalizedName: string = name.trim();
   return normalizedName.length > 0 ? normalizedName : null;
+}
+
+/**
+ * `P2034` is Prisma's "transaction failed due to a write conflict or deadlock,
+ * please retry". Under the SERIALIZABLE bootstrap transaction it is PostgreSQL's
+ * SSI deciding that two concurrent empty-table reads cannot both be followed by
+ * an insert — the exact race the isolation level is there to settle.
+ *
+ * Structural rather than `instanceof` on purpose: the error may come from the
+ * driver adapter, and `instanceof` across two module copies of `@prisma/client`
+ * is a known way for these checks to stop matching after a build change.
+ */
+function isPrismaSerializationFailure(error: unknown): boolean {
+  return (
+    typeof error === 'object'
+    && error !== null
+    && (error as { code?: unknown }).code === 'P2034'
+  );
 }

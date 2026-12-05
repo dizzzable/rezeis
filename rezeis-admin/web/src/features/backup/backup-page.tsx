@@ -19,9 +19,12 @@ import { useHasPermission } from '@/features/rbac';
 import {
   getBackupProvenance,
   getBackupSettings,
+  getBackupStats,
+  reenqueueBackupDelivery,
   saveBackupSettings,
   type BackupSettings,
 } from './backup-api';
+import { BackupRestoreProgress } from './backup-restore-progress';
 import { getBackupSettingsFormKey } from './backup-settings-form-key';
 import {
   Select,
@@ -122,6 +125,31 @@ function foreignArchiveRefusal(error: unknown): string | null {
   return text.includes('acknowledgeForeignArchive') ? text : null;
 }
 
+/**
+ * The server's own explanation of a refusal, when it sent one.
+ *
+ * The restore/delivery routes answer with a precise sentence — "delivery is
+ * switched off", "a bot token and a chat id are required", "the archive file is
+ * missing" — and that sentence is the actionable part. A translated "failed"
+ * alone would leave the operator guessing which of those three it was.
+ */
+function refusalMessage(error: unknown): string | null {
+  const data = (error as { response?: { data?: { message?: unknown } } })?.response?.data;
+  const message = data?.message;
+  if (typeof message === 'string' && message.trim().length > 0) return message;
+  if (Array.isArray(message)) {
+    const joined = message.filter((part): part is string => typeof part === 'string').join('; ');
+    return joined.length > 0 ? joined : null;
+  }
+  return null;
+}
+
+/** The `jobId` an enqueuing route answered with, when it answered with one. */
+function jobIdFromResponse(response: unknown): string | null {
+  const body = (response as { data?: { jobId?: unknown } })?.data;
+  return typeof body?.jobId === 'string' && body.jobId.length > 0 ? body.jobId : null;
+}
+
 async function fetchBackups(): Promise<BackupListResponse> {
   const res = await api.get<BackupListResponse>('/admin/backup', { params: { limit: 50 } });
   return res.data;
@@ -187,6 +215,23 @@ export default function BackupPage() {
     },
   });
 
+  /**
+   * The cards' numbers, over the whole table.
+   *
+   * They used to be derived from the fifty loaded rows, and "last backup" was
+   * the newest row of any kind — so one failed run made the page claim a fresh
+   * copy existed while the newest restorable one was days old.
+   */
+  const { data: backupStats } = useQuery({
+    queryKey: ['admin', 'backup', 'stats'],
+    queryFn: getBackupStats,
+    enabled: canViewBackups,
+    refetchInterval: (query) => ((query.state.data?.processing ?? 0) > 0 ? 5_000 : false),
+  });
+
+  /** The restore/delivery job whose progress is on screen. */
+  const [progressJobId, setProgressJobId] = useState<string | null>(null);
+
   const createMutation = useMutation({
     mutationFn: () => {
       if (!canCreateBackups) throw new Error('Missing backups:create');
@@ -212,6 +257,34 @@ export default function BackupPage() {
     onError: () => toast.error(t('backupPage.toasts.deleteFailed')),
   });
 
+  /**
+   * "Send the archive to Telegram again".
+   *
+   * The server refuses with an explicit reason (delivery off, no chat id, the
+   * file is gone), and that reason is the actionable part, so it is shown under
+   * the translated headline rather than swallowed.
+   */
+  const deliverMutation = useMutation({
+    mutationFn: (id: string) => {
+      if (!canCreateBackups) throw new Error('Missing backups:create');
+      return reenqueueBackupDelivery(id);
+    },
+    onSuccess: (result) => {
+      toast.success(t('backupPage.toasts.deliveryStarted'));
+      if (result.jobId) setProgressJobId(result.jobId);
+      queryClient.invalidateQueries({ queryKey: adminQueryKeys.backups.all });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'backup', 'stats'] });
+    },
+    onError: (mutationError: unknown) => {
+      const serverMessage = refusalMessage(mutationError);
+      if (serverMessage !== null) {
+        toast.error(t('backupPage.toasts.deliveryFailed'), { description: serverMessage });
+        return;
+      }
+      toast.error(t('backupPage.toasts.deliveryFailed'));
+    },
+  });
+
   const restoreMutation = useMutation({
     mutationFn: ({ filename, acknowledgeForeignArchive }: StoredRestoreInput) => {
       if (!canRunBackups) throw new Error('Missing backups:run');
@@ -222,8 +295,10 @@ export default function BackupPage() {
         acknowledgeForeignArchive ? { acknowledgeForeignArchive: true } : {},
       );
     },
-    onSuccess: () => {
+    onSuccess: (response) => {
       toast.success(t('backupPage.toasts.restoreStarted'));
+      const jobId = jobIdFromResponse(response);
+      if (jobId !== null) setProgressJobId(jobId);
       setRestoreFilename(null);
       setForeignPrompt(null);
     },
@@ -253,8 +328,10 @@ export default function BackupPage() {
       if (acknowledgeForeignArchive) form.append('acknowledgeForeignArchive', 'true');
       return api.post('/admin/backup/restore-upload', form);
     },
-    onSuccess: () => {
+    onSuccess: (response) => {
       toast.success(t('backupPage.toasts.uploadRestoreStarted'));
+      const jobId = jobIdFromResponse(response);
+      if (jobId !== null) setProgressJobId(jobId);
       queryClient.invalidateQueries({ queryKey: adminQueryKeys.backups.all });
       setUploadFile(null);
       setForeignPrompt(null);
@@ -407,41 +484,92 @@ export default function BackupPage() {
         </div>
       </div>
 
-      {/* Stats */}
+      {/* Stats — over the whole table, from `/admin/backup/stats`. The numbers
+          used to be computed from the fifty loaded rows, and "last backup" was
+          the newest row of any kind: after one failed run the page claimed a
+          fresh copy existed while the newest restorable one was days old. */}
       {data && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <Card>
-            <CardContent className="pt-4">
-              <p className="text-2xl font-bold">{data.total}</p>
-              <p className="text-xs text-muted-foreground">{t('backupPage.stats.total')}</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-4">
-              <p className="text-2xl font-bold text-green-600">
-                {data.items.filter((b) => Number(b.sizeBytes) > 0 && !b.errorMessage).length}
-              </p>
-              <p className="text-xs text-muted-foreground">{t('backupPage.stats.ready')}</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-4">
-              <p className="text-2xl font-bold text-yellow-600">
-                {data.items.filter((b) => Number(b.sizeBytes) === 0 && !b.errorMessage).length}
-              </p>
-              <p className="text-xs text-muted-foreground">{t('backupPage.stats.processing')}</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-4">
-              <p className="text-2xl font-bold text-destructive">
-                {data.items.filter((b) => b.errorMessage).length}
-              </p>
-              <p className="text-xs text-muted-foreground">{t('backupPage.stats.failed')}</p>
-            </CardContent>
-          </Card>
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <Card>
+              <CardContent className="pt-4">
+                <p className="text-2xl font-bold">{backupStats?.total ?? data.total}</p>
+                <p className="text-xs text-muted-foreground">{t('backupPage.stats.total')}</p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="pt-4">
+                <p className="text-2xl font-bold text-green-600">
+                  {backupStats?.ready ??
+                    data.items.filter((b) => Number(b.sizeBytes) > 0 && !b.errorMessage).length}
+                </p>
+                <p className="text-xs text-muted-foreground">{t('backupPage.stats.ready')}</p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="pt-4">
+                <p className="text-2xl font-bold text-yellow-600">
+                  {backupStats?.processing ??
+                    data.items.filter((b) => Number(b.sizeBytes) === 0 && !b.errorMessage).length}
+                </p>
+                <p className="text-xs text-muted-foreground">{t('backupPage.stats.processing')}</p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="pt-4">
+                <p className="text-2xl font-bold text-destructive">
+                  {backupStats?.failed ?? data.items.filter((b) => b.errorMessage).length}
+                </p>
+                <p className="text-xs text-muted-foreground">{t('backupPage.stats.failed')}</p>
+              </CardContent>
+            </Card>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <Card>
+              <CardContent className="pt-4">
+                <p className="text-xs text-muted-foreground">
+                  {t('backupPage.stats.lastSuccessful', { defaultValue: 'Last successful backup' })}
+                </p>
+                {backupStats?.lastSuccessful ? (
+                  <p className="truncate font-mono text-xs" title={backupStats.lastSuccessful.filename}>
+                    {formatDateTime(backupStats.lastSuccessful.createdAt)}
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {t('backupPage.stats.noSuccessful', { defaultValue: 'None yet' })}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="space-y-1 pt-4">
+                <p className="text-xs text-muted-foreground">
+                  {t('backupPage.stats.disk', { defaultValue: 'Backups on disk' })}
+                </p>
+                <p className="font-mono text-xs">
+                  {formatBytes(backupStats?.directoryBytes ?? 0)}
+                  {backupStats?.disk
+                    ? ` · ${t('backupPage.stats.freeOf', {
+                        free: formatBytes(backupStats.disk.freeBytes),
+                        total: formatBytes(backupStats.disk.totalBytes),
+                        defaultValue: '{{free}} free of {{total}}',
+                      })}`
+                    : ''}
+                </p>
+              </CardContent>
+            </Card>
+          </div>
         </div>
       )}
+
+      {/* The restore's progress. A restore answers `202 { jobId }` and writes
+          `{ stage, percent }`; until this card existed nothing read it back. */}
+      {progressJobId ? (
+        <BackupRestoreProgress
+          jobId={progressJobId}
+          onDismiss={() => setProgressJobId(null)}
+        />
+      ) : null}
 
       {/* Settings */}
       <BackupSettings />
@@ -520,6 +648,22 @@ export default function BackupPage() {
                             disabled={Number(b.sizeBytes) === 0}
                           >
                             <Download className="h-4 w-4" />
+                          </Button>
+                        ) : null}
+                        {canCreateBackups && !b.errorMessage && Number(b.sizeBytes) > 0 ? (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            title={t('backupPage.deliverAgain', {
+                              defaultValue: 'Send to Telegram again',
+                            })}
+                            aria-label={t('backupPage.deliverAgain', {
+                              defaultValue: 'Send to Telegram again',
+                            })}
+                            onClick={() => deliverMutation.mutate(b.id)}
+                            disabled={deliverMutation.isPending}
+                          >
+                            <Send className="h-4 w-4" />
                           </Button>
                         ) : null}
                         {canRunBackups ? (

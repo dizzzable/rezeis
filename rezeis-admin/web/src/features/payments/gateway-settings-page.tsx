@@ -218,11 +218,15 @@ const GATEWAY_META: ReadonlyArray<GatewayMeta> = [
         key: 'customer',
         labelKey: 'paymentGateways.fields.customerEmail',
         placeholder: 'support@example.com',
+        // A receipt is sent only with both fields: the address alone has no rate
+        // to state, the rate alone no address to send to.
+        hintKey: 'paymentGateways.hints.customerEmail',
       },
       {
         key: 'vatCode',
         labelKey: 'paymentGateways.fields.vatCode',
         placeholder: '1',
+        hintKey: 'paymentGateways.hints.vatCode',
       },
       {
         key: 'savePaymentMethod',

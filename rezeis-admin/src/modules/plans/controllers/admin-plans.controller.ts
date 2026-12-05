@@ -16,9 +16,11 @@ import { ReorderPlansDto } from '../dto/reorder-plans.dto';
 import { UpdatePlanDto } from '../dto/update-plan.dto';
 import { AdminPlanInterface } from '../interfaces/admin-plan.interface';
 import {
+  DeletedPlanInterface,
   PlanDeleteResultInterface,
   PlanDeletionService,
   PlanReferencesResponseInterface,
+  RestoredPlanInterface,
 } from '../services/plan-deletion.service';
 import { PlanSquadPropagationStatus } from '../services/plan-squad-propagation.service';
 import { AdminPlanUpdateResultInterface, PlansAdminService } from '../services/plans-admin.service';
@@ -63,6 +65,18 @@ export class AdminPlansController {
   @Get()
   public async listPlans(): Promise<readonly AdminPlanInterface[]> {
     return this.plansAdminService.listPlans();
+  }
+
+  /**
+   * Soft-deleted plans still in the undo window — the nightly sweep removes
+   * them at 04:30 once nothing references them, and nothing in the panel used
+   * to show they existed. MOUNTED BEFORE `@Get(':planId')` for the same
+   * declaration-order reason as `unknown-squads` above.
+   */
+  @Get('deleted')
+  @RequirePermission('plans', 'delete')
+  public async listDeletedPlans(): Promise<readonly DeletedPlanInterface[]> {
+    return this.planDeletionService.listDeletedPlans();
   }
 
   @Get('options/internal-squads')
@@ -164,6 +178,25 @@ export class AdminPlansController {
     @Req() request: Request,
   ): Promise<AdminPlanInterface> {
     return this.plansAdminService.movePlan(planId, input.direction, {
+      currentAdmin,
+      requestMetadata: extractRequestMetadata(request),
+    });
+  }
+
+  /**
+   * Undoes a soft delete while the row is still there (see
+   * `PlanDeletionService.restorePlan`). The flag it was deleted with decides
+   * whether it comes back on sale; a plan that is not deleted answers 409 and
+   * a swept one 404.
+   */
+  @Post(':planId/restore')
+  @RequirePermission('plans', 'edit')
+  public async restorePlan(
+    @Param('planId') planId: string,
+    @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() request: Request,
+  ): Promise<RestoredPlanInterface> {
+    return this.planDeletionService.restorePlan(planId, {
       currentAdmin,
       requestMetadata: extractRequestMetadata(request),
     });

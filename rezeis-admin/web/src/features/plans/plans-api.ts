@@ -165,6 +165,12 @@ export const plansQueryKeys = {
   squadPropagation: (planId: string) =>
     [...plansQueryKeys.all, 'squad-propagation', planId] as const,
   /**
+   * Plans hidden by a SOFT delete, in the undo window the nightly sweep closes.
+   * Under `all`, unlike `references`: a restore or a delete invalidates `all`
+   * and this list is exactly what the operator looks at afterwards.
+   */
+  deleted: () => [...plansQueryKeys.all, 'deleted'] as const,
+  /**
    * What still uses one plan, read by the delete dialog.
    *
    * DELIBERATELY NOT under `all`. A successful delete invalidates `all` while
@@ -352,6 +358,60 @@ export async function fetchPlanReferences(
 export async function deletePlan(planId: string): Promise<PlanDeleteResult> {
   const response = await api.delete<PlanDeleteResult>(`/admin/plans/${encodeURIComponent(planId)}`)
   return response.data
+}
+
+// ── The undo window ─────────────────────────────────────────────────────────
+
+/**
+ * A plan hidden by the soft half of `deletePlan`: something still referenced it
+ * (an invoice, a promocode, a subscription snapshot), so the row stayed with
+ * `deletedAt` stamped and every listing filtered it out. `RetiredPlanSweeper`
+ * removes it at 04:30 once nothing does — the window in which «Восстановить»
+ * still has a row to restore.
+ */
+export interface DeletedPlan {
+  readonly id: string
+  readonly name: string
+  readonly deletedAt: string
+  /** Whether it was ON SALE when deleted; a restore returns it on sale if so. */
+  readonly deletedWhileOnSale: boolean
+  readonly isArchived: boolean
+}
+
+function isDeletedPlan(value: unknown): value is DeletedPlan {
+  if (typeof value !== 'object' || value === null) return false
+  const row = value as Record<string, unknown>
+  return (
+    typeof row.id === 'string' &&
+    typeof row.name === 'string' &&
+    typeof row.deletedAt === 'string' &&
+    typeof row.deletedWhileOnSale === 'boolean' &&
+    typeof row.isArchived === 'boolean'
+  )
+}
+
+/** `GET /admin/plans/deleted` — rows a mistake can still be undone on. */
+export async function fetchDeletedPlans(signal?: AbortSignal): Promise<readonly DeletedPlan[]> {
+  const response = await api.get('/admin/plans/deleted', { signal })
+  const body: unknown = response.data
+  if (!Array.isArray(body)) throw new Error('errors.unexpectedResponsePayload')
+  return body.filter(isDeletedPlan)
+}
+
+/** `POST /admin/plans/:planId/restore` — clears `deletedAt` and re-lists it. */
+export async function restorePlan(planId: string): Promise<void> {
+  await api.post(`/admin/plans/${encodeURIComponent(planId)}/restore`, undefined, {
+    timeout: PLAN_SAVE_TIMEOUT_MS,
+  })
+}
+
+export function useDeletedPlans(): UseQueryResult<readonly DeletedPlan[]> {
+  return useQuery({
+    queryKey: plansQueryKeys.deleted(),
+    queryFn: ({ signal }) => fetchDeletedPlans(signal),
+    // Cheap, and the answer changes the moment the sweep runs.
+    staleTime: 60_000,
+  })
 }
 
 // ── queryOptions builder ────────────────────────────────────────────────────

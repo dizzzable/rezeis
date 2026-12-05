@@ -32,7 +32,6 @@ const EXPECTED_TOP_LEVEL_KEYS = [
   'customEmojis',
   'features',
   'menuButton',
-  'menuTextCustomEmojiIds',
   'profile',
   'screens',
   'screensVersion',
@@ -176,6 +175,63 @@ describe('internal bot-config contract (byte-parity)', () => {
     assert.equal(payload.screensVersion, 'flow-1:3:PUBLISHED');
   });
 
+  it('delivers every screen banner kind the panel can save: photo, animation (GIF), video', async () => {
+    // The owner's rule (05.12.2026): the bot supports GIF, video and photo, on
+    // screens as well as in broadcasts. The panel saves these three
+    // (`SCREEN_BANNER_MEDIA_TYPES`, `detectScreenMedia`); this asserts the bot
+    // gets each one in its own payload, with the URL.
+    const screenshot = (
+      id: string,
+      shortId: string,
+      mediaType: BotFlowMediaType,
+      mediaUrl: string,
+    ) => ({
+      id,
+      shortId,
+      name: shortId,
+      textRu: '',
+      textEn: '',
+      parseMode: BotFlowParseMode.HTML,
+      mediaType,
+      mediaFileId: null,
+      mediaUrl,
+      isRoot: false,
+      buttons: [],
+    });
+    const flow = {
+      id: 'flow-media',
+      version: 4,
+      status: BotFlowStatus.PUBLISHED,
+      screens: [
+        screenshot('s-photo', 'photo', BotFlowMediaType.PHOTO, '/uploads/bot-flow/photo.png'),
+        screenshot('s-gif', 'gif', BotFlowMediaType.ANIMATION, '/uploads/bot-flow/gif.gif'),
+        screenshot('s-video', 'video', BotFlowMediaType.VIDEO, '/uploads/bot-flow/video.mp4'),
+      ],
+    };
+    const service = new InternalBotConfigService(
+      {
+        settings: { findFirst: () => Promise.resolve(null) },
+        botButton: { count: async () => 0 },
+        botEmoji: { findUnique: async () => null },
+        botText: { findUnique: async () => null },
+      } as never,
+      { listAll: async () => [] } as never,
+      { listAll: async () => [] } as never,
+      { listAll: async () => [] } as never,
+      { getActive: async () => flow } as never,
+    );
+
+    const payload = await service.getConfig();
+    assert.deepStrictEqual(
+      payload.screens.map((screen) => ({ mediaType: screen.mediaType, mediaUrl: screen.mediaUrl })),
+      [
+        { mediaType: 'photo', mediaUrl: '/uploads/bot-flow/photo.png' },
+        { mediaType: 'animation', mediaUrl: '/uploads/bot-flow/gif.gif' },
+        { mediaType: 'video', mediaUrl: '/uploads/bot-flow/video.mp4' },
+      ],
+    );
+  });
+
   it('projects the @en text sibling into a `.en` translation key', async () => {
     const { service } = buildService();
     const payload = await service.getConfig();
@@ -193,8 +249,10 @@ describe('internal bot-config contract (byte-parity)', () => {
       unicode: '✨',
       tgEmojiId: '111222333',
     });
-    // menuTextCustomEmojiIds is the premium-id projection of botEmojis.
-    assert.equal(payload.menuTextCustomEmojiIds[emoji.key], '111222333');
+    // The flat `menuTextCustomEmojiIds` projection was removed on 06.12.2026:
+    // nothing in reiwa read it, and `botEmojis` already carries the same id
+    // (completeness `cabinet-bot` C2).
+    assert.equal('menuTextCustomEmojiIds' in payload, false);
   });
 
   it('keeps visual + features + customEmojis defaults stable', async () => {
@@ -202,13 +260,11 @@ describe('internal bot-config contract (byte-parity)', () => {
     const payload = await service.getConfig();
     assert.equal(payload.botEmojiOwnerHasPremium, true);
     assert.deepStrictEqual(payload.customEmojis, {});
+    // Only the flags reiwa reads are in the payload; the four constants nobody
+    // read were removed on 06.12.2026 (completeness `cabinet-bot` C2).
     assert.deepStrictEqual(Object.keys(payload.features).sort(), [
-      'activityFeedEnabled',
       'miniAppEnabled',
-      'partnersEnabled',
-      'promoCodesEnabled',
       'referralsEnabled',
-      'trialEnabled',
     ]);
     // The visual block was NOT pinned by key before, which is how two dead
     // fields (`botDescription`, `channelUsername`) survived unread in it for as
@@ -261,10 +317,8 @@ describe('operator-managed bot settings', () => {
     // Case-insensitive: the switch writes lowercase, but a row edited by hand
     // through the texts table can carry anything.
     assert.equal(payload.features.miniAppEnabled, false);
-    // The four flags reiwa never reads stay on their constants. No row moves
-    // them, because no control should ever be built for them.
-    assert.equal(payload.features.promoCodesEnabled, true);
-    assert.equal(payload.features.partnersEnabled, false);
+    // The four dead flags are gone from the payload entirely (06.12.2026).
+    assert.deepEqual(Object.keys(payload.features).sort(), ['miniAppEnabled', 'referralsEnabled']);
   });
 
   it('ignores a value that is neither true nor false', async () => {

@@ -19,6 +19,7 @@ import { toast } from 'sonner'
 import {
   AtSign,
   CalendarClock,
+  Globe,
   Hash,
   KeyRound,
   Loader2,
@@ -264,6 +265,13 @@ function UserSummaryPanel({
       <div className="sm:col-span-3">
         <UserLiveSessions uuid={user.uuid} />
       </div>
+      {/* C2 — «что видит подписчик»: the SAME service the cabinet's globe reads,
+          addressed by the panel id this card already carries. */}
+      {user.panelId !== null ? (
+        <div className="sm:col-span-3">
+          <SubscriberServersPreview panelId={String(user.panelId)} />
+        </div>
+      ) : null}
       <div className="sm:col-span-3">
         <RevokeSubscriptionAction
           panelId={user.panelId !== null ? String(user.panelId) : user.uuid}
@@ -271,6 +279,82 @@ function UserSummaryPanel({
           onRevoked={onRevoked}
         />
       </div>
+    </div>
+  )
+}
+
+/**
+ * C2 — «что видит подписчик»: the servers behind this profile's subscription,
+ * exactly as the cabinet's globe draws them.
+ *
+ * The data comes from the SAME `SubscriberServersService` the subscriber route
+ * calls, so the operator and the customer can never be told different lists.
+ * The response is deliberately narrow — a place, a state, an uptime and a
+ * recommendation — never a host address.
+ */
+function SubscriberServersPreview({ panelId }: { readonly panelId: string }) {
+  const { t } = useTranslation()
+  const { data, isLoading } = useQuery({
+    queryKey: KEYS.subscriberServers(panelId),
+    queryFn: () => remnawaveApi.getSubscriberServers(panelId),
+  })
+  const servers = data?.servers ?? []
+
+  return (
+    <div className="border-t border-border/60 pt-3">
+      <p className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+        <Globe className="h-3.5 w-3.5" aria-hidden />
+        {t('remnaWavePage.servers.preview.title')}
+      </p>
+      {isLoading ? (
+        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden />
+      ) : servers.length === 0 ? (
+        <p className="text-xs text-muted-foreground">{t('remnaWavePage.servers.preview.empty')}</p>
+      ) : (
+        <ul className="space-y-1">
+          {servers.map((server) =>
+            server.kind === 'separator' ? (
+              <li
+                key={server.id}
+                className="pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
+              >
+                {server.name}
+              </li>
+            ) : (
+              <li key={server.id} className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="min-w-0 flex-1 truncate">{server.name}</span>
+                {server.description !== null ? (
+                  <Badge variant="outline" className="px-1.5 text-[10px] font-normal">
+                    {server.description}
+                  </Badge>
+                ) : null}
+                <Badge
+                  variant={
+                    server.status === 'online'
+                      ? 'success'
+                      : server.status === 'offline'
+                        ? 'destructive'
+                        : 'outline'
+                  }
+                  className="px-1.5 text-[10px] font-normal"
+                >
+                  {t(`remnaWavePage.servers.status.${server.status}`)}
+                </Badge>
+                {server.usersOnline !== null ? (
+                  <span className="text-xs tabular-nums text-muted-foreground">
+                    {t('remnaWavePage.servers.preview.online', { count: server.usersOnline })}
+                  </span>
+                ) : null}
+                {data?.recommendedServerId === server.id ? (
+                  <Badge variant="secondary" className="px-1.5 text-[10px] font-normal">
+                    {t('remnaWavePage.servers.preview.recommended')}
+                  </Badge>
+                ) : null}
+              </li>
+            ),
+          )}
+        </ul>
+      )}
     </div>
   )
 }

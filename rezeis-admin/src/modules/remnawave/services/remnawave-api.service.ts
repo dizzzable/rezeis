@@ -80,6 +80,7 @@ import { withHwidApps } from './remnawave-hwid-stats-mapper';
 import { RemnawaveHwidStatsInterface } from '../interfaces/remnawave-hwid-stats.interface';
 import { RemnawaveConfigProfileInterface } from '../interfaces/remnawave-config-profile.interface';
 import {
+  RemnawaveConnectionFactsInterface,
   RemnawaveHealthInterface,
   RemnawaveHwidTopUserInterface,
   RemnawaveInfraBillRecordInterface,
@@ -1104,6 +1105,26 @@ export const LIVE_SESSION_NAME_LIMIT = 50;
  * Checked before the request so a typo is a named refusal, not a panel 400.
  */
 const HOST_TAG_PATTERN = /^[A-Z0-9_:]{1,36}$/;
+
+/**
+ * The name alphabet the panel's catalog commands accept — profiles, page
+ * configs, internal and external squads all declare the same 2..30 characters
+ * of letters, digits, underscores, dashes and spaces. Checked before the
+ * request so a typo is a named refusal instead of a panel 400 that the
+ * transport reports as "integration unavailable".
+ */
+const CATALOG_NAME_PATTERN = /^[A-Za-z0-9_\s-]{2,30}$/;
+
+/** Snippets and templates allow `/` as a path separator, up to 255 characters. */
+const SNIPPET_NAME_PATTERN = /^[A-Za-z0-9_ -]+(\/[A-Za-z0-9_ -]+)*$/;
+
+/** The shape every uuids on this panel has — checked before it goes into a path. */
+const PANEL_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A JSON object, as the config-profile and page-config write bodies require. */
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 @Injectable()
 export class RemnawaveApiService {
@@ -3213,6 +3234,454 @@ export class RemnawaveApiService {
     } catch {
       return [];
     }
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  CATALOG WRITES (A1) — profiles, snippets, page configs, templates
+  // ═══════════════════════════════════════════════════════════════════════════
+  //
+  // Every method here is a deliberate operator action behind
+  // `remnawave:edit`; none of them is called by a sync job. The panels in the
+  // fleet serve these commands from 3.2 on (snippet SYNC from 3.2.3 — see
+  // `supportsSnippetSync`), and the 2.x refusal is the same one every other
+  // write meets.
+  //
+  // WHAT IS VALIDATED HERE, AND WHY. The catalog name alphabet and the uuid
+  // shape are the panel's own; checking them first turns a typo into a named
+  // 400 instead of a panel rejection that the transport maps to "integration
+  // unavailable". The opaque blobs (`config`, `snippet` entries) are only
+  // checked to be the JSON type the vendor schema declares — the panel owns
+  // their meaning.
+
+  /** `POST /api/snippets/` — create one reusable snippet. */
+  public async createSnippet(name: unknown, snippet: unknown): Promise<void> {
+    await this.requestJsonWithBody('post', PANEL_ROUTES.snippets, {
+      name: this.assertSnippetName(name),
+      snippet: this.assertSnippetEntries(snippet),
+    });
+  }
+
+  /**
+   * `PATCH /api/snippets/` — replace one snippet's entries. The name is the
+   * record's ONLY identity upstream; there is no uuid to address it by, so a
+   * rename is a delete + create rather than a PATCH.
+   */
+  public async updateSnippet(name: unknown, snippet: unknown): Promise<void> {
+    await this.requestJsonWithBody('patch', PANEL_ROUTES.snippets, {
+      name: this.assertSnippetName(name),
+      snippet: this.assertSnippetEntries(snippet),
+    });
+  }
+
+  /** `DELETE /api/snippets/` — the name travels in the BODY. */
+  public async deleteSnippet(name: unknown): Promise<void> {
+    await this.requestJsonWithBody('delete', PANEL_ROUTES.snippets, {
+      name: this.assertSnippetName(name),
+    });
+  }
+
+  /**
+   * `POST /api/snippets/actions/sync` — push one snippet into every config
+   * profile that references it. Served from panel 3.2.3 on; the controller
+   * checks `supportsSnippetSync` before calling, because the version reader
+   * depends on this adapter and a check here would be a circular dependency.
+   */
+  public async syncSnippets(): Promise<void> {
+    await this.requestJsonWithBody('post', PANEL_ROUTES.snippetSync, {});
+  }
+
+  /** `POST /api/config-profiles/` — create a profile with an opaque xray config. */
+  public async createConfigProfile(name: unknown, config: unknown): Promise<void> {
+    if (!isJsonObject(config)) {
+      throw new BadRequestException('config must be a JSON object');
+    }
+    await this.requestJsonWithBody('post', PANEL_ROUTES.configProfiles, {
+      name: this.assertCatalogName(name, 'profile name'),
+      config,
+    });
+  }
+
+  /**
+   * `PATCH /api/config-profiles/` — rename a profile and/or replace its config.
+   * Both fields are optional upstream; a body with neither is refused here
+   * rather than sent as a no-op the panel has to answer.
+   */
+  public async updateConfigProfile(
+    uuid: unknown,
+    patch: { readonly name?: unknown; readonly config?: unknown },
+  ): Promise<void> {
+    const body: Record<string, unknown> = { uuid: this.assertPanelUuid(uuid, 'profile uuid') };
+    if (patch.name !== undefined) body['name'] = this.assertCatalogName(patch.name, 'profile name');
+    if (patch.config !== undefined) {
+      if (!isJsonObject(patch.config)) throw new BadRequestException('config must be a JSON object');
+      body['config'] = patch.config;
+    }
+    if (Object.keys(body).length === 1) {
+      throw new BadRequestException('nothing to update: name or config is required');
+    }
+    await this.requestJsonWithBody('patch', PANEL_ROUTES.configProfiles, body);
+  }
+
+  /** `DELETE /api/config-profiles/{uuid}`. */
+  public async deleteConfigProfile(uuid: unknown): Promise<void> {
+    await this.requestJsonWithBody(
+      'delete',
+      PANEL_ROUTES.configProfile(this.assertPanelUuid(uuid, 'profile uuid')),
+      {},
+    );
+  }
+
+  /** `POST /api/subscription-page-configs/` — a new public landing page. */
+  public async createSubscriptionPageConfig(name: unknown): Promise<void> {
+    await this.requestJsonWithBody('post', PANEL_ROUTES.subscriptionPageConfigs, {
+      name: this.assertCatalogName(name, 'page name'),
+    });
+  }
+
+  /**
+   * `PATCH /api/subscription-page-configs/` — rename a page and/or replace its
+   * opaque `config`. The page's `config` is `unknown` in the vendor schema — the
+   * panel does not describe it — so it is passed through untouched.
+   */
+  public async updateSubscriptionPageConfig(
+    uuid: unknown,
+    patch: { readonly name?: unknown; readonly config?: unknown },
+  ): Promise<void> {
+    const body: Record<string, unknown> = { uuid: this.assertPanelUuid(uuid, 'page uuid') };
+    if (patch.name !== undefined) body['name'] = this.assertCatalogName(patch.name, 'page name');
+    if (patch.config !== undefined) body['config'] = patch.config;
+    if (Object.keys(body).length === 1) {
+      throw new BadRequestException('nothing to update: name or config is required');
+    }
+    await this.requestJsonWithBody('patch', PANEL_ROUTES.subscriptionPageConfigs, body);
+  }
+
+  /** `DELETE /api/subscription-page-configs/{uuid}`. */
+  public async deleteSubscriptionPageConfig(uuid: unknown): Promise<void> {
+    await this.requestJsonWithBody(
+      'delete',
+      PANEL_ROUTES.subscriptionPageConfig(this.assertPanelUuid(uuid, 'page uuid')),
+      {},
+    );
+  }
+
+  /**
+   * `PATCH /api/subscription-templates/` — rename a template. The template
+   * BODY (JSON/YAML) is deliberately not editable from the panel: it is the
+   * rendering contract of every client app, and the vendor schema declares it
+   * as an encoded blob a panel operator edits in its own editor.
+   */
+  public async renameSubscriptionTemplate(uuid: unknown, name: unknown): Promise<void> {
+    await this.requestJsonWithBody('patch', PANEL_ROUTES.subscriptionTemplates, {
+      uuid: this.assertPanelUuid(uuid, 'template uuid'),
+      name: this.assertSnippetName(name),
+    });
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  INFRASTRUCTURE WRITES (D4) — nodes, hosts, squads
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /** `POST /api/nodes/` — create a node bound to one config profile. */
+  public async createNode(input: {
+    readonly name: unknown;
+    readonly address: unknown;
+    readonly port?: unknown;
+    readonly countryCode?: unknown;
+    readonly configProfileUuid: unknown;
+    readonly activeInbounds?: unknown;
+    readonly tags?: unknown;
+    readonly note?: unknown;
+  }): Promise<void> {
+    const body: Record<string, unknown> = {
+      name: this.assertNodeName(input.name),
+      address: this.assertNodeAddress(input.address),
+      countryCode: this.assertCountryCode(input.countryCode),
+      configProfile: {
+        activeConfigProfileUuid: this.assertPanelUuid(input.configProfileUuid, 'config profile uuid'),
+        activeInbounds: this.assertInboundUuids(input.activeInbounds),
+      },
+    };
+    if (input.port !== undefined) body['port'] = this.assertPort(input.port);
+    if (input.tags !== undefined) body['tags'] = this.assertHostTags(input.tags, false);
+    if (input.note !== undefined) body['note'] = this.assertNote(input.note, false);
+    await this.requestJsonWithBody('post', PANEL_ROUTES.nodes, body);
+  }
+
+  /**
+   * `PATCH /api/nodes/` — edit what an operator may safely edit from here:
+   * name, address, port, country, tags, note and the active config profile.
+   * Secrets (the node's key material) are not touched.
+   */
+  public async updateNode(
+    uuid: unknown,
+    patch: {
+      readonly name?: unknown;
+      readonly address?: unknown;
+      readonly port?: unknown;
+      readonly countryCode?: unknown;
+      readonly tags?: unknown;
+      readonly note?: unknown;
+      readonly configProfileUuid?: unknown;
+      readonly activeInbounds?: unknown;
+    },
+  ): Promise<void> {
+    const body: Record<string, unknown> = { uuid: this.assertPanelUuid(uuid, 'node uuid') };
+    if (patch.name !== undefined) body['name'] = this.assertNodeName(patch.name);
+    if (patch.address !== undefined) body['address'] = this.assertNodeAddress(patch.address);
+    if (patch.port !== undefined) body['port'] = this.assertPort(patch.port);
+    if (patch.countryCode !== undefined) body['countryCode'] = this.assertCountryCode(patch.countryCode);
+    if (patch.tags !== undefined) body['tags'] = this.assertHostTags(patch.tags, false);
+    if (patch.note !== undefined) body['note'] = this.assertNote(patch.note, true);
+    if (patch.configProfileUuid !== undefined) {
+      body['configProfile'] = {
+        activeConfigProfileUuid: this.assertPanelUuid(patch.configProfileUuid, 'config profile uuid'),
+        activeInbounds: this.assertInboundUuids(patch.activeInbounds),
+      };
+    }
+    if (Object.keys(body).length === 1) {
+      throw new BadRequestException('nothing to update');
+    }
+    await this.requestJsonWithBody('patch', PANEL_ROUTES.nodes, body);
+  }
+
+  /** `DELETE /api/nodes/{uuid}`. */
+  public async deleteNode(uuid: unknown): Promise<void> {
+    await this.requestJsonWithBody(
+      'delete',
+      PANEL_ROUTES.node(this.assertPanelUuid(uuid, 'node uuid')),
+      {},
+    );
+  }
+
+  /** `POST /api/hosts/` — create a host on one inbound. */
+  public async createHost(input: {
+    readonly remark: unknown;
+    readonly address: unknown;
+    readonly port: unknown;
+    readonly configProfileUuid: unknown;
+    readonly configProfileInboundUuid: unknown;
+    readonly tags?: unknown;
+    readonly nodes?: unknown;
+    readonly isHidden?: unknown;
+  }): Promise<void> {
+    const body: Record<string, unknown> = {
+      inbound: {
+        configProfileUuid: this.assertPanelUuid(input.configProfileUuid, 'config profile uuid'),
+        configProfileInboundUuid: this.assertPanelUuid(
+          input.configProfileInboundUuid,
+          'config profile inbound uuid',
+        ),
+      },
+      remark: this.assertHostRemark(input.remark),
+      address: this.assertNodeAddress(input.address),
+      port: this.assertPort(input.port),
+    };
+    if (input.tags !== undefined) body['tags'] = this.assertHostTags(input.tags, false);
+    if (input.nodes !== undefined) body['nodes'] = this.assertUuidList(input.nodes, 'node uuid');
+    if (input.isHidden !== undefined) body['isHidden'] = input.isHidden === true;
+    await this.requestJsonWithBody('post', PANEL_ROUTES.hosts, body);
+  }
+
+  /** `PATCH /api/hosts/` — edit the fields a host row shows; `tags` replaces the whole list. */
+  public async updateHost(
+    uuid: unknown,
+    patch: {
+      readonly remark?: unknown;
+      readonly address?: unknown;
+      readonly port?: unknown;
+      readonly tags?: unknown;
+      readonly isDisabled?: unknown;
+      readonly isHidden?: unknown;
+    },
+  ): Promise<void> {
+    const body: Record<string, unknown> = { uuid: this.assertPanelUuid(uuid, 'host uuid') };
+    if (patch.remark !== undefined) body['remark'] = this.assertHostRemark(patch.remark);
+    if (patch.address !== undefined) body['address'] = this.assertNodeAddress(patch.address);
+    if (patch.port !== undefined) body['port'] = this.assertPort(patch.port);
+    if (patch.tags !== undefined) body['tags'] = this.assertHostTags(patch.tags, true);
+    if (patch.isDisabled !== undefined) body['isDisabled'] = patch.isDisabled === true;
+    if (patch.isHidden !== undefined) body['isHidden'] = patch.isHidden === true;
+    if (Object.keys(body).length === 1) {
+      throw new BadRequestException('nothing to update');
+    }
+    await this.requestJsonWithBody('patch', PANEL_ROUTES.hosts, body);
+  }
+
+  /** `DELETE /api/hosts/{uuid}`. */
+  public async deleteHost(uuid: unknown): Promise<void> {
+    await this.requestJsonWithBody(
+      'delete',
+      PANEL_ROUTES.host(this.assertPanelUuid(uuid, 'host uuid')),
+      {},
+    );
+  }
+
+  /** `POST /api/internal-squads/` — a named set of inbounds. */
+  public async createInternalSquad(name: unknown, inbounds: unknown): Promise<void> {
+    await this.requestJsonWithBody('post', PANEL_ROUTES.internalSquads, {
+      name: this.assertCatalogName(name, 'squad name'),
+      inbounds: this.assertInboundUuids(inbounds),
+    });
+  }
+
+  /** `PATCH /api/internal-squads/` — rename and/or replace the inbounds. */
+  public async updateInternalSquad(
+    uuid: unknown,
+    patch: { readonly name?: unknown; readonly inbounds?: unknown },
+  ): Promise<void> {
+    const body: Record<string, unknown> = { uuid: this.assertPanelUuid(uuid, 'squad uuid') };
+    if (patch.name !== undefined) body['name'] = this.assertCatalogName(patch.name, 'squad name');
+    if (patch.inbounds !== undefined) body['inbounds'] = this.assertInboundUuids(patch.inbounds);
+    if (Object.keys(body).length === 1) {
+      throw new BadRequestException('nothing to update');
+    }
+    await this.requestJsonWithBody('patch', PANEL_ROUTES.internalSquads, body);
+  }
+
+  /** `DELETE /api/internal-squads/{uuid}`. */
+  public async deleteInternalSquad(uuid: unknown): Promise<void> {
+    await this.requestJsonWithBody(
+      'delete',
+      PANEL_ROUTES.internalSquad(this.assertPanelUuid(uuid, 'squad uuid')),
+      {},
+    );
+  }
+
+  /** `POST /api/external-squads/` — a new external squad (named only). */
+  public async createExternalSquad(name: unknown): Promise<void> {
+    await this.requestJsonWithBody('post', PANEL_ROUTES.externalSquads, {
+      name: this.assertCatalogName(name, 'squad name'),
+    });
+  }
+
+  /** `PATCH /api/external-squads/` — rename an external squad. */
+  public async renameExternalSquad(uuid: unknown, name: unknown): Promise<void> {
+    await this.requestJsonWithBody('patch', PANEL_ROUTES.externalSquads, {
+      uuid: this.assertPanelUuid(uuid, 'squad uuid'),
+      name: this.assertCatalogName(name, 'squad name'),
+    });
+  }
+
+  /** `DELETE /api/external-squads/{uuid}`. */
+  public async deleteExternalSquad(uuid: unknown): Promise<void> {
+    await this.requestJsonWithBody(
+      'delete',
+      PANEL_ROUTES.externalSquad(this.assertPanelUuid(uuid, 'squad uuid')),
+      {},
+    );
+  }
+
+  // ── Write-input checks ────────────────────────────────────────────────────
+
+  private assertPanelUuid(value: unknown, what: string): string {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (!PANEL_UUID_PATTERN.test(text)) {
+      throw new BadRequestException(`${what} must be a uuid`);
+    }
+    return text;
+  }
+
+  private assertCatalogName(value: unknown, what: string): string {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (!CATALOG_NAME_PATTERN.test(text)) {
+      throw new BadRequestException(
+        `${what} must be 2-30 characters: letters, digits, underscores, dashes and spaces`,
+      );
+    }
+    return text;
+  }
+
+  private assertSnippetName(value: unknown): string {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (text.length < 2 || text.length > 255 || !SNIPPET_NAME_PATTERN.test(text)) {
+      throw new BadRequestException(
+        'name must be 2-255 characters: letters, digits, underscores, spaces and slashes',
+      );
+    }
+    return text;
+  }
+
+  private assertSnippetEntries(value: unknown): Array<Record<string, unknown>> {
+    if (!Array.isArray(value) || !value.every(isJsonObject)) {
+      throw new BadRequestException('snippet must be an array of JSON objects');
+    }
+    return value;
+  }
+
+  private assertNodeName(value: unknown): string {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (text.length < 3 || text.length > 30) {
+      throw new BadRequestException('node name must be 3-30 characters');
+    }
+    return text;
+  }
+
+  private assertNodeAddress(value: unknown): string {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (text.length < 2) throw new BadRequestException('address is required');
+    return text;
+  }
+
+  private assertHostRemark(value: unknown): string {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (text.length < 1 || text.length > 100) {
+      throw new BadRequestException('host remark must be 1-100 characters');
+    }
+    return text;
+  }
+
+  private assertPort(value: unknown): number {
+    const port = typeof value === 'number' ? value : Number.parseInt(String(value ?? ''), 10);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new BadRequestException('port must be an integer between 1 and 65535');
+    }
+    return port;
+  }
+
+  private assertCountryCode(value: unknown): string {
+    if (value === undefined) return 'XX';
+    const text = typeof value === 'string' ? value.trim().toUpperCase() : '';
+    if (!/^[A-Z]{2}$/.test(text)) {
+      throw new BadRequestException('countryCode must be a two-letter ISO code');
+    }
+    return text;
+  }
+
+  private assertNote(value: unknown, nullable: boolean): string | null {
+    if (value === null && nullable) return null;
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (text.length > 255) throw new BadRequestException('note must be at most 255 characters');
+    return text;
+  }
+
+  /**
+   * A host/node tag list, as `PATCH /api/hosts/` takes it: the WHOLE list, at
+   * most ten uppercase tags. An empty list is allowed — it CLEARS the tags,
+   * which is why the caller must distinguish "not provided" from `[]`.
+   */
+  private assertHostTags(value: unknown, allowEmpty: boolean): string[] {
+    if (!Array.isArray(value)) throw new BadRequestException('tags must be an array');
+    if (!allowEmpty && value.length === 0) return [];
+    if (value.length > 10) throw new BadRequestException('a host may carry at most 10 tags');
+    return value.map((entry) => {
+      const tag = typeof entry === 'string' ? entry.trim() : '';
+      if (!HOST_TAG_PATTERN.test(tag)) {
+        throw new BadRequestException(
+          'A tag may only contain A-Z, 0-9, underscores and colons, at most 36 characters',
+        );
+      }
+      return tag;
+    });
+  }
+
+  private assertInboundUuids(value: unknown): string[] {
+    return this.assertUuidList(value, 'inbound uuid');
+  }
+
+  private assertUuidList(value: unknown, what: string): string[] {
+    if (!Array.isArray(value)) throw new BadRequestException(`${what}s must be an array`);
+    return value.map((entry) => this.assertPanelUuid(entry, what));
   }
 
   // ═══════════════════════════════════════════════════════════════════════════

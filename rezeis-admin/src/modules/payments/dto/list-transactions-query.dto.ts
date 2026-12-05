@@ -173,6 +173,29 @@ export class ListTransactionsQueryDto {
   @IsBoolean()
   public needsReview?: boolean;
 
+  /**
+   * Only the checkouts that hang: still PENDING an hour after they started, for
+   * a sum above zero, which is the counter «Зависшие оплаты» on the analytics
+   * tab. The rule is `stuck-pending.util.ts`, read by the counter and this
+   * filter both — the number and the list behind it must select the same rows.
+   */
+  @IsOptional()
+  @FlagFromQuery()
+  @IsBoolean()
+  public stuckPending?: boolean;
+
+  /**
+   * Only the transactions a payment system owes this panel a callback about and
+   * never called it: `gateway_id` set, not imported, and no inbox row with this
+   * `payment_id`. The counter «Транзакции без вебхука» on the analytics tab is
+   * the same rule within its window; this filter is the whole ledger, because a
+   * gap that old is exactly what an operator is looking for.
+   */
+  @IsOptional()
+  @FlagFromQuery()
+  @IsBoolean()
+  public missingWebhook?: boolean;
+
   @IsOptional()
   @Type((): NumberConstructor => Number)
   @IsInt()

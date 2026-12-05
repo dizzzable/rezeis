@@ -19,6 +19,7 @@ interface CreateButtonInput {
 
 interface UpdateButtonInput {
   readonly id: string;
+  readonly buttonId?: string;
   readonly label?: string;
   readonly style?: BotButtonStyle;
   readonly iconCustomEmojiId?: string | null;
@@ -135,6 +136,18 @@ export class BotButtonsService {
       throw new NotFoundException('Bot button not found');
     }
     const data: Prisma.BotButtonUpdateInput = {};
+    if (input.buttonId !== undefined && input.buttonId !== existing.buttonId) {
+      if (!BUTTON_ID_REGEX.test(input.buttonId)) {
+        throw new BadRequestException('buttonId must be alphanumeric (._- allowed)');
+      }
+      const clash = await this.prismaService.botButton.findUnique({
+        where: { buttonId: input.buttonId },
+      });
+      if (clash !== null) {
+        throw new BadRequestException(`Button with id "${input.buttonId}" already exists`);
+      }
+      data.buttonId = input.buttonId;
+    }
     if (input.label !== undefined) data.label = input.label;
     if (input.style !== undefined) data.style = input.style;
     if (input.iconCustomEmojiId !== undefined) {

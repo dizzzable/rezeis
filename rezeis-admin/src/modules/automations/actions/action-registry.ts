@@ -461,7 +461,7 @@ export class AutomationActionRegistry {
   private async blockUser(
     action: AutomationActionDefinition,
     context: AutomationActionContext,
-  ): Promise<string> {
+  ): Promise<string | ActionHandlerOutcome> {
     const userId = resolveTriggerUserId(action.params, context.triggerData);
     if (!userId) throw new Error('block_user requires `userId` or trigger data with `userId`');
 
@@ -489,7 +489,20 @@ export class AutomationActionRegistry {
       select: { isBlocked: true },
     });
     if (target?.isBlocked === true) {
-      return `user ${userId} is already blocked; the rule stood down`;
+      // ── STANDING DOWN IS NOT AN ACT ────────────────────────────────────────
+      //
+      // It used to answer a plain string, which `execute()` grades as SUCCESS —
+      // so a nightly rule whose block did nothing was recorded green and
+      // `runCount` moved, while the very next `show_hint` in the same run
+      // answered `actionSkipped` for the same shape of "nothing to do". The skip
+      // carries the reason as a code the run log and the toast word in the
+      // operator's language (`run-result-copy.ts`); the sentence stays as it was
+      // for an older client and for the logs.
+      return actionSkipped(
+        `user ${userId} is already blocked; the rule stood down`,
+        'block_user_already_blocked',
+        { userId },
+      );
     }
     // No admin id: a rule is not a person. The cascade records the origin
     // account on every row it writes, so an operator can still see where an

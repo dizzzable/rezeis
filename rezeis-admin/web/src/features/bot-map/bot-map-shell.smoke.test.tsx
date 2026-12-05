@@ -1,6 +1,8 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 
+import { api } from '@/lib/api'
 import { loadFeatureBundle } from '@/i18n/i18n'
 import { renderWithProviders } from '@/test/test-utils'
 
@@ -71,5 +73,57 @@ describe('BotMapShell', () => {
     expect(screen.getAllByText('Main menu').length).toBeGreaterThan(0)
     expect(screen.queryByText('Reply')).toBeNull()
     expect(screen.getAllByText('Продление').length).toBeGreaterThan(0)
+  })
+
+  it('says that the map shows the draft while the bot serves the published version', () => {
+    renderWithProviders(
+      <BotMapShell
+        payload={{
+          ...PAYLOAD,
+          meta: {
+            flowStatus: 'DRAFT',
+            deliveredFlowStatus: 'PUBLISHED',
+            draftVersion: 4,
+            deliveredVersion: 3,
+            composedAt: new Date().toISOString(),
+          },
+        }}
+        isFetching={false}
+        onRefresh={() => undefined}
+      />,
+    )
+
+    expect(screen.getByText(/Showing draft v4/)).toBeInTheDocument()
+    expect(screen.getByText(/the bot serves published v3/)).toBeInTheDocument()
+  })
+
+  it('shows what each cabinet process holds, not only the two-minute failure card', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        checkedAt: new Date().toISOString(),
+        groups: [
+          {
+            key: 'botConfig',
+            current: 'v2',
+            consumers: [
+              { consumer: 'api', held: 'v2', reportedAt: Date.now() - 5_000, fresh: true, delivered: true },
+              { consumer: 'bot', held: 'v1', reportedAt: Date.now() - 5_000, fresh: true, delivered: false },
+            ],
+          },
+        ],
+      },
+    })
+    renderWithProviders(
+      <BotMapShell payload={PAYLOAD} isFetching={false} onRefresh={() => undefined} />,
+    )
+
+    await user.click(screen.getByRole('button', { name: /Config delivery/i }))
+
+    expect(await screen.findByText('bot settings')).toBeInTheDocument()
+    expect(screen.getByText('cabinet site')).toBeInTheDocument()
+    expect(screen.getByText('current version')).toBeInTheDocument()
+    expect(screen.getByText('holds an older version')).toBeInTheDocument()
+    expect(api.get).toHaveBeenCalledWith('/admin/bot-config/delivery')
   })
 })

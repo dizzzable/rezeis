@@ -14,6 +14,9 @@ import { formatDateTime } from '@/lib/utils'
 import { useTabSync } from '@/lib/use-tab-sync'
 import { HUB_TABS } from '@/components/layout/admin-nav-config'
 import { listRoles, roleDisplayName, type RbacRoleListItem } from '@/features/rbac'
+import { StepUpField, useStepUpFactor } from '@/features/auth/step-up-field'
+import { useAuth } from '@/features/auth/auth-provider'
+import { getAdminSecurityPolicy } from '@/features/two-factor/two-factor-api'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -185,6 +188,8 @@ interface CreateAdminPayload {
   name?: string
   rbacRoleId?: string | null
   mustChangePassword?: boolean
+  confirmPassword?: string
+  confirmCode?: string
 }
 
 interface UpdateAdminPayload {
@@ -195,10 +200,26 @@ interface UpdateAdminPayload {
   name?: string
   rbacRoleId?: string | null
   mustChangePassword?: boolean
+  confirmPassword?: string
+  confirmCode?: string
+}
+
+/**
+ * The step-up credential of the ACTOR, spelled for the wire.
+ *
+ * One of the two fields is sent, never both: which one is the server's choice
+ * (it picks from the account), and `useStepUpFactor` exists only so the dialog
+ * renders the matching input.
+ */
+function stepUpCredential(
+  factor: 'totp' | 'password',
+  value: string,
+): Pick<CreateAdminPayload, 'confirmCode' | 'confirmPassword'> {
+  return factor === 'totp' ? { confirmCode: value } : { confirmPassword: value }
 }
 
 async function createAdmin(data: CreateAdminPayload): Promise<Admin> {
-  return (await api.post<Admin>('/admin/admins', data)).data
+  return (await api.post<Admin>('/admin/admins', data, { submitsCredential: true })).data
 }
 
 async function updateAdmin({
@@ -208,11 +229,17 @@ async function updateAdmin({
   id: string
   data: UpdateAdminPayload
 }): Promise<Admin> {
-  return (await api.patch<Admin>(`/admin/admins/${id}`, data)).data
+  return (await api.patch<Admin>(`/admin/admins/${id}`, data, { submitsCredential: true })).data
 }
 
-async function deleteAdmin(id: string): Promise<void> {
-  await api.delete(`/admin/admins/${id}`)
+async function deleteAdmin({
+  id,
+  data,
+}: {
+  id: string
+  data: Pick<CreateAdminPayload, 'confirmCode' | 'confirmPassword'>
+}): Promise<void> {
+  await api.delete(`/admin/admins/${id}`, { data, submitsCredential: true })
 }
 
 // ─── Create Admin Dialog ──────────────────────────────────────────────────────
@@ -227,6 +254,15 @@ function CreateAdminDialog({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const rolesQuery = useRolesList()
+  const stepUpFactor = useStepUpFactor()
+  const [confirmValue, setConfirmValue] = useState('')
+  // Read-only here: the hint exists so the operator is not surprised when the
+  // new account is asked to enrol a second factor on its first sign-in.
+  const { data: securityPolicy } = useQuery({
+    queryKey: ['admin-security-policy'],
+    queryFn: getAdminSecurityPolicy,
+    staleTime: 60_000,
+  })
   const form = useForm<AdminFormValues>({
     resolver: zodResolver(adminSchema),
     defaultValues: { username: '', password: '', role: 'ADMIN', email: '', name: '', rbacRoleId: NO_RBAC_ROLE, mustChangePassword: false },
@@ -237,6 +273,7 @@ function CreateAdminDialog({
     onSuccess: () => {
       toast.success(t('adminsPage.toast.created'))
       void queryClient.invalidateQueries({ queryKey: ['admins'] })
+      setConfirmValue('')
       onOpenChange(false)
       form.reset({ username: '', password: '', role: 'ADMIN', email: '', name: '', rbacRoleId: NO_RBAC_ROLE, mustChangePassword: false })
     },
@@ -248,6 +285,10 @@ function CreateAdminDialog({
   })
 
   function submit(values: AdminFormValues): void {
+    if (confirmValue.trim().length === 0) {
+      toast.error(t('auth.stepUp.required'))
+      return
+    }
     const email = values.email?.trim() ?? ''
     mutation.mutate({
       username: values.username,
@@ -257,6 +298,7 @@ function CreateAdminDialog({
       name: values.name,
       rbacRoleId: values.rbacRoleId && values.rbacRoleId !== NO_RBAC_ROLE ? values.rbacRoleId : null,
       mustChangePassword: values.mustChangePassword ?? false,
+      ...stepUpCredential(stepUpFactor, confirmValue),
     })
   }
 
@@ -267,6 +309,11 @@ function CreateAdminDialog({
           <DialogTitle>{t('adminsPage.create.title')}</DialogTitle>
           <DialogDescription>{t('adminsPage.create.description')}</DialogDescription>
         </DialogHeader>
+        {securityPolicy?.requireTwoFactor ? (
+          <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-200">
+            {t('adminsPage.fields.twoFactorPolicyHint')}
+          </p>
+        ) : null}
         <Form {...form}>
           <form onSubmit={form.handleSubmit(submit)} className="space-y-4">
             <FormField
@@ -410,6 +457,12 @@ function CreateAdminDialog({
                 </FormItem>
               )}
             />
+            <StepUpField
+              factor={stepUpFactor}
+              value={confirmValue}
+              onChange={setConfirmValue}
+              id="create-admin-step-up"
+            />
             <DialogFooter className="pt-2">
               <Button variant="outline" type="button" onClick={() => onOpenChange(false)}>
                 {t('common.cancel')}
@@ -438,7 +491,36 @@ function EditAdminDialog({
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const { admin: currentAdmin } = useAuth()
   const rolesQuery = useRolesList()
+  const stepUpFactor = useStepUpFactor()
+  const [confirmValue, setConfirmValue] = useState('')
+
+  /**
+   * The two operator actions B7 was missing: disarming somebody's second factor
+   * and cutting their sessions off. Both are DEV-only server-side; the UI shows
+   * them only to a DEV and never on your own row (your own factor is the
+   * self-service page's job and asks for a live code).
+   */
+  const securityMutation = useMutation({
+    mutationFn: async (kind: 'reset2fa' | 'revokeSessions'): Promise<void> => {
+      await api.post(`/admin/admins/${admin.id}/${kind === 'reset2fa' ? '2fa/reset' : 'sessions/revoke'}`)
+    },
+    onSuccess: (_result, kind) => {
+      toast.success(
+        kind === 'reset2fa'
+          ? t('adminsPage.security.reset2faDone', { username: admin.username })
+          : t('adminsPage.security.revokeSessionsDone', { username: admin.username }),
+      )
+      void queryClient.invalidateQueries({ queryKey: ['admins'] })
+    },
+    onError: (err: unknown) => {
+      const message =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+      toast.error(message ?? t('adminsPage.security.failed'))
+    },
+  })
+  const canManageSecurity = currentAdmin?.role === 'DEV' && currentAdmin.id !== admin.id
 
   const form = useForm<EditAdminFormValues>({
     resolver: zodResolver(editAdminSchema),
@@ -454,6 +536,7 @@ function EditAdminDialog({
   })
 
   const handleOpenChange = (o: boolean) => {
+    setConfirmValue('')
     if (o) {
       form.reset({
         password: '',
@@ -473,6 +556,7 @@ function EditAdminDialog({
     onSuccess: () => {
       toast.success(t('adminsPage.toast.updated', { username: admin.username }))
       void queryClient.invalidateQueries({ queryKey: ['admins'] })
+      setConfirmValue('')
       onOpenChange(false)
     },
     onError: (err: unknown) => {
@@ -512,7 +596,11 @@ function EditAdminDialog({
       toast.info(t('adminsPage.toast.noChanges'))
       return
     }
-    mutation.mutate(payload)
+    if (confirmValue.trim().length === 0) {
+      toast.error(t('auth.stepUp.required'))
+      return
+    }
+    mutation.mutate({ ...payload, ...stepUpCredential(stepUpFactor, confirmValue) })
   }
 
   return (
@@ -693,6 +781,83 @@ function EditAdminDialog({
                 </FormItem>
               )}
             />
+            {canManageSecurity ? (
+              <div className="space-y-2 rounded-lg border border-dashed px-4 py-3">
+                <p className="text-sm font-medium">{t('adminsPage.security.title')}</p>
+                <p className="text-xs text-muted-foreground">
+                  {t('adminsPage.security.description', { username: admin.username })}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={!admin.twoFactorEnabled || securityMutation.isPending}
+                      >
+                        {t('adminsPage.security.reset2fa')}
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>{t('adminsPage.security.reset2faTitle')}</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          {t('adminsPage.security.reset2faDescription', {
+                            username: admin.username,
+                          })}
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+                        <AlertDialogAction
+                          onClick={() => securityMutation.mutate('reset2fa')}
+                          className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        >
+                          {t('adminsPage.security.reset2faConfirm')}
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={securityMutation.isPending}
+                      >
+                        {t('adminsPage.security.revokeSessions')}
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>
+                          {t('adminsPage.security.revokeSessionsTitle')}
+                        </AlertDialogTitle>
+                        <AlertDialogDescription>
+                          {t('adminsPage.security.revokeSessionsDescription', {
+                            username: admin.username,
+                          })}
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+                        <AlertDialogAction onClick={() => securityMutation.mutate('revokeSessions')}>
+                          {t('adminsPage.security.revokeSessionsConfirm')}
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                </div>
+              </div>
+            ) : null}
+            <StepUpField
+              factor={stepUpFactor}
+              value={confirmValue}
+              onChange={setConfirmValue}
+              id="edit-admin-step-up"
+            />
 
             <DialogFooter className="pt-1">
               <Button
@@ -818,7 +983,10 @@ function AdminsListTab() {
   const { t } = useTranslation()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingAdmin, setEditingAdmin] = useState<Admin | null>(null)
+  const [adminToDelete, setAdminToDelete] = useState<Admin | null>(null)
+  const [deleteConfirm, setDeleteConfirm] = useState('')
   const queryClient = useQueryClient()
+  const deleteStepUpFactor = useStepUpFactor()
 
   const { data, isLoading, error } = useQuery({ queryKey: ['admins'], queryFn: fetchAdmins })
   // The same query the create dialog below already runs — one request, shared.
@@ -829,6 +997,8 @@ function AdminsListTab() {
     onSuccess: () => {
       toast.success(t('adminsPage.toast.deleted'))
       void queryClient.invalidateQueries({ queryKey: ['admins'] })
+      setAdminToDelete(null)
+      setDeleteConfirm('')
     },
     onError: (err: unknown) => {
       const message =
@@ -965,37 +1135,17 @@ function AdminsListTab() {
                         >
                           <Pencil className="h-4 w-4" />
                         </Button>
-                        <AlertDialog>
-                          <AlertDialogTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-destructive hover:text-destructive"
-                              aria-label={t('adminsPage.actions.delete', {
-                                username: admin.username,
-                              })}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </AlertDialogTrigger>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>{t('adminsPage.delete.title')}</AlertDialogTitle>
-                              <AlertDialogDescription>
-                                {t('adminsPage.delete.description', { username: admin.username })}
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-                              <AlertDialogAction
-                                onClick={() => deleteMutation.mutate(admin.id)}
-                                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                              >
-                                {t('adminsPage.delete.confirm')}
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-destructive hover:text-destructive"
+                          onClick={() => setAdminToDelete(admin)}
+                          aria-label={t('adminsPage.actions.delete', {
+                            username: admin.username,
+                          })}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
                       </div>
                     </TableCell>
                   </TableRow>
@@ -1017,6 +1167,62 @@ function AdminsListTab() {
           admin={editingAdmin}
         />
       ) : null}
+
+      {/*
+        Deleting an admin is now step-up gated, so the one-click AlertDialog had
+        to become a dialog with a credential input: the server refuses the
+        mutation before the handler runs, and a confirmation box with no field
+        would leave the operator with a button that always fails.
+      */}
+      <Dialog
+        open={adminToDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setAdminToDelete(null)
+            setDeleteConfirm('')
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t('adminsPage.delete.title')}</DialogTitle>
+            <DialogDescription>
+              {adminToDelete
+                ? t('adminsPage.delete.description', { username: adminToDelete.username })
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <StepUpField
+            factor={deleteStepUpFactor}
+            value={deleteConfirm}
+            onChange={setDeleteConfirm}
+            id="delete-admin-step-up"
+          />
+          <DialogFooter>
+            <Button variant="outline" type="button" onClick={() => setAdminToDelete(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deleteMutation.isPending}
+              onClick={() => {
+                if (adminToDelete === null) return
+                if (deleteConfirm.trim().length === 0) {
+                  toast.error(t('auth.stepUp.required'))
+                  return
+                }
+                deleteMutation.mutate({
+                  id: adminToDelete.id,
+                  data: stepUpCredential(deleteStepUpFactor, deleteConfirm),
+                })
+              }}
+            >
+              {t('adminsPage.delete.confirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

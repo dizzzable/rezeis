@@ -241,3 +241,75 @@ export async function saveBackupSettings(payload: SaveBackupSettingsPayload): Pr
 }
 
 export const backupApi = { getManifest: getBackupManifest, getExportPolicy: getBackupExportPolicy, exportImports: exportBackupImports, downloadImports: downloadBackupImports, listExportAudits: listBackupExportAudits, getRestorePolicy: getBackupRestorePolicy, dryRunRestoreImports, listRestoreBatches, getRestoreBatch, getRestoreCommitReadiness, getRestoreExecutorGate, getBackupSettings, saveBackupSettings }
+
+// ── Stats, job progress, delivery retry ─────────────────────────────────────
+
+const backupRecordSummarySchema = z.object({
+  id: z.string(),
+  filename: z.string(),
+  scope: z.string(),
+  sizeBytes: z.string(),
+  createdAt: z.string(),
+})
+
+const backupStatsSchema = z.object({
+  total: z.number(),
+  ready: z.number(),
+  failed: z.number(),
+  processing: z.number(),
+  lastSuccessful: backupRecordSummarySchema.nullable(),
+  totalRecordedBytes: z.number(),
+  directoryBytes: z.number(),
+  disk: z
+    .object({
+      path: z.string(),
+      totalBytes: z.number(),
+      freeBytes: z.number(),
+      usedBytes: z.number(),
+      usagePercent: z.number(),
+    })
+    .nullable(),
+})
+export type BackupStats = z.infer<typeof backupStatsSchema>
+
+export async function getBackupStats(): Promise<BackupStats> {
+  const response = await api.get('/admin/backup/stats')
+  return backupStatsSchema.parse(response.data)
+}
+
+const backupJobSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  state: z.string(),
+  progress: z
+    .object({ stage: z.string().optional(), percent: z.number().optional() })
+    .nullable(),
+  failedReason: z.string().nullable(),
+  attemptsMade: z.number(),
+  timestamp: z.number().nullable(),
+  processedOn: z.number().nullable(),
+  finishedOn: z.number().nullable(),
+  filename: z.string().nullable(),
+  recordId: z.string().nullable(),
+  scope: z.string().nullable(),
+})
+export type BackupJob = z.infer<typeof backupJobSchema>
+
+export async function getBackupJob(jobId: string): Promise<BackupJob> {
+  const response = await api.get(`/admin/backup/jobs/${encodeURIComponent(jobId)}`)
+  return backupJobSchema.parse(response.data)
+}
+
+/**
+ * Ask the server to send an already-written archive to Telegram again.
+ *
+ * `backups:create`, not a new action: the same permission that takes a backup
+ * and can repoint the delivery chat id. The server answers `202 { jobId }`; the
+ * screen then watches the job like a restore.
+ */
+export async function reenqueueBackupDelivery(
+  recordId: string,
+): Promise<{ jobId: string; filename: string; message: string }> {
+  const response = await api.post(`/admin/backup/${encodeURIComponent(recordId)}/deliver`)
+  return response.data as { jobId: string; filename: string; message: string }
+}

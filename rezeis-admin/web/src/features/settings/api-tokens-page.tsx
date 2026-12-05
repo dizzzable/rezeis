@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useHasPermission } from '@/features/rbac'
+import { StepUpField, useStepUpFactor } from '@/features/auth/step-up-field'
 import { settingsApi } from '@/features/settings/settings-api'
 import { activeLocale } from '@/lib/utils'
 
@@ -74,6 +75,8 @@ export function ApiTokensPage(): JSX.Element {
   const [createdToken, setCreatedToken] = useState<CreatedTokenState | null>(null)
   const [ttlDays, setTtlDays] = useState(180)
   const [tokenToRevoke, setTokenToRevoke] = useState<{ readonly id: string; readonly name: string } | null>(null)
+  const [confirmValue, setConfirmValue] = useState('')
+  const stepUpFactor = useStepUpFactor()
   const queryClient = useQueryClient()
   const canViewTokens = useHasPermission('api_tokens', 'view')
   const canCreateTokens = useHasPermission('api_tokens', 'create')
@@ -99,6 +102,7 @@ export function ApiTokensPage(): JSX.Element {
         expiresAt: response.expiresAt,
       })
       form.reset({ name: '' })
+      setConfirmValue('')
       toast.success(t('settings.apiTokens.createSuccess'))
     },
     onError: (): void => {
@@ -126,7 +130,17 @@ export function ApiTokensPage(): JSX.Element {
       return
     }
     if (canCreateTokens) {
-      createMutation.mutate({ name: trimmedName, expiresInDays: ttlDays })
+      if (confirmValue.trim().length === 0) {
+        toast.error(t('auth.stepUp.required'))
+        return
+      }
+      createMutation.mutate({
+        name: trimmedName,
+        expiresInDays: ttlDays,
+        ...(stepUpFactor === 'totp'
+          ? { confirmCode: confirmValue }
+          : { confirmPassword: confirmValue }),
+      })
     }
   }
 
@@ -240,6 +254,15 @@ export function ApiTokensPage(): JSX.Element {
                   {t('settings.apiTokens.form.lifetimeHint', { days: EXPIRY_WARNING_DAYS })}
                 </p>
               </div>
+
+              {/* An API token outlives the session that mints it and opens every
+                  internal route, so issuing one asks for a fresh factor. */}
+              <StepUpField
+                factor={stepUpFactor}
+                value={confirmValue}
+                onChange={setConfirmValue}
+                id="api-token-step-up"
+              />
 
               <Button type="submit" className="w-full gap-2" disabled={createMutation.isPending}>
                 {createMutation.isPending ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}

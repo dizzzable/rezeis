@@ -1,12 +1,30 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, Pencil, Trash2, Puzzle, Loader2, BarChart3, List, Activity, Info, SlidersHorizontal, Archive } from 'lucide-react'
+import { Plus, Pencil, Trash2, Puzzle, Loader2, BarChart3, List, Activity, Info, SlidersHorizontal, Archive, GripVertical } from 'lucide-react'
 import { toast } from 'sonner'
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core'
+import {
+  arrayMove,
+  rectSortingStrategy,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+} from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
 
 import { api } from '@/lib/api'
 import { expectArray } from '@/lib/api-utils'
 import { getErrorMessage } from '@/lib/http-errors'
+import { cn } from '@/lib/utils'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge, badgeVariants } from '@/components/ui/badge'
@@ -104,6 +122,15 @@ interface AddOn {
   cashbackPercent?: number | null
   /** Points per purchase; set only under `FIXED`. */
   cashbackPoints?: number | null
+  /**
+   * The catalogue version this row is sold at. Bumped by every COMMERCIAL edit
+   * (name, type, value, lifetime, prices, plans) — never by position or
+   * cashback — and pinned by a checkout, so a sale at a stale revision is
+   * refused rather than mis-priced. Shown on the card for diagnosis: "the
+   * customer's receipt says revision 3 and the catalogue says 5" is the first
+   * question an entitlement mismatch raises.
+   */
+  revision?: number
 }
 
 /**
@@ -191,6 +218,55 @@ export default function AddOnsPage() {
   }
 
   const items = addOns ?? []
+
+  /**
+   * ── THE ORDER THE CABINET SELLS IN, WHICH THE OPERATOR COULD NOT SET ─────
+   *
+   * `AddOn.orderIndex` decides the catalogue's order for every customer
+   * (`add-ons.service.ts` sorts by it, `listForPlan` too), and the panel showed
+   * the order without offering any way to change it — the only way was
+   * recreating the rows. `PATCH /admin/add-ons/reorder` is its direct twin on
+   * the Plans page, where dragging has always worked.
+   */
+  const [localOrder, setLocalOrder] = useState<AddOn[] | null>(null)
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  )
+  const displayedAddOns = useMemo<readonly AddOn[]>(
+    () => localOrder ?? items,
+    [localOrder, items],
+  )
+
+  const reorderMutation = useMutation({
+    mutationFn: (orderedIds: readonly string[]) =>
+      api
+        .patch('/admin/add-ons/reorder', { orderedIds })
+        .then((response) => expectArray<AddOn>(response.data)),
+    onSuccess: (rows) => {
+      queryClient.setQueryData(['admin', 'add-ons'], rows)
+      setLocalOrder(null)
+    },
+    onError: (err) => {
+      // The server refused and the old order still holds: drop the optimistic
+      // one rather than leaving the screen showing a move that did not save.
+      setLocalOrder(null)
+      toast.error(getErrorMessage(err, t('addOnsPage.reorderFailed')))
+    },
+  })
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event
+    if (!over || active.id === over.id) return
+    const current = [...displayedAddOns]
+    const from = current.findIndex((addOn) => addOn.id === active.id)
+    const to = current.findIndex((addOn) => addOn.id === over.id)
+    if (from === -1 || to === -1) return
+    const next = arrayMove(current, from, to)
+    setLocalOrder(next)
+    reorderMutation.mutate(next.map((addOn) => addOn.id))
+  }
+
   const activeCount = items.filter((a) => a.isActive).length
   const trafficCount = items.filter((a) => a.type === 'EXTRA_TRAFFIC').length
   const devicesCount = items.filter((a) => a.type === 'EXTRA_DEVICES').length
@@ -275,120 +351,26 @@ export default function AddOnsPage() {
             </div>
           </div>
 
-          {/* Add-on grid */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 items-start">
-            {items.map((addOn) => (
-              <div
-                key={addOn.id}
-                className={`rounded-lg border bg-card transition-all hover:shadow-md ${
-                  !addOn.isActive ? 'opacity-60' : ''
-                }`}
-              >
-                <div className="px-3 py-2.5 space-y-2">
-                  {/* Title row */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-sm truncate" title={addOn.name}>
-                      {addOn.name}
-                    </span>
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <Switch
-                        checked={addOn.isActive}
-                        onCheckedChange={(v) =>
-                          toggleActiveMutation.mutate({ id: addOn.id, isActive: v })
-                        }
-                        className="scale-75"
-                        aria-label={t('addOnsPage.aria.toggleActive')}
-                      />
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-7 w-7"
-                        onClick={() => handleEdit(addOn)}
-                        aria-label={t('addOnsPage.aria.edit')}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      {addOn.archivedAt ? null : (
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-7 w-7 text-amber-600"
-                          onClick={() => setArchiveConfirmId(addOn.id)}
-                          aria-label={t('addOnsPage.aria.archive')}
-                        >
-                          <Archive className="h-3.5 w-3.5" />
-                        </Button>
-                      )}
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-7 w-7 text-destructive"
-                        onClick={() => setDeleteConfirmId(addOn.id)}
-                        aria-label={t('addOnsPage.aria.delete')}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* Badges row */}
-                  <div className="flex items-center gap-1 flex-wrap">
-                    <Badge
-                      variant={addOn.isActive ? 'default' : 'secondary'}
-                      className="text-[10px] px-1.5 py-0"
-                    >
-                      {addOn.isActive
-                        ? t('addOnsPage.active')
-                        : t('addOnsPage.inactive')}
-                    </Badge>
-                    <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-                      {t(`addOnsPage.types.${addOn.type}`)}
-                    </Badge>
-                    {/* An archived add-on is out of the catalog for good; the
-                        card says so rather than looking like a live one that
-                        someone switched off. */}
-                    {addOn.archivedAt ? (
-                      <Badge variant="destructive" className="text-[10px] px-1.5 py-0">
-                        {t('addOnsPage.archivedBadge')}
-                      </Badge>
-                    ) : null}
-                    <Badge variant="secondary" className="text-[10px] px-1.5 py-0 font-mono">
-                      {addOn.value}{' '}
-                      {addOn.type === 'EXTRA_TRAFFIC'
-                        ? 'GB'
-                        : t('addOnsPage.devices')}
-                    </Badge>
-                    {addOn.applicablePlanIds.length > 0 && (
-                      <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-                        {t('addOnsPage.plansCount', {
-                          count: addOn.applicablePlanIds.length,
-                        })}
-                      </Badge>
-                    )}
-                  </div>
-
-                  {/* Prices row */}
-                  <div className="flex flex-wrap gap-1 pt-1 border-t">
-                    {addOn.prices.length === 0 ? (
-                      <span className="text-xs text-muted-foreground">
-                        {t('addOnsPage.noPrices')}
-                      </span>
-                    ) : (
-                      addOn.prices.map((p, i) => (
-                        <Badge
-                          key={i}
-                          variant="secondary"
-                          className="text-[10px] px-1.5 py-0 font-mono"
-                        >
-                          {p.price} {p.currency}
-                        </Badge>
-                      ))
-                    )}
-                  </div>
-                </div>
+          {/* Add-on grid — free drag-and-drop reorder (sets the cabinet order) */}
+          <p className="text-xs text-muted-foreground">{t('addOnsPage.orderHint')}</p>
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+            <SortableContext items={displayedAddOns.map((a) => a.id)} strategy={rectSortingStrategy}>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 items-start">
+                {displayedAddOns.map((addOn) => (
+                  <SortableAddOnCard
+                    key={addOn.id}
+                    addOn={addOn}
+                    onEdit={handleEdit}
+                    onToggleActive={(isActive) =>
+                      toggleActiveMutation.mutate({ id: addOn.id, isActive })
+                    }
+                    onArchive={() => setArchiveConfirmId(addOn.id)}
+                    onDelete={() => setDeleteConfirmId(addOn.id)}
+                  />
+                ))}
               </div>
-            ))}
-          </div>
+            </SortableContext>
+          </DndContext>
         </>
       )}
 
@@ -470,6 +452,160 @@ export default function AddOnsPage() {
 }
 
 // ── Add-On Create/Edit Dialog ─────────────────────────────────────────────────
+
+/**
+ * One sortable add-on card.
+ *
+ * Extracted from the page so the grid can be a `SortableContext`:
+ * `useSortable` is a hook, so it cannot live inside `.map`.
+ *
+ * The handle is a real `<button>` with dnd-kit's keyboard listeners, exactly
+ * as `SortablePlanCard` does it — dragging is not the only way to reorder, and
+ * a screen that only answers a mouse is not reorderable for every operator.
+ */
+function SortableAddOnCard({
+  addOn,
+  onEdit,
+  onToggleActive,
+  onArchive,
+  onDelete,
+}: {
+  addOn: AddOn
+  onEdit: (addOn: AddOn) => void
+  onToggleActive: (isActive: boolean) => void
+  onArchive: () => void
+  onDelete: () => void
+}) {
+  const { t } = useTranslation()
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: addOn.id,
+  })
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    zIndex: isDragging ? 10 : undefined,
+  }
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={cn(
+        'rounded-lg border bg-card transition-all hover:shadow-md',
+        !addOn.isActive && 'opacity-60',
+        isDragging && 'opacity-80 shadow-lg',
+      )}
+    >
+      <div className="px-3 py-2.5 space-y-2">
+        {/* Title row */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              className="shrink-0 cursor-grab touch-none text-muted-foreground hover:text-foreground active:cursor-grabbing focus:outline-none"
+              aria-label={t('addOnsPage.aria.drag')}
+              {...attributes}
+              {...listeners}
+            >
+              <GripVertical className="h-3.5 w-3.5" />
+            </button>
+            <span className="font-semibold text-sm truncate" title={addOn.name}>
+              {addOn.name}
+            </span>
+          </div>
+          <div className="flex items-center gap-0.5 shrink-0">
+            <Switch
+              checked={addOn.isActive}
+              onCheckedChange={onToggleActive}
+              className="scale-75"
+              aria-label={t('addOnsPage.aria.toggleActive')}
+            />
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-7 w-7"
+              onClick={() => onEdit(addOn)}
+              aria-label={t('addOnsPage.aria.edit')}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </Button>
+            {addOn.archivedAt ? null : (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7 text-amber-600"
+                onClick={onArchive}
+                aria-label={t('addOnsPage.aria.archive')}
+              >
+                <Archive className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-7 w-7 text-destructive"
+              onClick={onDelete}
+              aria-label={t('addOnsPage.aria.delete')}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+
+        {/* Badges row */}
+        <div className="flex items-center gap-1 flex-wrap">
+          <Badge
+            variant={addOn.isActive ? 'default' : 'secondary'}
+            className="text-[10px] px-1.5 py-0"
+          >
+            {addOn.isActive ? t('addOnsPage.active') : t('addOnsPage.inactive')}
+          </Badge>
+          <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+            {t(`addOnsPage.types.${addOn.type}`)}
+          </Badge>
+          {/* An archived add-on is out of the catalog for good; the card says so
+              rather than looking like a live one that someone switched off. */}
+          {addOn.archivedAt ? (
+            <Badge variant="destructive" className="text-[10px] px-1.5 py-0">
+              {t('addOnsPage.archivedBadge')}
+            </Badge>
+          ) : null}
+          <Badge variant="secondary" className="text-[10px] px-1.5 py-0 font-mono">
+            {addOn.value}{' '}
+            {addOn.type === 'EXTRA_TRAFFIC' ? 'GB' : t('addOnsPage.devices')}
+          </Badge>
+          {addOn.applicablePlanIds.length > 0 && (
+            <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+              {t('addOnsPage.plansCount', {
+                count: addOn.applicablePlanIds.length,
+              })}
+            </Badge>
+          )}
+          {/* The catalogue version a purchase pins: the first number to compare
+              when a receipt and the catalogue disagree about an entitlement. */}
+          {typeof addOn.revision === 'number' ? (
+            <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-mono">
+              {t('addOnsPage.revision', { revision: addOn.revision })}
+            </Badge>
+          ) : null}
+        </div>
+
+        {/* Prices row */}
+        <div className="flex flex-wrap gap-1 pt-1 border-t">
+          {addOn.prices.length === 0 ? (
+            <span className="text-xs text-muted-foreground">{t('addOnsPage.noPrices')}</span>
+          ) : (
+            addOn.prices.map((p, i) => (
+              <Badge key={i} variant="secondary" className="text-[10px] px-1.5 py-0 font-mono">
+                {p.price} {p.currency}
+              </Badge>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
 
 function AddOnDialog({
   open,

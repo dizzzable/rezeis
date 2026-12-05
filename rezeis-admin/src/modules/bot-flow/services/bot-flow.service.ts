@@ -222,6 +222,20 @@ export class BotFlowService {
     }
   }
 
+  /**
+   * Read the current draft without creating one. The map's live read
+   * (`GET /admin/bot-map`) used `getDraft`, so merely opening «Карта бота»
+   * wrote a flow and seeded three screens — a GET that mutated. Returns the
+   * draft, or `null` when the operator has not opened the editor yet.
+   */
+  public async findDraft(name: string): Promise<FlowWithScreens | null> {
+    return this.prisma.botFlow.findFirst({
+      where: { name, status: BotFlowStatus.DRAFT },
+      include: { screens: { include: { buttons: true } } },
+      orderBy: { version: 'desc' },
+    });
+  }
+
   /** Get the published version of a flow by name. */
   public async getPublished(name: string): Promise<FlowWithScreens | null> {
     return this.prisma.botFlow.findFirst({

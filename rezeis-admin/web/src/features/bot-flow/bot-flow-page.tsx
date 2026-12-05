@@ -55,6 +55,14 @@ import { Button } from '@/components/ui/button'
 import { UnsavedChangesGuard } from '@/components/unsaved-changes-guard'
 import { cn } from '@/lib/utils'
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -84,6 +92,7 @@ import { buildReplyToScreenEdges, buildMapEdges, buildBackToMenuEdges, botMapNod
 import { systemScreenForNode } from './system-screens'
 import { SystemScreenPanel } from './components/SystemScreenPanel'
 import { createPendingEdits, PendingEditsContext } from './pending-edits'
+import { publishErrorKey, publishServerMessage } from './publish-error'
 import type { BotFlow, BotFlowScreen } from './types'
 
 import { MAP_INFO_NODE_TYPE } from './components/MapInfoNode'
@@ -119,6 +128,15 @@ export default function BotFlowPage() {
   // Sheet drawers for global resources
   const [textsOpen, setTextsOpen] = useState(false)
   const [bannerOpen, setBannerOpen] = useState(false)
+
+  // «Получить блоки»: the GET lists which standard blocks are present and
+  // which were deleted, before the POST restores the missing ones. Without it
+  // the operator pressed a button that could silently add nothing.
+  const [blocksDialog, setBlocksDialog] = useState<{
+    readonly open: boolean
+    readonly loading: boolean
+    readonly blocks: ReadonlyArray<{ readonly key: string; readonly name: string; readonly present: boolean }>
+  }>({ open: false, loading: false, blocks: [] })
 
   // Right inspector collapse — the operator can hide the screen/notification
   // editor (like the left rail) to get the full canvas width while arranging
@@ -387,8 +405,8 @@ export default function BotFlowPage() {
       queryClient.invalidateQueries({ queryKey: ['bot-flow'] })
       toast.success(t('botFlow.published'))
     },
-    onError: () => {
-      toast.error(t('botFlow.publishError'))
+    onError: (error: unknown) => {
+      toast.error(t(publishErrorKey(publishServerMessage(error))))
     },
   })
 
@@ -401,6 +419,7 @@ export default function BotFlowPage() {
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['bot-flow'] })
+      setBlocksDialog((prev) => ({ ...prev, open: false }))
       if (data.added > 0) {
         toast.success(t('botStudio.toolbar.fetchBlocksAdded', { count: data.added }))
       } else {
@@ -411,6 +430,21 @@ export default function BotFlowPage() {
       toast.error(t('botStudio.toolbar.fetchBlocksError'))
     },
   })
+
+  /** Read what is present/absent before offering the restore. */
+  const openBlocksDialog = async (): Promise<void> => {
+    if (!flow) return
+    setBlocksDialog({ open: true, loading: true, blocks: [] })
+    try {
+      const { data } = await api.get<
+        ReadonlyArray<{ key: string; name: string; present: boolean }>
+      >(`/admin/bot-flows/${flow.id}/standard-blocks`)
+      setBlocksDialog({ open: true, loading: false, blocks: data })
+    } catch {
+      setBlocksDialog({ open: false, loading: false, blocks: [] })
+      toast.error(t('botStudio.toolbar.fetchBlocksError'))
+    }
+  }
 
   // ── Handlers ───────────────────────────────────────────────────────────────
   const onNodesChange: OnNodesChange = useCallback((changes) => {
@@ -720,10 +754,13 @@ export default function BotFlowPage() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => fetchBlocksMutation.mutate()}
+            onClick={() => void openBlocksDialog()}
             disabled={fetchBlocksMutation.isPending || !flow}
             title={t('botStudio.toolbar.fetchBlocksHint')}
-            aria-label={t('botStudio.toolbar.fetchBlocksAria')}
+            // No `aria-label`: the visible text IS the name, and an accessible
+            // name that does not contain the visible label breaks speech input
+            // (WCAG 2.5.3) — «Fetch the bot standard blocks» does not contain
+            // «Fetch blocks». The hint stays on `title`.
           >
             <RefreshCw
               className={`mr-1.5 h-3.5 w-3.5 ${
@@ -899,6 +936,55 @@ export default function BotFlowPage() {
           </InspectorShell>
         )}
       </div>
+
+      {/* «Получить блоки»: what is present/absent, before the restore */}
+      <Dialog
+        open={blocksDialog.open}
+        onOpenChange={(open) => setBlocksDialog((prev) => ({ ...prev, open }))}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('botStudio.toolbar.fetchBlocks')}</DialogTitle>
+            <DialogDescription>{t('botStudio.toolbar.fetchBlocksHint')}</DialogDescription>
+          </DialogHeader>
+          {blocksDialog.loading ? (
+            <p className="text-sm text-muted-foreground">{t('botMapPage.refresh')}…</p>
+          ) : (
+            <ul className="space-y-1">
+              {blocksDialog.blocks.map((block) => (
+                <li key={block.key} className="flex items-center justify-between gap-2 text-sm">
+                  <span>
+                    <span className="font-mono text-xs">{block.key}</span>
+                    <span className="ml-2 text-muted-foreground">{block.name}</span>
+                  </span>
+                  <span
+                    className={
+                      block.present
+                        ? 'text-xs text-muted-foreground'
+                        : 'text-xs font-medium text-destructive'
+                    }
+                  >
+                    {block.present
+                      ? t('botStudio.toolbar.fetchBlocksPresent', { defaultValue: 'на месте' })
+                      : t('botStudio.toolbar.fetchBlocksAbsent', { defaultValue: 'нет — восстановится' })}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBlocksDialog((prev) => ({ ...prev, open: false }))}>
+              {t('botConfigPage.buttons.cancel')}
+            </Button>
+            <Button
+              onClick={() => fetchBlocksMutation.mutate()}
+              disabled={blocksDialog.loading || fetchBlocksMutation.isPending}
+            >
+              {t('botStudio.toolbar.fetchBlocks')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Sheet drawers — global texts & banner */}
       <Sheet open={textsOpen} onOpenChange={setTextsOpen}>

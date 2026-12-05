@@ -181,3 +181,61 @@ export async function listExecutions(
   const res = await api.get(url, { params });
   return res.data;
 }
+
+/** One audience a previewed `show_hint_to_audience` would reach — counted, not acted on. */
+export interface AutomationPreviewAudience {
+  index: number;
+  hintKey: string | null;
+  audience: string | null;
+  kind: 'resolved' | 'blind' | 'refused' | 'unavailable';
+  matched: number | null;
+  truncated: boolean;
+  cause: string | null;
+  limit: number | null;
+  reason: string | null;
+}
+
+/**
+ * The answer to «Проверить на примере» — a DRY RUN: the condition gate as the
+ * executor evaluates it, and every action named. Nothing was performed.
+ */
+export interface AutomationRulePreview {
+  conditions: {
+    configured: boolean;
+    matched: boolean;
+    problem: string | null;
+  };
+  wouldRun: boolean;
+  actions: Array<{
+    index: number;
+    type: string;
+    wouldRun: boolean;
+    why: string | null;
+  }>;
+  audiences: AutomationPreviewAudience[];
+}
+
+/**
+ * How long a preview is waited for.
+ *
+ * It resolves at most one audience per audience action — a cohort query with its
+ * own bound on the server — so it is not instant, but nothing runs and nothing is
+ * written. A minute covers the query plus the panel's own overhead.
+ */
+export const PREVIEW_TIMEOUT_MS = 60_000;
+
+/**
+ * «Проверить на примере»: evaluates the rule's conditions on `triggerData` and
+ * reports what would run. A read — no webhook, no block, no hint, no log row.
+ */
+export async function previewRule(
+  id: string,
+  triggerData: Record<string, unknown> = {},
+): Promise<AutomationRulePreview> {
+  const res = await api.post<AutomationRulePreview>(
+    `${BASE}/rules/${id}/preview`,
+    { triggerData },
+    { timeout: PREVIEW_TIMEOUT_MS },
+  );
+  return res.data;
+}

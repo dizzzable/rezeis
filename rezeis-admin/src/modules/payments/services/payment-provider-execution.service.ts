@@ -33,6 +33,7 @@ import {
 } from '../utils/antilopay-recurrent.util';
 import { isAutopayApproved } from '../utils/gateway-autopay.util';
 import { normalizePaymentProviderError, redactPaymentDiagnosticMessage } from '../utils/payment-provider-error.util';
+import { buildYookassaReceipt } from '../utils/yookassa-receipt.util';
 import { type PlategaBuyerMetadata, plategaBuyerMetadata } from '../utils/platega-buyer.util';
 import { AURAPAY_API, aurapayHeaders, aurapaySubscriptionRef } from '../utils/aurapay-subscription.util';
 import {
@@ -370,6 +371,28 @@ export class PaymentProviderExecutionService {
           : {}),
       },
     };
+
+    // The fiscal receipt the gateway card's «Email клиента (для чека)» and «Код
+    // НДС» have always promised and never produced. Both fields are optional:
+    // nothing configured keeps the old behaviour (no receipt), and something
+    // configured that cannot be sent is reported once per checkout instead of
+    // breaking the sale (`yookassa-receipt.util.ts` says why).
+    const receipt = buildYookassaReceipt({
+      email: readOptionalString(settings, ['customer']),
+      vatCode: readOptionalString(settings, ['vatCode']),
+      description: input.description,
+      amount: input.transaction.amount.toString(),
+      currency: input.transaction.currency,
+    });
+    if (receipt.kind === 'send') {
+      payload.receipt = receipt.receipt;
+    } else if (receipt.kind === 'misconfigured') {
+      this.logger.warn(
+        `YooKassa receipt NOT sent for payment ${input.transaction.paymentId}: gateway ${input.gateway.id} ` +
+          `has a receipt setting that cannot be used (${receipt.problem}). Fix it on the YooKassa card: ` +
+          'both «Email клиента (для чека)» and «Код НДС» are needed, and the e-mail must be a real one.',
+      );
+    }
 
     if (paymentMethodId !== null) {
       // Merchant-initiated charge with a previously saved instrument.

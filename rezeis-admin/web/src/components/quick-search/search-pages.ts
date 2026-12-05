@@ -41,9 +41,11 @@ export const SEARCH_KEY_TARGETS: Readonly<Record<string, string>> = {
   // The user card is `/users/:telegramId`; there is no static route to send an
   // operator to, so its settings land on the list they open it from.
   userDetailPanel: '/users',
-  // The quote/action panel and the trial ledger both live inside that card.
+  // The quote/action panel, the trial ledger and the unspent-discount grants all
+  // live inside that card.
   subscriptionQuote: '/users',
   trialClaims: '/users',
+  pendingDiscounts: '/users',
   bulkUsersPage: '/users#bulk',
   blockedIdentitiesPage: '/users#blocked-identities',
   subscriptionsPage: '/subscriptions',

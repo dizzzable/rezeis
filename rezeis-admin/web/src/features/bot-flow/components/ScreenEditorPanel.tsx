@@ -1,11 +1,19 @@
 import { useContext, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Lock, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { api } from '@/lib/api'
 import { getErrorMessage } from '@/lib/http-errors'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
@@ -36,6 +44,20 @@ const BUTTON_STYLES: BotFlowButtonStyle[] = ['DEFAULT', 'PRIMARY', 'SUCCESS', 'D
 // bot actually behaves differently for.
 const PARSE_MODES: BotFlowParseMode[] = ['HTML', 'PLAIN']
 
+/** The names whose screens the bot also finds by callback word (`help` / `rules` / `invite`). */
+const RESERVED_SCREEN_NAMES = ['help', 'rules', 'invite']
+
+/** What `GET /admin/bot-flows/screens/:id/references` answers. */
+interface ScreenReferences {
+  readonly screenId: string
+  readonly shortId: string
+  readonly name: string
+  readonly flowButtons: number
+  readonly menuButtons: number
+  readonly notificationButtons: number
+  readonly total: number
+}
+
 export function ScreenEditorPanel({ screen, flowName }: ScreenEditorPanelProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -53,6 +75,9 @@ export function ScreenEditorPanel({ screen, flowName }: ScreenEditorPanelProps) 
   const [textRu, setTextRu] = useState(screenTextRu)
   const [textEn, setTextEn] = useState(screenTextEn)
   const [isRoot, setIsRoot] = useState(screenIsRoot)
+  // Deleting asks first, and says who points at the screen: the server refuses
+  // a referenced delete, and those buttons would answer «Меню обновилось».
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   // What each text field last saved or loaded. A draft that differs is not
   // saved yet (`usePendingDrafts`); a refetch replaces only a draft that does
   // not, so what is typed while the last save is on its way stays in the box.
@@ -106,14 +131,24 @@ export function ScreenEditorPanel({ screen, flowName }: ScreenEditorPanelProps) 
   })
 
   const deleteScreenMutation = useMutation({
-    mutationFn: async () => {
-      await api.delete(`/admin/bot-flows/screens/${screen.id}`)
+    mutationFn: async (force: boolean) => {
+      await api.delete(`/admin/bot-flows/screens/${screen.id}${force ? '?force=true' : ''}`)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bot-flow', 'draft', flowName] })
+      setDeleteDialogOpen(false)
       toast.success(t('botFlow.screenDeleted'))
     },
+    onError: (error) => toast.error(getErrorMessage(error, t('botFlow.deleteScreenError'))),
   })
+
+  // Who points at this screen, read when the delete dialog opens.
+  const screenReferencesQuery = useQuery({
+    queryKey: ['bot-flow', 'screen-refs', screen.id],
+    queryFn: async () => (await api.get<ScreenReferences>(`/admin/bot-flows/screens/${screen.id}/references`)).data,
+    enabled: deleteDialogOpen,
+  })
+  const references = screenReferencesQuery.data ?? null
 
   // ── Button mutations ────────────────────────────────────────────────────────
   const createButtonMutation = useMutation({
@@ -224,6 +259,19 @@ export function ScreenEditorPanel({ screen, flowName }: ScreenEditorPanelProps) 
         <p className="text-[10px] leading-snug text-muted-foreground">
           {t('botFlow.fields.nameHint')}
         </p>
+        {/* A built-in callback screen is found by its name (`help`, `rules`,
+            `invite`), so renaming it moves the bot's own submenu — and renaming
+            an ordinary screen onto one of those names takes the submenu over. */}
+        {name.trim().toLowerCase() !== screenName.trim().toLowerCase() &&
+        (RESERVED_SCREEN_NAMES.includes(screenName.trim().toLowerCase()) ||
+          RESERVED_SCREEN_NAMES.includes(name.trim().toLowerCase())) ? (
+          <p role="alert" className="text-[10px] leading-snug text-amber-700 dark:text-amber-500">
+            {t('botFlow.fields.reservedNameWarning', {
+              defaultValue:
+                'Имя help / rules / invite бот находит по нажатию кнопки: переименование меняет то, какой экран он откроет, а кнопки со старым словом покажут «Меню обновилось».',
+            })}
+          </p>
+        ) : null}
       </div>
 
       {/* Is root toggle */}
@@ -311,7 +359,9 @@ export function ScreenEditorPanel({ screen, flowName }: ScreenEditorPanelProps) 
 
       <Separator />
 
-      {/* Screen banner upload (image or video shown at the top of this screen) */}
+      {/* Screen banner upload — an image, a GIF (ANIMATION) or a video; the
+          panel saves exactly the set `detectMedia` accepts and the bot renders
+          each of them (`screen-banner.ts`). */}
       <div className="space-y-1.5">
         <Label className="text-xs">{t('botFlow.fields.media')}</Label>
         {screen.mediaUrl ? (
@@ -429,17 +479,89 @@ export function ScreenEditorPanel({ screen, flowName }: ScreenEditorPanelProps) 
 
       <Separator />
 
-      {/* Delete screen */}
+      {/* Delete screen — asks first and names whoever still points at it */}
       <Button
         variant="destructive"
         size="sm"
         className="w-full"
-        onClick={() => deleteScreenMutation.mutate()}
+        onClick={() => setDeleteDialogOpen(true)}
         disabled={deleteScreenMutation.isPending}
       >
         <Trash2 className="h-3.5 w-3.5 mr-1.5" />
         {t('botFlow.deleteScreen')}
       </Button>
+
+      <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('botFlow.deleteScreen')}</DialogTitle>
+            <DialogDescription>
+              {t('botFlow.deleteScreenConfirm', {
+                defaultValue: 'Экран «{{name}}» и его кнопки будут удалены. Это необратимо.',
+                name: screenName,
+              })}
+            </DialogDescription>
+          </DialogHeader>
+
+          {screenReferencesQuery.isLoading ? (
+            <p className="text-sm text-muted-foreground">{t('botMapPage.refresh')}…</p>
+          ) : references !== null && references.total > 0 ? (
+            <div className="space-y-1.5 text-sm">
+              <p className="font-medium text-destructive">
+                {t('botFlow.deleteScreenReferenced', {
+                  defaultValue: 'На этот экран ведут кнопок: {{count}}. После удаления они ответят «Меню обновилось».',
+                  count: references.total,
+                })}
+              </p>
+              <ul className="ml-4 list-disc text-xs text-muted-foreground">
+                {references.flowButtons > 0 ? (
+                  <li>
+                    {t('botFlow.deleteScreenRefs.flow', {
+                      defaultValue: 'в схеме — {{count}}',
+                      count: references.flowButtons,
+                    })}
+                  </li>
+                ) : null}
+                {references.menuButtons > 0 ? (
+                  <li>
+                    {t('botFlow.deleteScreenRefs.menu', {
+                      defaultValue: 'в главном меню — {{count}}',
+                      count: references.menuButtons,
+                    })}
+                  </li>
+                ) : null}
+                {references.notificationButtons > 0 ? (
+                  <li>
+                    {t('botFlow.deleteScreenRefs.notifications', {
+                      defaultValue: 'в уведомлениях — {{count}}',
+                      count: references.notificationButtons,
+                    })}
+                  </li>
+                ) : null}
+              </ul>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {t('botFlow.deleteScreenUnused', {
+                defaultValue: 'На этот экран ничего не ведёт — удаление ничего не сломает.',
+              })}
+            </p>
+          )}
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteDialogOpen(false)}>
+              {t('botConfigPage.buttons.cancel')}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => deleteScreenMutation.mutate((references?.total ?? 0) > 0)}
+              disabled={screenReferencesQuery.isLoading || deleteScreenMutation.isPending}
+            >
+              {t('botFlow.deleteScreen')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

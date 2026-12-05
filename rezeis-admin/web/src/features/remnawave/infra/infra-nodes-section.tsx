@@ -11,9 +11,19 @@
 import { Fragment, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, MoreVertical, Power, RotateCcw, Trash2 } from 'lucide-react'
+import { Loader2, MoreVertical, Pencil, Plus, Power, RotateCcw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -39,11 +49,33 @@ import { formatBytes, formatUptime, stripCountryPrefix } from '../remnawave-util
 import { activeLocale } from '@/lib/utils'
 import { MetricBar } from '../shared/metric-bar'
 import { StatusDot } from '../shared/status-dot'
+import { NodeEditor } from './node-editor'
 
 export function InfraNodesSection() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { data: nodes, isLoading } = useQuery({ queryKey: KEYS.nodes, queryFn: remnawaveApi.getAllNodes })
+  // A NEW node is bound to one config profile and its inbounds; the profiles
+  // are the same read the Catalog tab makes.
+  const { data: profiles } = useQuery({
+    queryKey: KEYS.configProfiles,
+    queryFn: remnawaveApi.getConfigProfiles,
+  })
+
+  // D4: one node editor and one delete confirmation for the whole table.
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editing, setEditing] = useState<RemnawaveNode | null>(null)
+  const [deleting, setDeleting] = useState<RemnawaveNode | null>(null)
+
+  const deleteMutation = useMutation({
+    mutationFn: (uuid: string) => remnawaveApi.deleteNode(uuid),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: KEYS.nodes })
+      toast.success(t('remnaWavePage.nodes.editor.deleted'))
+      setDeleting(null)
+    },
+    onError: () => toast.error(t('remnaWavePage.nodes.editor.deleteFailed')),
+  })
 
   const enableMutation = useMutation({
     mutationFn: remnawaveApi.enableNode,
@@ -79,9 +111,27 @@ export function InfraNodesSection() {
   if (!nodes || nodes.length === 0) {
     return (
       <Card>
-        <CardContent className="py-8 text-center text-sm text-muted-foreground">
-          {t('remnaWavePage.nodes.empty')}
+        <CardContent className="flex flex-col items-center gap-3 py-8 text-center text-sm text-muted-foreground">
+          <p>{t('remnaWavePage.nodes.empty')}</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setEditing(null)
+              setEditorOpen(true)
+            }}
+          >
+            <Plus className="mr-1 h-3.5 w-3.5" aria-hidden />
+            {t('remnaWavePage.nodes.add')}
+          </Button>
         </CardContent>
+        <NodeEditor
+          open={editorOpen}
+          target={editing}
+          profiles={profiles ?? []}
+          onOpenChange={setEditorOpen}
+        />
       </Card>
     )
   }
@@ -91,6 +141,20 @@ export function InfraNodesSection() {
   return (
     <Card>
       <CardContent className="px-0 pb-0 pt-0">
+        <div className="flex justify-end px-4 pt-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setEditing(null)
+              setEditorOpen(true)
+            }}
+          >
+            <Plus className="mr-1 h-3.5 w-3.5" aria-hidden />
+            {t('remnaWavePage.nodes.add')}
+          </Button>
+        </div>
         <Table>
           <TableHeader>
             <TableRow>
@@ -112,6 +176,11 @@ export function InfraNodesSection() {
                 onDisable={() => disableMutation.mutate(node.uuid)}
                 onRestart={() => restartMutation.mutate(node.uuid)}
                 onResetTraffic={() => resetTrafficMutation.mutate(node.uuid)}
+                onEdit={() => {
+                  setEditing(node)
+                  setEditorOpen(true)
+                }}
+                onDelete={() => setDeleting(node)}
                 pending={
                   (enableMutation.isPending || disableMutation.isPending || restartMutation.isPending || resetTrafficMutation.isPending) &&
                   // Pending state from any mutation that targeted this row — undici-style heuristic.
@@ -122,6 +191,37 @@ export function InfraNodesSection() {
           </TableBody>
         </Table>
       </CardContent>
+
+      <NodeEditor
+        open={editorOpen}
+        target={editing}
+        profiles={profiles ?? []}
+        onOpenChange={setEditorOpen}
+      />
+
+      <AlertDialog open={deleting !== null} onOpenChange={(open) => (!open ? setDeleting(null) : undefined)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('remnaWavePage.nodes.editor.deleteTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('remnaWavePage.nodes.editor.deleteDescription', { name: deleting?.name ?? '' })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('remnaWavePage.nodes.editor.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleteMutation.isPending}
+              onClick={(event) => {
+                event.preventDefault()
+                if (deleting !== null) deleteMutation.mutate(deleting.uuid)
+              }}
+            >
+              {deleteMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              {t('remnaWavePage.nodes.editor.deleteConfirm')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Card>
   )
 }
@@ -133,9 +233,20 @@ interface NodeRowProps {
   readonly onDisable: () => void
   readonly onRestart: () => void
   readonly onResetTraffic: () => void
+  readonly onEdit: () => void
+  readonly onDelete: () => void
 }
 
-function NodeRow({ node, pending, onEnable, onDisable, onRestart, onResetTraffic }: NodeRowProps) {
+function NodeRow({
+  node,
+  pending,
+  onEnable,
+  onDisable,
+  onRestart,
+  onResetTraffic,
+  onEdit,
+  onDelete,
+}: NodeRowProps) {
   const { t } = useTranslation()
   const [menuOpen, setMenuOpen] = useState(false)
 
@@ -261,6 +372,12 @@ function NodeRow({ node, pending, onEnable, onDisable, onRestart, onResetTraffic
             )}
             <DropdownMenuItem onClick={onResetTraffic}>
               <Trash2 className="mr-2 h-3.5 w-3.5" />{t('remnaActions.resetTraffic')}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={onEdit}>
+              <Pencil className="mr-2 h-3.5 w-3.5" />{t('remnaWavePage.nodes.actions.edit')}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={onDelete}>
+              <Trash2 className="mr-2 h-3.5 w-3.5" />{t('remnaWavePage.nodes.actions.delete')}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

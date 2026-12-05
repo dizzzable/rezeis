@@ -24,7 +24,12 @@ services:
     #   docker compose pull && docker compose up -d
     # Для локальной сборки из исходников используйте build-оверлей:
     #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
-    image: ghcr.io/dizzzable/rezeis:latest
+    #
+    # ОТКАТ: тег вынесен в переменную, чтобы он не жил в двух местах и не
+    # правился руками в шести строках. Закрепите версию в `.env`
+    # (`REZEIS_IMAGE_TAG=0.9.7.84`), затем `docker compose pull && docker compose up -d`.
+    # Процедура целиком — «Откат на прошлую версию» в README.
+    image: ghcr.io/dizzzable/rezeis:${REZEIS_IMAGE_TAG:-latest}
     container_name: rezeis
     hostname: rezeis
     restart: unless-stopped
@@ -69,7 +74,12 @@ services:
       rezeis-redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/api/health || exit 1"]
+      # `/api/health/ready`, not `/api/health`: the full probe answers 200 while
+      # `degraded` (queues or disk down), so a container whose Redis is gone
+      # still reported healthy to Docker and to `depends_on`. `/health/ready`
+      # answers 503 when the database or Redis is unreachable — the same rule the
+      # cabinet already uses (`reiwa/docker-compose.yml`).
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/api/health/ready || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -92,7 +102,9 @@ services:
 
   rezeis-worker:
     # Тот же образ, что и rezeis (CI собирает один unified image: API + worker).
-    image: ghcr.io/dizzzable/rezeis:latest
+    # Тег — та же переменная, что у API: откат не должен оставить половину
+    # стека на новой версии. См. комментарий у сервиса `rezeis`.
+    image: ghcr.io/dizzzable/rezeis:${REZEIS_IMAGE_TAG:-latest}
     container_name: rezeis-worker
     hostname: rezeis-worker
     restart: unless-stopped

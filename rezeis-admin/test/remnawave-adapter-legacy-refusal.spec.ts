@@ -78,12 +78,52 @@ const RESOLVED_IDENTITY = {
   panelUsername: 'rz_alice_sub',
 };
 
+/** A uuid in the panel's own shape, for the methods that check it. */
+const PANEL_UUID = '0f1f8a2e-1111-4c2b-9a3d-0b6b1f2c3d4e';
+
 /**
  * Arguments for the methods whose parameters are not a plain profile id.
  * Everything else is called with `('42', 'hwid-1')`, which every other public
  * method accepts.
  */
 const ARGS: Readonly<Record<string, readonly unknown[]>> = {
+  // ── The catalog / infrastructure writes (A1, D4) ──────────────────────────
+  //
+  // These refuse their own input BEFORE the version gate is asked: a name that
+  // is not in the panel's alphabet, a uuid that is not a uuid, an opaque blob of
+  // the wrong JSON type. The default `('42', 'hwid-1')` therefore never reaches
+  // the gate, and the case would read as "other" instead of exercising the
+  // refusal. Each entry below is a VALID call, so the only thing left to refuse
+  // it is the panel's age.
+  createSnippet: ['snippet-one', [{ name: 'entry', value: 'x' }]],
+  updateSnippet: ['snippet-one', [{ name: 'entry', value: 'x' }]],
+  createConfigProfile: ['profile-one', { log: {} }],
+  updateConfigProfile: [PANEL_UUID, { name: 'profile-one' }],
+  deleteConfigProfile: [PANEL_UUID],
+  updateSubscriptionPageConfig: [PANEL_UUID, { name: 'page-one' }],
+  deleteSubscriptionPageConfig: [PANEL_UUID],
+  renameSubscriptionTemplate: [PANEL_UUID, 'template-one'],
+  createNode: [
+    { name: 'node-one', address: '10.0.0.1', configProfileUuid: PANEL_UUID, activeInbounds: [] },
+  ],
+  updateNode: [PANEL_UUID, { name: 'node-one' }],
+  deleteNode: [PANEL_UUID],
+  createHost: [
+    {
+      remark: 'host-one',
+      address: '10.0.0.1',
+      port: 443,
+      configProfileUuid: PANEL_UUID,
+      configProfileInboundUuid: PANEL_UUID,
+    },
+  ],
+  updateHost: [PANEL_UUID, { remark: 'host-one' }],
+  deleteHost: [PANEL_UUID],
+  createInternalSquad: ['squad-one', []],
+  updateInternalSquad: [PANEL_UUID, { name: 'squad-one' }],
+  deleteInternalSquad: [PANEL_UUID],
+  renameExternalSquad: [PANEL_UUID, 'squad-one'],
+  deleteExternalSquad: [PANEL_UUID],
   getPanelShape: [true],
   resolvePanelSegment: [RESOLVED_IDENTITY],
   resolvePanelIdentity: [{ username: 'rz_alice_sub' }],

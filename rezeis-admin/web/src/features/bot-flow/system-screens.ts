@@ -44,6 +44,19 @@ export const MAIN_MENU_SYSTEM_BUTTONS: readonly SystemButtonPreview[] = [
     textKey: 'menu.btn_trial_paid',
     conditionKey: 'botFlow.systemButtons.conditions.trialPaid',
   },
+  {
+    // The other half of the pair: a customer who already has a subscription
+    // (active or expired) gets «Продлить», which opens the Mini App's `/renew`
+    // or the cabinet's renewal page. Never shown beside the trial button —
+    // reiwa resolves it only when no trial button took the row
+    // (`resolveRenewButton`, `src/bot/widgets/renew-button.ts`, completeness
+    // `cabinet-bot` D3).
+    key: 'menu-renew',
+    labelKey: 'botFlow.systemButtons.mainMenu.renew',
+    isBack: false,
+    textKey: 'menu.btn_renew',
+    conditionKey: 'botFlow.systemButtons.conditions.renew',
+  },
 ]
 
 /**
@@ -383,6 +396,24 @@ export const SYSTEM_SCREENS: readonly SystemScreen[] = [
     texts: [{ key: 'menu.updated', captionKey: `${CAPTION}.menuUpdated` }],
   },
   {
+    // `pages/unknown-input.ts`, the last TEXT handler: anything typed into the
+    // chat that no command claimed gets this text and a button back to the menu
+    // (completeness `cabinet-bot` D1). Before it, such a message got nothing.
+    id: 'unknownInput',
+    titleKey: 'botFlow.systemScreens.unknownInput.title',
+    triggerKey: 'botFlow.systemScreens.unknownInput.trigger',
+    buttons: [
+      {
+        key: 'unknown-input-back',
+        labelKey: 'botFlow.systemButtons.back',
+        isBack: true,
+        iconKey: 'back',
+        textKey: 'back_to_menu',
+      },
+    ],
+    texts: [{ key: 'menu.unknown_action', captionKey: `${CAPTION}.unknownInput` }],
+  },
+  {
     // One-line answers with no buttons: the access mode on `/start`
     // (`accessModeRefusal`, `start.ts`), the Telegram link code (`start.ts`)
     // and Telegram Stars (`payments.ts`).
@@ -404,6 +435,55 @@ export const SYSTEM_SCREENS: readonly SystemScreen[] = [
       { key: 'payments.stars.unknown_invoice', captionKey: `${CAPTION}.starsRefused` },
       { key: 'payments.stars.already_handled', captionKey: `${CAPTION}.starsRefused` },
       { key: 'payments.stars.unavailable', captionKey: `${CAPTION}.starsRefused` },
+    ],
+  },
+  {
+    // `lib/startup-notice.ts` — the operator's own cards, sent to `BOT_DEV_ID`
+    // on startup, on shutdown and once for the developer credits. They were the
+    // one family of bot messages with no place on the map: the keys existed in
+    // reiwa and the panel knew only four of them as button captions (completeness
+    // `cabinet-bot` C1). They are not CUSTOMER screens, which is why they sit
+    // last and carry that in the title and trigger; every word is editable like
+    // any other text, and the four buttons are link/callback buttons with no
+    // per-button icon slot (`cardButton`).
+    id: 'botEvents',
+    titleKey: 'botFlow.systemScreens.botEvents.title',
+    triggerKey: 'botFlow.systemScreens.botEvents.trigger',
+    buttons: [
+      { key: 'bot-event-close', labelKey: 'botFlow.systemScreens.buttons.botEventClose', textKey: 'bot_event.close', isBack: false },
+      { key: 'bot-event-github', labelKey: 'botFlow.systemScreens.buttons.botEventGithub', textKey: 'bot_event.credits.github', isBack: false },
+      {
+        key: 'bot-event-telegram',
+        labelKey: 'botFlow.systemScreens.buttons.botEventTelegram',
+        textKey: 'bot_event.credits.telegram',
+        isBack: false,
+      },
+      {
+        key: 'bot-event-support',
+        labelKey: 'botFlow.systemScreens.buttons.botEventSupport',
+        textKey: 'bot_event.credits.support',
+        isBack: false,
+      },
+    ],
+    texts: [
+      { key: 'bot_event.started', captionKey: `${CAPTION}.botEventStarted` },
+      { key: 'bot_event.access_mode', captionKey: `${CAPTION}.botEventStarted` },
+      { key: 'bot_event.mode.PUBLIC', captionKey: `${CAPTION}.botEventModes` },
+      { key: 'bot_event.mode.INVITED', captionKey: `${CAPTION}.botEventModes` },
+      { key: 'bot_event.mode.PURCHASE_BLOCKED', captionKey: `${CAPTION}.botEventModes` },
+      { key: 'bot_event.mode.REG_BLOCKED', captionKey: `${CAPTION}.botEventModes` },
+      { key: 'bot_event.mode.RESTRICTED', captionKey: `${CAPTION}.botEventModes` },
+      { key: 'bot_event.stopped', captionKey: `${CAPTION}.botEventStopped` },
+      { key: 'bot_event.stopped.signal', captionKey: `${CAPTION}.botEventStopped` },
+      { key: 'bot_event.stopped.uptime', captionKey: `${CAPTION}.botEventStopped` },
+      { key: 'bot_event.stopped.version', captionKey: `${CAPTION}.botEventStopped` },
+      { key: 'bot_event.unit.d', captionKey: `${CAPTION}.botEventUnits` },
+      { key: 'bot_event.unit.h', captionKey: `${CAPTION}.botEventUnits` },
+      { key: 'bot_event.unit.m', captionKey: `${CAPTION}.botEventUnits` },
+      { key: 'bot_event.unit.s', captionKey: `${CAPTION}.botEventUnits` },
+      { key: 'bot_event.credits.intro', captionKey: `${CAPTION}.botEventCredits` },
+      { key: 'bot_event.credits.call_to_action', captionKey: `${CAPTION}.botEventCredits` },
+      { key: 'bot_event.credits.wallets_title', captionKey: `${CAPTION}.botEventCredits` },
     ],
   },
 ]

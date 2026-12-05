@@ -40,6 +40,8 @@ import { getErrorMessage } from '@/lib/http-errors'
 
 import {
   getTwoFactorStatus,
+  getAdminSecurityPolicy,
+  setAdminSecurityPolicy,
   enrollTwoFactor,
   confirmTwoFactor,
   disableTwoFactor,
@@ -50,6 +52,8 @@ import {
   type TwoFactorEnrollment,
   type TwoFactorStatus,
 } from './two-factor-api'
+import { Switch } from '@/components/ui/switch'
+import { useHasPermission } from '@/features/rbac'
 import { activeLocale } from '@/lib/utils'
 
 /**
@@ -207,9 +211,84 @@ export default function TwoFactorPage(): JSX.Element {
 
       <PasskeySection />
 
+      <TwoFactorPolicyCard />
+
       <LinkedOAuthSection />
 
     </div>
+  )
+}
+
+/**
+ * «2FA обязательна для администраторов» (D2).
+ *
+ * A panel-wide switch, not a personal one: when it is on, an admin who has not
+ * enrolled a second factor can sign in and reach the enrolment routes, and the
+ * API refuses everything else with `two_factor_enrollment_required`. That is why
+ * this card lives on the security tab — the operator who turns it on has to be
+ * able to finish their own enrolment from here.
+ *
+ * Hidden from admins without `settings:edit`: the write is gated on it, and a
+ * switch that always answers 403 is worse than no switch.
+ */
+function TwoFactorPolicyCard(): JSX.Element | null {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const canEditPolicy = useHasPermission('settings', 'edit')
+
+  const { data, isLoading } = useQuery({
+    queryKey: ['admin-security-policy'],
+    queryFn: getAdminSecurityPolicy,
+    staleTime: 60_000,
+  })
+
+  const mutation = useMutation({
+    mutationFn: setAdminSecurityPolicy,
+    onSuccess: (policy): void => {
+      queryClient.setQueryData(['admin-security-policy'], policy)
+      toast.success(
+        policy.requireTwoFactor
+          ? t('twoFactorPage.policy.enabledToast')
+          : t('twoFactorPage.policy.disabledToast'),
+      )
+    },
+    onError: (err: unknown): void => {
+      toast.error(getErrorMessage(err, t('twoFactorPage.policy.failed')))
+    },
+  })
+
+  if (!canEditPolicy) return null
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Shield className="h-4 w-4" />
+          {t('twoFactorPage.policy.title')}
+        </CardTitle>
+        <CardDescription>{t('twoFactorPage.policy.description')}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div className="flex items-start justify-between gap-4 rounded-lg border px-4 py-3">
+          <div className="space-y-1">
+            <Label htmlFor="require-2fa-policy" className="cursor-pointer font-medium">
+              {t('twoFactorPage.policy.require')}
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              {t('twoFactorPage.policy.requireHint')}
+            </p>
+          </div>
+          <Switch
+            id="require-2fa-policy"
+            checked={data?.requireTwoFactor ?? false}
+            disabled={isLoading || mutation.isPending}
+            onCheckedChange={(checked): void => {
+              mutation.mutate(checked)
+            }}
+          />
+        </div>
+      </CardContent>
+    </Card>
   )
 }
 

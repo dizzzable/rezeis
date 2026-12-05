@@ -35,6 +35,7 @@ import {
   isUnreadableConnectFilter,
   normalizeAudienceFilter,
   resolveAudienceWhere,
+  withPlanScope,
   type BroadcastAudienceFilter,
 } from '../utils/broadcast-audience.util';
 import { CONNECT_AUDIENCE_TRANSACTION_OPTIONS } from '../../connect-audience/services/connect-audience.service';
@@ -503,6 +504,7 @@ export class BroadcastDeliveryService {
         status: true,
         audience: true,
         audienceFilter: true,
+        audiencePlanId: true,
         payload: true,
         promoCode: true,
       },
@@ -744,6 +746,7 @@ export class BroadcastDeliveryService {
         filter,
         connectUserIds,
         now,
+        broadcast.audiencePlanId,
       );
       if (recipientUserIds.length === 0) {
         await this.prismaService.broadcast.update({
@@ -2838,6 +2841,7 @@ export class BroadcastDeliveryService {
     filter: BroadcastAudienceFilter | null,
     connectUserIds: readonly string[] | undefined,
     now: Date,
+    planId: string | null = null,
   ): Promise<string[]> {
     // Single shared where-builder (SAME as the audience-count preview) so the
     // recipients actually staged always match the previewed count — the two
@@ -2846,16 +2850,21 @@ export class BroadcastDeliveryService {
     // `audienceFilter` supersedes the `audience` enum preset when present.
     // «Подключение VPN» arrives resolved (before the claim); a filter that has
     // it and no list is a bug, and refusing beats reading it as "everyone".
-    const where = await resolveAudienceWhere(
-      audience,
-      filter,
-      async () => {
-        if (connectUserIds === undefined) {
-          throw new Error('«Подключение VPN» reached staging unresolved');
-        }
-        return connectUserIds;
-      },
-      now,
+    // The legacy `audiencePlanId` narrows by plan through the same helper the
+    // preview counts with — before this it was written, returned and ignored.
+    const where = withPlanScope(
+      await resolveAudienceWhere(
+        audience,
+        filter,
+        async () => {
+          if (connectUserIds === undefined) {
+            throw new Error('«Подключение VPN» reached staging unresolved');
+          }
+          return connectUserIds;
+        },
+        now,
+      ),
+      planId,
     );
     const users = await this.prismaService.user.findMany({
       where,

@@ -37,6 +37,13 @@ export type MiniAppRoute =
   | '/events'
   | '/activity'
   | '/settings'
+  | '/settings/privacy'
+  | '/settings/notifications'
+  | '/settings/notifications/feed'
+  | '/settings/notifications/settings'
+  | '/settings/payment-methods'
+  | '/settings/add-ons'
+  | '/settings/promocodes'
   | '/settings/transactions'
   | '/settings/faq'
   | '/support';
@@ -176,6 +183,55 @@ export const MINI_APP_TERMINALS: ReadonlyArray<MiniAppTerminal> = [
     nameEn: 'Settings',
     descriptionRu: 'Настройки кабинета.',
     descriptionEn: 'Cabinet settings.',
+  },
+  {
+    route: '/settings/privacy',
+    nameRu: 'Приватность',
+    nameEn: 'Privacy',
+    descriptionRu: 'Приватность и данные аккаунта.',
+    descriptionEn: 'Privacy and account data.',
+  },
+  {
+    route: '/settings/notifications',
+    nameRu: 'Настройки уведомлений',
+    nameEn: 'Notification settings',
+    descriptionRu: 'Лента уведомлений и что присылать.',
+    descriptionEn: 'The notification feed and what to receive.',
+  },
+  {
+    route: '/settings/notifications/feed',
+    nameRu: 'Лента уведомлений',
+    nameEn: 'Notification feed',
+    descriptionRu: 'Все уведомления подписчика.',
+    descriptionEn: "All of the subscriber's notifications.",
+  },
+  {
+    route: '/settings/notifications/settings',
+    nameRu: 'Тумблеры уведомлений',
+    nameEn: 'Notification toggles',
+    descriptionRu: 'Какие уведомления подписчик хочет получать.',
+    descriptionEn: 'Which notifications the subscriber wants.',
+  },
+  {
+    route: '/settings/payment-methods',
+    nameRu: 'Способы оплаты',
+    nameEn: 'Payment methods',
+    descriptionRu: 'Привязанные способы оплаты.',
+    descriptionEn: 'Saved payment methods.',
+  },
+  {
+    route: '/settings/add-ons',
+    nameRu: 'Мои дополнения',
+    nameEn: 'My add-ons',
+    descriptionRu: 'Купленные дополнения к подписке.',
+    descriptionEn: 'Add-ons bought for the subscription.',
+  },
+  {
+    route: '/settings/promocodes',
+    nameRu: 'Мои промокоды',
+    nameEn: 'My promo codes',
+    descriptionRu: 'Активированные и доступные промокоды.',
+    descriptionEn: 'Activated and available promo codes.',
   },
   {
     route: '/settings/transactions',

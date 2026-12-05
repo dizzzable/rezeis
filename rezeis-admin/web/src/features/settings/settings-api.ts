@@ -216,6 +216,9 @@ interface CreateApiTokenPayload {
   readonly description?: string
   /** Lifetime in days; the server clamps to its supported window. */
   readonly expiresInDays?: number
+  /** Step-up credential of the actor — one of the two, chosen by the server. */
+  readonly confirmPassword?: string
+  readonly confirmCode?: string
 }
 
 export const settingsApi = {
@@ -229,7 +232,10 @@ export const settingsApi = {
     return z.array(apiTokenSchema).parse(data)
   },
   async createApiToken(payload: CreateApiTokenPayload): Promise<z.infer<typeof createdApiTokenResponseSchema>> {
-    const response = await api.post('/admin/api-tokens', payload)
+    // `submitsCredential`: the request may carry the actor's password or TOTP
+    // code for step-up, so a 401 is that credential's verdict and must not end
+    // the session (`lib/api.ts`).
+    const response = await api.post('/admin/api-tokens', payload, { submitsCredential: true })
     return createdApiTokenResponseSchema.parse(response.data)
   },
   async revokeApiToken(tokenId: string): Promise<void> {

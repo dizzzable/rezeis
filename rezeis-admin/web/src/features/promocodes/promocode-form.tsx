@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Loader2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -132,9 +133,17 @@ interface Props {
   promo?: ExistingPromocode
   onSubmit: (data: PromocodeFormData) => void
   isLoading: boolean
+  /**
+   * Ask the SERVER for a fresh unique code (`POST /admin/promocodes/
+   * generate-code`). Absent, the local eight-character generator below runs —
+   * which is what every caller did until now, and it cannot check uniqueness:
+   * a collision only surfaces at save time, as a 409 about a code the operator
+   * did not type.
+   */
+  onGenerateCode?: () => Promise<string>
 }
 
-export function PromocodeForm({ promo, onSubmit, isLoading }: Props) {
+export function PromocodeForm({ promo, onSubmit, isLoading, onGenerateCode }: Props) {
   const { t } = useTranslation()
   const [code, setCode] = useState(promo?.code ?? '')
   // Everything past the main action. Seeded by dropping the first stored
@@ -225,11 +234,38 @@ export function PromocodeForm({ promo, onSubmit, isLoading }: Props) {
   const invalidAllowedIds = allowedTelegramIds.filter((value) => !/^\d{1,19}$/.test(value))
   const missingAllowedIds = availability === 'ALLOWED' && allowedTelegramIds.length === 0
 
-  const generateCode = () => {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
-    let result = ''
-    for (let i = 0; i < 8; i++) result += chars[Math.floor(Math.random() * chars.length)]
-    setCode(result)
+  const [isGeneratingCode, setIsGeneratingCode] = useState(false)
+  /**
+   * ── THE SERVER'S CODE, WHEN THERE IS ONE TO ASK ──────────────────────────
+   *
+   * `POST /admin/promocodes/generate-code` has existed all along and checks
+   * the database for a collision; this button generated eight characters
+   * locally with `Math.random()` and no check at all. Two codes of the same
+   * eight characters, or a copy of one the operator already made, then failed
+   * at SAVE time — on a field they never typed.
+   *
+   * The local generator stays as the fallback for a caller that passes no
+   * `onGenerateCode` (the form's own tests), not as a quiet second path for
+   * the page: the page always supplies the server call.
+   */
+  const generateCode = async () => {
+    if (onGenerateCode === undefined) {
+      const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+      let result = ''
+      for (let i = 0; i < 8; i++) result += chars[Math.floor(Math.random() * chars.length)]
+      setCode(result)
+      return
+    }
+    setIsGeneratingCode(true)
+    try {
+      const next = await onGenerateCode()
+      if (next.length > 0) setCode(next)
+    } catch {
+      // The page's mutation reports it (toast with the server's own reason).
+      // Catching here only stops the button staying disabled forever.
+    } finally {
+      setIsGeneratingCode(false)
+    }
   }
 
   /**
@@ -344,7 +380,13 @@ export function PromocodeForm({ promo, onSubmit, isLoading }: Props) {
             className="font-mono uppercase"
             required
           />
-          <Button type="button" variant="outline" onClick={generateCode}>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void generateCode()}
+            disabled={isGeneratingCode}
+          >
+            {isGeneratingCode ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
             {t('promocodeForm.generate')}
           </Button>
         </div>

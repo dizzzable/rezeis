@@ -2,7 +2,10 @@
 
 export type BotFlowButtonAction = 'NAVIGATE' | 'URL' | 'WEBAPP' | 'CALLBACK' | 'BACK' | 'START_OVER' | 'SUPPORT_URL'
 export type BotFlowButtonStyle = 'PRIMARY' | 'SUCCESS' | 'DANGER' | 'DEFAULT'
-export type BotFlowParseMode = 'HTML' | 'MARKDOWN' | 'PLAIN'
+// `MARKDOWN` was dropped on 06.12.2026: reiwa rendered it as plain text, so the
+// picker never offered it and the server no longer stores it (completeness
+// `cabinet-bot` B2). The screen editor's `PARSE_MODES` is the remaining pair.
+export type BotFlowParseMode = 'HTML' | 'PLAIN'
 export type BotFlowMediaType = 'PHOTO' | 'VIDEO' | 'DOCUMENT' | 'ANIMATION'
 export type BotFlowStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'
 

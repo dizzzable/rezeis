@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -42,6 +42,8 @@ interface LockedPlanRow {
   readonly deletedAt: Date | null;
   readonly isActive: boolean;
   readonly isArchived: boolean;
+  /** Set by `deletePlan`; absent on callers that only lock for a delete. */
+  readonly deletedWhileOnSale?: boolean;
 }
 
 /**
@@ -198,4 +200,141 @@ export class PlanDeletionService {
       { timeout: PLAN_DELETE_TIMEOUT_MS },
     );
   }
+
+  // ── The other half: a soft-deleted plan can be brought back ─────────────
+
+  /**
+   * Plans hidden by `deletePlan` that the nightly sweep has not removed yet.
+   *
+   * The delete is soft whenever anything still references the plan (an
+   * invoice, a promocode, a subscription's snapshot), and
+   * `RetiredPlanSweeperService` removes the row at 04:30 once the same guard
+   * finds nothing. That window — until the sweep — is the only chance to undo
+   * a mistaken delete, and nothing in the panel showed it: the list filters
+   * `deletedAt: null`, so a deleted plan simply vanished.
+   *
+   * Read-only, newest first, and it says whether the row was ON SALE when it
+   * was deleted (`deletedWhileOnSale`), because that is the flag `restorePlan`
+   * writes back.
+   */
+  public async listDeletedPlans(): Promise<readonly DeletedPlanInterface[]> {
+    const rows = await this.prismaService.plan.findMany({
+      where: { deletedAt: { not: null } },
+      orderBy: [{ deletedAt: 'desc' }, { id: 'desc' }],
+      take: 100,
+      select: {
+        id: true,
+        name: true,
+        deletedAt: true,
+        deletedWhileOnSale: true,
+        isArchived: true,
+      },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      // `deletedAt` is non-null by the WHERE clause; the cast is the price of
+      // Prisma expressing a non-null filter without narrowing the select.
+      deletedAt: (row.deletedAt as Date).toISOString(),
+      deletedWhileOnSale: row.deletedWhileOnSale,
+      isArchived: row.isArchived,
+    }));
+  }
+
+  /**
+   * Brings a soft-deleted plan back: `deletedAt` cleared, a fresh `orderIndex`
+   * at the end of the live list, and the sale flags the deletion took away.
+   *
+   * What "back" means for the flags: a plan deleted WHILE ON SALE returns on
+   * sale (`deletedWhileOnSale` records that), and one that had already been
+   * archived or switched off returns visible but OFF sale — restoring a
+   * deletion must not quietly put a plan the operator had stopped selling back
+   * in front of customers. Either way the operator sees it in the list and can
+   * flip the switch.
+   *
+   * A plan the sweep already removed is not found: the row is gone, its
+   * durations and prices cascaded with it, and there is nothing to restore.
+   * A plan that is not deleted is a 409 — the caller asked to undo something
+   * that did not happen, and silently answering 200 would hide that.
+   */
+  public async restorePlan(
+    planId: string,
+    context: PlanDeletionContext,
+  ): Promise<RestoredPlanInterface> {
+    return this.prismaService.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<LockedPlanRow[]>(Prisma.sql`
+        SELECT "id", "name", "deleted_at" AS "deletedAt",
+               "is_active" AS "isActive", "is_archived" AS "isArchived",
+               "deleted_while_on_sale" AS "deletedWhileOnSale"
+          FROM "plans"
+         WHERE "id" = ${planId}
+           FOR UPDATE
+      `);
+      const plan = locked[0];
+      if (plan === undefined) {
+        throw new NotFoundException('Plan not found');
+      }
+      if (plan.deletedAt === null) {
+        throw new ConflictException('Plan is not deleted');
+      }
+      const last = await tx.plan.findFirst({
+        where: { deletedAt: null },
+        orderBy: { orderIndex: 'desc' },
+        select: { orderIndex: true },
+      });
+      const orderIndex = (last?.orderIndex ?? -1) + 1;
+      const restored = await tx.plan.update({
+        where: { id: planId },
+        data: {
+          deletedAt: null,
+          deletedWhileOnSale: false,
+          isArchived: false,
+          isActive: plan.deletedWhileOnSale,
+          orderIndex,
+        },
+        select: { id: true, name: true, isActive: true, isArchived: true, orderIndex: true },
+      });
+      await tx.adminAuditLog.create({
+        data: {
+          action: 'plans.restored',
+          ipAddress: context.requestMetadata.remoteAddress,
+          userAgent: context.requestMetadata.userAgent,
+          metadata: {
+            requestId: context.requestMetadata.requestId,
+            planId,
+            name: plan.name,
+            deletedWhileOnSale: plan.deletedWhileOnSale,
+            isActive: restored.isActive,
+            orderIndex: restored.orderIndex,
+          },
+          adminUser: { connect: { id: context.currentAdmin.id } },
+        },
+      });
+      return {
+        id: restored.id,
+        name: restored.name,
+        isActive: restored.isActive,
+        isArchived: restored.isArchived,
+        orderIndex: restored.orderIndex,
+      };
+    });
+  }
+}
+
+/** `GET /admin/plans/deleted` — the undo window the nightly sweep closes. */
+export interface DeletedPlanInterface {
+  readonly id: string;
+  readonly name: string;
+  readonly deletedAt: string;
+  readonly deletedWhileOnSale: boolean;
+  readonly isArchived: boolean;
+}
+
+/** `POST /admin/plans/:planId/restore`. */
+export interface RestoredPlanInterface {
+  readonly id: string;
+  readonly name: string;
+  readonly isActive: boolean;
+  readonly isArchived: boolean;
+  readonly orderIndex: number;
 }

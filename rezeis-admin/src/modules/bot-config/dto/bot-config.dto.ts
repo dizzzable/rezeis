@@ -77,6 +77,18 @@ export class CreateBotButtonDto {
 }
 
 export class UpdateBotButtonDto {
+  /**
+   * The callback data the bot sends. It is the button's identity to reiwa (the
+   * bot sends `btn.id`, and a CALLBACK button's ID is the word it answers), so
+   * a rename changes what old messages answer — the form warns, and the bot
+   * answers an old ID «Меню обновилось». Optional: a rename only.
+   */
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  public readonly buttonId?: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(120)
@@ -157,12 +169,14 @@ export class CreateBotEmojiDto {
   public readonly tgEmojiId?: string | null;
 }
 
+/**
+ * The emoji slot's `key` is the `{{KEY}}` operators write in bot copy and the
+ * bot's own render sites read: renaming it silently breaks every such
+ * placeholder (and no editor ever offered it). The API used to accept it, so
+ * this DTO did too — an unreachable rename. Create still takes the key; PATCH
+ * no longer does, and a changed value is refused by the whitelist.
+ */
 export class UpdateBotEmojiDto {
-  @IsOptional()
-  @IsString()
-  @MaxLength(64)
-  public readonly key?: string;
-
   @IsOptional()
   @IsString()
   @MaxLength(16)
@@ -196,12 +210,12 @@ export class CreateBotTextDto {
   public readonly valueEn?: string | null;
 }
 
+/**
+ * Same rule as `UpdateBotEmojiDto`: a copy row's `key` is what the bot and the
+ * editor look the text up by (`bot.welcome_message`, `<key>@en` …), and no
+ * editor ever renamed it. Create keeps the key; PATCH no longer accepts one.
+ */
 export class UpdateBotTextDto {
-  @IsOptional()
-  @IsString()
-  @MaxLength(160)
-  public readonly key?: string;
-
   @IsOptional()
   @IsString()
   @MaxLength(8_000)

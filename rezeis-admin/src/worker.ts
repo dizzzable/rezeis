@@ -7,6 +7,7 @@ import { AppModule } from './app.module';
 import { configureBigIntJsonSerialization } from './common/runtime/bigint-json';
 import { printRezeisBanner } from './common/runtime/startup-banner';
 import { assertValidProcessRole, getProcessRole } from './common/runtime/process-role.util';
+import { SystemLogsService } from './modules/system-logs/services/system-logs.service';
 
 configureBigIntJsonSerialization();
 
@@ -58,6 +59,13 @@ async function bootstrapWorker(): Promise<void> {
 
   const applicationContext: INestApplicationContext =
     await NestFactory.createApplicationContext(AppModule, { bufferLogs: false });
+
+  // Install the same logger the API container uses, so the worker's lines also
+  // reach the shared log file (`SYSTEM_LOG_FILE`/`/app/data/logs/panel.log`).
+  // Without it the worker logged to its own stdout only: every scheduler,
+  // processor and restore step was invisible on the panel's «Логи» page, which
+  // is where an operator looks first.
+  applicationContext.useLogger(applicationContext.get(SystemLogsService));
 
   applicationContext.enableShutdownHooks();
   logger.log('Worker context started; HTTP listener intentionally not bound');

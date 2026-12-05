@@ -75,6 +75,26 @@ export interface RemnawaveCapabilities {
 }
 
 /**
+ * `POST /api/snippets/actions/sync` is served from panel 3.2.3 on: contract
+ * 3.2.0 (panel 3.2.0–3.2.1) exports no such command, measured in
+ * `test/remnawave-3x-contract-guard.spec.ts`. An unreadable version answers
+ * `false` — the caller refuses rather than sends a request a panel may not
+ * serve, and says which release is needed. Re-read on every call: the probe
+ * caches the version, so this is a property lookup, not a panel round-trip.
+ */
+export function supportsSnippetSync(
+  capabilities: Pick<RemnawaveCapabilities, 'major' | 'minor' | 'patch'>,
+): boolean {
+  const { major, minor, patch } = capabilities;
+  if (major === null || minor === null) return false;
+  if (major < 3) return false;
+  if (major > 3) return true;
+  if (minor > 2) return true;
+  if (minor < 2) return false;
+  return (patch ?? 0) >= 3;
+}
+
+/**
  * `major.minor` releases rezeis has actually been tested against — an explicit
  * set, deliberately not an ordered range. A range (`>= 2.7`) would silently
  * stop warning the operator on 2.9 / 2.10 / 2.11 / 3.0 / 3.1, none of which

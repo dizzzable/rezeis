@@ -35,8 +35,10 @@ import {
 } from '../interfaces/admin-payment-transaction.interface';
 import { readDelayGrant } from '../utils/antilopay-delay-grant.util';
 import type { AntilopayDelay } from '../utils/antilopay-recurrent.util';
+import { missingWebhookTransactionIdsSql } from '../utils/missing-webhook.util';
 import { readRefundLedger } from '../utils/payment-refund-ledger.util';
 import { CSV_BOM, csvLine } from '../utils/payments-csv.util';
+import { stuckPendingCutoff } from '../utils/stuck-pending.util';
 import {
   autopayNotAvailable,
   PROVIDER_SUBSCRIPTION_SNAPSHOT_KEY,
@@ -295,6 +297,25 @@ export class PaymentsTransactionsService {
       // leftover string can never put an ordinary payment into the queue.
       alternatives.push({ gatewayData: { path: ['paymentNeedsManualReview'], equals: true } });
     }
+    if (query.stuckPending === true) {
+      // The analytics counter's own rule (`stuck-pending.util.ts`): PENDING an
+      // hour after the checkout started, for a sum above zero. As an alternative
+      // under `AND`, so choosing the gateway from the counter's badge narrows
+      // rather than replaces.
+      alternatives.push({
+        status: TransactionStatus.PENDING,
+        amount: { gt: 0 },
+        createdAt: { lt: stuckPendingCutoff(new Date()) },
+      });
+    }
+    if (query.missingWebhook === true) {
+      // The counter's rule over two tables that share no foreign key: fetch the
+      // bounded ids it names and narrow by them. Empty means "nobody matches",
+      // said without asking Postgres for the page.
+      const missingWebhookIds = await this.findMissingWebhookTransactionIds();
+      if (missingWebhookIds.length === 0) return null;
+      alternatives.push({ id: { in: missingWebhookIds } });
+    }
     // Universal user search: Telegram ID, email, username, or internal CUID
     if (query.userSearch) {
       const search = query.userSearch.trim();
@@ -340,6 +361,22 @@ export class PaymentsTransactionsService {
       where.AND = alternatives;
     }
     return where;
+  }
+
+  /**
+   * The ids of the transactions no callback ever arrived for, newest first, as
+   * the «Транзакции без вебхука» drill-down names them.
+   *
+   * One raw statement rather than two Prisma reads: the rule is a `NOT EXISTS`
+   * across `transactions` and `payment_webhook_events`, which those tables'
+   * string-joined `payment_id` cannot express as a relation filter, and reading
+   * every row to compare them in Node would be the whole ledger.
+   */
+  private async findMissingWebhookTransactionIds(): Promise<string[]> {
+    const rows = await this.prismaService.$queryRaw<readonly { readonly id: string }[]>(
+      missingWebhookTransactionIdsSql(),
+    );
+    return rows.map((row) => row.id);
   }
 
   public async createDraft(

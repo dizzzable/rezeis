@@ -8,6 +8,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
 } from 'class-validator';
 
 /**
@@ -34,7 +35,25 @@ export class GiveSubscriptionDto {
   @IsInt()
   @Min(1)
   @Max(3650)
+  // A lifetime grant has no term at all, so the number is not asked for. Sent
+  // anyway it is ignored by the handler rather than refused: a client that
+  // switches the checkbox on without clearing the field is not making a
+  // contradictory statement, it is making one the checkbox overrides.
+  @ValidateIf((dto: GiveSubscriptionDto): boolean => dto.lifetime !== true)
   public durationDays!: number;
+
+  /**
+   * «Бессрочная» — mint a subscription with NO end date (`expiresAt = null`).
+   *
+   * `expiresAt = null` is a first-class product state (the lifetime renewal
+   * and restore tools are built on it), and the panel had no way to create one:
+   * every grant computed `startedAt + durationDays`, so an operator could only
+   * ever shorten or extend a date. Absent means a dated grant, exactly as
+   * before.
+   */
+  @IsOptional()
+  @IsBoolean()
+  public lifetime?: boolean;
 
   @IsOptional()
   @IsBoolean()

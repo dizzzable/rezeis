@@ -18,6 +18,7 @@ import { TabHeader } from '../shared/tab-header'
 
 import { DashboardBandwidthCard, DashboardRecapCard } from './dashboard-recap-card'
 import { DashboardCapacityCard } from './dashboard-capacity-card'
+import { DashboardGeoCard } from './dashboard-geo-card'
 import { DashboardHealthCard } from './dashboard-health-card'
 
 export function DashboardTab() {
@@ -84,7 +85,11 @@ export function DashboardTab() {
       {/* Row 3: stored per-node traffic + panel memory history (one card, full width) */}
       <DashboardCapacityCard />
 
-      {/* Row 4: per-status user breakdown */}
+      {/* Row 4: where the online population sits (B5) — the geo endpoint's
+          first consumer. */}
+      <DashboardGeoCard />
+
+      {/* Row 5: per-status user breakdown */}
       {stats?.users?.statusCounts && Object.keys(stats.users.statusCounts).length > 0 ? (
         <Card>
           <CardHeader className="pb-2">

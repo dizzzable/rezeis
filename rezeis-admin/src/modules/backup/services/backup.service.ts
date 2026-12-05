@@ -29,6 +29,12 @@ import { databaseConfig } from '../../../common/config/database.config';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { shouldRunSchedules } from '../../../common/runtime/process-role.util';
 import {
+  diskSpaceIsLow,
+  readDiskSpace,
+  resolveDiskThresholds,
+  type DiskSpaceSnapshot,
+} from '../../../common/utils/disk-space.util';
+import {
   EVENT_TYPES,
   SystemEventsService,
 } from '../../../common/services/system-events.service';
@@ -65,6 +71,35 @@ import type { BackupCreateJobData, BackupDeliverTelegramJobData, BackupRestoreJo
 const DEFAULT_BACKUP_LOCATION = '/app/data/backups';
 const RETENTION_FALLBACK = 7;
 const INTERVAL_HOURS_FALLBACK = 24;
+
+/**
+ * A record whose job died is stuck at `sizeBytes = 0` for ever: nothing writes
+ * a failure into it unless `runDump` itself catches the error, and a killed
+ * process (OOM, SIGKILL, a crashed container) never reaches that `catch`. The
+ * page then shows «Обработка…» with a 5-second poll and no end.
+ *
+ * An hour is well past a normal dump: the queue is serial and retention keeps
+ * plenty of room, so the only run this can misjudge is one waiting behind a
+ * restore — and a successful run clears the mark again (see `runDump`).
+ */
+const STUCK_BACKUP_AFTER_MS = 60 * 60_000;
+
+/**
+ * How long an unreferenced file may sit in the backup directory before it is
+ * reaped. An upload that landed on disk (multer writes the whole archive before
+ * the handler runs) is briefly record-less by design, and so is a `.tmp` file a
+ * running dump will rename; the grace period keeps both out of the reaper.
+ */
+const ORPHAN_FILE_GRACE_MS = 60 * 60_000;
+
+/**
+ * Files this module can create. A `readdir` sweep must not touch what it did
+ * not write — most importantly `pre-migration.sql.gz`, which the container
+ * entrypoint leaves in the same directory and which has no `BackupRecord` on
+ * purpose.
+ */
+const OWN_BACKUP_FILE_PATTERN =
+  /^(?:rezeis-(?:db|full|assets)-.+\.(?:sql\.gz|tar\.gz)|uploaded-db-.+\.sql\.gz)(?:\.provenance)?$/u;
 
 /**
  * Mode every backup file is left at.
@@ -115,6 +150,52 @@ export interface BackupRecordDto {
   readonly deliveredAt: string | null;
   readonly errorMessage: string | null;
   readonly createdAt: string;
+}
+
+/**
+ * What the backup page's cards used to compute from the first 50 rows it had
+ * loaded: how many are ready, how many failed, when the last good one was
+ * taken and how much room the whole directory takes. Those numbers were wrong
+ * exactly when it mattered — an installation with a thousand records showed
+ * the totals of fifty, and the newest successful dump was not distinguished
+ * from the newest (failed) one.
+ */
+export interface BackupStatsView {
+  readonly total: number;
+  readonly ready: number;
+  readonly failed: number;
+  readonly processing: number;
+  /** Newest record with no error and a non-zero file. */
+  readonly lastSuccessful: BackupRecordDto | null;
+  /** Sum of the sizes recorded in the database (the main archive of each record). */
+  readonly totalRecordedBytes: number;
+  /** Everything actually on disk in the backup directory, companions included. */
+  readonly directoryBytes: number;
+  /** The volume the directory lives on; `null` when it cannot be read. */
+  readonly disk: DiskSpaceSnapshot | null;
+}
+
+/** One BullMQ job's state, as the restore progress screen reads it. */
+export interface BackupJobStatusView {
+  readonly id: string;
+  readonly name: string;
+  readonly state: string;
+  /** `{ stage, percent }` for backups and restores; `null` before the first write. */
+  readonly progress: unknown;
+  readonly failedReason: string | null;
+  readonly attemptsMade: number;
+  readonly timestamp: number | null;
+  readonly processedOn: number | null;
+  readonly finishedOn: number | null;
+  readonly filename: string | null;
+  readonly recordId: string | null;
+  readonly scope: string | null;
+}
+
+/** What one storage reconciliation repaired. */
+export interface BackupReconcileResult {
+  readonly stuckMarked: number;
+  readonly orphansRemoved: number;
 }
 
 interface CreateBackupInput {
@@ -288,15 +369,279 @@ export class BackupService implements OnModuleInit {
     return { items: rows.map(toDto), total, limit, offset };
   }
 
-  public async getStats(): Promise<{
-    readonly total: number;
-    readonly lastBackup: BackupRecordDto | null;
-  }> {
-    const [total, lastBackup] = await Promise.all([
+  /**
+   * The numbers the backup page's cards show — computed over the WHOLE table,
+   * not over the page of records the list happened to load.
+   *
+   * `lastBackup` used to be the newest row of any kind, which after one failed
+   * run reads as "last backup: a few minutes ago" while the newest restorable
+   * copy is days old. The stale watch already made that distinction
+   * (`errorMessage: null, sizeBytes: { gt: 0 }`); this endpoint now agrees with
+   * it, and adds the directory's real footprint plus the volume it sits on.
+   */
+  public async getStats(): Promise<BackupStatsView> {
+    const [total, ready, failed, lastSuccessful, aggregate] = await Promise.all([
       this.prismaService.backupRecord.count(),
-      this.prismaService.backupRecord.findFirst({ orderBy: { createdAt: 'desc' } }),
+      this.prismaService.backupRecord.count({
+        where: { errorMessage: null, sizeBytes: { gt: 0n } },
+      }),
+      this.prismaService.backupRecord.count({ where: { errorMessage: { not: null } } }),
+      this.prismaService.backupRecord.findFirst({
+        where: { errorMessage: null, sizeBytes: { gt: 0n } },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prismaService.backupRecord.aggregate({ _sum: { sizeBytes: true } }),
     ]);
-    return { total, lastBackup: lastBackup ? toDto(lastBackup) : null };
+    const directoryBytes = await this.readBackupDirectoryBytes();
+    const disk = await readDiskSpace(this.getBackupLocation());
+    return {
+      total,
+      ready,
+      failed,
+      processing: Math.max(total - ready - failed, 0),
+      lastSuccessful: lastSuccessful ? toDto(lastSuccessful) : null,
+      totalRecordedBytes: Number(aggregate._sum.sizeBytes ?? 0n),
+      directoryBytes,
+      disk,
+    };
+  }
+
+  /**
+   * Send an archive that is already on disk to Telegram again.
+   *
+   * `enqueueDeliverTelegram` had exactly one caller — the processor, right after
+   * a dump — so a delivery that failed for a reason the operator has since
+   * fixed (a wrong chat id, a token added after the fact) could never be
+   * retried: the only way was to take another backup and wait.
+   *
+   * Refusals are explicit per precondition, because "nothing happened" after
+   * pressing a button is indistinguishable from a delivery in flight.
+   */
+  public async redeliverTelegram(
+    recordId: string,
+  ): Promise<{ readonly jobId: string; readonly filename: string }> {
+    const record = await this.prismaService.backupRecord.findUnique({
+      where: { id: recordId },
+      select: { id: true, filename: true, sizeBytes: true, errorMessage: true },
+    });
+    if (record === null) throw new NotFoundException('Backup not found');
+    if (record.errorMessage !== null) {
+      throw new BadRequestException(
+        'This backup has no archive to deliver: the run failed and no file was written.',
+      );
+    }
+    if (record.sizeBytes <= 0n) {
+      throw new BadRequestException('The archive is still being written — try again when it is ready.');
+    }
+    const fullPath = path.resolve(this.getBackupLocation(), record.filename);
+    try {
+      await fsp.access(fullPath);
+    } catch {
+      throw new BadRequestException(
+        'The archive file is missing from the backup directory — it may have been deleted outside the panel.',
+      );
+    }
+    const telegram = await this.loadTelegramConfig();
+    if (!telegram.enabled) {
+      throw new BadRequestException(
+        'Telegram delivery is switched off in the backup settings.',
+      );
+    }
+    if (telegram.botToken === null || telegram.chatId === null) {
+      throw new BadRequestException(
+        'Telegram delivery is not configured: a bot token and a chat id are both required.',
+      );
+    }
+    const jobId = await this.enqueueDeliverTelegram(record.id, record.filename);
+    this.logger.log(`Backup Telegram delivery re-enqueued: ${record.filename} (job ${jobId})`);
+    return { jobId, filename: record.filename };
+  }
+
+  /**
+   * The state of one backup/restore/delivery job.
+   *
+   * Restores have always been asynchronous and the endpoint that started one
+   * answered `{ jobId, message: 'Restore job enqueued' }` with nothing that
+   * could read the job back: the operator learned the outcome from Telegram or
+   * a system event, and the page could not tell a running restore from a
+   * finished one. `backup.restore` writes `{ stage, percent }` progress and
+   * `backup.create` does the same, so this is a read over data that was
+   * already being produced.
+   */
+  public async getJobStatus(jobId: string): Promise<BackupJobStatusView> {
+    const job = await this.backupQueue.getJob(jobId);
+    if (job === null || job === undefined) {
+      throw new NotFoundException('Backup job not found (it may have been cleaned up already).');
+    }
+    const data = (job.data ?? {}) as Partial<BackupCreateJobData & BackupRestoreJobData>;
+    return {
+      id: String(job.id),
+      name: job.name,
+      state: await job.getState(),
+      progress: job.progress ?? null,
+      failedReason: job.failedReason ?? null,
+      attemptsMade: job.attemptsMade,
+      timestamp: job.timestamp ?? null,
+      processedOn: job.processedOn ?? null,
+      finishedOn: job.finishedOn ?? null,
+      filename: data.filename ?? null,
+      recordId: data.recordId ?? null,
+      scope: data.scope ?? null,
+    };
+  }
+
+  /**
+   * Repair the two states the module could not previously reach: a record whose
+   * job died (stuck at «Обработка…» for ever) and a file on disk that no record
+   * names (permanent, invisible, never inside retention).
+   *
+   * Run hourly from the worker, and on demand from the admin API. Refusals are
+   * per item: one unreadable entry must not abort the sweep.
+   */
+  public async reconcileBackupStorage(): Promise<BackupReconcileResult> {
+    const stuckMarked = await this.markStuckRecords();
+    const orphansRemoved = await this.removeOrphanFiles();
+    if (stuckMarked > 0 || orphansRemoved > 0) {
+      this.systemEventsService.warn(
+        EVENT_TYPES.SYSTEM_BACKUP_RECONCILED,
+        'SYSTEM',
+        `Backup storage reconciled: ${stuckMarked} stuck record(s), ${orphansRemoved} orphaned file(s)`,
+        {
+          stuckMarked,
+          orphansRemoved,
+          reason: 'backup_storage_reconciled',
+          note:
+            (stuckMarked > 0
+              ? `Записей, зависших в состоянии «Обработка» дольше часа, помечено ошибкой: ${stuckMarked}. `
+              : '') +
+            (orphansRemoved > 0
+              ? `Файлов в каталоге бэкапов, на которые не ссылается ни одна запись, удалено: ${orphansRemoved}. `
+              : '') +
+            'Подробности — на странице «Бэкапы».',
+        },
+      );
+    }
+    return { stuckMarked, orphansRemoved };
+  }
+
+  /** Mark records whose job never wrote anything. Returns how many were marked. */
+  private async markStuckRecords(): Promise<number> {
+    const cutoff = new Date(Date.now() - STUCK_BACKUP_AFTER_MS);
+    const stuck = await this.prismaService.backupRecord.findMany({
+      where: {
+        sizeBytes: 0n,
+        errorMessage: null,
+        deliveredAt: null,
+        createdAt: { lt: cutoff },
+      },
+      select: { id: true, filename: true },
+    });
+    let marked = 0;
+    for (const record of stuck) {
+      try {
+        await this.prismaService.backupRecord.update({
+          where: { id: record.id },
+          data: {
+            errorMessage:
+              'The backup job stopped before writing the archive (the process was killed or restarted). ' +
+              'Nothing was saved; run the backup again.',
+          },
+        });
+        marked += 1;
+        this.logger.warn(`Stuck backup record marked as failed: ${record.filename}`);
+      } catch (err) {
+        this.logger.warn(
+          `Could not mark stuck backup record ${record.id}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+    return marked;
+  }
+
+  /**
+   * Delete archives in the backup directory that no `BackupRecord` names.
+   *
+   * Only names this module produces are candidates (`OWN_BACKUP_FILE_PATTERN`),
+   * so `pre-migration.sql.gz` — deliberately record-less, written by the
+   * container entrypoint before migrations — is never touched. A file younger
+   * than {@link ORPHAN_FILE_GRACE_MS} is left alone: multer writes an upload
+   * completely before the handler adopts it, and a dump that is being written
+   * has a record already.
+   */
+  private async removeOrphanFiles(): Promise<number> {
+    const dir = this.getBackupLocation();
+    let entries: string[];
+    try {
+      entries = await fsp.readdir(dir);
+    } catch {
+      return 0;
+    }
+    const records = await this.prismaService.backupRecord.findMany({
+      select: { filename: true },
+    });
+    const known = new Set<string>();
+    for (const record of records) {
+      known.add(record.filename);
+      const companion = assetsCompanionFilename(record.filename);
+      if (companion !== record.filename) {
+        known.add(companion);
+        known.add(provenanceSidecarName(companion));
+      }
+      if (isAssetsArchiveFilename(record.filename)) {
+        known.add(provenanceSidecarName(record.filename));
+      }
+    }
+    let removed = 0;
+    for (const name of entries) {
+      if (!OWN_BACKUP_FILE_PATTERN.test(name)) continue;
+      if (known.has(name)) continue;
+      const fullPath = path.resolve(dir, name);
+      try {
+        const stat = await fsp.stat(fullPath);
+        if (!stat.isFile()) continue;
+        if (Date.now() - stat.mtimeMs < ORPHAN_FILE_GRACE_MS) continue;
+        await fsp.unlink(fullPath);
+        removed += 1;
+        this.logger.warn(`Orphaned backup file removed: ${name} (no BackupRecord references it)`);
+      } catch (err) {
+        this.logger.warn(
+          `Could not remove orphaned backup file ${name}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+    return removed;
+  }
+
+  /**
+   * Bytes occupied by the backups themselves.
+   *
+   * Only names this module produces are counted: the directory also holds
+   * `pre-migration.sql.gz` (written by the entrypoint, record-less by design)
+   * and whatever an operator dropped there by hand, and neither is what the
+   * "occupied by backups" card claims to measure.
+   */
+  private async readBackupDirectoryBytes(): Promise<number> {
+    const dir = this.getBackupLocation();
+    try {
+      const entries = await fsp.readdir(dir);
+      let sum = 0;
+      for (const name of entries) {
+        if (!OWN_BACKUP_FILE_PATTERN.test(name)) continue;
+        try {
+          const stat = await fsp.stat(path.resolve(dir, name));
+          if (stat.isFile()) sum += stat.size;
+        } catch {
+          // A file that vanished or cannot be read is not part of the footprint.
+        }
+      }
+      return sum;
+    } catch {
+      return 0;
+    }
   }
 
   // ── Settings (persisted in Settings.systemNotifications.backup) ──────────
@@ -686,8 +1031,14 @@ export class BackupService implements OnModuleInit {
     }
   }
 
-  public async enqueueDeliverTelegram(recordId: string, filename: string): Promise<void> {
-    await this.backupQueue.add(
+  /**
+   * Queue one Telegram delivery of an archive already on disk.
+   *
+   * Returns the job id so the admin route can show the operator what it just
+   * enqueued — the processor's call ignores it, as it always did.
+   */
+  public async enqueueDeliverTelegram(recordId: string, filename: string): Promise<string> {
+    const job = await this.backupQueue.add(
       BACKUP_JOBS.DELIVER_TELEGRAM,
       { recordId, filename } satisfies BackupDeliverTelegramJobData,
       {
@@ -697,6 +1048,7 @@ export class BackupService implements OnModuleInit {
         removeOnFail: { age: 604_800 },
       },
     );
+    return job.id ?? '';
   }
 
   // ── Cron ───────────────────────────────────────────────────────────────
@@ -706,6 +1058,12 @@ export class BackupService implements OnModuleInit {
 
   /** How rarely the staleness card may repeat while the condition holds. */
   private static readonly STALE_ALERT_COOLDOWN_MS = 12 * 3_600_000;
+
+  /** Last time the low-disk card was raised; the watch runs hourly. */
+  private lastDiskAlertAt: number | null = null;
+
+  /** How rarely the low-disk card may repeat while the condition holds. */
+  private static readonly DISK_ALERT_COOLDOWN_MS = 12 * 3_600_000;
 
   /**
    * «Бэкап устарел» — the one check nothing performed.
@@ -770,6 +1128,75 @@ export class BackupService implements OnModuleInit {
     );
   }
 
+  /**
+   * «Место на диске бэкапов» — the volume the dumps are written to, which
+   * nothing measured.
+   *
+   * `HealthService.checkDisk` proves only that a file can be written there, and
+   * the dashboard gauge read `df -B1 /` — the container's root overlay, not the
+   * `rezeis-data` volume mounted at `/app/data`. Neither says anything about a
+   * backup volume filling up until a `pg_dump` or `tar` fails with ENOSPC.
+   *
+   * `statfs` on the backup directory answers for the right filesystem. The
+   * alarm is edge-triggered with a long cooldown (the condition is a state, not
+   * an event) and says what to do, because "disk low" alone is not actionable.
+   */
+  @Cron(CronExpression.EVERY_HOUR)
+  public async checkBackupDiskSpace(): Promise<void> {
+    if (!shouldRunSchedules()) return;
+    const snapshot = await readDiskSpace(this.getBackupLocation());
+    // Cannot tell → say nothing. A fabricated 0 % free would page the operator
+    // every hour on a platform whose statfs is unavailable.
+    if (snapshot === null) return;
+    if (!diskSpaceIsLow(snapshot)) return;
+    if (
+      this.lastDiskAlertAt !== null &&
+      Date.now() - this.lastDiskAlertAt < BackupService.DISK_ALERT_COOLDOWN_MS
+    ) {
+      return;
+    }
+    this.lastDiskAlertAt = Date.now();
+
+    const thresholds = resolveDiskThresholds();
+    const freePercent = Math.round((snapshot.freeBytes / snapshot.totalBytes) * 1000) / 10;
+    this.systemEventsService.warn(
+      EVENT_TYPES.SYSTEM_DISK_LOW,
+      'SYSTEM',
+      `Backup volume ${snapshot.path} has ${formatBytes(snapshot.freeBytes)} free (${freePercent} %)`,
+      {
+        path: snapshot.path,
+        freeBytes: snapshot.freeBytes,
+        totalBytes: snapshot.totalBytes,
+        usedPercent: snapshot.usagePercent,
+        minFreePercent: thresholds.minFreePercent,
+        minFreeBytes: thresholds.minFreeBytes,
+        reason: 'backup_disk_low',
+        note:
+          `На томе с бэкапами («${snapshot.path}») свободно ${formatBytes(snapshot.freeBytes)} из ` +
+          `${formatBytes(snapshot.totalBytes)} (${freePercent} %). ` +
+          'Пока места хватает, новые копии создаются; когда оно кончится, pg_dump завершится ошибкой. ' +
+          'Удалите старые бэкапы на странице «Бэкапы» (или уменьшите «Хранить (шт.)» в настройках), ' +
+          'либо увеличьте том rezeis-data на сервере.',
+      },
+    );
+  }
+
+  /**
+   * Repair what nothing repaired: records left at «Обработка…» by a killed job,
+   * and archives on disk that no record names. Runs hourly in the worker.
+   */
+  @Cron(CronExpression.EVERY_HOUR)
+  public async reconcileStorageWatchdog(): Promise<void> {
+    if (!shouldRunSchedules()) return;
+    try {
+      await this.reconcileBackupStorage();
+    } catch (err) {
+      this.logger.error(
+        `Backup storage reconciliation failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   @Cron(CronExpression.EVERY_HOUR)
   public async runScheduled(): Promise<void> {
     if (!shouldRunSchedules()) return;
@@ -823,7 +1250,15 @@ export class BackupService implements OnModuleInit {
         const checksum = await sha256OfFile(fullPath);
         await this.prismaService.backupRecord.update({
           where: { id: recordId },
-          data: { sizeBytes: BigInt(assets.sizeBytes), checksum, deliveredAt: new Date() },
+          // `errorMessage: null`: a retained retry, or a record the watchdog had
+          // already given up on, must not keep saying "failed" after a
+          // successful run wrote the archive.
+          data: {
+            sizeBytes: BigInt(assets.sizeBytes),
+            checksum,
+            deliveredAt: new Date(),
+            errorMessage: null,
+          },
         });
         this.systemEventsService.emit({
           type: EVENT_TYPES.SYSTEM_BACKUP_COMPLETED,
@@ -877,7 +1312,14 @@ export class BackupService implements OnModuleInit {
 
       await this.prismaService.backupRecord.update({
         where: { id: recordId },
-        data: { sizeBytes: BigInt(sizeBytes), checksum, deliveredAt: new Date() },
+        // See the ASSETS branch above: a record marked failed by a previous
+        // attempt (or by the stuck-record watchdog) is cleared by a success.
+        data: {
+          sizeBytes: BigInt(sizeBytes),
+          checksum,
+          deliveredAt: new Date(),
+          errorMessage: null,
+        },
       });
       // `emit` rather than `info`, for the one field `info` cannot carry:
       // `adminId`. Every backup/restore completion used to land in the audit
@@ -2047,6 +2489,16 @@ export class BackupService implements OnModuleInit {
  */
 function isDeliveredOffsite(deliveryChannel: string | null): boolean {
   return deliveryChannel === 'telegram' || deliveryChannel === 'telegram-relay';
+}
+
+/**
+ * The sidecar file name that proves an assets archive is ours.
+ *
+ * `provenanceSidecarPath` takes a path; the directory sweep compares bare
+ * `readdir` names, so this is the same suffix spelled for a name.
+ */
+function provenanceSidecarName(archiveFilename: string): string {
+  return `${archiveFilename}.provenance`;
 }
 
 function clampInt(value: number, min: number, max: number): number {

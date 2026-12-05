@@ -116,6 +116,22 @@ export default function PromocodesPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'promocodes'] }),
   });
 
+  /**
+   * «Сгенерировать» asks the SERVER for the code — `POST /admin/promocodes/
+   * generate-code` checks the database for a collision. The form's own local
+   * generator only produced eight random characters, so a duplicate surfaced
+   * at SAVE time, on a field the operator never typed.
+   */
+  const generateCodeMutation = useMutation({
+    mutationFn: async () =>
+      (await api.post<{ code: string }>('/admin/promocodes/generate-code')).data.code,
+    onError: (err) =>
+      toast.error(getErrorMessage(err, t('promocodeForm.generateFailed'))),
+  });
+
+  const generatePromocodeCode = async (): Promise<string> =>
+    (await generateCodeMutation.mutateAsync()) ?? '';
+
   const promos = data?.items ?? [];
 
   return (
@@ -329,6 +345,7 @@ export default function PromocodesPage() {
           <PromocodeForm
             onSubmit={(input) => createMutation.mutate(input)}
             isLoading={createMutation.isPending}
+            onGenerateCode={generatePromocodeCode}
           />
         </DialogContent>
       </Dialog>

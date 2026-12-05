@@ -217,7 +217,12 @@ const EVENT_TYPE_CATALOG: Readonly<Record<string, readonly string[]>> = {
     // One card per such subscription, and only while the automatic help is on.
     'subscription.not_connected',
   ],
-  DEVICE: ['user_hwid_revoked'],
+  DEVICE: [
+    'user_hwid_revoked',
+    // Forwarded from the panel: a hardware device was attached to / detached
+    // from a profile (D6). Delivered to whoever ticks them.
+    'user_hwid_devices.added', 'user_hwid_devices.deleted',
+  ],
   PAYMENT: [
     'payment.checkout_created', 'payment.completed', 'payment.failed',
     'payment.expired', 'payment.webhook_received',
@@ -249,6 +254,14 @@ const EVENT_TYPE_CATALOG: Readonly<Record<string, readonly string[]>> = {
     // whoever ticked payment.failed or payment.amount_mismatch.
     'payment.autopay_attention',
     'payment.autopay_confirmation_required',
+    // The shop is behind on its tax paperwork: the last attempt to file a
+    // receipt failed, so a paid order is undeclared. Operator-only.
+    'payment.receipt_failed',
+    // The panel's per-node billing reminders (D6): upcoming, due, overdue.
+    'crm.infra_billing_node_payment_in_7_days', 'crm.infra_billing_node_payment_in_48hrs',
+    'crm.infra_billing_node_payment_in_24hrs', 'crm.infra_billing_node_payment_due_today',
+    'crm.infra_billing_node_payment_overdue_24hrs', 'crm.infra_billing_node_payment_overdue_48hrs',
+    'crm.infra_billing_node_payment_overdue_7_days',
     // Grouped here, not under SUBSCRIPTION, because its emit site passes
     // category PAYMENT — which is what picks the Telegram topic it lands in.
     'trial.claim_late_success_over_cap',
@@ -284,11 +297,15 @@ const EVENT_TYPE_CATALOG: Readonly<Record<string, readonly string[]>> = {
     // sides now say FRAUD, so the card and its tick-box live together.
     'fraud.signal_escalated', 'fraud.signal_severity_receded', 'fraud.signals_auto_resolved',
     'fraud.signal_transitioned',
+    // The panel's torrent blocker filed a report about a profile (D6).
+    'torrent_blocker.report',
   ],
   NODE: [
     'node.connection_lost', 'node.connection_restored', 'node.created',
     'node.modified', 'node.enabled', 'node.disabled', 'node.traffic_notify',
     'node.geo_concentration',
+    // A node that is GONE, not merely switched off (D6).
+    'node.deleted',
   ],
   REMNAWAVE: [
     'remnawave.user.first_connected', 'remnawave.user.expired', 'remnawave.user.limited',
@@ -299,6 +316,10 @@ const EVENT_TYPE_CATALOG: Readonly<Record<string, readonly string[]>> = {
     // subscription-wide «Трафик исчерпан» is not raised by one part (29.11).
     'remnawave.user.second_part_limited', 'remnawave.user.second_part_bandwidth_threshold',
     'remnawave.hwid_average_high',
+    // The panel's own door and credentials, forwarded from its webhook (D6).
+    'service.login_attempt_failed', 'service.login_attempt_success',
+    'service.api_token_created', 'service.api_token_deleted',
+    'service.subpage_config_changed',
   ],
   SYSTEM: [
     'system.startup', 'system.backup_completed',
@@ -306,6 +327,9 @@ const EVENT_TYPE_CATALOG: Readonly<Record<string, readonly string[]>> = {
     // successful backup exists inside the configured interval. Without this
     // tick-box the type was registered but undeliverable in `selected` mode.
     'system.backup_stale',
+    // The backup volume is nearly full, and the hourly sweep that repaired
+    // stuck records and orphaned archives.
+    'system.disk_low', 'system.backup_reconciled',
     'system.broadcast_sent', 'system.error',
     'system.remnawave_sync', 'settings.email.updated', 'notification.template.created',
     'notification.template.updated', 'notification.template.deleted', 'notification.template.seeded',

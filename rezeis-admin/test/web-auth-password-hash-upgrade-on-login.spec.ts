@@ -132,9 +132,10 @@ function buildHarness(
     },
   };
 
-  // `login` reads nothing but Prisma and the hasher. The remaining constructor
-  // dependencies are deliberately absent so that a future edit which reaches
-  // for one from this path fails loudly instead of silently.
+  // `login` reads Prisma, the hasher and the system-event sink (a successful
+  // sign-in announces `AUTH_WEB_LOGIN`). Everything else is deliberately absent
+  // so that a future edit which reaches for one from this path fails loudly
+  // instead of silently.
   const service = new WebAuthService(
     prisma as never,
     passwordHashService as never,
@@ -142,7 +143,7 @@ function buildHarness(
     null as never,
     null as never,
     null as never,
-    null as never,
+    { info: () => undefined } as never,
     null as never,
     null as never,
     null as never,

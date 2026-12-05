@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, UploadedFile, UseGuards, UseInterceptors, BadRequestException } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put, Query, UploadedFile, UseGuards, UseInterceptors, BadRequestException } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsString, IsOptional, IsNumber, IsBoolean, IsEnum, IsArray, ValidateNested, Allow } from 'class-validator';
@@ -270,11 +270,17 @@ export class AdminBotFlowController {
     return this.screenService.updateScreen(id, dto);
   }
 
+  @Get('screens/:id/references')
+  @ApiOperation({ summary: 'Who points at a screen (buttons, main menu, notification callbacks)' })
+  public screenReferences(@Param('id') id: string) {
+    return this.screenService.referencesOf(id);
+  }
+
   @Delete('screens/:id')
   @RequirePermission('bot_config', 'edit')
-  @ApiOperation({ summary: 'Delete a screen' })
-  public deleteScreen(@Param('id') id: string) {
-    return this.screenService.deleteScreen(id);
+  @ApiOperation({ summary: 'Delete a screen (refused while buttons still point at it unless force=true)' })
+  public deleteScreen(@Param('id') id: string, @Query('force') force?: string) {
+    return this.screenService.deleteScreen(id, { force: force === 'true' });
   }
 
   // ── Button CRUD ───────────────────────────────────────────────────────────
@@ -308,6 +314,9 @@ export class AdminBotFlowController {
   @UseInterceptors(FileInterceptor('file', {
     limits: { fileSize: 20 * 1024 * 1024 }, // 20MB
     fileFilter: (_req, file, cb) => {
+      // The set a screen banner may be: images (PHOTO) and video (VIDEO), with
+      // GIF detected as ANIMATION from the bytes. `detectMedia` owns the exact
+      // set; the bot renders each of them (`screen-banner.ts`, cabinet side).
       const allowed = /^(image|video)\//;
       cb(null, allowed.test(file.mimetype));
     },

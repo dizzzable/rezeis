@@ -48,6 +48,43 @@ export const en = {
         system: 'Built-in bot screens',
       },
     },
+    flowState: {
+      none: 'No flow yet — the bot shows its built-in screens',
+      draftBehindPublished:
+        'Showing draft v{{draft}}: the bot serves published v{{delivered}} — edits appear after publishing',
+      publishedServing: 'Published — the bot serves this version',
+      draftServing: 'Draft v{{draft}} — never published, the bot serves it',
+    },
+    delivery: {
+      open: 'Config delivery',
+      title: 'Settings delivery to the cabinet',
+      subtitle:
+        'What the panel serves now and what each cabinet process confirmed on its last poll. The delivery check warns only about a failure; this shows success too.',
+      loadFailed: 'Could not read the delivery state',
+      allDelivered: 'The cabinet confirmed every setting at the current version.',
+      somePending: 'Groups without confirmation: {{count}}.',
+      neverReported: 'has not polled yet',
+      silent: 'silent',
+      holdsNothing: 'holds nothing — its next request asks',
+      holdsCurrent: 'current version',
+      holdsOlder: 'holds an older version',
+      checkedAt: 'Checked: {{time}}',
+      consumers: {
+        api: 'cabinet site',
+        bot: 'bot',
+      },
+      groups: {
+        publicConfig: 'cabinet appearance',
+        botConfig: 'bot settings',
+        landing: 'web landing',
+        connectPage: 'connect page',
+        platformPolicy: 'access rules',
+        legalDocumentsRu: 'documents (RU)',
+        legalDocumentsEn: 'documents (EN)',
+        customEmojiPacks: 'emoji packs',
+        guestSupport: 'support without an account',
+      },
+    },
     badges: {
       root: 'Start',
       published: 'Published',
@@ -56,6 +93,7 @@ export const en = {
       disabled: 'Disabled',
       buttons: '{{count}} buttons',
       noButtons: 'No buttons',
+      orphan: 'Nothing links here',
     },
     destination: {
       screen: '→ screen {{name}}',
@@ -73,6 +111,8 @@ export const en = {
       unanswered: '✕ The bot does not know this button — it answers «Menu updated» and shows the main menu',
       missingScreen: '✕ No such screen — the bot answers «Menu updated» and shows the main menu',
       missingPage: '✕ The Mini App has no such page',
+      supportDropped:
+        '✕ The bot will not show this button: «Support username» is not a public @username, and without one a screen’s support button is left out',
     },
     // «Схема»: something typed in the inspector is not saved yet, or its save
     // is still on its way (`pending-edits.ts`).
@@ -278,6 +318,8 @@ export const en = {
         autoBack: 'Only while the screen has no buttons of its own',
         trial: 'For somebody with no active subscription, when a free trial is open to them',
         trialPaid: 'The same, when the trial is paid; the bot fills in the price',
+        renew:
+          'For somebody who already has a subscription (an expired one included) — while the mini app or the cabinet site has an https address. Never shown beside the trial button',
         channelJoin: 'When «Channel link» or the channel’s username is set',
         paymentReturnOpen:
           'Opens the Mini App; without its https address, the payment page on the cabinet website; without either there is no button',
@@ -289,6 +331,7 @@ export const en = {
       mainMenu: {
         trial: '🆓 Try for free',
         trialPaid: '🆓 Try for {{price}}',
+        renew: '🔁 Renew subscription',
       },
     },
     // Where the bot sends a tap on a main-menu button — the line under it on the canvas.
@@ -329,6 +372,10 @@ export const en = {
         langEn: '🇬🇧 English',
         paymentReturnOpen: '📱 Open app',
         passwordReset: '🔑 Set a new password',
+        botEventClose: '❌ Close',
+        botEventGithub: '⭐ GitHub',
+        botEventTelegram: '👥 Telegram',
+        botEventSupport: '💰 Support the developer',
       },
       channelGate: {
         title: 'Channel required',
@@ -375,6 +422,16 @@ export const en = {
         title: 'Short answers',
         trigger: 'The bot’s answers without buttons: closed sign-up, Telegram linking, Stars payments',
       },
+      unknownInput: {
+        title: 'Didn’t get that',
+        trigger:
+          'Any text in the private chat that is not a command: the bot answers with this and a «Back to menu» button. It used to stay silent',
+      },
+      botEvents: {
+        title: 'Bot events (to the operator)',
+        trigger:
+          'The cards the bot sends the operator (BOT_DEV_ID): startup, shutdown and the developer credits. Subscribers never see them',
+      },
       captions: {
         channelRequired: 'The request to subscribe — instead of an answer, to somebody not subscribed',
         channelNotSubscribed: 'On «I subscribed» without a subscription: a pop-up and a message',
@@ -405,6 +462,12 @@ export const en = {
         starsRefused: 'Telegram Stars payment — why the payment form refused',
         commandDescription: 'The command’s description in the «/» list',
         menuUpdated: 'The pop-up over the main menu',
+        unknownInput: 'The answer to text that is not a command',
+        botEventStarted: 'Startup card: its title and the access-mode line',
+        botEventModes: 'The access-mode value in the startup card',
+        botEventStopped: 'Shutdown card: its title and line labels',
+        botEventUnits: 'Uptime suffixes (d/h/m/s)',
+        botEventCredits: 'Developer card: the intro, the call to action and the wallets heading',
       },
     },
   },

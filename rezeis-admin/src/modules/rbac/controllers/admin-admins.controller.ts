@@ -39,7 +39,9 @@ import {
   SystemEventsService,
 } from '../../../common/services/system-events.service';
 import { CurrentAdmin } from '../../auth/decorators/current-admin.decorator';
+import { RequireStepUp } from '../../auth/decorators/require-step-up.decorator';
 import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
+import { StepUpGuard } from '../../auth/guards/step-up.guard';
 import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.interface';
 import { PasswordHashService } from '../../auth/services/password-hash.service';
 import { loginPolicy } from '../../auth/utils/login-policy.util';
@@ -133,6 +135,24 @@ class CreateAdminDto {
   @IsOptional()
   @IsBoolean()
   public readonly mustChangePassword?: boolean;
+
+  /**
+   * Step-up credential of the ACTOR (see `StepUpGuard`). Exactly one of these
+   * is expected, chosen by the server from the actor's account: the current
+   * password when they have no second factor, a TOTP/recovery code when they do.
+   * Present in the DTO only so `forbidNonWhitelisted` does not reject the body
+   * the guard has already verified.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  public readonly confirmPassword?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  @MaxLength(20)
+  public readonly confirmCode?: string;
 }
 
 class UpdateAdminDto {
@@ -175,6 +195,37 @@ class UpdateAdminDto {
   @IsOptional()
   @IsBoolean()
   public readonly mustChangePassword?: boolean;
+
+  /** Step-up credential of the actor — see `CreateAdminDto`. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  public readonly confirmPassword?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  @MaxLength(20)
+  public readonly confirmCode?: string;
+}
+
+/**
+ * Body of `DELETE /admin/admins/:adminId`: the actor's step-up credential and
+ * nothing else. DELETE with a body is unusual but legal in Express, and the
+ * alternative — a second `POST .../delete` — would have been a second verb for
+ * an operation that already has one.
+ */
+class DeleteAdminDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  public readonly confirmPassword?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  @MaxLength(20)
+  public readonly confirmCode?: string;
 }
 
 interface AdminListItem {
@@ -211,6 +262,14 @@ const adminProjection = Prisma.validator<Prisma.AdminUserSelect>()({
 
 type AdminProjection = Prisma.AdminUserGetPayload<{ select: typeof adminProjection }>;
 
+interface AdminTwoFactorResetResponse {
+  readonly twoFactorEnabled: false;
+}
+
+interface AdminSessionsRevokeResponse {
+  readonly revoked: true;
+}
+
 /**
  * What an admin's authority reads as on a card: the legacy enum, plus the
  * custom RBAC role when one is attached.
@@ -245,7 +304,7 @@ function toApi(admin: AdminProjection): AdminListItem {
 
 @ApiTags('admin/admins')
 @ApiBearerAuth('JWT')
-@UseGuards(AdminJwtAuthGuard, RbacGuard)
+@UseGuards(AdminJwtAuthGuard, RbacGuard, StepUpGuard)
 @Controller('admin/admins')
 export class AdminAdminsController {
   private readonly logger = new Logger('AdminAdminsController');
@@ -339,6 +398,7 @@ export class AdminAdminsController {
 
   @Post()
   @RequirePermission('admins', 'create')
+  @RequireStepUp()
   @ApiOperation({ summary: 'Create a new admin account' })
   public async create(
     @Body() dto: CreateAdminDto,
@@ -424,6 +484,7 @@ export class AdminAdminsController {
 
   @Patch(':adminId')
   @RequirePermission('admins', 'edit')
+  @RequireStepUp()
   @ApiOperation({ summary: 'Update an admin account' })
   public async update(
     @Param('adminId') adminId: string,
@@ -624,9 +685,11 @@ export class AdminAdminsController {
   @Delete(':adminId')
   @HttpCode(HttpStatus.NO_CONTENT)
   @RequirePermission('admins', 'delete')
+  @RequireStepUp()
   @ApiOperation({ summary: 'Delete (revoke) an admin account' })
   public async delete(
     @Param('adminId') adminId: string,
+    @Body() _dto: DeleteAdminDto,
     @CurrentAdmin() currentAdmin: CurrentAdminInterface,
     @Req() request: Request,
   ): Promise<void> {
@@ -653,6 +716,122 @@ export class AdminAdminsController {
     await this.audit(currentAdmin, request, 'admin.account.deleted', adminId, {
       login: target.login,
     });
+  }
+
+  /**
+   * Resets another admin's second factor.
+   *
+   * The panel deliberately had no way to do this: the two-factor controller's
+   * header states «security factors are personal», and the only sanctioned path
+   * for a locked-out operator was SSH plus `admin-cli.ts`. That is not a
+   * recovery plan for a panel with one operator, and the self-service `disable`
+   * requires the very code the operator has lost.
+   *
+   * What makes it safe to expose:
+   *   - DEV-only (`assertSecurityOperator`). A custom role holding
+   *     `admins:edit` cannot strip somebody's factor and then sign in as them.
+   *   - `assertMayActOn` still applies, so no actor can disarm an account more
+   *     privileged than their own, and the protected owner stays untouchable.
+   *   - It refuses SELF-targeting: turning off your own factor stays on the
+   *     self-service route, which asks for a live code.
+   *   - `tokenVersion` is bumped in the same write, so any session that was
+   *     opened with the old factor dies with it; the realtime sockets are
+   *     dropped for the same reason.
+   *   - The action is audited with the target's login and whether a factor was
+   *     actually enabled at the time.
+   */
+  @Post(':adminId/2fa/reset')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('admins', 'edit')
+  @ApiOperation({ summary: 'Resets another admin second factor (DEV only)' })
+  public async resetAdminTwoFactor(
+    @Param('adminId') adminId: string,
+    @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() request: Request,
+  ): Promise<AdminTwoFactorResetResponse> {
+    const target = await this.prismaService.adminUser.findUnique({
+      where: { id: adminId },
+      select: {
+        id: true,
+        login: true,
+        isActive: true,
+        role: true,
+        rbacRoleId: true,
+        totpEnabled: true,
+      },
+    });
+    if (target === null) {
+      throw new NotFoundException('Admin not found');
+    }
+    if (target.id === currentAdmin.id) {
+      throw new ForbiddenException(
+        'Use the self-service security page to turn off your own second factor',
+      );
+    }
+    await this.assertMayActOn(currentAdmin, target);
+    this.assertSecurityOperator(currentAdmin);
+
+    await this.prismaService.adminUser.update({
+      where: { id: adminId },
+      data: {
+        totpEnabled: false,
+        totpSecretEncrypted: null,
+        totpRecoveryCodes: [],
+        totpEnrolledAt: null,
+        // The factor was part of what those sessions proved; a session that
+        // outlives it would keep the account usable without a second factor.
+        tokenVersion: { increment: 1 },
+      },
+    });
+    this.revokeRealtimeSessions(adminId, 'admin_2fa_reset');
+    await this.audit(currentAdmin, request, 'admin.2fa.reset', adminId, {
+      login: target.login,
+      wasEnabled: target.totpEnabled,
+    });
+    return { twoFactorEnabled: false };
+  }
+
+  /**
+   * Revokes every session of another admin without touching their password.
+   *
+   * The self-service «выйти на всех устройствах» bumps your own `tokenVersion`;
+   * until this route existed an operator who needed to cut somebody else off
+   * had to reset that account's password — which also handed them a temporary
+   * credential and changed what the operator had to tell the affected person.
+   */
+  @Post(':adminId/sessions/revoke')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('admins', 'edit')
+  @ApiOperation({ summary: 'Revokes every session of another admin (DEV only)' })
+  public async revokeAdminSessions(
+    @Param('adminId') adminId: string,
+    @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() request: Request,
+  ): Promise<AdminSessionsRevokeResponse> {
+    const target = await this.prismaService.adminUser.findUnique({
+      where: { id: adminId },
+      select: { id: true, login: true, isActive: true, role: true, rbacRoleId: true },
+    });
+    if (target === null) {
+      throw new NotFoundException('Admin not found');
+    }
+    if (target.id === currentAdmin.id) {
+      throw new ForbiddenException('Use the profile menu to sign out of your own sessions');
+    }
+    await this.assertMayActOn(currentAdmin, target);
+    this.assertSecurityOperator(currentAdmin);
+
+    const updated = await this.prismaService.adminUser.update({
+      where: { id: adminId },
+      data: { tokenVersion: { increment: 1 } },
+      select: { tokenVersion: true },
+    });
+    this.revokeRealtimeSessions(adminId, 'admin_sessions_revoked_by_operator');
+    await this.audit(currentAdmin, request, 'admin.sessions.revoked_other', adminId, {
+      login: target.login,
+      tokenVersionAfter: updated.tokenVersion,
+    });
+    return { revoked: true };
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────
@@ -784,6 +963,26 @@ export class AdminAdminsController {
     const activeCount = await this.prismaService.adminUser.count({ where: { isActive: true } });
     if (activeCount <= 1) {
       throw new ForbiddenException('Cannot remove the last active admin account');
+    }
+  }
+
+  /**
+   * Only a DEV may change another account's security posture (reset its second
+   * factor, kill its sessions).
+   *
+   * `admins:edit` must not be enough here. That permission lets a custom role
+   * edit accounts it is already at least as privileged as; disarming a second
+   * factor is different — it turns the target into a password-only account that
+   * whoever holds the reset credential can then sign into. The enum value is not
+   * a permission set (`RbacService.hasPermission` short-circuits it), which is
+   * exactly why this is gated on the enum rather than on a catalog entry.
+   * The owner is a DEV by construction, so «DEV/owner» needs no second branch.
+   */
+  private assertSecurityOperator(actor: CurrentAdminInterface): void {
+    if (actor.role !== UserRole.DEV) {
+      throw new ForbiddenException(
+        'Only a DEV administrator can manage another account’s security',
+      );
     }
   }
 

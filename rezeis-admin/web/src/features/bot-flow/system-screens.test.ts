@@ -106,6 +106,9 @@ const REIWA: Record<string, { texts: string[]; buttons: Array<[string, string | 
   // stale-button.ts (and dynamic-screen.ts for a `screen:` button onto a screen
   // that is gone): the toast over the main menu, whose buttons are the menu's
   staleButton: { texts: ['menu.updated'], buttons: [] },
+  // pages/unknown-input.ts — the last TEXT handler: anything typed that no
+  // command claimed, answered with the operator's text and «В меню».
+  unknownInput: { texts: ['menu.unknown_action'], buttons: [['back_to_menu', 'back']] },
   // start.ts (access mode, link code), payments.ts
   serviceReplies: {
     texts: [
@@ -124,6 +127,36 @@ const REIWA: Record<string, { texts: string[]; buttons: Array<[string, string | 
       'payments.stars.unavailable',
     ],
     buttons: [],
+  },
+  // lib/startup-notice.ts — the operator's own cards (startup, shutdown,
+  // developer credits). No block, and never shown to customers.
+  botEvents: {
+    texts: [
+      'bot_event.started',
+      'bot_event.access_mode',
+      'bot_event.mode.PUBLIC',
+      'bot_event.mode.INVITED',
+      'bot_event.mode.PURCHASE_BLOCKED',
+      'bot_event.mode.REG_BLOCKED',
+      'bot_event.mode.RESTRICTED',
+      'bot_event.stopped',
+      'bot_event.stopped.signal',
+      'bot_event.stopped.uptime',
+      'bot_event.stopped.version',
+      'bot_event.unit.d',
+      'bot_event.unit.h',
+      'bot_event.unit.m',
+      'bot_event.unit.s',
+      'bot_event.credits.intro',
+      'bot_event.credits.call_to_action',
+      'bot_event.credits.wallets_title',
+    ],
+    buttons: [
+      ['bot_event.close', null],
+      ['bot_event.credits.github', null],
+      ['bot_event.credits.telegram', null],
+      ['bot_event.credits.support', null],
+    ],
   },
 }
 
@@ -160,9 +193,12 @@ describe('the bot’s screens without a block', () => {
   })
 
   it('keeps the main menu’s trial button apart: two captions, and no icon slot the bot would read', () => {
+    // The trial pair (free / paid) and «Продлить» for a customer who already
+    // has a subscription — reiwa resolves one or the other, never both (D3).
     expect(MAIN_MENU_SYSTEM_BUTTONS.map((b) => [b.textKey, b.iconKey ?? null])).toEqual([
       ['menu.btn_trial_free', null],
       ['menu.btn_trial_paid', null],
+      ['menu.btn_renew', null],
     ])
     expect(MAIN_MENU_TEXT_KEYS).toContain('menu.choose_action')
     // «Меню обновилось» is edited with the main menu's texts too: it shows over the menu.

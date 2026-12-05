@@ -27,6 +27,17 @@ vi.mock('@/lib/api', () => ({
   api: { delete: vi.fn(), get: vi.fn(), patch: vi.fn(), post: vi.fn() },
 }))
 
+// The edit dialog asks who the signed-in admin is: the DEV-only security
+// actions (reset somebody's 2FA, cut their sessions) are shown to a DEV and
+// never on your own row. This page is rendered without an `AuthProvider`, so
+// the hook answers with an ordinary admin.
+vi.mock('@/features/auth/auth-provider', () => ({
+  useAuth: () => ({
+    admin: { id: 'admin-self', login: 'root', role: 'ADMIN' },
+    logout: vi.fn(),
+  }),
+}))
+
 const ROLES = [
   {
     id: 'role-operator',

@@ -495,10 +495,15 @@ describe('the confirmation', () => {
     expect(screen.getByTitle(ON_SALE.name)).toBeInTheDocument()
     expect(deletesSent()).toHaveLength(1)
 
-    // …and it does not drag the deleted plan's references along with it: the
-    // only thing asked for after the DELETE is the catalogue.
+    // …and it does not drag the deleted plan's references along with it: after
+    // the DELETE only the two listings the page invalidates are read again — the
+    // catalogue and the restorable «удалённые тарифы» block, which the same
+    // `plansQueryKeys.all` prefix covers. Nothing about the plan itself.
     const afterDelete = wire.log.slice(wire.log.findIndex((exchange) => exchange.method === 'DELETE') + 1)
-    expect(afterDelete).toEqual([{ method: 'GET', url: '/admin/plans' }])
+    expect([...afterDelete].sort((a, b) => a.url.localeCompare(b.url))).toEqual([
+      { method: 'GET', url: '/admin/plans' },
+      { method: 'GET', url: '/admin/plans/deleted' },
+    ])
     expect(toast.error).not.toHaveBeenCalled()
   })
 
@@ -1227,7 +1232,12 @@ describe('moving the subscriptions before the delete', () => {
     await waitFor(() => expect(screen.queryByTitle(ARCHIVED.name)).not.toBeInTheDocument())
     expect(catalogueReads()).toBe(readsBefore + 1)
     const afterDelete = wire.log.slice(wire.log.findIndex((exchange) => exchange.method === 'DELETE') + 1)
-    expect(afterDelete).toEqual([{ method: 'GET', url: '/admin/plans' }])
+    // The catalogue and the restorable «удалённые тарифы» block — the two
+    // listings under `plansQueryKeys.all`. Nothing else is asked for.
+    expect([...afterDelete].sort((a, b) => a.url.localeCompare(b.url))).toEqual([
+      { method: 'GET', url: '/admin/plans' },
+      { method: 'GET', url: '/admin/plans/deleted' },
+    ])
   })
 
   it('offers every other plan except trials, tagged, assigns a plan per selection, and previews exactly those groups', async () => {
@@ -1697,8 +1707,15 @@ describe('moving the subscriptions before the delete', () => {
     const deleteAt = calls.indexOf(`DELETE /admin/plans/${GOLD.id}`)
     expect(calls.lastIndexOf(`GET ${RUN_URL}`)).toBeLessThan(calls.lastIndexOf(`GET ${SUBSCRIPTIONS_URL}`))
     expect(calls.lastIndexOf(`GET ${SUBSCRIPTIONS_URL}`)).toBeLessThan(deleteAt)
-    // Nothing about the deleted plan is asked after its DELETE — only the catalogue.
-    expect(wire.log.slice(deleteAt + 1)).toEqual([{ method: 'GET', url: '/admin/plans' }])
+    // Nothing about the deleted plan is asked after its DELETE — only the two
+    // listings the invalidation covers: the catalogue and the restorable
+    // «удалённые тарифы» block.
+    expect(
+      [...wire.log.slice(deleteAt + 1)].sort((a, b) => a.url.localeCompare(b.url)),
+    ).toEqual([
+      { method: 'GET', url: '/admin/plans' },
+      { method: 'GET', url: '/admin/plans/deleted' },
+    ])
     expect(deletesSent()).toHaveLength(1)
   })
 

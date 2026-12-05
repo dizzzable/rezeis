@@ -19,7 +19,7 @@ import { DetectorAccuracyService } from './services/detector-accuracy.service';
  * row-per-finding model. Detectors live in `detectors/` as pure functions;
  * the orchestrator in `services/anti-fraud.service.ts` upserts candidates
  * keyed by `(code, fingerprint)` and triggers the configured action
- * policy (notify / block_user / freeze_subscription).
+ * policy (notify / block_user).
  *
  * Remnawave detectors (Phase 4+) poll the panel API, and their output splits
  * two ways. Per-user node traffic abuse names a customer, so it stays a fraud

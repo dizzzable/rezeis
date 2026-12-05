@@ -9,8 +9,10 @@ import { AdminAuthController } from './controllers/admin-auth.controller';
 import { InternalAdminController } from './controllers/internal-admin.controller';
 import { AdminJwtAuthGuard } from './guards/admin-jwt-auth.guard';
 import { InternalAdminAuthGuard } from './guards/internal-admin-auth.guard';
+import { StepUpGuard } from './guards/step-up.guard';
 import { AdminJwtStrategy } from './strategies/admin-jwt.strategy';
 import { AdminAuthService } from './services/admin-auth.service';
+import { AdminStepUpService } from './services/admin-step-up.service';
 import { InternalAdminService } from './services/internal-admin.service';
 import { PasswordHashService } from './services/password-hash.service';
 
@@ -42,12 +44,16 @@ import { PasswordHashService } from './services/password-hash.service';
     InternalAdminAuthGuard,
     InternalAdminService,
     PasswordHashService,
+    AdminStepUpService,
+    StepUpGuard,
   ],
   exports: [
     AdminJwtAuthGuard,
     InternalAdminAuthGuard,
     PasswordHashService,
     AdminAuthService,
+    AdminStepUpService,
+    StepUpGuard,
     // Re-export JwtModule so consumer modules that use
     // `InternalAdminAuthGuard` (which depends on JwtService) get the
     // dependency without re-registering JWT signing config.

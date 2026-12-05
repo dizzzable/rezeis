@@ -4,6 +4,7 @@ import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
 import { RequirePermission } from '../../rbac/decorators/require-permission.decorator';
 import { RbacGuard } from '../../rbac/guards/rbac.guard';
 import { AdminAddOnCreateDto, AdminAddOnUpdateDto } from '../dto/admin-add-on.dto';
+import { ReorderAddOnsDto } from '../dto/reorder-add-ons.dto';
 import { AddOnsService, AddOnInterface } from '../services/add-ons.service';
 
 @Controller('admin/add-ons')
@@ -21,6 +22,14 @@ export class AdminAddOnsController {
   @RequirePermission('add_ons', 'create')
   public create(@Body() body: AdminAddOnCreateDto): Promise<AddOnInterface> {
     return this.addOnsService.create(body);
+  }
+
+  // Declared BEFORE the `:id` routes so the literal `reorder` path is matched
+  // ahead of the `:id` param (otherwise Nest would treat "reorder" as an id).
+  @Patch('reorder')
+  @RequirePermission('add_ons', 'edit')
+  public reorder(@Body() body: ReorderAddOnsDto): Promise<readonly AddOnInterface[]> {
+    return this.addOnsService.reorder(body.orderedIds);
   }
 
   @Patch(':id')

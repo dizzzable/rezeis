@@ -48,6 +48,7 @@ describe('AdminRemnawaveController', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
 
     const actualStatus = await controller.getStatus();
@@ -68,6 +69,7 @@ describe('AdminRemnawaveController', () => {
           return { version: '3.3.2' } as never;
         },
       } as never,
+      {} as never,
     );
 
     await controller.getCapabilities();

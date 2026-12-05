@@ -8,6 +8,8 @@ import { GUARDS_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { UserRole } from '@prisma/client';
 
 import { AdminJwtAuthGuard } from '../src/modules/auth/guards/admin-jwt-auth.guard';
+import { StepUpGuard } from '../src/modules/auth/guards/step-up.guard';
+import { REQUIRE_STEP_UP_KEY } from '../src/modules/auth/decorators/require-step-up.decorator';
 import { CurrentAdminInterface } from '../src/modules/auth/interfaces/current-admin.interface';
 import { AdminApiTokensController } from '../src/modules/api-tokens/controllers/admin-api-tokens.controller';
 import { RbacGuard } from '../src/modules/rbac/guards/rbac.guard';
@@ -21,10 +23,31 @@ import {
 } from './helpers/controller-routes';
 
 describe('AdminApiTokensController', () => {
-  it('is guarded by admin JWT and RBAC guards', () => {
+  it('is guarded by admin JWT, RBAC and step-up guards', () => {
     assert.deepStrictEqual(
       Reflect.getMetadata(GUARDS_METADATA, AdminApiTokensController),
-      [AdminJwtAuthGuard, RbacGuard],
+      [AdminJwtAuthGuard, RbacGuard, StepUpGuard],
+    );
+  });
+
+  it('asks for a fresh factor before a token is minted, and not for a listing', () => {
+    // A token is a credential for every `/api/internal/*` route and outlives the
+    // session that minted it. `StepUpGuard` is on the class, but it only acts
+    // where `@RequireStepUp()` is declared — so the declaration is what is
+    // pinned here, not the guard's presence.
+    assert.equal(
+      Reflect.getMetadata(REQUIRE_STEP_UP_KEY, AdminApiTokensController.prototype.create),
+      true,
+      'issuing an API token no longer asks for a fresh factor',
+    );
+    assert.equal(
+      Reflect.getMetadata(REQUIRE_STEP_UP_KEY, AdminApiTokensController.prototype.list),
+      undefined,
+      'listing tokens must not ask for a password',
+    );
+    assert.equal(
+      Reflect.getMetadata(REQUIRE_STEP_UP_KEY, AdminApiTokensController.prototype.delete),
+      undefined,
     );
   });
 

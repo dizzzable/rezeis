@@ -2752,6 +2752,87 @@ export class ProviderSubscriptionService {
     return [...byGateway.entries()].map(([gatewayType, counts]) => ({ gatewayType, ...counts }));
   }
 
+  /**
+   * The operator's autopay registry — every live automatic charge, across
+   * customers, with the customer on it.
+   *
+   * `summary()` above answers "how many per gateway"; this answers "which ones",
+   * which is the question support actually gets: whose last charge failed, and
+   * who still pays an old price.
+   *
+   * Read the same way `summary()` reads its counts — every live row, then the
+   * current list prices — because `onOldPrice` is a comparison between two
+   * prices, not a column: filtering it in SQL would mean comparing an operator's
+   * catalogue inside the same statement. Live subscriptions are a bounded set by
+   * nature (one per paying customer), the same assumption `summary()` already
+   * makes; the page is cut here rather than in the database so `total` describes
+   * the filtered set.
+   */
+  public async listRegistry(
+    query: ProviderSubscriptionRegistryQueryInterface,
+  ): Promise<{ readonly items: readonly ProviderSubscriptionRegistryItemInterface[]; readonly total: number }> {
+    const rows = await this.prismaService.providerSubscription.findMany({
+      where: {
+        status: { in: query.status === undefined ? [...LIVE_STATUSES] : [query.status] },
+        ...(query.gatewayType === undefined ? {} : { gatewayType: query.gatewayType }),
+      },
+      include: {
+        user: { select: { id: true, telegramId: true, username: true, name: true, email: true } },
+      },
+      // Soonest charge first — the order an operator works the list in. A row
+      // with no next charge (never synced) sorts last in PostgreSQL's ASC.
+      orderBy: [{ nextChargeAt: 'asc' }, { id: 'asc' }],
+    });
+    const listPrices = await this.currentListPrices(rows);
+    const planIds = [...new Set(rows.map((row) => row.planId))];
+    const plans =
+      planIds.length === 0
+        ? []
+        : await this.prismaService.plan.findMany({
+            where: { id: { in: planIds } },
+            select: { id: true, name: true },
+          });
+    const planNames = new Map(plans.map((plan) => [plan.id, plan.name]));
+    const mapped: ProviderSubscriptionRegistryItemInterface[] = rows.map((row) => {
+      const current =
+        row.listAmount === null
+          ? undefined
+          : listPrices.get(listPriceKey(row.planId, row.durationDays, row.currency));
+      return {
+        id: row.id,
+        gatewayType: row.gatewayType,
+        status: row.status,
+        userId: row.userId,
+        userTelegramId: row.user?.telegramId?.toString() ?? null,
+        userUsername: row.user?.username ?? null,
+        userName: row.user?.name ?? null,
+        userEmail: row.user?.email ?? null,
+        subscriptionId: row.subscriptionId,
+        planId: row.planId,
+        planName: planNames.get(row.planId) ?? null,
+        durationDays: row.durationDays,
+        intervalUnit: row.intervalUnit,
+        intervalCount: row.intervalCount,
+        amount: row.amount.toString(),
+        currency: row.currency,
+        listAmount: row.listAmount?.toString() ?? null,
+        // A term no longer sold counts too: nobody can sign up at that price now.
+        onOldPrice: row.listAmount !== null && (current === undefined || !current.equals(row.listAmount)),
+        nextChargeAt: row.nextChargeAt?.toISOString() ?? null,
+        lastChargeAt: row.lastChargeAt?.toISOString() ?? null,
+        lastSyncedAt: row.lastSyncedAt?.toISOString() ?? null,
+        method: row.method,
+        delayEndsAt: delayEndsAtOf(row)?.toISOString() ?? null,
+        providerStatus: row.providerStatus,
+        createdAt: row.createdAt.toISOString(),
+      };
+    });
+    const filtered = query.onOldPrice === true ? mapped.filter((item) => item.onOldPrice) : mapped;
+    const offset = query.offset ?? 0;
+    const limit = query.limit ?? 50;
+    return { items: filtered.slice(offset, offset + limit), total: filtered.length };
+  }
+
   private async currentListPrices(
     rows: readonly { readonly planId: string; readonly durationDays: number; readonly currency: string }[],
   ): Promise<Map<string, Prisma.Decimal>> {
@@ -3856,6 +3937,57 @@ export interface ProviderSubscriptionSummaryInterface {
   readonly pastDue: number;
   /** Live subscriptions whose list price at sign-up is not today's. */
   readonly onOldPrice: number;
+}
+
+/**
+ * A row of the operator's autopay registry: one live automatic charge, whose it
+ * is, at what price, when it next fires and whether the last one went through.
+ *
+ * The panel could answer none of that without opening customer cards one at a
+ * time — the gateway dialog showed three counters per system, and the only list
+ * was `listForOperator(userId)` for one customer.
+ */
+export interface ProviderSubscriptionRegistryItemInterface {
+  readonly id: string;
+  readonly gatewayType: PaymentGatewayType;
+  readonly status: ProviderSubscriptionStatus;
+  /** Null once the account was deleted: the row outlives it so the sweep can still cancel. */
+  readonly userId: string | null;
+  readonly userTelegramId: string | null;
+  readonly userUsername: string | null;
+  readonly userName: string | null;
+  readonly userEmail: string | null;
+  /** The VPN subscription each charge renews; null until the first one has delivered. */
+  readonly subscriptionId: string | null;
+  readonly planId: string;
+  readonly planName: string | null;
+  readonly durationDays: number;
+  readonly intervalUnit: string;
+  readonly intervalCount: number;
+  readonly amount: string;
+  readonly currency: string;
+  /** The plan's list price when the payer signed up; null when it had none. */
+  readonly listAmount: string | null;
+  /** The price paid is no longer the list price: a price change applies to new sign-ups only. */
+  readonly onOldPrice: boolean;
+  readonly nextChargeAt: string | null;
+  readonly lastChargeAt: string | null;
+  readonly lastSyncedAt: string | null;
+  readonly method: string | null;
+  readonly delayEndsAt: string | null;
+  /** The provider's own last word on the row, when one was recorded. */
+  readonly providerStatus: string | null;
+  readonly createdAt: string;
+}
+
+/** What the registry can be narrowed by — one gateway, one status, the old-price rows. */
+export interface ProviderSubscriptionRegistryQueryInterface {
+  readonly gatewayType?: PaymentGatewayType;
+  readonly status?: ProviderSubscriptionStatus;
+  /** Only the subscriptions still paying a price the operator has changed since. */
+  readonly onOldPrice?: boolean;
+  readonly limit?: number;
+  readonly offset?: number;
 }
 
 function listPriceKey(planId: string, days: number, currency: string): string {

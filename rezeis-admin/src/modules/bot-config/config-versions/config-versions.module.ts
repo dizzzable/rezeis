@@ -7,6 +7,7 @@ import { ReiwaRelayModule } from '../../notifications/reiwa-relay.module';
 import { ConfigDeliveryCheckProcessor } from './config-delivery-check.processor';
 import { ConfigDeliveryCheckService } from './config-delivery-check.service';
 import { ConfigDeliveryState } from './config-delivery-state';
+import { ConfigDeliveryViewService } from './config-delivery-view.service';
 import { buildConfigVersionSources } from './config-version-sources';
 import { CONFIG_DELIVERY_CHECK_QUEUE, CONFIG_DELIVERY_TRACKER } from './config-versions.constants';
 import { CONFIG_VERSION_SOURCES, ConfigVersionsService } from './config-versions.service';
@@ -46,10 +47,11 @@ import { InternalConfigVersionsController } from './internal-config-versions.con
     },
     ConfigVersionsService,
     ConfigDeliveryState,
+    ConfigDeliveryViewService,
     ConfigDeliveryCheckService,
     ConfigDeliveryCheckProcessor,
     { provide: CONFIG_DELIVERY_TRACKER, useExisting: ConfigDeliveryCheckService },
   ],
-  exports: [CONFIG_DELIVERY_TRACKER, ConfigVersionsService],
+  exports: [CONFIG_DELIVERY_TRACKER, ConfigVersionsService, ConfigDeliveryViewService, ConfigDeliveryState],
 })
 export class ConfigVersionsModule {}

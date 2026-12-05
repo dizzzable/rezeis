@@ -8,6 +8,7 @@ import { planAnalyticsWindow, readAnalyticsZone } from '../../business-analytics
 import type { AnalyticsZone } from '../../business-analytics/utils/analytics-zone.util';
 import { FxRateService } from '../../fx/fx-rate.service';
 import { redactPaymentDiagnosticMessage } from '../../payments/utils/payment-provider-error.util';
+import { stuckPendingCutoff } from '../../payments/utils/stuck-pending.util';
 import { SettingsService } from '../../settings/services/settings.service';
 import {
   PaymentProvidersReportInterface,
@@ -30,8 +31,6 @@ import {
   timeToPaySql,
   type TimeToPayRow,
 } from '../utils/payment-provider-report.util';
-
-const ONE_HOUR_MS = 60 * 60 * 1000;
 
 /** Clamp a window-size request to a sane positive integer. */
 function clampDays(days: number, fallback: number): number {
@@ -136,7 +135,9 @@ export class PaymentAnalyticsService {
       // "Stuck" = still PENDING an hour after the checkout started. The pending
       // sweep cancels an abandoned one at 30 minutes, so an hour flags only what
       // really hangs (see `stuckPendingSql` for why not "untouched for an hour").
-      prisma.$queryRaw<StuckPendingRow[]>(stuckPendingSql(new Date(now.getTime() - ONE_HOUR_MS))),
+      // The same rule, from one place, filters the list the counter opens
+      // (`stuck-pending.util.ts`).
+      prisma.$queryRaw<StuckPendingRow[]>(stuckPendingSql(stuckPendingCutoff(now))),
       prisma.$queryRaw<ChannelRow[]>(channelMixSql(window)),
       prisma.$queryRaw<FailureReasonRow[]>(failureReasonsSql(window)),
       prisma.$queryRaw<PartnerBalanceRow[]>(partnerBalanceSql(window)),

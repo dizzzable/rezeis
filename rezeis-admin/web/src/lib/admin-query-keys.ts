@@ -54,6 +54,21 @@ export const adminQueryKeys = {
     webhooks: {
       all: ['admin', 'payments', 'webhooks'] as const,
     },
+    /**
+     * «Автоплатежи» — the operator's registry of live automatic charges
+     * (`GET admin/payments/autopay/subscriptions`).
+     */
+    autopay: {
+      all: ['admin', 'payments', 'autopay'] as const,
+    },
+    /**
+     * «Чеки» — the «Мой налог» receipt queue (`GET admin/payments/moy-nalog/
+     * queue`). Kept apart from `gateways` on purpose: the queue is about filed
+     * receipts, not about a gateway's settings.
+     */
+    receipts: {
+      all: ['admin', 'payments', 'receipts'] as const,
+    },
     gateways: {
       all: ['admin', 'payments', 'gateways'] as const,
       supportedCurrencies: ['admin', 'payments', 'gateways', 'supported-currencies'] as const,

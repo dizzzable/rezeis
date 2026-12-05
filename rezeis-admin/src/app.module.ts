@@ -2,7 +2,7 @@ import { join } from 'node:path';
 
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ServeStaticModule } from '@nestjs/serve-static';
 
@@ -19,6 +19,7 @@ import { remnawaveConfig } from './common/config/remnawave.config';
 import { redisConfig } from './common/config/redis.config';
 import { webhookConfig } from './common/config/webhook.config';
 import { OutboundHttpModule } from './common/http/outbound-http.module';
+import { AdminAuthPolicyInterceptor } from './common/interceptors/admin-auth-policy.interceptor';
 import { AppLifecycleLogger } from './common/lifecycle/app-lifecycle.logger';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { RawCacheModule } from './common/cache/raw-cache.module';
@@ -90,6 +91,7 @@ import { SubscriptionsModule } from './modules/subscriptions/subscriptions.modul
 import { SupportAiModule } from './modules/support-ai/support-ai.module';
 import { SupportTicketsModule } from './modules/support-tickets/support-tickets.module';
 import { SystemLogsModule } from './modules/system-logs/system-logs.module';
+import { SystemMaintenanceModule } from './modules/system-maintenance/system-maintenance.module';
 import { ThemePresetsModule } from './modules/theme-presets/theme-presets.module';
 import { AdminIpAllowlistGuard } from './modules/two-factor/guards/admin-ip-allowlist.guard';
 import { TwoFactorModule } from './modules/two-factor/two-factor.module';
@@ -221,6 +223,7 @@ import { WebhooksModule } from './modules/webhooks/webhooks.module';
     SupportTicketsModule,
     SupportAiModule,
     SystemLogsModule,
+    SystemMaintenanceModule,
     ThemePresetsModule,
     TwoFactorModule,
     UpdateCheckerModule,
@@ -256,6 +259,14 @@ import { WebhooksModule } from './modules/webhooks/webhooks.module';
      * the auth store for off-list traffic.
      */
     { provide: APP_GUARD, useClass: AdminIpAllowlistGuard },
+    /**
+     * Account-state gates that need the profile a route guard already resolved:
+     * `mustChangePassword` and the panel-wide "2FA required" policy. Registered
+     * as an INTERCEPTOR because a global APP_GUARD runs BEFORE
+     * `AdminJwtAuthGuard` populates `request.user`, and re-authenticating the
+     * token to read a boolean is exactly the duplicate work this avoids.
+     */
+    { provide: APP_INTERCEPTOR, useClass: AdminAuthPolicyInterceptor },
   ],
 })
 export class AppModule {}

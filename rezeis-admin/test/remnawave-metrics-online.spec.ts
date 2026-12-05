@@ -649,6 +649,9 @@ describe('the card routes', () => {
       collector as unknown as RemnawaveMetricsCollectorService,
       {} as never,
       {} as never,
+      // The subscriber-servers service this controller gained (C2); these cases
+      // read metrics only.
+      {} as never,
     );
   }
 

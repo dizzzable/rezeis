@@ -5,6 +5,14 @@ import {
   LogLevel,
 } from '@nestjs/common';
 
+import {
+  appendSystemLogLine,
+  formatSystemLogLine,
+  readSystemLogFileTail,
+  resolveSystemLogFilePath,
+  type SystemLogFileTail,
+} from '../utils/system-log-file.util';
+
 const RING_BUFFER_SIZE = 5_000;
 const VALID_LEVELS: LogLevel[] = ['fatal', 'error', 'warn', 'log', 'debug', 'verbose'];
 
@@ -53,6 +61,14 @@ export class SystemLogsService implements NestLoggerService {
   private enabledSet: Set<LogLevel> = computeEnabledSet(this.currentLevel);
   /// Underlying console logger so we keep mirroring lines to stdout.
   private readonly consoleLogger = new ConsoleLogger();
+  /**
+   * Shared on-disk copy, `null` when file logging is off for this deployment.
+   *
+   * Resolved once: the API and the worker both write it on the `rezeis-data`
+   * volume, which is what makes the WORKER's lines visible on the panel's page
+   * (its ring buffer lives in the other container and cannot be reached).
+   */
+  private readonly logFilePath: string | null = resolveSystemLogFilePath();
 
   // ── NestLoggerService — invoked by Logger / main.ts ──────────────────────
 
@@ -120,6 +136,62 @@ export class SystemLogsService implements NestLoggerService {
     readonly latestId: number;
   } {
     const limit = clamp(query.limit ?? 200, 1, 1_000);
+    return {
+      entries: this.collect(query, limit),
+      latestId: this.buffer.length === 0 ? 0 : this.buffer[this.buffer.length - 1]!.id,
+    };
+  }
+
+  /**
+   * The same selection as {@link getLogs}, as the `.log` text the operator can
+   * attach to a ticket.
+   *
+   * The audit log page has had a download since it was built; the log page had
+   * only "Clear", so the one place an operator looks while diagnosing something
+   * was the one place they could not take a copy of. Read out of the live
+   * buffer, newest first, then reversed for reading.
+   */
+  public exportText(query: SystemLogsQueryInterface = {}): string {
+    const entries = this.collect(query, RING_BUFFER_SIZE);
+    const header = [
+      `# rezeis-admin system logs`,
+      `# exported: ${new Date().toISOString()}`,
+      `# level floor: ${this.currentLevel}`,
+      `# lines: ${entries.length}`,
+      '',
+    ].join('\n');
+    return `${header}${[...entries].reverse().map(formatSystemLogLine).join('\n')}\n`;
+  }
+
+  /** Where the shared log file is, and the last lines of it (worker lines included). */
+  public async getLogFileTail(
+    maxLines = 200,
+  ): Promise<SystemLogFileTail & { readonly enabled: boolean }> {
+    const tail = await readSystemLogFileTail(this.logFilePath, maxLines);
+    return { ...tail, enabled: this.logFilePath !== null };
+  }
+
+  /** The path written to disk, or `null` when file logging is off. */
+  public getLogFilePath(): string | null {
+    return this.logFilePath;
+  }
+
+  public clearLogs(): void {
+    this.buffer.length = 0;
+  }
+
+  // ── Private ───────────────────────────────────────────────────────────────
+
+  /**
+   * Newest-first entries matching the query, capped at `limit`.
+   *
+   * Shared by the paging read and the export: two filters would be two ways for
+   * "what you see" and "what you download" to disagree.
+   */
+  private collect(
+    query: SystemLogsQueryInterface,
+    limit: number,
+  ): SystemLogEntryInterface[] {
     const afterId = query.afterId ?? 0;
     const level = query.level;
     const ctx = query.context?.toLowerCase();
@@ -134,17 +206,8 @@ export class SystemLogsService implements NestLoggerService {
       if (search && !entry.message.toLowerCase().includes(search)) continue;
       filtered.push(entry);
     }
-    return {
-      entries: filtered,
-      latestId: this.buffer.length === 0 ? 0 : this.buffer[this.buffer.length - 1]!.id,
-    };
+    return filtered;
   }
-
-  public clearLogs(): void {
-    this.buffer.length = 0;
-  }
-
-  // ── Private ───────────────────────────────────────────────────────────────
 
   private dispatch(
     level: LogLevel,
@@ -166,6 +229,9 @@ export class SystemLogsService implements NestLoggerService {
     if (this.buffer.length > RING_BUFFER_SIZE) {
       this.buffer.shift();
     }
+    // Shared with the other container: this is the only way the worker's lines
+    // reach the panel's page.
+    appendSystemLogLine(this.logFilePath, formatSystemLogLine(entry));
     // Mirror to console for container log aggregation.
     switch (level) {
       case 'error':

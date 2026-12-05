@@ -178,6 +178,12 @@ export interface RemnawaveSnippetInterface {
   readonly name: string;
   /** `snippet.length`; `null` when the panel sent something that is not an array. */
   readonly entriesCount: number | null;
+  /**
+   * The entries themselves, for the editor that replaces them. The panel's
+   * update takes the WHOLE array, so a screen that can only count them cannot
+   * edit one; `null` when the panel sent a non-array.
+   */
+  readonly entries: readonly unknown[] | null;
 }
 
 /**
@@ -196,6 +202,12 @@ export interface RemnawaveSubpageConfigInterface {
   readonly viewPosition: number;
   /** `config !== null` — the blob itself is untyped upstream and is not surfaced. */
   readonly hasConfig: boolean;
+  /**
+   * The blob as the panel holds it, for the editor. `unknown` on purpose: the
+   * contract declares it `{"nullable": true}` with no type at all, so the SPA
+   * must treat it as opaque JSON and show it as text.
+   */
+  readonly config: unknown;
 }
 
 /**
@@ -286,6 +298,7 @@ export interface RemnawaveSubscriptionTemplateInterface {
   readonly hasYaml: boolean;
 }
 
+/** `GET /api/subscription-settings` — the panel-wide delivery settings, safe fields only. */
 export interface RemnawaveSubscriptionSettingsInterface {
   readonly uuid: string;
   readonly profileTitle: string;
@@ -300,4 +313,22 @@ export interface RemnawaveSubscriptionSettingsInterface {
   readonly hasHappRouting: boolean;
   readonly hasResponseRules: boolean;
   readonly hasCustomRemarks: boolean;
+}
+
+/**
+ * The effective Remnawave connection, as the process holds it.
+ *
+ * D1: address and credentials have always been environment-only, and an
+ * operator had no way to see WHICH panel this process is talking to. This is
+ * the read half — no token and no secret ever leaves the server, only whether
+ * each is set. Changing them is still a restart-with-a-different-env action,
+ * which is the owner's decision (see the wave report).
+ */
+export interface RemnawaveConnectionFactsInterface {
+  /** The resolved base URL (`https://host:port`), or `null` when unconfigured. */
+  readonly baseUrl: string | null;
+  readonly host: string | null;
+  readonly port: number | null;
+  readonly tokenConfigured: boolean;
+  readonly webhookSecretConfigured: boolean;
 }

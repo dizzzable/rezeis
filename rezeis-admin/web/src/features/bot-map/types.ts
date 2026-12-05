@@ -156,6 +156,15 @@ export interface BotMapPayload {
   readonly miniAppScreens?: ReadonlyArray<MiniAppScreen>
   readonly meta: {
     readonly flowStatus: 'DRAFT' | 'PUBLISHED' | 'NONE'
+    /**
+     * What the bot serves today (`getActive`: PUBLISHED → DRAFT). Optional so
+     * a payload cached by a tab left open across the upgrade still renders.
+     */
+    readonly deliveredFlowStatus?: 'DRAFT' | 'PUBLISHED' | 'NONE'
+    /** Draft version drawn, or `null` when no draft exists. */
+    readonly draftVersion?: number | null
+    /** Version the bot serves, or `null` when no flow exists at all. */
+    readonly deliveredVersion?: number | null
     readonly composedAt: string
   }
 }

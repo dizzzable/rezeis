@@ -51,6 +51,19 @@ export interface PaymentsFilters {
   readonly refunded: string
   /** `'true'` — only the payments waiting for an operator (underpaid, frozen, unconfirmed). */
   readonly needsReview: string
+  /**
+   * `'true'` — only the checkouts that hang: still PENDING an hour after they
+   * started, for a sum above zero. The drill-down behind «Зависшие оплаты» on
+   * the analytics tab, whose counter uses the same rule on the server.
+   */
+  readonly stuckPending: string
+  /**
+   * `'true'` — only the payments a payment system owes this panel a callback
+   * about and never called it. The drill-down behind «Транзакции без вебхука»;
+   * its counter is the same rule within the report's window, this list is the
+   * whole ledger.
+   */
+  readonly missingWebhook: string
   /** A calendar day, `YYYY-MM-DD`, in the operator's own time zone. */
   readonly dateFrom: string
   readonly dateTo: string
@@ -68,6 +81,8 @@ const FILTER_KEYS = [
   'purchaseType',
   'refunded',
   'needsReview',
+  'stuckPending',
+  'missingWebhook',
   'dateFrom',
   'dateTo',
   'page',
@@ -83,6 +98,8 @@ export const EMPTY_PAYMENTS_FILTERS: PaymentsFilters = {
   purchaseType: '',
   refunded: '',
   needsReview: '',
+  stuckPending: '',
+  missingWebhook: '',
   dateFrom: '',
   dateTo: '',
   page: '',
@@ -101,6 +118,8 @@ export function filtersFromSearchParams(params: URLSearchParams): PaymentsFilter
     purchaseType: read('purchaseType'),
     refunded: read('refunded'),
     needsReview: read('needsReview'),
+    stuckPending: read('stuckPending'),
+    missingWebhook: read('missingWebhook'),
     dateFrom: read('dateFrom'),
     dateTo: read('dateTo'),
     page: read('page'),
@@ -154,6 +173,8 @@ export function filtersToApiParams(filters: PaymentsFilters, limit: number): URL
   if (filters.purchaseType !== '') params.set('purchaseType', filters.purchaseType)
   if (filters.refunded === 'true') params.set('refunded', 'true')
   if (filters.needsReview === 'true') params.set('needsReview', 'true')
+  if (filters.stuckPending === 'true') params.set('stuckPending', 'true')
+  if (filters.missingWebhook === 'true') params.set('missingWebhook', 'true')
   if (filters.dateFrom !== '') params.set('dateFrom', dayToInstant(filters.dateFrom, 'start'))
   if (filters.dateTo !== '') params.set('dateTo', dayToInstant(filters.dateTo, 'end'))
   return params
@@ -197,4 +218,27 @@ export function subscriptionPaymentsHref(subscriptionId: string): string {
 /** The link that opens one payment's details. */
 export function paymentHref(reference: string): string {
   return `/payments?${new URLSearchParams({ [OPEN_PAYMENT_PARAM]: reference }).toString()}`
+}
+
+/**
+ * The drill-down behind «Зависшие оплаты»: the checkouts that hang, optionally
+ * only one payment system's — the badge sits on that system's row, so clicking
+ * it should not show every system's stragglers.
+ *
+ * The badge is on the Transactions tab, which the hash names: the analytics tab
+ * would otherwise stay selected and the list would be invisible.
+ */
+export function stuckPendingHref(gatewayType?: string): string {
+  const params = new URLSearchParams({ stuckPending: 'true' })
+  if (gatewayType !== undefined && gatewayType !== '') params.set('gatewayType', gatewayType)
+  return `/payments?${params.toString()}#transactions`
+}
+
+/**
+ * The drill-down behind «Транзакции без вебхука». No window: the counter is
+ * bound to the report's period, and the list is the whole ledger — an operator
+ * chasing a reconciliation gap wants the old ones too, not only this week's.
+ */
+export function missingWebhookHref(): string {
+  return `/payments?${new URLSearchParams({ missingWebhook: 'true' }).toString()}#transactions`
 }

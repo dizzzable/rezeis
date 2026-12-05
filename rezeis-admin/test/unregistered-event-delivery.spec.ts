@@ -537,7 +537,14 @@ function readOperatorCatalogue(): readonly string[] {
   }
   assert.ok(close > open, 'EVENT_TYPE_CATALOG literal is not brace-balanced');
 
-  const types = [...source.slice(open, close + 1).matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  // Comments are stripped before the strings are read: an apostrophe in one
+  // («the panel's own door») would pair two quote characters that are not a
+  // string, and the whole list after it would be read one quote out of step.
+  const literal = source
+    .slice(open, close + 1)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1');
+  const types = [...literal.matchAll(/'([^']+)'/g)].map((m) => m[1]);
   assert.ok(
     types.length > 50 && types.includes('node.connection_lost'),
     `parsed ${types.length} event types out of the catalogue — the parse, not the catalogue, is wrong`,

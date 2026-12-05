@@ -13,9 +13,10 @@
  * it refuses as data, every time it is asked.
  *
  * "The way GC would" is done by hand here rather than by waiting five minutes:
- * every query nothing observes is removed, which is exactly what the collector
- * does to each of them once its time is up. It names no key, so it holds the
- * page to "a draft survives the cache" rather than to one way of storing it.
+ * the whole cache is swept, which is what the collector does to an entry once
+ * its time is up — and more, since an observed entry goes too. It names no key,
+ * so it holds the page to "a draft survives the cache" rather than to one way
+ * of storing it.
  */
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -100,12 +101,21 @@ function renderPage(): QueryClient {
   return client
 }
 
-/** What the garbage collector does to every entry nothing observes once its time is up. */
+/**
+ * What a collection does to the cache: everything in it goes, observed or not.
+ *
+ * It used to remove only what nothing observed, which is exactly what the
+ * collector does to an entry whose `gcTime` has passed. The page now keeps its
+ * own observer on the event catalogue the editor also reads, so "unobserved"
+ * no longer names anything on this tab — and a sweep that removes nothing
+ * would let the cases below pass without proving the draft is not in the cache.
+ * Clearing everything is the stronger statement: the draft has to survive a
+ * cache that holds no entry at all.
+ */
 function collectGarbage(client: QueryClient): number {
-  const cache = client.getQueryCache()
-  const unobserved = cache.getAll().filter((query) => query.getObserversCount() === 0)
-  for (const query of unobserved) cache.remove(query)
-  return unobserved.length
+  const held = client.getQueryCache().getAll().length
+  client.clear()
+  return held
 }
 
 beforeEach(async () => {

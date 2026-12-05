@@ -43,7 +43,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { menuButtonTargetProblem } from '@/features/bot-flow/components/reply-keyboard-utils'
+import { menuButtonTargetProblem, CALLBACK_VOCABULARY } from '@/features/bot-flow/components/reply-keyboard-utils'
 import { MiniAppScreenField } from '@/features/bot-map/components/MiniAppScreenField'
 
 import {
@@ -59,6 +59,18 @@ import { BUTTON_ID_PATTERN, buildActionPayload } from './bot-button-payload'
 
 const STYLES: BotButtonStyle[] = ['DEFAULT', 'PRIMARY', 'SUCCESS', 'DANGER']
 const ACTION_TYPES: BotButtonAction[] = ['CALLBACK', 'URL', 'WEBAPP', 'SCREEN', 'SUPPORT_URL']
+
+/**
+ * The words a CALLBACK button can be set to without knowing reiwa's code —
+ * the same vocabulary the map and «Схема» route with. The ID *is* the callback
+ * data, so the picker writes the button's `buttonId`; it was typed by heart
+ * before, and a typo answered «Меню обновилось».
+ */
+const CALLBACK_WORDS = [
+  ...CALLBACK_VOCABULARY.builtInScreens,
+  ...CALLBACK_VOCABULARY.mainMenu,
+  ...CALLBACK_VOCABULARY.answered,
+]
 
 const FLOW_NAME = 'Main Flow'
 
@@ -262,6 +274,96 @@ export function ActionFields({
  * SUPPORT_URL always reset target to `null` regardless of UI state so
  * stale typing doesn't leak through after switching action kinds.
  */
+/**
+ * A ready-made callback word for a «Внутренняя кнопка»: the operator picks a
+ * word reiwa answers instead of typing one by heart. `buttonId` IS the
+ * callback data, so this writes the ID — and the edit dialog lets an existing
+ * button rename it. A word that is not in the list stays selectable as typed
+ * (the field and the hint still say what it does).
+ */
+const CALLBACK_WORD_KEYS: Readonly<Record<string, string>> = {
+  help: 'help',
+  rules: 'rules',
+  invite: 'invite',
+  'menu:main': 'menuMain',
+  menu: 'menu',
+  'menu:new': 'menuNew',
+  back_to_menu: 'backToMenu',
+  close: 'close',
+}
+
+interface CallbackWordPickerProps {
+  readonly idPrefix: string
+  readonly value: string
+  readonly onChange: (next: string) => void
+  readonly disabled?: boolean
+}
+
+function CallbackWordPicker({
+  idPrefix,
+  value,
+  onChange,
+  disabled,
+}: CallbackWordPickerProps): JSX.Element {
+  const { t } = useTranslation()
+  const { data: flow } = useFlowScreens()
+  const screens = flow?.screens ?? []
+  const screenWord = (shortId: string): string => `screen:${shortId}`
+  const known = new Set<string>([...CALLBACK_WORDS, ...screens.map((s) => screenWord(s.shortId))])
+
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={`${idPrefix}-callback-word`}>
+        {t('botConfigPage.buttons.fields.callbackWord', {
+          defaultValue: 'Готовое слово',
+        })}
+      </Label>
+      <Select
+        value={known.has(value) ? value : ''}
+        onValueChange={onChange}
+        disabled={disabled === true}
+      >
+        <SelectTrigger id={`${idPrefix}-callback-word`}>
+          <SelectValue
+            placeholder={t('botConfigPage.buttons.fields.callbackWordPlaceholder', {
+              defaultValue: 'Выберите слово',
+            })}
+          />
+        </SelectTrigger>
+        <SelectContent>
+          {CALLBACK_WORDS.map((word) => {
+            const label = CALLBACK_WORD_KEYS[word]
+            return (
+              <SelectItem key={word} value={word}>
+                <span className="font-mono text-xs">{word}</span>
+                {label !== undefined ? (
+                  <span className="ml-2 text-muted-foreground">
+                    {t(`botConfigPage.buttons.fields.callbackWords.${label}`, {
+                      defaultValue: '',
+                    })}
+                  </span>
+                ) : null}
+              </SelectItem>
+            )
+          })}
+          {screens.map((screen) => (
+            <SelectItem key={screen.shortId} value={screenWord(screen.shortId)}>
+              <span className="font-mono text-xs">{screenWord(screen.shortId)}</span>
+              <span className="ml-2 text-muted-foreground">{screen.name}</span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <p className="text-xs text-muted-foreground">
+        {t('botConfigPage.buttons.fields.callbackWordHint', {
+          defaultValue:
+            'Нажмите на слово — ID кнопки станет им. Своё слово можно вписать ниже; незнакомое бот не поймёт и ответит «Меню обновилось».',
+        })}
+      </p>
+    </div>
+  )
+}
+
 // ── Edit ───────────────────────────────────────────────────────────────────
 
 interface BotButtonEditDialogProps {
@@ -278,6 +380,7 @@ export function BotButtonEditDialog({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
 
+  const [buttonId, setButtonId] = useState('')
   const [label, setLabel] = useState('')
   const [style, setStyle] = useState<BotButtonStyle>('DEFAULT')
   const [iconCustomEmojiId, setIconCustomEmojiId] = useState('')
@@ -290,6 +393,7 @@ export function BotButtonEditDialog({
     /* eslint-disable react-hooks/set-state-in-effect */
     useEffect(() => {
     if (button !== null && open) {
+      setButtonId(button.buttonId)
       setLabel(button.label)
       setStyle(button.style)
       setIconCustomEmojiId(button.iconCustomEmojiId ?? '')
@@ -346,6 +450,9 @@ export function BotButtonEditDialog({
     updateMutation.mutate({
       id: button.id,
       payload: {
+        // Only when it changed: the server refuses a duplicate, and sending the
+        // same value every save would re-validate an old ID on every edit.
+        ...(buttonId.trim() !== button.buttonId ? { buttonId: buttonId.trim() } : {}),
         label,
         style,
         iconCustomEmojiId: iconCustomEmojiId.trim() === '' ? null : iconCustomEmojiId.trim(),
@@ -364,12 +471,36 @@ export function BotButtonEditDialog({
           <DialogTitle>{t('botConfigPage.buttons.editTitle')}</DialogTitle>
           {button !== null && (
             <DialogDescription>
-              <code className="font-mono text-xs">{button.buttonId}</code>
+              {t('botConfigPage.buttons.fields.buttonIdHint')}
             </DialogDescription>
           )}
         </DialogHeader>
 
         <div className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="bbd-edit-id">{t('botConfigPage.buttons.fields.buttonId')}</Label>
+            <Input
+              id="bbd-edit-id"
+              value={buttonId}
+              onChange={(e) => setButtonId(e.target.value)}
+              maxLength={64}
+              aria-invalid={!BUTTON_ID_PATTERN.test(buttonId.trim())}
+            />
+            {!BUTTON_ID_PATTERN.test(buttonId.trim()) ? (
+              <p role="alert" className="text-xs text-destructive">
+                {t('botConfigPage.buttons.fields.buttonIdHint')}
+              </p>
+            ) : null}
+            {button !== null && buttonId.trim() !== button.buttonId ? (
+              <p className="text-xs text-muted-foreground">
+                {t('botConfigPage.buttons.fields.buttonIdRenameHint', {
+                  defaultValue:
+                    'ID — это то, что бот отправляет по нажатию: старые сообщения с прежним ID ответят «Меню обновилось».',
+                })}
+              </p>
+            ) : null}
+          </div>
+
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <Label htmlFor="bbd-edit-label">{t('botConfigPage.buttons.fields.label')}</Label>
@@ -415,6 +546,14 @@ export function BotButtonEditDialog({
             }}
             onActionTargetChange={setActionTarget}
           />
+
+          {actionType === 'CALLBACK' ? (
+            <CallbackWordPicker
+              idPrefix="bbd-edit"
+              value={buttonId.trim()}
+              onChange={setButtonId}
+            />
+          ) : null}
 
           <div className="space-y-1.5">
             <Label htmlFor="bbd-edit-emoji">
@@ -479,6 +618,7 @@ export function BotButtonEditDialog({
               disabled={
                 updateMutation.isPending ||
                 label.length === 0 ||
+                !BUTTON_ID_PATTERN.test(buttonId.trim()) ||
                 menuButtonTargetProblem(actionType, actionTarget) !== null
               }
             >
@@ -599,6 +739,7 @@ export function BotButtonCreateDialog({
             <p className="text-xs text-muted-foreground">
               {t('botConfigPage.buttons.fields.buttonIdHint')}
             </p>
+            <CallbackWordPicker idPrefix="bbd-new" value={buttonId.trim()} onChange={setButtonId} />
           </div>
 
           <div className="space-y-1.5">

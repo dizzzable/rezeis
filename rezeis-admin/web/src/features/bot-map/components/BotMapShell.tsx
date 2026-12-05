@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next'
 import { LayoutList, Network, RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 
@@ -21,6 +22,7 @@ import type { BotMapNode, BotMapPayload } from '../types'
 import { withBuiltInNodes } from '../utils/built-in-nodes'
 import { filterNodesByQuery } from '../utils/filter-nodes-by-query'
 import BotFlowPage from '@/features/bot-flow/bot-flow-page'
+import { ConfigDeliveryButton } from './ConfigDeliveryDialog'
 import { InspectorRouter } from './inspector/InspectorRouter'
 import { ListView } from './ListView'
 import { NodeRail } from './NodeRail'
@@ -88,14 +90,18 @@ export function BotMapShell({ payload, isFetching, onRefresh }: BotMapShellProps
         <div className="space-y-0.5">
           <h1 className="text-2xl font-semibold tracking-tight">{t('botMapPage.title')}</h1>
           <p className="max-w-3xl text-sm text-muted-foreground">{t('botMapPage.subtitle')}</p>
+          <FlowStateBadge meta={payload.meta} />
         </div>
-        <Button variant="outline" size="sm" onClick={onRefresh} disabled={isFetching}>
-          <RefreshCw
-            className={cn('mr-1.5 h-3.5 w-3.5', isFetching && 'animate-spin')}
-            aria-hidden
-          />
-          {t('botMapPage.refresh')}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <ConfigDeliveryButton />
+          <Button variant="outline" size="sm" onClick={onRefresh} disabled={isFetching}>
+            <RefreshCw
+              className={cn('mr-1.5 h-3.5 w-3.5', isFetching && 'animate-spin')}
+              aria-hidden
+            />
+            {t('botMapPage.refresh')}
+          </Button>
+        </div>
       </header>
 
       <Tabs
@@ -156,6 +162,61 @@ export function BotMapShell({ payload, isFetching, onRefresh }: BotMapShellProps
         </TabsContent>
       </Tabs>
     </div>
+  )
+}
+
+/**
+ * Which version the operator is looking at, and which one the bot serves.
+ *
+ * The list draws the draft (the editable one). After the first publish the bot
+ * keeps serving the published version — reiwa's `getActive` is PUBLISHED →
+ * DRAFT — so the two diverged silently: the map showed edits the customer
+ * never saw, and every badge said «DRAFT» while the bot was on «PUBLISHED».
+ * `meta` now carries both (`bot-map-composer.service.ts`).
+ */
+function FlowStateBadge({ meta }: { readonly meta: BotMapPayload['meta'] }) {
+  const { t } = useTranslation()
+  const delivered = meta.deliveredFlowStatus ?? meta.flowStatus
+  if (meta.flowStatus === 'NONE' && delivered === 'NONE') {
+    return (
+      <Badge variant="outline" className="text-[10px]">
+        {t('botMapPage.flowState.none', {
+          defaultValue: 'Схема ещё не создана — бот показывает встроенные экраны',
+        })}
+      </Badge>
+    )
+  }
+  if (meta.flowStatus === 'DRAFT' && delivered === 'PUBLISHED') {
+    return (
+      <Badge
+        variant="outline"
+        className="border-amber-500/40 text-[10px] text-amber-700 dark:text-amber-500"
+      >
+        {t('botMapPage.flowState.draftBehindPublished', {
+          defaultValue:
+            'Показан черновик v{{draft}}: бот отдаёт опубликованную v{{delivered}} — правки увидят после публикации',
+          draft: meta.draftVersion ?? '?',
+          delivered: meta.deliveredVersion ?? '?',
+        })}
+      </Badge>
+    )
+  }
+  if (meta.flowStatus === 'PUBLISHED') {
+    return (
+      <Badge variant="secondary" className="text-[10px]">
+        {t('botMapPage.flowState.publishedServing', {
+          defaultValue: 'Опубликовано — бот отдаёт эту версию',
+        })}
+      </Badge>
+    )
+  }
+  return (
+    <Badge variant="outline" className="text-[10px]">
+      {t('botMapPage.flowState.draftServing', {
+        defaultValue: 'Черновик v{{draft}} — публикации ещё не было, бот отдаёт его',
+        draft: meta.draftVersion ?? '?',
+      })}
+    </Badge>
   )
 }
 

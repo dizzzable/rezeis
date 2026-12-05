@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, Post, Query, RawBodyRequest, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, RawBodyRequest, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 
 import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
@@ -28,6 +28,7 @@ import {
 } from '../interfaces/remnawave-squad-detail.interface';
 import { RemnawaveSquadOptionInterface } from '../interfaces/remnawave-squad-option.interface';
 import { RemnawaveStatusInterface } from '../interfaces/remnawave-status.interface';
+import { SubscriberServersInterface } from '../interfaces/subscriber-server.interface';
 import {
   RemnawaveBandwidthStatsInterface,
   RemnawaveSystemRecapInterface,
@@ -43,7 +44,8 @@ import {
   OnlineOverview,
   RemnawaveMetricsCollectorService,
 } from '../services/remnawave-metrics-collector.service';
-import { RemnawaveCapabilities, RemnawaveVersionService } from '../services/remnawave-version.service';
+import { RemnawaveCapabilities, RemnawaveVersionService, supportsSnippetSync } from '../services/remnawave-version.service';
+import { SubscriberServersService } from '../services/subscriber-servers.service';
 import {
   RemnawaveWebhookService,
   WebhookEventSummary,
@@ -67,6 +69,9 @@ export class AdminRemnawaveController {
     private readonly metricsCollector: RemnawaveMetricsCollectorService,
     private readonly webhookService: RemnawaveWebhookService,
     private readonly versionService: RemnawaveVersionService,
+    // C2 — the SAME service the cabinet's globe reads, so the operator preview
+    // and the customer's screen cannot disagree about which servers exist.
+    private readonly subscriberServersService: SubscriberServersService,
   ) {}
 
   // ── Version & capabilities ──────────────────────────────────────────────────
@@ -200,11 +205,132 @@ export class AdminRemnawaveController {
     await this.remnawaveApiService.resetNodeTraffic(uuid);
   }
 
+  /**
+   * Node CRUD from the panel (D4). Until now the operator kept a second tab on
+   * Remnawave's own UI to add a node, rename one, or retire one — and the
+   * operator action left no trace here. These are the plain panel verbs; the
+   * node's key material is not among the editable fields.
+   */
+  @Post('nodes')
+  @RequirePermission('remnawave', 'edit')
+  public async createNode(
+    @Body()
+    body: {
+      readonly name?: unknown;
+      readonly address?: unknown;
+      readonly port?: unknown;
+      readonly countryCode?: unknown;
+      readonly configProfileUuid?: unknown;
+      readonly activeInbounds?: unknown;
+      readonly tags?: unknown;
+      readonly note?: unknown;
+    },
+  ): Promise<{ ok: true }> {
+    await this.remnawaveApiService.createNode({
+      name: body?.name,
+      address: body?.address,
+      port: body?.port,
+      countryCode: body?.countryCode,
+      configProfileUuid: body?.configProfileUuid,
+      activeInbounds: body?.activeInbounds,
+      tags: body?.tags,
+      note: body?.note,
+    });
+    return { ok: true };
+  }
+
+  @Patch('nodes')
+  @RequirePermission('remnawave', 'edit')
+  public async updateNode(
+    @Body()
+    body: {
+      readonly uuid?: unknown;
+      readonly name?: unknown;
+      readonly address?: unknown;
+      readonly port?: unknown;
+      readonly countryCode?: unknown;
+      readonly tags?: unknown;
+      readonly note?: unknown;
+      readonly configProfileUuid?: unknown;
+      readonly activeInbounds?: unknown;
+    },
+  ): Promise<{ ok: true }> {
+    const { uuid, ...patch } = body ?? {};
+    await this.remnawaveApiService.updateNode(uuid, patch);
+    return { ok: true };
+  }
+
+  @Delete('nodes/:uuid')
+  @RequirePermission('remnawave', 'edit')
+  public async deleteNode(@Param('uuid') uuid: string): Promise<{ ok: true }> {
+    await this.remnawaveApiService.deleteNode(uuid);
+    return { ok: true };
+  }
+
   // ── Hosts ──────────────────────────────────────────────────────────────────
 
   @Get('hosts')
   public async getAllHosts(): Promise<RemnawaveHostInterface[]> {
     return this.remnawaveApiService.getAllHosts();
+  }
+
+  /**
+   * Host CRUD from the panel (D4). A host is the customer-facing half of an
+   * inbound — its remark, address, port and tags — and the whole configuration
+   * of the cabinet's server list until now lived in Remnawave's own UI.
+   */
+  @Post('hosts')
+  @RequirePermission('remnawave', 'edit')
+  public async createHost(
+    @Body()
+    body: {
+      readonly remark?: unknown;
+      readonly address?: unknown;
+      readonly port?: unknown;
+      readonly configProfileUuid?: unknown;
+      readonly configProfileInboundUuid?: unknown;
+      readonly tags?: unknown;
+      readonly nodes?: unknown;
+      readonly isHidden?: unknown;
+    },
+  ): Promise<{ ok: true }> {
+    await this.remnawaveApiService.createHost({
+      remark: body?.remark,
+      address: body?.address,
+      port: body?.port,
+      configProfileUuid: body?.configProfileUuid,
+      configProfileInboundUuid: body?.configProfileInboundUuid,
+      tags: body?.tags,
+      nodes: body?.nodes,
+      isHidden: body?.isHidden,
+    });
+    return { ok: true };
+  }
+
+  @Patch('hosts')
+  @RequirePermission('remnawave', 'edit')
+  public async updateHost(
+    @Body()
+    body: {
+      readonly uuid?: unknown;
+      readonly remark?: unknown;
+      readonly address?: unknown;
+      readonly port?: unknown;
+      readonly tags?: unknown;
+      readonly isDisabled?: unknown;
+      readonly isHidden?: unknown;
+    },
+  ): Promise<{ ok: true }> {
+    const { uuid, ...patch } = body ?? {};
+    await this.remnawaveApiService.updateHost(uuid, patch);
+    return { ok: true };
+  }
+
+  @Delete('hosts/:uuid')
+  @RequirePermission('remnawave', 'edit')
+  public async deleteHost(@Param('uuid') uuid: string): Promise<{ ok: true }> {
+    await this.remnawaveApiService.deleteHost(uuid);
+    return { ok: true };
   }
 
   // ── Squads ─────────────────────────────────────────────────────────────────
@@ -232,6 +358,63 @@ export class AdminRemnawaveController {
   @Get('options/external-squads')
   public async getExternalSquadOptions(): Promise<readonly RemnawaveSquadOptionInterface[]> {
     return this.remnawaveApiService.getExternalSquadOptions();
+  }
+
+  /**
+   * Squad CRUD from the panel (D4). An internal squad is a named set of
+   * inbounds a plan is sold with; an external squad is a set of subscription
+   * overrides. Both were read-only here, so every change meant the other UI.
+   */
+  @Post('internal-squads')
+  @RequirePermission('remnawave', 'edit')
+  public async createInternalSquad(
+    @Body() body: { readonly name?: unknown; readonly inbounds?: unknown },
+  ): Promise<{ ok: true }> {
+    await this.remnawaveApiService.createInternalSquad(body?.name, body?.inbounds);
+    return { ok: true };
+  }
+
+  @Patch('internal-squads')
+  @RequirePermission('remnawave', 'edit')
+  public async updateInternalSquad(
+    @Body()
+    body: { readonly uuid?: unknown; readonly name?: unknown; readonly inbounds?: unknown },
+  ): Promise<{ ok: true }> {
+    const { uuid, ...patch } = body ?? {};
+    await this.remnawaveApiService.updateInternalSquad(uuid, patch);
+    return { ok: true };
+  }
+
+  @Delete('internal-squads/:uuid')
+  @RequirePermission('remnawave', 'edit')
+  public async deleteInternalSquad(@Param('uuid') uuid: string): Promise<{ ok: true }> {
+    await this.remnawaveApiService.deleteInternalSquad(uuid);
+    return { ok: true };
+  }
+
+  @Post('external-squads')
+  @RequirePermission('remnawave', 'edit')
+  public async createExternalSquad(
+    @Body() body: { readonly name?: unknown },
+  ): Promise<{ ok: true }> {
+    await this.remnawaveApiService.createExternalSquad(body?.name);
+    return { ok: true };
+  }
+
+  @Patch('external-squads')
+  @RequirePermission('remnawave', 'edit')
+  public async renameExternalSquad(
+    @Body() body: { readonly uuid?: unknown; readonly name?: unknown },
+  ): Promise<{ ok: true }> {
+    await this.remnawaveApiService.renameExternalSquad(body?.uuid, body?.name);
+    return { ok: true };
+  }
+
+  @Delete('external-squads/:uuid')
+  @RequirePermission('remnawave', 'edit')
+  public async deleteExternalSquad(@Param('uuid') uuid: string): Promise<{ ok: true }> {
+    await this.remnawaveApiService.deleteExternalSquad(uuid);
+    return { ok: true };
   }
 
   // ── Config Profiles ────────────────────────────────────────────────────────
@@ -325,6 +508,129 @@ export class AdminRemnawaveController {
     return this.remnawaveApiService.getSubscriptionSettings();
   }
 
+  // ── Catalog writes (A1) ────────────────────────────────────────────────────
+  //
+  // The catalog tab was read-only by construction: it said so in its own
+  // comment, and none of the panel's create/update/delete commands was
+  // reachable. These routes are the write half. Every one of them is behind
+  // `remnawave:edit`, and the ADAPTER owns the name/uuid checks so a 400 here
+  // names the field instead of reporting "integration unavailable".
+
+  @Post('catalog/snippets')
+  @RequirePermission('remnawave', 'edit')
+  public async createSnippet(
+    @Body() body: { readonly name?: unknown; readonly snippet?: unknown },
+  ): Promise<{ ok: true }> {
+    await this.remnawaveApiService.createSnippet(body?.name, body?.snippet);
+    return { ok: true };
+  }
+
+  @Patch('catalog/snippets')
+  @RequirePermission('remnawave', 'edit')
+  public async updateSnippet(
+    @Body() body: { readonly name?: unknown; readonly snippet?: unknown },
+  ): Promise<{ ok: true }> {
+    await this.remnawaveApiService.updateSnippet(body?.name, body?.snippet);
+    return { ok: true };
+  }
+
+  /**
+   * The panel's delete takes the name in the BODY, so this is a POST rather
+   * than a DELETE with a body — axios and proxies both handle a body-less
+   * DELETE more predictably, and the intent stays explicit here.
+   */
+  @Post('catalog/snippets/delete')
+  @RequirePermission('remnawave', 'edit')
+  public async deleteSnippet(@Body() body: { readonly name?: unknown }): Promise<{ ok: true }> {
+    await this.remnawaveApiService.deleteSnippet(body?.name);
+    return { ok: true };
+  }
+
+  /**
+   * Pushes every snippet into the profiles that reference it. Served from
+   * panel 3.2.3 on; an older panel is refused with a 400 that names the release
+   * instead of a request the panel cannot answer.
+   */
+  @Post('catalog/snippets/sync')
+  @RequirePermission('remnawave', 'edit')
+  public async syncSnippets(): Promise<{ ok: true }> {
+    const capabilities = await this.versionService.getCapabilities();
+    if (!supportsSnippetSync(capabilities)) {
+      throw new BadRequestException(
+        `Snippet sync needs Remnawave 3.2.3 or newer; this panel reports ${capabilities.version ?? 'an unreadable version'}`,
+      );
+    }
+    await this.remnawaveApiService.syncSnippets();
+    return { ok: true };
+  }
+
+  @Post('catalog/config-profiles')
+  @RequirePermission('remnawave', 'edit')
+  public async createConfigProfile(
+    @Body() body: { readonly name?: unknown; readonly config?: unknown },
+  ): Promise<{ ok: true }> {
+    await this.remnawaveApiService.createConfigProfile(body?.name, body?.config);
+    return { ok: true };
+  }
+
+  @Patch('catalog/config-profiles')
+  @RequirePermission('remnawave', 'edit')
+  public async updateConfigProfile(
+    @Body()
+    body: { readonly uuid?: unknown; readonly name?: unknown; readonly config?: unknown },
+  ): Promise<{ ok: true }> {
+    const { uuid, ...patch } = body ?? {};
+    await this.remnawaveApiService.updateConfigProfile(uuid, patch);
+    return { ok: true };
+  }
+
+  @Delete('catalog/config-profiles/:uuid')
+  @RequirePermission('remnawave', 'edit')
+  public async deleteConfigProfile(@Param('uuid') uuid: string): Promise<{ ok: true }> {
+    await this.remnawaveApiService.deleteConfigProfile(uuid);
+    return { ok: true };
+  }
+
+  @Post('catalog/subscription-page-configs')
+  @RequirePermission('remnawave', 'edit')
+  public async createSubscriptionPageConfig(
+    @Body() body: { readonly name?: unknown },
+  ): Promise<{ ok: true }> {
+    await this.remnawaveApiService.createSubscriptionPageConfig(body?.name);
+    return { ok: true };
+  }
+
+  @Patch('catalog/subscription-page-configs')
+  @RequirePermission('remnawave', 'edit')
+  public async updateSubscriptionPageConfig(
+    @Body()
+    body: { readonly uuid?: unknown; readonly name?: unknown; readonly config?: unknown },
+  ): Promise<{ ok: true }> {
+    const { uuid, ...patch } = body ?? {};
+    await this.remnawaveApiService.updateSubscriptionPageConfig(uuid, patch);
+    return { ok: true };
+  }
+
+  @Delete('catalog/subscription-page-configs/:uuid')
+  @RequirePermission('remnawave', 'edit')
+  public async deleteSubscriptionPageConfig(@Param('uuid') uuid: string): Promise<{ ok: true }> {
+    await this.remnawaveApiService.deleteSubscriptionPageConfig(uuid);
+    return { ok: true };
+  }
+
+  /**
+   * Renames a subscription template. The JSON/YAML body stays in Remnawave's
+   * own editor: it is the rendering contract of every client app.
+   */
+  @Patch('catalog/subscription-templates')
+  @RequirePermission('remnawave', 'edit')
+  public async renameSubscriptionTemplate(
+    @Body() body: { readonly uuid?: unknown; readonly name?: unknown },
+  ): Promise<{ ok: true }> {
+    await this.remnawaveApiService.renameSubscriptionTemplate(body?.uuid, body?.name);
+    return { ok: true };
+  }
+
   // ── Costs ──────────────────────────────────────────────────────────────────
 
   @Get('infra/providers')
@@ -391,6 +697,27 @@ export class AdminRemnawaveController {
   ): Promise<readonly RemnawaveUserSummaryInterface[]> {
     const parsed = typeof ids === 'string' ? ids.split(',') : [];
     return this.remnawaveApiService.resolveRemnawaveUsersByPanelIds(parsed);
+  }
+
+  /**
+   * «Что видит подписчик» for one panel profile (C2).
+   *
+   * The cabinet's globe reads `SubscriberServersService.getForSubscription`;
+   * this is the SAME service, addressed by the numeric panel id the admin
+   * surface already has. The response is the cabinet's own narrow shape — a
+   * place, a state, an uptime and a recommendation — never a host address.
+   *
+   * A profile that belongs to no live subscription answers an empty list: the
+   * preview has nothing to show, and this is a read, not a lookup failure.
+   */
+  @Get('users/:panelId/servers')
+  public async getSubscriberServers(
+    @Param('panelId') panelId: string,
+  ): Promise<SubscriberServersInterface> {
+    if (!isNumericPanelIdentity(panelId)) {
+      throw new BadRequestException('panelId must be the panel numeric user id');
+    }
+    return this.subscriberServersService.getForPanelProfile(panelId);
   }
 
   /**

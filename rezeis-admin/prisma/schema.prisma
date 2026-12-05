@@ -721,6 +721,23 @@ model AdminThemePreset {
   @@map("admin_theme_presets")
 }
 
+/// Panel-wide admin authentication policy. Singleton row (`id = 1`).
+///
+/// Today it carries one switch: `requireTwoFactor`. When it is on, an admin
+/// who has not enrolled a second factor can still sign in, but every admin
+/// route except the 2FA self-service surface (and `/me`, the password change,
+/// the permission probe and logout) answers 403 with the stable
+/// `two_factor_enrollment_required` code. Sign-in itself must keep working,
+/// otherwise the operator who is supposed to enrol would have no way to reach
+/// the enrolment screen.
+model AdminSecurityPolicy {
+  id               Int      @id @default(1) @map("id")
+  requireTwoFactor Boolean  @default(false) @map("require_two_factor")
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("admin_security_policy")
+}
+
 /// Append-only audit trail of admin actions.
 model AdminAuditLog {
   id          String   @id @default(cuid()) @map("id")
@@ -4610,10 +4627,12 @@ enum BotFlowButtonStyle {
   DEFAULT
 }
 
-/// Parse mode for screen message text.
+/// Parse mode for screen message text. `MARKDOWN` was dropped on 06.12.2026
+/// (migration `20261206010000_bot_flow_parse_mode_plain`): reiwa sent it as
+/// plain text, never as MarkdownV2, so the value promised a rendering the bot
+/// did not have.
 enum BotFlowParseMode {
   HTML
-  MARKDOWN
   PLAIN
 }
 

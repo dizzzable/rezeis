@@ -80,6 +80,23 @@ export interface WorkerHeartbeatSnapshot {
   readonly role: string | null;
 }
 
+/**
+ * The volume the backups are written to (`BACKUP_LOCATION`, `/app/data/backups`
+ * by default), not the container's root filesystem.
+ *
+ * The board used to read `df -B1 /` — the overlay the image is built from — so
+ * the volume that actually fills up with dumps was never shown. `null` means
+ * the platform could not answer, which the card renders as "not available"
+ * rather than as an empty disk.
+ */
+export interface BackupDiskSnapshot {
+  readonly path: string;
+  readonly totalBytes: number;
+  readonly freeBytes: number;
+  readonly usedBytes: number;
+  readonly usagePercent: number;
+}
+
 export interface SystemHealthResponse {
   readonly timestamp: string;
   readonly vps: VpsHealthSnapshot;
@@ -89,4 +106,6 @@ export interface SystemHealthResponse {
    * answering a newer SPA simply omits it.
    */
   readonly worker?: WorkerHeartbeatSnapshot;
+  /** Optional for the same reason; absent on reiwa's payload. */
+  readonly backupDisk?: BackupDiskSnapshot | null;
 }

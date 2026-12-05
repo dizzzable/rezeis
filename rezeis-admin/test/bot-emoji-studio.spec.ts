@@ -67,7 +67,20 @@ describe('BotEmojiStudioService.getStudio', () => {
     const botTexts = {
       listAll: async () => [{ key: 'welcome', value: 'Hi {{CARD}} {{TRIAL}}', valueEn: '' }],
     };
-    return new BotEmojiStudioService(prisma as never, botEmojis as never, botTexts as never);
+    const botFlow = {
+      getActive: async () => ({
+        screens: [
+          { name: 'help', textRu: 'Напишите в {{CARD}}', textEn: 'Write to {{CARD}}' },
+          { name: 'promo', textRu: 'Введите {{TRIAL}}', textEn: '' },
+        ],
+      }),
+    };
+    return new BotEmojiStudioService(
+      prisma as never,
+      botEmojis as never,
+      botTexts as never,
+      botFlow as never,
+    );
   }
 
   it('joins a pack-backed premium id to a preview, and surfaces owner-premium', async () => {
@@ -75,12 +88,17 @@ describe('BotEmojiStudioService.getStudio', () => {
     assert.equal(view.ownerHasPremium, false);
 
     const trial = view.slots.find((s) => s.key === 'TRIAL');
+    const card = view.slots.find((s) => s.key === 'CARD');
     assert.ok(trial?.premiumPreview);
     assert.equal(trial?.premiumPreview?.slug, 'fire');
     assert.equal(trial?.premiumPreview?.packName, 'News');
     // Usage merges the code site + the welcome-text scan.
     assert.ok(trial?.usedIn.includes('menu.trial-button'));
     assert.ok(trial?.usedIn.includes('text:welcome'));
+    // A slot used in a screen's text — the source the utility promised but the
+    // service never scanned.
+    assert.ok(trial?.usedIn.includes('screen:promo'));
+    assert.ok(card?.usedIn.includes('screen:help'));
   });
 
   it('returns null preview for a non-pack id and for an unset premium', async () => {
@@ -129,6 +147,7 @@ describe('BotEmojiStudioService.setOwnerHasPremium', () => {
       prisma as never,
       { listAll: async () => [] } as never,
       { listAll: async () => [] } as never,
+      { getActive: async () => null } as never,
     );
     return { service, writes: () => writes, updated: () => updated };
   }
@@ -164,6 +183,7 @@ describe('BotEmojiStudioService.setOwnerHasPremium', () => {
       prisma as never,
       { listAll: async () => [] } as never,
       { listAll: async () => [] } as never,
+      { getActive: async () => null } as never,
     );
     const result = await service.setOwnerHasPremium({
       enabled: true,

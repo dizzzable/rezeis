@@ -20,7 +20,9 @@ import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
 import { PAYMENT_RECONCILIATION_QUEUE } from './constants/payment-reconciliation.constant';
 import { MOY_NALOG_QUEUE } from './constants/moy-nalog.constant';
 import { AdminPaymentAutopayController } from './controllers/admin-payment-autopay.controller';
+import { AdminPaymentAutopayRegistryController } from './controllers/admin-payment-autopay-registry.controller';
 import { AdminPaymentGatewaysController } from './controllers/admin-payment-gateways.controller';
+import { AdminMoyNalogReceiptsController } from './controllers/admin-moy-nalog-receipts.controller';
 import { AdminPaymentReconciliationController } from './controllers/admin-payment-reconciliation.controller';
 import { AdminPaymentTransactionsController } from './controllers/admin-payment-transactions.controller';
 import { AdminPaymentWebhooksController } from './controllers/admin-payment-webhooks.controller';
@@ -108,7 +110,9 @@ import { YookassaPaymentVerificationService } from './services/yookassa-payment-
   ],
   controllers: [
     AdminPaymentAutopayController,
+    AdminPaymentAutopayRegistryController,
     AdminPaymentGatewaysController,
+    AdminMoyNalogReceiptsController,
     AdminPaymentTransactionsController,
     AdminPaymentWebhooksController,
     AdminPaymentReconciliationController,

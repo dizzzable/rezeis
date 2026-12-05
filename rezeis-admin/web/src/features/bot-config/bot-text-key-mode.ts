@@ -115,6 +115,10 @@ const BUTTON_CAPTION_KEYS: ReadonlySet<string> = new Set([
   // `resolveTrialButton`, reiwa `bot/widgets/trial-button.ts`.
   'menu.btn_trial_free',
   'menu.btn_trial_paid',
+  // The «Продлить» button at the top of the main menu for a customer with a
+  // subscription — `renderButtonLabel` in `resolveRenewButton`, reiwa
+  // `bot/widgets/renew-button.ts` (completeness `cabinet-bot` D3).
+  'menu.btn_renew',
   // The operator's startup and credits cards — `cardButton(...)`, reiwa
   // `bot/lib/startup-notice.ts`.
   'bot_event.close',

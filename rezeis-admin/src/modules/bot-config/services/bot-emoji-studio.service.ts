@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { CurrentAdminInterface } from '../../auth/interfaces/current-admin.interface';
 import type { RequestMetadataInterface } from '../../auth/interfaces/request-metadata.interface';
+import { BotFlowService } from '../../bot-flow/services/bot-flow.service';
 import { readCustomEmojiPacks } from '../../custom-emoji/utils/custom-emoji-packs.util';
 import { mutateExistingSettingsRow } from '../../settings/utils/settings-row-write.util';
 import { buildSlotUsage } from '../utils/slot-usage.util';
@@ -52,25 +53,36 @@ export class BotEmojiStudioService {
     private readonly prismaService: PrismaService,
     private readonly botEmojisService: BotEmojisService,
     private readonly botTextsService: BotTextsService,
+    private readonly botFlowService: BotFlowService,
   ) {}
 
   public async getStudio(): Promise<EmojiStudioView> {
-    const [slots, texts, settings] = await Promise.all([
+    const [slots, texts, settings, flow] = await Promise.all([
       this.botEmojisService.listAll(),
       this.botTextsService.listAll(),
       this.prismaService.settings.findFirst({ orderBy: { updatedAt: 'asc' } }),
+      // Screen texts carry `{{KEY}}` slots too, and the utility promises them
+      // («BotText values, screen texts») — but only BotText was ever scanned,
+      // so a slot used on a screen showed as unused. The active flow is what
+      // the bot renders (`getActive`: PUBLISHED → DRAFT).
+      this.botFlowService.getActive('Main Flow'),
     ]);
 
     const packs = readCustomEmojiPacks(settings?.systemNotifications);
     const previewById = indexPreviewsByEmojiId(packs);
 
-    // Usage: code-driven sites + a scan of operator copy (bot texts).
-    const usage = buildSlotUsage(
-      texts.flatMap((t) => [
+    // Usage: code-driven sites + a scan of operator copy (bot texts + the
+    // active flow's screens, both languages).
+    const usage = buildSlotUsage([
+      ...texts.flatMap((t) => [
         { label: `text:${t.key}`, text: t.value ?? '' },
         { label: `text:${t.key}`, text: (t as { valueEn?: string | null }).valueEn ?? '' },
       ]),
-    );
+      ...(flow?.screens ?? []).flatMap((screen) => [
+        { label: `screen:${screen.name}`, text: screen.textRu ?? '' },
+        { label: `screen:${screen.name}`, text: screen.textEn ?? '' },
+      ]),
+    ]);
 
     return {
       ownerHasPremium: readOwnerHasPremium(settings?.systemNotifications),

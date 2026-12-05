@@ -1036,10 +1036,14 @@ describe('the guards this batch added, exercised rather than accommodated', () =
       CONTEXT as never,
     );
 
-    // A SUCCESS, not a failure: the customer is blocked, which is the state the
-    // rule wanted. Reporting failure would paint the operator's log red for a
-    // rule working exactly as configured.
-    assert.equal(result.status, 'success');
+    // NOT a failure: the customer is blocked, which is the state the rule
+    // wanted, and a failure would paint the operator's log red for a rule
+    // working exactly as configured. It is a SKIP rather than a success: the
+    // action stood aside, and a run whose every action stood aside is not shown
+    // green for having reached nobody (the same shape `show_hint` already
+    // answered). The code is what the SPA words the skip with.
+    assert.equal(result.status, 'skipped');
+    assert.equal(result.code, 'block_user_already_blocked');
     assert.equal(blockCalls, 0, 'blocked again — the feedback loop is still open');
     assert.match(String(result.message), /already blocked/i);
   });

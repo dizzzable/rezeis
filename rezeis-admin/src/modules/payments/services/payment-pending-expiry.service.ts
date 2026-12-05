@@ -1,5 +1,5 @@
 import { HttpService } from '@nestjs/axios';
-import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PaymentGatewayType, Prisma, TransactionStatus } from '@prisma/client';
 import { firstValueFrom } from 'rxjs';
@@ -48,6 +48,14 @@ const PENDING_TTL_MS = CHECKOUT_LIFETIME_MS;
 const MAX_PER_TICK = 200;
 
 /**
+ * The release reason recorded on a paid-trial claim when an OPERATOR cancelled
+ * the draft (the sweep's own reasons are beside the calls that pass them). The
+ * claim ledger keeps it, so a reservation freed from the panel is told apart
+ * from one freed by our 30-minute clock.
+ */
+const CANCELED_BY_OPERATOR = 'OPERATOR_CANCELED';
+
+/**
  * The payment systems the panel can ASK about a payment. The sweep knows four
  * (`isProviderTerminal`); every other gateway has only our own clock, which is
  * why a manual recheck of one is refused instead of quietly cancelling.
@@ -79,6 +87,15 @@ export interface PaymentRecheckResultInterface {
   readonly status: TransactionStatus;
   /** The provider's own last status word on the row, when one is recorded. */
   readonly providerStatus: string | null;
+}
+
+/**
+ * What «Отменить счёт» did: whether this call is the one that moved the row,
+ * and the status it now shows.
+ */
+export interface PaymentCancelResultInterface {
+  readonly canceled: boolean;
+  readonly status: TransactionStatus;
 }
 
 /**
@@ -319,6 +336,86 @@ export class PaymentPendingExpiryService {
     // `keep`: the provider still calls it open — or it took the payment and the
     // fulfilment already ran, which the row's status now tells.
     return this.recheckResult(row.id, null);
+  }
+
+  /**
+   * «Отменить счёт» — an unpaid checkout cancelled by an operator instead of by
+   * the buyer (`POST admin/payments/transactions/:id/cancel`).
+   *
+   * The cabinet has had this since `abandonPendingCheckout`; the panel had no
+   * button and no route, so the operator waited for the 30-minute sweep while a
+   * paid-trial reservation stayed held — the harm the cabinet's own version
+   * documents.
+   *
+   * What it may cancel, deliberately narrow:
+   *   - ONLY a row with no provider invoice yet (`gatewayId === null`). Once a
+   *     payment system holds the invoice, no gateway here exposes a cancel API
+   *     (see `abandonPendingCheckout`), so cancelling locally would hide an
+   *     invoice a customer can still pay. The answer says to use «Перепросить
+   *     статус», which cancels the row when the provider itself calls it dead.
+   *   - NOT a row reconciliation handed to an operator
+   *     (`paymentNeedsManualReview`): the provider reported money against it,
+   *     and emptying that queue behind the operator's back is the failure the
+   *     sweep's exemption exists to prevent.
+   *   - NOT a row whose provider-create request is still in flight: a card can
+   *     already have been charged.
+   *
+   * A late provider SUCCESS still fulfils: reconciliation revives the row and
+   * `consumePaidTrialClaim` revives the released reservation with it, exactly as
+   * for the cabinet's abandon.
+   */
+  public async cancelPendingPayment(transactionId: string): Promise<PaymentCancelResultInterface> {
+    const row = await this.prismaService.transaction.findUnique({ where: { id: transactionId } });
+    if (row === null) {
+      throw new NotFoundException({ code: 'PAYMENT_CANCEL_NOT_FOUND', message: 'Payment not found.' });
+    }
+    if (row.status !== TransactionStatus.PENDING) {
+      throw new BadRequestException({
+        code: 'PAYMENT_CANCEL_NOT_PENDING',
+        message: 'Only a payment still waiting for money can be cancelled.',
+      });
+    }
+    if (needsManualReview(row.gatewayData)) {
+      throw new BadRequestException({
+        code: 'PAYMENT_CANCEL_NEEDS_REVIEW',
+        message:
+          'This payment is on the manual-review queue: the payment system reported money against it, so it cannot be cancelled from the panel.',
+      });
+    }
+    if (row.gatewayId !== null && isProviderCreationClaim(row.gatewayId)) {
+      throw new ConflictException({
+        code: 'PAYMENT_PROVIDER_CREATE_IN_FLIGHT',
+        message: 'A provider request is still in flight for this payment; retry shortly.',
+      });
+    }
+    if (row.gatewayId !== null) {
+      throw new BadRequestException({
+        code: 'PAYMENT_CANCEL_PROVIDER_INVOICE_OPEN',
+        message:
+          'The invoice still exists at the payment system. Use «Перепросить статус»: it cancels the payment when the provider calls it dead.',
+      });
+    }
+    const cancelled = await this.cancelPendingRow(
+      {
+        id: row.id,
+        paymentId: row.paymentId,
+        userId: row.userId,
+        purchaseType: row.purchaseType,
+        gatewayType: row.gatewayType,
+        gatewayId: row.gatewayId,
+        gatewayData: row.gatewayData,
+        planSnapshot: row.planSnapshot,
+        amount: row.amount,
+        currency: row.currency,
+        createdAt: row.createdAt,
+      },
+      CANCELED_BY_OPERATOR,
+    );
+    const after = await this.prismaService.transaction.findUnique({
+      where: { id: transactionId },
+      select: { status: true },
+    });
+    return { canceled: cancelled, status: after?.status ?? TransactionStatus.PENDING };
   }
 
   /** The row as it stands after a recheck, with its provider's last word. */

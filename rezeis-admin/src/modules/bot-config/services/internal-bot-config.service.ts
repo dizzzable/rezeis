@@ -27,7 +27,6 @@ import {
   InternalBotConfigScreenInterface,
   InternalBotConfigVisualInterface,
   InternalBotEmojiMap,
-  InternalCustomEmojiIdMap,
   InternalCustomEmojiMap,
   InternalBotTextMap,
 } from '../interfaces/internal-bot-config.interface';
@@ -141,12 +140,11 @@ export class InternalBotConfigService implements OnApplicationBootstrap {
         bannerUrl: readBannerUrl(textMap),
         bannerApplyAll: readBannerApplyAll(textMap),
       },
-      // Only the two flags reiwa actually reads are operator-controlled. The
-      // other four are emitted from the constant and consciously have no
-      // switch: nothing in reiwa consults them, so a control for them would be
-      // a switch that does nothing — the worst kind of setting.
+      // Both flags are the ones reiwa reads; the four constants nobody read
+      // were removed from the payload and the type on 06.12.2026
+      // (completeness `cabinet-bot` C2) — a switch with no reader is worse than
+      // no switch, and a constant with no reader is just noise.
       features: {
-        ...DEFAULT_FEATURES,
         referralsEnabled: readFlag(textMap, FEATURE_REFERRALS_KEY, DEFAULT_FEATURES.referralsEnabled),
         miniAppEnabled: readFlag(textMap, FEATURE_MINI_APP_KEY, DEFAULT_FEATURES.miniAppEnabled),
       },
@@ -183,7 +181,6 @@ export class InternalBotConfigService implements OnApplicationBootstrap {
         text: readTrimmedText(textMap, MENU_BUTTON_TEXT_KEY),
       },
       botEmojis: emojiMap,
-      menuTextCustomEmojiIds: toCustomEmojiIdMap(emojiMap),
       translations: visibleTextMap,
       customEmojis: mapCustomEmojis(customEmojiPacks),
       botEmojiOwnerHasPremium,
@@ -213,6 +210,9 @@ export class InternalBotConfigService implements OnApplicationBootstrap {
         await this.seedDefaultBannerText();
         this.logger.log('Seeded default reiwa bot keyboard (5 buttons + banner).');
       }
+      // Kept AFTER the seed: a fresh install gets the current five buttons, and
+      // an older one gets its dead legacy buttons pointed at the right page.
+      await this.migrateLegacyMenuButtons();
     } catch (err: unknown) {
       // Don't poison the cached `seedAttempted` flag on error — let the
       // next request retry rather than ship a degraded payload forever.
@@ -336,6 +336,35 @@ export class InternalBotConfigService implements OnApplicationBootstrap {
       } catch (err: unknown) {
         this.logger.warn(
           `Failed to upgrade the default text of "${retired.key}": ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Points a legacy main-menu button at the cabinet page it always meant
+   * ({@link LEGACY_MENU_BUTTON_TARGETS}).
+   *
+   * Only an untouched default row is rewritten — `actionType = CALLBACK` with
+   * no target, which is exactly what the old seed left behind. An operator who
+   * changed the action or typed a target keeps their choice, and a second boot
+   * matches nothing.
+   */
+  private async migrateLegacyMenuButtons(): Promise<void> {
+    for (const [buttonId, actionTarget] of Object.entries(LEGACY_MENU_BUTTON_TARGETS)) {
+      try {
+        const { count } = await this.prismaService.botButton.updateMany({
+          where: { buttonId, actionType: BotButtonAction.CALLBACK, actionTarget: null },
+          data: { actionType: BotButtonAction.WEBAPP, actionTarget },
+        });
+        if (count > 0) {
+          this.logger.log(`Pointed the legacy bot button "${buttonId}" at "${actionTarget}" (Mini App).`);
+        }
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Failed to migrate the legacy bot button "${buttonId}": ${
             err instanceof Error ? err.message : String(err)
           }`,
         );
@@ -483,6 +512,29 @@ interface DefaultButtonSeed {
  *  shows the label without an icon. The ids are fixed here so deployments
  *  with a Premium owner share the same brand iconography out of the box.
  */
+/**
+ * Main-menu ids older deployments still carry, and the cabinet page each one
+ * meant.
+ *
+ * The bot declared `subscription` / `buy` / `promo` / `referrals` / `profile` /
+ * `activity` as callback buttons and no handler answered them: a tap got
+ * «Меню обновилось» instead of the thing the button named, and «Карта бота»
+ * drew the edge red with `unanswered-callback` (completeness `cabinet-bot`
+ * A1/B3). The ids are legacy — the current seed has five different buttons — so
+ * the fix is a one-way data migration: a row still on the untouched default
+ * (`CALLBACK`, no target) is pointed at the cabinet page that does the job. A
+ * row the operator has already given an action keeps it.
+ */
+const LEGACY_MENU_BUTTON_TARGETS: Readonly<Record<string, string>> = {
+  subscription: '/subscription',
+  // «Покупка» has always meant the plans page (the cabinet has no `/subscribe`).
+  buy: '/plans',
+  promo: '/promo',
+  referrals: '/referrals',
+  profile: '/settings',
+  activity: '/activity',
+};
+
 const DEFAULT_BUTTONS: readonly DefaultButtonSeed[] = [
   {
     buttonId: 'webapp',
@@ -631,15 +683,6 @@ function withDefaultPremiumIds(map: InternalBotEmojiMap): InternalBotEmojiMap {
     }
   }
   return merged;
-}
-
-/** Flatten the emoji map to a `key → custom_emoji_id` map (premium ids only). */
-function toCustomEmojiIdMap(map: InternalBotEmojiMap): InternalCustomEmojiIdMap {
-  const out: Record<string, string> = {};
-  for (const [key, entry] of Object.entries(map)) {
-    if (entry.tgEmojiId !== null && entry.tgEmojiId.length > 0) out[key] = entry.tgEmojiId;
-  }
-  return out;
 }
 
 /**
@@ -862,11 +905,7 @@ const RETIRED_DEFAULT_TEXTS: readonly RetiredDefaultText[] = [
 
 const DEFAULT_FEATURES: InternalBotConfigFeaturesInterface = {
   referralsEnabled: true,
-  promoCodesEnabled: true,
-  trialEnabled: false,
   miniAppEnabled: true,
-  activityFeedEnabled: true,
-  partnersEnabled: false,
 };
 
 interface DefaultEmojiSeed {
@@ -987,12 +1026,12 @@ const DEFAULT_TEXTS: readonly DefaultTextSeed[] = [
     valueEn:
       '✉️ Registration is currently invite-only. Open the bot via an invite link from a friend or partner.'
   },
-  {
-    key: 'access_mode.purchase_blocked',
-    value: '🛒 Покупка временно недоступна. Действующие подписки можно продлевать как обычно.',
-    valueEn:
-      '🛒 New purchases are temporarily unavailable. Existing subscriptions can be renewed as usual.'
-  },
+  // Purchases are refused by the panel's own access-mode guard
+  // (`AccessModeGuard`, `access_mode.purchase_blocked` used to be seeded here),
+  // so the bot never sent this text: a customer who meets the refusal meets it
+  // on the purchase route's answer, not in a bot message. The row is gone from
+  // the seed; an install that still has it can delete it in «Тексты» (it is no
+  // longer a default, so it does not come back).
   // Channel-subscription gate (used by /start + the "I subscribed" button
   // when the operator requires a channel subscription). Editable copy.
   {
@@ -1016,6 +1055,14 @@ const DEFAULT_TEXTS: readonly DefaultTextSeed[] = [
   // the menu is drawn in place of that message (reiwa `bot/pages/stale-button.ts`,
   // from 24.09.2026). Plain text: a toast carries no entities.
   { key: 'menu.updated', value: 'Меню обновилось', valueEn: 'Menu updated' },
+  // The answer to any text that is not a command (reiwa
+  // `bot/pages/unknown-input.ts`, completeness `cabinet-bot` D1). Before it, the
+  // bot stayed silent on such a message.
+  {
+    key: 'menu.unknown_action',
+    value: '🤖 Не понял. Вот меню — выберите действие.',
+    valueEn: '🤖 I didn’t get that. Here is the menu — pick an action.'
+  },
   // Referral / Partner hub (bot "Пригласить" button). Editable so operators
   // can localize / rebrand the program copy without a redeploy.
   { key: 'referral.hub.title', value: '🔗 Реферальная программа' , valueEn: '🔗 Referral program' },
@@ -1045,6 +1092,48 @@ const DEFAULT_TEXTS: readonly DefaultTextSeed[] = [
   { key: 'partner.hub.stat_earned', value: '📈 Всего заработано: {{amount}}' , valueEn: '📈 Total earned: {{amount}}' },
   { key: 'partner.hub.stat_referred', value: '👥 Рефералов: {{count}}' , valueEn: '👥 Referrals: {{count}}' },
   { key: 'partner.hub.open_cabinet', value: '🤝 Партнёрский кабинет' },
+  // The operator's own cards — startup, shutdown, developer credits (reiwa
+  // `bot/lib/startup-notice.ts`). They were the one family of bot messages with
+  // no row anywhere: the bot spoke them from its pack, and an operator could
+  // change them only by guessing the keys (completeness `cabinet-bot` C1). Sent
+  // to `BOT_DEV_ID`, never to a customer; seeded so «Карта бота» and «Тексты»
+  // can show and edit every word, button captions included.
+  { key: 'bot_event.started', value: '☀️ Событие: Бот запущен!', valueEn: '☀️ Event: Bot started!' },
+  { key: 'bot_event.access_mode', value: 'Режим доступа', valueEn: 'Access mode' },
+  { key: 'bot_event.mode.PUBLIC', value: '🟢 Разрешён для всех', valueEn: '🟢 Open for everyone' },
+  { key: 'bot_event.mode.INVITED', value: '✉️ Только по приглашению', valueEn: '✉️ Invite only' },
+  { key: 'bot_event.mode.PURCHASE_BLOCKED', value: '🛒 Покупки отключены', valueEn: '🛒 Purchases disabled' },
+  { key: 'bot_event.mode.REG_BLOCKED', value: '🚫 Регистрация отключена', valueEn: '🚫 Registration disabled' },
+  { key: 'bot_event.mode.RESTRICTED', value: '🛠 Ограниченный режим', valueEn: '🛠 Restricted mode' },
+  { key: 'bot_event.close', value: '❌ Закрыть', valueEn: '❌ Close' },
+  { key: 'bot_event.stopped', value: '🌙 Событие: Бот остановлен', valueEn: '🌙 Event: Bot stopped' },
+  { key: 'bot_event.stopped.signal', value: 'Сигнал', valueEn: 'Signal' },
+  { key: 'bot_event.stopped.uptime', value: 'Время работы', valueEn: 'Uptime' },
+  { key: 'bot_event.stopped.version', value: 'Версия', valueEn: 'Version' },
+  // Uptime suffixes: separate keys because they are words, not symbols —
+  // an operator running the panel in English should not read «4ч».
+  { key: 'bot_event.unit.d', value: 'д', valueEn: 'd' },
+  { key: 'bot_event.unit.h', value: 'ч', valueEn: 'h' },
+  { key: 'bot_event.unit.m', value: 'м', valueEn: 'm' },
+  { key: 'bot_event.unit.s', value: 'с', valueEn: 's' },
+  {
+    key: 'bot_event.credits.intro',
+    value:
+      'REIWA использует открытое ядро от dizzzable. Поскольку проект полностью БЕСПЛАТНЫЙ и с открытым исходным кодом, он существует только благодаря вашей поддержке.',
+    valueEn:
+      'REIWA is powered by the open core by dizzzable. Since the project is completely FREE and open-source, it exists only thanks to your support.'
+  },
+  {
+    key: 'bot_event.credits.call_to_action',
+    value:
+      '⭐️ Поставьте звёздочку на <a href="https://github.com/dizzzable/reiwa">GitHub</a> и поддержите разработчика — он и так завис на полке для тупых 🤡',
+    valueEn:
+      '⭐️ Star it on <a href="https://github.com/dizzzable/reiwa">GitHub</a> and support the developer 🤡'
+  },
+  { key: 'bot_event.credits.wallets_title', value: '💸 Криптокошельки для поддержки:', valueEn: '💸 Crypto wallets for support:' },
+  { key: 'bot_event.credits.github', value: '⭐ GitHub', valueEn: '⭐ GitHub' },
+  { key: 'bot_event.credits.telegram', value: '👥 Telegram', valueEn: '👥 Telegram' },
+  { key: 'bot_event.credits.support', value: '💰 Поддержать разработчика', valueEn: '💰 Support the developer' },
 ];
 
 /**
@@ -1148,11 +1237,11 @@ function mapFlowButtonStyle(
 function mapParseMode(
   mode: BotFlowParseMode,
 ): InternalBotConfigScreenInterface['parseMode'] {
+  // No `markdown` case: the value was dropped from the enum on 06.12.2026
+  // because reiwa rendered it as plain text all along (completeness B2).
   switch (mode) {
     case BotFlowParseMode.HTML:
       return 'html';
-    case BotFlowParseMode.MARKDOWN:
-      return 'markdown';
     case BotFlowParseMode.PLAIN:
     default:
       return 'plain';

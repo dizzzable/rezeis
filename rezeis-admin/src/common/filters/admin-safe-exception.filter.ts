@@ -264,6 +264,21 @@ export const SAFE_PRODUCT_CODES: ReadonlySet<string> = new Set<string>([
   // The regression test now lives beside this file's spec, at the boundary
   // where the loss actually happened.
   'totp_enroll_reauth_required',
+  // ── Account-state gates ───────────────────────────────────────────────────
+  // `AdminAuthPolicyInterceptor` refuses the whole authenticated surface with
+  // these two codes while the account is in a state that must not use it: the
+  // password is expired (`password_change_required`, everything but the change
+  // form and the profile probes) or the panel's policy demands a second factor
+  // the account has not enrolled (`two_factor_enrollment_required`, everything
+  // but the 2FA self-service routes). Stripped of the code, the SPA's 403 is
+  // indistinguishable from a missing permission and the operator is told to ask
+  // for rights instead of finishing the setup the panel is waiting for.
+  'password_change_required',
+  'two_factor_enrollment_required',
+  // Step-up: the 401 `StepUpGuard` answers when a sensitive mutation arrived
+  // without a fresh factor. It carries which factor the account needs, through
+  // `CODES_CARRYING_REAUTH_FACTOR` below, because only the server may choose it.
+  'reauth_required',
   // EVERY OPERATOR-FACING REFUSAL ON THE PLAN WRITE PATHS, from
   // `plans-admin.validators.ts`. They are here because the panel SPA has to
   // TRANSLATE them and the server cannot: it has no idea which language the
@@ -470,6 +485,10 @@ export const CODES_CARRYING_REAUTH_FACTOR: ReadonlySet<string> = new Set<string>
   // gets an untyped 401, cannot raise the prompt, and the operator simply
   // cannot turn 2FA on.
   'totp_enroll_reauth_required',
+  // Step-up on sensitive panel mutations (`StepUpGuard`). Same reasoning as its
+  // neighbours: the SPA cannot guess whether to ask for a password or a code,
+  // and the choice is made from the account, so the factor must reach the wire.
+  'reauth_required',
 ]);
 /**
  * And the values that field may hold. The point of a second allowlist on the
@@ -662,6 +681,12 @@ export const SAFE_PRODUCT_MESSAGES: ReadonlySet<string> = new Set<string>([
   // sentence tells them to sign in again. The word "token" is the only reason
   // it was ever scrubbed -- the sentence names no token and carries none.
   'Admin token is no longer valid',
+  // The two account-state refusals above, phrased as the operator's next step.
+  // Both trip the sensitive-word scrub on their own ("password", "factor"), so
+  // without this entry the body carries the code and "Forbidden" — the client
+  // can branch, but a client that only prints the message says nothing useful.
+  'Password change required',
+  'Two-factor enrollment required',
 ]);
 const SENSITIVE_HTTP_TEXT_PATTERNS = [
   /\b(?:postgres|mysql|mongodb|redis|amqp|http|https):\/\/\S+/iu,

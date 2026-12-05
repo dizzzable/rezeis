@@ -36,6 +36,8 @@ export const KEYS = {
   nodeUsage: (range: string) => ['remnawave', 'node-usage', range] as const,
   /** Usernames behind the numeric ids of one Live session list. */
   liveUserNames: (ids: string) => ['remnawave', 'live-user-names', ids] as const,
+  /** The cabinet's server list for one panel profile («что видит подписчик», C2). */
+  subscriberServers: (panelId: string) => ['remnawave', 'subscriber-servers', panelId] as const,
   // Shared with the «Возврат покупателя» warning on the notifications page.
   cleanupSettings: CLEANUP_SETTINGS_QUERY_KEY,
   liveNode: (uuid: string) => ['remnawave', 'live-node', uuid] as const,

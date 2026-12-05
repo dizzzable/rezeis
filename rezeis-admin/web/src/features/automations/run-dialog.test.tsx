@@ -633,7 +633,7 @@ describe('a rule without a hint', () => {
     await i18n.changeLanguage('en')
   })
 
-  it('runs at once and toasts the status in the operator’s language, with the first skipped action in words', async () => {
+  it('asks before a run that reaches many, then toasts the status in the operator’s language, with the first skipped action in words', async () => {
     await i18n.changeLanguage('ru')
     await waitFor(() => expect(i18n.t('automationsPage.editor.runNow')).toBe('Запустить сейчас'))
     await waitFor(() => expect(i18n.t('common.cancel')).toBe('Отмена'))
@@ -669,6 +669,14 @@ describe('a rule without a hint', () => {
     await screen.findByRole('button', { name: 'Сохранить' })
 
     await user.click(screen.getByRole('button', { name: 'Запустить сейчас' }))
+
+    // An audience action queues a hint for up to five hundred customers, so the
+    // run asks first — and asks the «many» question, not the switched-off one.
+    const ask = await screen.findByRole('alertdialog', {
+      name: says('automationsPage.runConfirm.titleActions'),
+    })
+    expect(runRuleManually).not.toHaveBeenCalled()
+    await user.click(within(ask).getByRole('button', { name: says('automationsPage.runConfirm.confirm') }))
 
     await waitFor(() => {
       expect(runRuleManually).toHaveBeenCalledWith('rule-nudge', {})
@@ -848,9 +856,33 @@ describe('a switched-off rule that opens no dialog', () => {
     expect(within(ask).getByText(says('automationsPage.runConfirm.unsavedSwitch'))).toBeInTheDocument()
   })
 
-  it('leaves a rule that is switched ON running on one press, as it always did', async () => {
-    // What changed is the switched-off case. An enabled rule with no hint
-    // action is not new and asks nothing.
+  it('leaves a rule that is switched ON, and reaches nobody in bulk, running on one press', async () => {
+    // What changed is the switched-off case, and — since B27 — the case of a
+    // rule that is ON but blocks or reaches many. An enabled rule whose actions
+    // touch one customer at a time is not new and asks nothing.
+    const user = userEvent.setup()
+    serve(
+      savedRule({
+        id: 'rule-notify-on',
+        name: 'Уведомление',
+        isEnabled: true,
+        triggerKind: 'MANUAL',
+        triggerSpec: '',
+        actions: [{ type: 'notify_telegram', params: { text: 'x' } }],
+      }),
+    )
+    renderWithProviders(<AutomationsPage />)
+    await screen.findByRole('button', { name: says('automationsPage.editor.save') })
+
+    await user.click(screen.getByRole('button', { name: says('automationsPage.editor.runNow') }))
+
+    await waitFor(() => expect(runRuleManually).toHaveBeenCalledWith('rule-notify-on', {}))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('asks before a rule that is switched ON but blocks or reaches many', async () => {
+    // The switch used to be the only reason to ask, so an enabled rule with a
+    // block action ran on one press with no question and nothing to undo.
     const user = userEvent.setup()
     serve({ ...BANHAMMER, id: 'rule-ban-on', isEnabled: true })
     renderWithProviders(<AutomationsPage />)
@@ -858,8 +890,21 @@ describe('a switched-off rule that opens no dialog', () => {
 
     await user.click(screen.getByRole('button', { name: says('automationsPage.editor.runNow') }))
 
+    const ask = await screen.findByRole('alertdialog', {
+      name: says('automationsPage.runConfirm.titleActions'),
+    })
+    expect(runRuleManually).not.toHaveBeenCalled()
+    expect(
+      within(ask).getByText(
+        says('automationsPage.runConfirm.blockWarning', {
+          actions: says('automationsPage.actionTypes.block_user'),
+        }),
+      ),
+    ).toBeInTheDocument()
+
+    await user.click(within(ask).getByRole('button', { name: says('automationsPage.runConfirm.confirm') }))
+
     await waitFor(() => expect(runRuleManually).toHaveBeenCalledWith('rule-ban-on', {}))
-    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('leaves a switched-off rule WITH a hint action opening the customer dialog', async () => {

@@ -300,6 +300,10 @@ describe('mapSnippet', () => {
     assert.deepStrictEqual(mapSnippet(SNIPPET_A), {
       name: 'happ-routing',
       entriesCount: 2,
+      // The blob itself, for the catalog editor: the panel's update verb
+      // REPLACES the whole entry list, so the dialog cannot edit what it was
+      // not shown. `null` when the panel sent a non-array.
+      entries: [{ tag: 'direct' }, { tag: 'proxy' }],
     });
   });
 
@@ -320,7 +324,7 @@ describe('mapSnippet', () => {
   });
 
   it('exposes no field the panel does not send', () => {
-    assert.deepStrictEqual(Object.keys(mapSnippet(SNIPPET_A)).sort(), ['entriesCount', 'name']);
+    assert.deepStrictEqual(Object.keys(mapSnippet(SNIPPET_A)).sort(), ['entries', 'entriesCount', 'name']);
   });
 });
 
@@ -358,6 +362,8 @@ describe('mapSubpageConfig', () => {
       name: 'default-page',
       viewPosition: 1,
       hasConfig: true,
+      // The opaque blob, for the catalog editor — passed through untouched.
+      config: { theme: 'dark' },
     };
     assert.deepStrictEqual(mapSubpageConfig(SUBPAGE_CONFIGURED), expected);
     assert.deepStrictEqual(mapSubpageConfig(tagged), expected);
@@ -374,6 +380,7 @@ describe('mapSubpageConfig', () => {
     // `title` drove the catalog card's per-page subtitle and was never sent,
     // so the subtitle never rendered on any panel.
     assert.deepStrictEqual(Object.keys(mapSubpageConfig(SUBPAGE_CONFIGURED)).sort(), [
+      'config',
       'hasConfig',
       'name',
       'uuid',

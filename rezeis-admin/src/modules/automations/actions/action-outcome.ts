@@ -28,6 +28,9 @@ export type AutomationActionResultCode =
   | 'block_address_invalid'
   | 'block_address_protected'
   | 'block_address_unverified'
+  // block_user — the customer was already blocked, so the cascade stood down
+  // (see `blockUser`: it is the second lap of `user.blocked` feeding itself).
+  | 'block_user_already_blocked'
   // webhook_post — the URL refused before a socket was opened, and the address
   // refused at the moment of connecting
   | 'webhook_url_refused'

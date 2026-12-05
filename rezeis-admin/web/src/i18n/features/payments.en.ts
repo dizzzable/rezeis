@@ -297,6 +297,10 @@ export const en = {
         'The currency the customer sees when paying through this gateway. The list is restricted to currencies the gateway actually supports.',
       savePaymentMethod:
         'Turn on once YooKassa has approved autopayments for your shop: a live shop runs them only after you write to your YooKassa manager. The cabinet then shows a second YooKassa option, "for automatic charging": the customer saves a card and renewals are charged automatically. Turning it off stops new sign-ups only: cards already saved keep being charged until the customer turns them off under Payment methods. Off by default.',
+      customerEmail:
+        'The address YooKassa sends the receipt to. A receipt is sent only when BOTH this address and «VAT code» are filled in; an empty or malformed address leaves the sale without a receipt, as before the panel issued them.',
+      vatCode:
+        'Your shop’s VAT rate at YooKassa: 1 — no VAT, 2 — 0 %, 3 — 10 %, 4 — 20 %, 5 — 10/110, 6 — 20/120, 11 and 12 — the 2025 calculated rates. A receipt is sent only together with the address above.',
       selfEmployedEnabled:
         'Register every successful YooKassa payment as self-employed (НПД) income in «Мой Налог» (lknpd.nalog.ru). The receipt is created asynchronously and never blocks subscription delivery.',
       moyNalogAuthMethod:
@@ -364,6 +368,9 @@ export const en = {
       inactive: 'inactive',
       stuckPending_one: '{{count}} stuck pending',
       stuckPending_other: '{{count}} stuck pending',
+      // The badge is a link to the rows it counts; this is what a screen reader
+      // says instead of the bare number.
+      stuckPendingHint: 'Open this gateway’s stuck payments',
       stuckLabel: 'Stuck over an hour',
       stuckInfo:
         'Payments still waiting for the payment system more than an hour after they were started. The panel cancels an abandoned checkout itself after 30 minutes, so anything older than an hour really is stuck: YooKassa still reports it open, it was set aside for an operator’s review, or the payment system did not answer when the panel asked. All such payments count, not only those started in the chosen period.',
@@ -416,6 +423,8 @@ export const en = {
       failedSubtitle: 'Failed: {{count}}',
       txMissingWebhook: 'Transactions w/o webhook',
       txMissingWebhookHint: 'Provider may have skipped notify',
+      // Under the counter: a way to the payments it counted.
+      showPayments: 'Show the payments',
       webhookMissingTx: 'Webhooks w/o transaction',
       webhookMissingTxHint: 'Likely probe or attack',
       receivedLabel: 'Received:',
@@ -500,6 +509,107 @@ export const en = {
   // `addResourceBundle`): kept out of the core dictionary, which every page
   // loads before its first paint.
   paymentsPage: {
+    // Filters added with the refund mark and the analytics drill-downs: merged
+    // over the core dictionary's `paymentsPage.filters`.
+    filters: {
+      refunded: 'Refund',
+      refundedOnly: 'Refunded only',
+      needsReview: 'Review',
+      needsReviewOnly: 'Waiting for review only',
+      stuckPending: 'Stuck',
+      stuckPendingOnly: 'Stuck only (over an hour)',
+      missingWebhook: 'No webhook',
+      missingWebhookOnly: 'Without a webhook only',
+    },
+    // «Отменить счёт»: an unpaid hold an operator clears instead of the buyer,
+    // who has the same action in the cabinet.
+    cancelInvoice: {
+      action: 'Cancel the invoice',
+      confirmTitle: 'Cancel this unpaid invoice?',
+      confirmBody:
+        'Payment {{id}} will be cancelled and the paid-trial reservation freed at once instead of half an hour from now. No money moved: nobody paid this invoice, and the payment system does not have it yet.',
+      keep: 'Keep it',
+      confirm: 'Cancel the invoice',
+      done: 'Invoice cancelled',
+      alreadySettled: 'The payment is no longer waiting — its state is {{status}}',
+      failed: 'Could not cancel the invoice',
+    },
+    // «Выставить счёт»: a payable link support sends to the customer.
+    checkout: {
+      action: 'Issue an invoice',
+      title: 'Payable link',
+      description:
+        'The panel will create a new invoice for the same customer, the same plan and the same term — through the same path the cabinet uses — and hand back a link you can send on.',
+      gateway: 'Payment system',
+      sameGateway: 'As on the payment: {{gateway}}',
+      hint: 'The amount and the plan’s availability are recalculated when the invoice is issued: discounts, campaigns and subscription limits apply exactly as they do in the cabinet.',
+      submit: 'Create the link',
+      link: 'Payable link',
+      copy: 'Copy',
+      copied: 'Link copied',
+      copyFailed: 'Could not copy the link',
+      open: 'Open',
+      close: 'Done',
+      paymentId: 'New payment: {{id}}',
+      failed: 'Could not issue the invoice',
+    },
+    // «Автоплатежи»: every automatic charge, across customers.
+    autopay: {
+      total: 'Live autopayments: {{count}}',
+      filterGateway: 'Gateway',
+      filterStatus: 'Status',
+      filterOldPrice: 'Price',
+      filterOldPriceOnly: 'Old price only',
+      customer: 'Customer',
+      gateway: 'Gateway',
+      plan: 'Plan',
+      term: '{{count}} days',
+      amount: 'Charge',
+      nextCharge: 'Next charge',
+      lastCharge: 'Last charge',
+      status: 'Status',
+      statuses: {
+        ACTIVE: 'Active',
+        PAST_DUE: 'Charge failed',
+      },
+      oldPrice: 'Old price: {{amount}}',
+      deletedCustomer: 'Account deleted',
+      noContact: 'No contact',
+      openPayments: 'Customer’s payments',
+      openCustomer: 'Customer card',
+      openPayment: 'Open the payment',
+      empty: 'No live autopayments',
+      unavailable: 'Could not load the autopayment registry. That does not mean there are none.',
+    },
+    // «Чеки»: the «Мой налог» queue.
+    receipts: {
+      title: '«Мой налог» receipts',
+      description:
+        'Receipts are filed in the background: the subscription is delivered either way, and a failed attempt is retried by the panel itself. What did not get through even with retries is listed here, and can be retried by hand.',
+      counters: {
+        waiting: 'Queued',
+        active: 'Running',
+        delayed: 'Delayed',
+        failed: 'Failed',
+        completed: 'Done',
+      },
+      refreshing: 'Refreshing…',
+      empty: 'No failed receipts',
+      operation: 'Operation',
+      payment: 'Payment',
+      reason: 'Reason',
+      attempts: 'Attempts',
+      failedAt: 'Failed at',
+      actions: 'Actions',
+      operations: {
+        register: 'Income registration',
+        cancel: 'Cancellation',
+      },
+      retry: 'Retry',
+      retried: 'The job is back in the queue',
+      retryFailed: 'Could not retry the job',
+      unavailable: 'Could not read the receipt queue. That does not mean there are no failures.',
+    },
     // The plan granted for the delay of an SBP subscription's first charge
     // (Antilopay): a payment for 0, because no money moved.
     delayGrant: {

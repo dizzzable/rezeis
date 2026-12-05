@@ -70,6 +70,35 @@ describe('BotFlowPage accessibility', () => {
       })
     })
   })
+
+  it('lists the standard blocks before restoring them', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      if (path === '/admin/bot-flows/draft/Main%20Flow') return { data: flowFixture() }
+      if (path === '/admin/bot-config/buttons') return { data: [] }
+      if (path === '/admin/bot-config/texts') return { data: [] }
+      if (path === '/admin/bot-flows/flow-1/standard-blocks') {
+        return {
+          data: [
+            { key: 'sc_help', name: 'help', present: true },
+            { key: 'sc_rules', name: 'rules', present: false },
+          ],
+        }
+      }
+      return { data: {} }
+    })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { added: 1 } })
+
+    renderWithProviders(<BotFlowPage />)
+
+    await user.click(await screen.findByRole('button', { name: 'Fetch blocks' }))
+
+    // The GET shows which blocks a restore would add — the button used to POST
+    // straight away and only afterwards say «0 added» or «1 added».
+    expect(await screen.findByText('in place')).toBeInTheDocument()
+    expect(screen.getByText('missing — will be restored')).toBeInTheDocument()
+    expect(post).not.toHaveBeenCalledWith('/admin/bot-flows/flow-1/standard-blocks')
+  })
 })
 
 function flowFixture(): BotFlow {

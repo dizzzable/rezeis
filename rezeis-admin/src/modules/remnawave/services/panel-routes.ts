@@ -117,8 +117,9 @@ export const PANEL_ROUTES = {
 
   /**
    * `POST` — push one reusable snippet into all config profiles that reference it.
-   * No caller today, and not served by panel 3.2.0–3.2.1: contract 3.2.0 has no
-   * such command (measured in `remnawave-3x-contract-guard.spec.ts`).
+   * Served from panel 3.2.3 on; panel 3.2.0–3.2.1 has no such command (measured
+   * in `remnawave-3x-contract-guard.spec.ts`), so the caller checks the panel
+   * version before sending. `remnawave-api.service.ts` owns that check.
    */
   snippetSync: '/api/snippets/actions/sync',
 
@@ -150,6 +151,35 @@ export const PANEL_ROUTES = {
   connectionsByNodeResult: (jobId: string): string =>
     `/api/connections/by-node/${encodeURIComponent(jobId)}`,
   connectionsDrop: '/api/connections/drop',
+
+  // ── Catalog writes ────────────────────────────────────────────────────────
+  //
+  // The collection routes are the vendor's `Create…` / `Update…` / `Delete…`
+  // commands — the trailing slash is theirs, exactly as on the reads above.
+  // The per-record routes are the DELETE builders, which carry the uuid in the
+  // path. PATCH and DELETE on a collection are addressed by the body, so the
+  // collection constant is what they use.
+  //
+  // The catalog is a WRITE surface now: `POST` creates, `PATCH` updates, and
+  // `DELETE` deletes. Not every panel release serves every one — the version
+  // probe is the guard, and `remnawave-api.service.ts` maps a refusal from an
+  // older panel to its own error rather than to a silent no-op.
+
+  snippets: '/api/snippets/',
+  configProfiles: '/api/config-profiles/',
+  configProfile: (uuid: string): string => `/api/config-profiles/${encodeURIComponent(uuid)}`,
+  subscriptionPageConfigs: '/api/subscription-page-configs/',
+  subscriptionPageConfig: (uuid: string): string =>
+    `/api/subscription-page-configs/${encodeURIComponent(uuid)}`,
+  subscriptionTemplates: '/api/subscription-templates/',
+
+  // ── Infrastructure writes ─────────────────────────────────────────────────
+  nodes: '/api/nodes/',
+  node: (uuid: string): string => `/api/nodes/${encodeURIComponent(uuid)}`,
+  hosts: '/api/hosts/',
+  host: (uuid: string): string => `/api/hosts/${encodeURIComponent(uuid)}`,
+  internalSquad: (uuid: string): string => `/api/internal-squads/${encodeURIComponent(uuid)}`,
+  externalSquad: (uuid: string): string => `/api/external-squads/${encodeURIComponent(uuid)}`,
 } as const;
 
 /**

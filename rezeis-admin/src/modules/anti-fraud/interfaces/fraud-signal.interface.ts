@@ -50,12 +50,18 @@ export interface FraudSignalCandidate {
   readonly metadata: Readonly<Record<string, unknown>>;
 }
 
-/** Action taken automatically when a candidate is upserted. */
-export type FraudSignalAction =
-  | 'none'
-  | 'notify'
-  | 'block_user'
-  | 'freeze_subscription';
+/**
+ * Action taken automatically when a candidate is upserted.
+ *
+ * `freeze_subscription` used to sit in this union and nowhere else: no
+ * executor, no field on `Subscription`, no status to put a row into — a
+ * promise in a type that the product could not keep. Removed rather than
+ * implemented because a freeze is a product decision (what the customer
+ * sees, how it ends, whether the days still count), and a type is not the
+ * place to park that. The actions the orchestrator does run are `notify`
+ * and `block_user`.
+ */
+export type FraudSignalAction = 'none' | 'notify' | 'block_user';
 
 /** Listing query for the admin UI. */
 export interface ListFraudSignalsQuery {

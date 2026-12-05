@@ -539,7 +539,7 @@ describe('demoting an admin ends the realtime stream that outranks them', () => 
     const harness = buildHarness();
     const { target, bystander } = await connectBoth(harness);
 
-    await harness.controller.delete('target-1', harness.actor, REQUEST as never);
+    await harness.controller.delete('target-1', {}, harness.actor, REQUEST as never);
 
     assert.equal(harness.store.admins.find((a) => a.id === 'target-1'), undefined);
     assertRevoked(harness, target, bystander, 'admin_deleted');

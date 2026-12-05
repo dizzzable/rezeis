@@ -413,9 +413,11 @@ const DRIVEN_PRODUCERS: readonly string[] = [
  * or a call. That is every custom id in the tree — `\`deliver__${id}\``,
  * `startJobId(id)`, `buildReconciliationJobId(id)`, `toBullMqJobId(…)` — and it
  * leaves out the shapes that only carry an id BullMQ assigned (`jobId: job.id
- * ?? filename`), a type (`jobId: string`), or a destructured result.
+ * ?? filename`, and the same id wrapped in `String(…)` for an event card), a
+ * type (`jobId: string`), or a destructured result.
  */
-const MINTS_A_JOB_ID = /\bjobId\s*(?::|=)\s*(?:`|[A-Za-z_$][\w$]*\s*\()/;
+const MINTS_A_JOB_ID =
+  /\bjobId\s*(?::|=)\s*(?:`|(?!String\(\s*job\.id\b)[A-Za-z_$][\w$]*\s*\()/;
 
 function walk(dir: string): string[] {
   const out: string[] = [];
@@ -444,9 +446,15 @@ describe('no producer mints a job id this file does not drive', () => {
       'const { jobId, provenance } = await this.backupService.restoreBackup(filename);',
       'const jobId = started?.response?.jobId;',
       'jobId: input.jobId,',
+      // BullMQ's own id, only stringified for an event card — a processor
+      // reporting the job it was handed mints nothing.
+      "jobId: String(job.id ?? ''),",
     ]) {
       assert.equal(MINTS_A_JOB_ID.test(carried), false, carried);
     }
+    // The exemption is for BullMQ's own id and nothing else: any other
+    // `String(…)` is still a mint and must stay visible to the scan.
+    assert.equal(MINTS_A_JOB_ID.test('jobId: String(someKey),'), true, 'String(other) must stay flagged');
   });
 
   it('finds exactly the producers driven above', () => {

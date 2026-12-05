@@ -1,7 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { BotFlowButton, BotFlowButtonAction, BotFlowButtonStyle, BotFlowMediaType, BotFlowParseMode, BotFlowScreen, BotFlowStatus, Prisma } from '@prisma/client';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BotButtonAction, BotFlowButton, BotFlowButtonAction, BotFlowButtonStyle, BotFlowMediaType, BotFlowParseMode, BotFlowScreen, BotFlowStatus, Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { readStoredButtons } from '../../notifications/utils/notification-template-locale.util';
 import { assertButtonTarget } from '../../bot-map/services/button-target-refusal';
 
 /**
@@ -94,10 +95,42 @@ export interface UpdateButtonInput {
 
 type ScreenWithButtons = BotFlowScreen & { buttons: BotFlowButton[] };
 
+/**
+ * Who points at a screen, by the button that does it. Deleting a screen whose
+ * `shortId` is still a target leaves those buttons pointing at nothing — the
+ * bot answers «Меню обновилось» instead of the screen they name.
+ */
+export interface ScreenReferences {
+  readonly screenId: string;
+  readonly shortId: string;
+  readonly name: string;
+  /** Buttons of the screen's own flow that NAVIGATE to it. */
+  readonly flowButtons: number;
+  /** Main-menu «Экран бота» buttons whose target is its shortId. */
+  readonly menuButtons: number;
+  /** Notification callbacks (buttons) that answer with `screen:<shortId>` or the bare shortId. */
+  readonly notificationButtons: number;
+  readonly total: number;
+}
+
 interface DetectedMedia {
   readonly mediaType: BotFlowMediaType;
   readonly extension: string;
 }
+
+/**
+ * Exactly what a screen banner may be saved as: `PHOTO` (PNG/JPEG/WEBP),
+ * `ANIMATION` (GIF) and `VIDEO` (MP4/WEBM/AVI). `detectScreenMedia` writes no
+ * other value, and the upload form accepts no other kind of file. The cabinet
+ * renders each of the three (`screen-banner.ts`: sendPhoto / sendAnimation /
+ * sendVideo), so the set the panel can save and the set the bot can draw are
+ * the same. Pinned by `test/bot-flow-screen-media.spec.ts`.
+ */
+export const SCREEN_BANNER_MEDIA_TYPES: ReadonlyArray<BotFlowMediaType> = [
+  BotFlowMediaType.PHOTO,
+  BotFlowMediaType.ANIMATION,
+  BotFlowMediaType.VIDEO,
+];
 
 @Injectable()
 export class BotFlowScreenService {
@@ -177,14 +210,78 @@ export class BotFlowScreenService {
     );
   }
 
-  /** Delete a screen and all its buttons. */
-  public async deleteScreen(screenId: string): Promise<void> {
+  /**
+   * Who points at this screen, before it is deleted. The database has no
+   * foreign key on `BotFlowButton.targetScreenId` (a shortId string), so
+   * nothing stopped a delete from leaving every button that names the screen
+   * dangling — the bot answers those «Меню обновилось».
+   */
+  public async referencesOf(screenId: string): Promise<ScreenReferences> {
+    const screen = await this.prisma.botFlowScreen.findUnique({
+      where: { id: screenId },
+      select: { id: true, shortId: true, name: true, flowId: true },
+    });
+    if (!screen) throw new NotFoundException('Screen not found');
+
+    const [flowButtons, menuButtons, templates] = await Promise.all([
+      this.prisma.botFlowButton.count({
+        where: {
+          actionType: BotFlowButtonAction.NAVIGATE,
+          targetScreenId: screen.shortId,
+          screen: { flowId: screen.flowId },
+        },
+      }),
+      this.prisma.botButton.count({
+        where: { actionType: BotButtonAction.SCREEN, actionTarget: screen.shortId },
+      }),
+      this.prisma.notificationTemplate.findMany({ select: { buttons: true } }),
+    ]);
+    const notificationButtons = templates.reduce((count, template) => {
+      const stored = readStoredButtons(template.buttons);
+      return (
+        count +
+        (stored.some(
+          (button) =>
+            button.kind === 'callback' &&
+            (button.target === screen.shortId || button.target === `screen:${screen.shortId}`),
+        )
+          ? 1
+          : 0)
+      );
+    }, 0);
+
+    return {
+      screenId: screen.id,
+      shortId: screen.shortId,
+      name: screen.name,
+      flowButtons,
+      menuButtons,
+      notificationButtons,
+      total: flowButtons + menuButtons + notificationButtons,
+    };
+  }
+
+  /**
+   * Delete a screen and all its buttons. Refuses while a button still points
+   * at it (`force` skips the check — the operator saw the references and said
+   * to delete anyway); the alternative was a silent dangling target.
+   */
+  public async deleteScreen(screenId: string, options: { readonly force?: boolean } = {}): Promise<void> {
     const screen = await this.prisma.botFlowScreen.findUnique({
       where: { id: screenId },
       select: { flowId: true },
     });
     if (!screen) throw new NotFoundException('Screen not found');
     await this.assertFlowIsDraft(screen.flowId);
+    if (options.force !== true) {
+      const references = await this.referencesOf(screenId);
+      if (references.total > 0) {
+        throw new ConflictException(
+          `Экран используется: кнопок графа — ${references.flowButtons}, кнопок главного меню — ${references.menuButtons}, кнопок уведомлений — ${references.notificationButtons}. ` +
+            'После удаления эти кнопки будут вести в никуда. Удалите их, переведите на другой экран или подтвердите удаление (force).',
+        );
+      }
+    }
     await this.prisma.botFlowScreen.delete({ where: { id: screenId } });
   }
 
@@ -266,7 +363,7 @@ export class BotFlowScreenService {
     if (!screen) throw new NotFoundException('Screen not found');
     await this.assertFlowIsDraft(screen.flowId);
 
-    const detected = detectMedia(file.buffer);
+    const detected = detectScreenMedia(file.buffer);
     if (!detected) {
       throw new BadRequestException('Unsupported or invalid media content');
     }
@@ -304,7 +401,7 @@ export class BotFlowScreenService {
   }
 }
 
-function detectMedia(buffer: Buffer): DetectedMedia | null {
+export function detectScreenMedia(buffer: Buffer): DetectedMedia | null {
   if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
     return { mediaType: BotFlowMediaType.PHOTO, extension: '.png' };
   }

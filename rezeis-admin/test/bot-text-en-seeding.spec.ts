@@ -312,6 +312,8 @@ describe('deleting a default text resets it', () => {
       {} as never,
       {} as never,
       {} as never,
+      // The banner service this controller gained; this case reads texts only.
+      {} as never,
     );
 
     const answer = await controller.listTexts();

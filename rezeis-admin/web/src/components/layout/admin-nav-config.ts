@@ -277,7 +277,7 @@ export const navGroups: ReadonlyArray<NavGroup> = [
  */
 export const HUB_TABS = {
   '/users': ['list', 'bulk', 'blocked-identities'],
-  '/payments': ['transactions', 'webhooks', 'analytics'],
+  '/payments': ['transactions', 'webhooks', 'autopay', 'receipts', 'analytics'],
   '/automations': ['rules', 'hints', 'map'],
   '/partners': ['partners', 'withdrawals', 'analytics', 'settings'],
   // `blocked-identities` здесь больше нет: он закрывает вход КЛИЕНТУ и живёт

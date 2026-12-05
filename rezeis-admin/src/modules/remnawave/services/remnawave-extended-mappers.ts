@@ -217,6 +217,7 @@ export function mapSnippet(raw: unknown): RemnawaveSnippetInterface {
   return {
     name: toString(r['name']),
     entriesCount: Array.isArray(snippet) ? snippet.length : null,
+    entries: Array.isArray(snippet) ? snippet : null,
   };
 }
 
@@ -236,6 +237,8 @@ export function mapSubpageConfig(raw: unknown): RemnawaveSubpageConfigInterface 
     // `undefined` (key absent) and `null` (key present, empty) both mean "not
     // configured".
     hasConfig: r['config'] !== null && r['config'] !== undefined,
+    // The blob, for the editor. Opaque JSON upstream — handed on untouched.
+    config: r['config'] ?? null,
   };
 }
 

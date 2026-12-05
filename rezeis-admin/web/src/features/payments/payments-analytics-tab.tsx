@@ -28,6 +28,7 @@ import { useState, type JSX } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router'
 import {
   Activity,
   AlertTriangle,
@@ -83,6 +84,7 @@ import {
   getPaymentGatewayIcon,
 } from './payment-gateway-icons'
 import { PermissionRequiredNotice } from './permission-required-notice'
+import { missingWebhookHref, stuckPendingHref } from './payments-filters'
 import { paymentsRoutePermissions, useRouteAccess } from './payments-route-permissions'
 
 // ── Wire types (mirrors backend payment-analytics.types.ts) ──────────────────
@@ -518,10 +520,23 @@ function ProviderRow({ provider, money }: { readonly provider: ProviderDetail; r
                   </Badge>
                 )}
                 {provider.stuckPending > 0 && (
-                  <Badge variant="outline" className="border-amber-500/40 text-[10px] text-amber-600">
-                    <AlertTriangle className="mr-0.5 h-3 w-3" />
-                    {t('paymentsAnalytics.providers.stuckPending', { count: provider.stuckPending })}
-                  </Badge>
+                  // The number opens the rows it counts: the same rule on the
+                  // server (`stuck-pending.util.ts`), on this gateway's own
+                  // rows. Without the link an operator reading «7 зависших» had
+                  // to guess which seven, and every row of the list looks
+                  // pending.
+                  <Link
+                    to={stuckPendingHref(provider.gatewayType)}
+                    className="inline-flex"
+                    aria-label={t('paymentsAnalytics.providers.stuckPendingHint', {
+                      count: provider.stuckPending,
+                    })}
+                  >
+                    <Badge variant="outline" className="border-amber-500/40 text-[10px] text-amber-600">
+                      <AlertTriangle className="mr-0.5 h-3 w-3" />
+                      {t('paymentsAnalytics.providers.stuckPending', { count: provider.stuckPending })}
+                    </Badge>
+                  </Link>
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 pt-0.5 text-[11px] text-muted-foreground">
@@ -870,6 +885,10 @@ function WebhookHealthSection({ days }: { readonly days: number }): JSX.Element 
                 title={t('paymentsAnalytics.webhooks.txMissingWebhook')}
                 value={data.reconciliation.transactionsMissingWebhook.toLocaleString(activeLocale())}
                 subtitle={t('paymentsAnalytics.webhooks.txMissingWebhookHint')}
+                action={{
+                  label: t('paymentsAnalytics.webhooks.showPayments'),
+                  href: missingWebhookHref(),
+                }}
               />
             </StaggerItem>
             <StaggerItem>
@@ -969,6 +988,7 @@ function SummaryCard({
   info,
   value,
   subtitle,
+  action,
 }: {
   readonly id?: string
   readonly icon: JSX.Element
@@ -977,6 +997,11 @@ function SummaryCard({
   readonly info?: string
   readonly value: string
   readonly subtitle: string
+  /**
+   * Where the rows behind the number are, when there are any to show. A counter
+   * that cannot be opened is a number an operator can only worry about.
+   */
+  readonly action?: { readonly label: string; readonly href: string }
 }): JSX.Element {
   const { t } = useTranslation()
   return (
@@ -991,6 +1016,11 @@ function SummaryCard({
         </div>
         <div className="pt-1.5 text-xl font-bold tabular-nums" data-summary-value="">{value}</div>
         <div className="text-[11px] text-muted-foreground" data-summary-subtitle="">{subtitle}</div>
+        {action !== undefined ? (
+          <Link to={action.href} className="mt-1 inline-block text-[11px] text-primary hover:underline">
+            {action.label}
+          </Link>
+        ) : null}
       </CardContent>
     </Card>
   )

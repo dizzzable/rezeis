@@ -21,6 +21,7 @@ import { RequestMetadataInterface } from '../src/modules/auth/interfaces/request
 import { AdminPaymentTransactionsController } from '../src/modules/payments/controllers/admin-payment-transactions.controller';
 import { PaymentRefundService } from '../src/modules/payments/services/payment-refund.service';
 import { PaymentPendingExpiryService } from '../src/modules/payments/services/payment-pending-expiry.service';
+import { PaymentsCheckoutService } from '../src/modules/payments/services/payments-checkout.service';
 import { PlategaRefundStatusService } from '../src/modules/payments/services/platega-refund-status.service';
 import { PaymentsTransactionsService } from '../src/modules/payments/services/payments-transactions.service';
 import { RbacGuard } from '../src/modules/rbac/guards/rbac.guard';
@@ -95,6 +96,8 @@ describe('AdminPaymentTransactionsController', () => {
       'createDraft',
       'exportTransactionsCsv',
       'getRefundEligibility',
+      'cancelTransaction',
+      'checkoutTransaction',
       'recheckTransaction',
       'recheckRefund',
       'refundTransaction',
@@ -154,6 +157,35 @@ describe('AdminPaymentTransactionsController', () => {
       AdminPaymentTransactionsController.prototype.exportTransactionsCsv,
       { resource: 'payments', action: 'export' },
       exportRoute,
+    );
+
+    // «Отменить счёт» — an unpaid checkout cleared by an operator, which no
+    // money moved by: `edit`, like the recheck beside it. The cabinet has had
+    // the same action for the payer all along (`abandon`).
+    const cancelRoute = `${routeLabel(BASE_PATH, RequestMethod.POST, ':transactionId/cancel')} (cancel an unpaid invoice)`;
+    assertRoute(
+      AdminPaymentTransactionsController.prototype.cancelTransaction,
+      { method: RequestMethod.POST, path: ':transactionId/cancel' },
+      cancelRoute,
+    );
+    assertRoutePermission(
+      AdminPaymentTransactionsController.prototype.cancelTransaction,
+      { resource: 'payments', action: 'edit' },
+      cancelRoute,
+    );
+
+    // «Выставить счёт» CREATES a checkout — the same permission as `draft`, and
+    // deliberately not `edit`: nothing about an existing row is changed by it.
+    const checkoutRoute = `${routeLabel(BASE_PATH, RequestMethod.POST, ':transactionId/checkout')} (issue a payable link)`;
+    assertRoute(
+      AdminPaymentTransactionsController.prototype.checkoutTransaction,
+      { method: RequestMethod.POST, path: ':transactionId/checkout' },
+      checkoutRoute,
+    );
+    assertRoutePermission(
+      AdminPaymentTransactionsController.prototype.checkoutTransaction,
+      { resource: 'payments', action: 'create' },
+      checkoutRoute,
     );
 
     // «Перепросить статус» moves no money of its own: asking is `edit`, while
@@ -327,13 +359,38 @@ describe('AdminPaymentTransactionsController', () => {
     // ever be assignable to them. These assertions are the narrowest ones that
     // compile — from the picked members, never through `unknown` — so every
     // signature the stubs claim to implement is still compiler-checked.
-    const recheckService: Pick<PaymentPendingExpiryService, 'recheckPendingPayment'> = {
+    const recheckService: Pick<
+      PaymentPendingExpiryService,
+      'recheckPendingPayment' | 'cancelPendingPayment'
+    > = {
       recheckPendingPayment: async (transactionId: string) => {
         calls.push(['recheck', transactionId]);
         return {
           outcome: 'STILL_PENDING',
           status: TransactionStatus.PENDING,
           providerStatus: 'pending',
+        };
+      },
+      cancelPendingPayment: async (transactionId: string) => {
+        calls.push(['cancel', transactionId]);
+        return { canceled: true, status: TransactionStatus.CANCELED };
+      },
+    };
+    // «Выставить счёт»: the checkout the panel issues is the cabinet's own path,
+    // so the stub answers with what that path returns.
+    const checkoutService: Pick<PaymentsCheckoutService, 'adminCheckout'> = {
+      adminCheckout: async (input: { transactionId: string; gatewayType?: PaymentGatewayType }) => {
+        calls.push(['checkout', input]);
+        return {
+          paymentId: 'payment-reissued',
+          transactionStatus: TransactionStatus.PENDING,
+          gatewayType: PaymentGatewayType.YOOKASSA,
+          purchaseType: PurchaseType.NEW,
+          amount: '299',
+          currency: Currency.RUB,
+          checkoutUrl: 'https://yoomoney.example/checkout/1',
+          providerMode: 'REDIRECT',
+          createdAt: '2026-12-05T12:00:00.000Z',
         };
       },
     };
@@ -354,6 +411,7 @@ describe('AdminPaymentTransactionsController', () => {
       refundService as PaymentRefundService,
       recheckService as PaymentPendingExpiryService,
       refundCheckService as PlategaRefundStatusService,
+      checkoutService as PaymentsCheckoutService,
     );
     const query = {
       userSearch: 'alice',
@@ -396,6 +454,12 @@ describe('AdminPaymentTransactionsController', () => {
     );
     assert.equal((await controller.recheckTransaction('transaction-1')).outcome, 'STILL_PENDING');
     assert.equal((await controller.recheckRefund('transaction-1')).outcome, 'WAITING');
+    assert.equal((await controller.cancelTransaction('transaction-9')).canceled, true);
+    assert.equal(
+      (await controller.checkoutTransaction('transaction-9', { gatewayType: PaymentGatewayType.YOOKASSA }))
+        .checkoutUrl,
+      'https://yoomoney.example/checkout/1',
+    );
 
     // Refunds move real money, so the audit trail is asserted on its own and
     // BEFORE the delegation array below: a controller that stops forwarding one
@@ -453,6 +517,8 @@ describe('AdminPaymentTransactionsController', () => {
       ],
       ['recheck', 'transaction-1'],
       ['refundCheck', 'transaction-1'],
+      ['cancel', 'transaction-9'],
+      ['checkout', { transactionId: 'transaction-9', gatewayType: PaymentGatewayType.YOOKASSA }],
     ]);
   });
 });

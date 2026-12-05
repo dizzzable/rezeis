@@ -128,6 +128,28 @@ export async function regenerateRecoveryCodes(
   return response.data
 }
 
+// ── Panel-wide policy (D2) ──────────────────────────────────────────────────
+
+export interface AdminSecurityPolicy {
+  readonly requireTwoFactor: boolean
+}
+
+/** Readable by any authenticated admin — the create-account dialog needs it. */
+export async function getAdminSecurityPolicy(): Promise<AdminSecurityPolicy> {
+  const response = await api.get<AdminSecurityPolicy>('/admin/security-policy')
+  return response.data
+}
+
+/** `settings:edit` on the server; refuses 403 otherwise. */
+export async function setAdminSecurityPolicy(
+  requireTwoFactor: boolean,
+): Promise<AdminSecurityPolicy> {
+  const response = await api.put<AdminSecurityPolicy>('/admin/security-policy', {
+    requireTwoFactor,
+  })
+  return response.data
+}
+
 // ── IP Allowlist endpoints ─────────────────────────────────────────────────
 
 export async function listAdminIpAllowlist(): Promise<AllowlistListResponse> {

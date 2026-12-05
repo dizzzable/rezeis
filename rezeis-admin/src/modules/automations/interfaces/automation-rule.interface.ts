@@ -48,3 +48,59 @@ export interface ListExecutionsResult {
   readonly items: readonly AutomationExecutionInterface[];
   readonly nextCursor: string | null;
 }
+
+/**
+ * What one `show_hint_to_audience` in a previewed rule would find — resolved,
+ * never acted on. `matched` is how many customers the audience holds right now
+ * (capped at the run's ceiling, `truncated` says so); `cause`/`limit` carry a
+ * refusal the same way the action's own result does.
+ */
+export interface AutomationPreviewAudience {
+  readonly index: number;
+  readonly hintKey: string | null;
+  readonly audience: string | null;
+  /**
+   * `resolved` — the audience was worked out and nobody was hinted;
+   * `blind` — the panel cannot tell right now who connected;
+   * `refused` — too large for a pop-up, or the query was stopped;
+   * `unavailable` — this panel cannot resolve audiences at all.
+   */
+  readonly kind: 'resolved' | 'blind' | 'refused' | 'unavailable';
+  readonly matched: number | null;
+  readonly truncated: boolean;
+  readonly cause: string | null;
+  readonly limit: number | null;
+  readonly reason: string | null;
+}
+
+/**
+ * Answer to «Проверить на примере» — a DRY RUN: what this rule would do with
+ * the payload given, and nothing done.
+ *
+ * It exists because a rule with conditions could not be tried before it was
+ * switched on: «Запустить сейчас» is a real run, so the only way to find out
+ * whether the conditions matched was to let the actions happen and read the
+ * log. Here the condition gate is evaluated against a payload the operator
+ * types, every action is named, and an audience action reports who it would
+ * reach — with no webhook sent, nobody blocked and no hint queued.
+ */
+export interface AutomationRulePreview {
+  /** The condition gate, exactly as the executor asks it. */
+  readonly conditions: {
+    readonly configured: boolean;
+    readonly matched: boolean;
+    /** Why the condition gate could not be read, when the stored rule is broken. */
+    readonly problem: string | null;
+  };
+  /** True when the actions would run — i.e. the condition gate passed. */
+  readonly wouldRun: boolean;
+  readonly actions: readonly {
+    readonly index: number;
+    readonly type: string;
+    /** A type this panel knows, on a gate that passed. */
+    readonly wouldRun: boolean;
+    /** Why it would not run, in English for an older client; `null` when it would. */
+    readonly why: string | null;
+  }[];
+  readonly audiences: readonly AutomationPreviewAudience[];
+}

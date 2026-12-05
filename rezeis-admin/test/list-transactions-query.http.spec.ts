@@ -13,6 +13,8 @@ import { AdminPaymentTransactionsController } from '../src/modules/payments/cont
 import { ListTransactionsQueryDto } from '../src/modules/payments/dto/list-transactions-query.dto';
 import { PaymentPendingExpiryService } from '../src/modules/payments/services/payment-pending-expiry.service';
 import { PaymentRefundService } from '../src/modules/payments/services/payment-refund.service';
+import { PlategaRefundStatusService } from '../src/modules/payments/services/platega-refund-status.service';
+import { PaymentsCheckoutService } from '../src/modules/payments/services/payments-checkout.service';
 import { PaymentsTransactionsService } from '../src/modules/payments/services/payments-transactions.service';
 import { RbacGuard } from '../src/modules/rbac/guards/rbac.guard';
 
@@ -64,7 +66,17 @@ describe('ListTransactionsQueryDto over HTTP', () => {
       recheckPendingPayment: async (): Promise<never> => {
         throw new Error('this spec never rechecks a payment');
       },
-    } satisfies Pick<PaymentPendingExpiryService, 'recheckPendingPayment'>;
+      cancelPendingPayment: async (): Promise<never> => {
+        throw new Error('this spec never cancels a payment');
+      },
+    } satisfies Pick<PaymentPendingExpiryService, 'recheckPendingPayment' | 'cancelPendingPayment'>;
+    // «Выставить счёт» joined the controller in the same wave; this spec is
+    // about the list's query only, and the stub says so by refusing.
+    const checkoutService = {
+      adminCheckout: async (): Promise<never> => {
+        throw new Error('this spec never issues a checkout');
+      },
+    } satisfies Pick<PaymentsCheckoutService, 'adminCheckout'>;
 
     const testingModule: TestingModule = await Test.createTestingModule({
       controllers: [AdminPaymentTransactionsController],
@@ -72,6 +84,10 @@ describe('ListTransactionsQueryDto over HTTP', () => {
         { provide: PaymentsTransactionsService, useValue: transactionsService },
         { provide: PaymentRefundService, useValue: refundService },
         { provide: PaymentPendingExpiryService, useValue: recheckService },
+        { provide: PaymentsCheckoutService, useValue: checkoutService },
+        // The Platega refund-status poll (`recheckRefund`): no request below
+        // reaches it, so a route that did would fail loudly here.
+        { provide: PlategaRefundStatusService, useValue: {} },
       ],
     })
       .overrideGuard(AdminJwtAuthGuard)

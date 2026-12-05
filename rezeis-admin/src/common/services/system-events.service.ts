@@ -328,6 +328,23 @@ export const EVENT_TYPES = {
    * renewal needs to see this rather than infer it from silence.
    */
   PAYMENT_AUTOPAY_CONFIRMATION_REQUIRED: 'payment.autopay_confirmation_required',
+  /**
+   * A «Мой налог» receipt could not be filed after its last retry: the tax
+   * service answered nothing or refused, and a payment that went through is now
+   * undeclared. Raising the receipt is best-effort by design — the subscription
+   * is delivered regardless — so this card is the only way an operator learns
+   * the shop is behind on receipts; before it existed, the last attempt's
+   * `logger` line was the whole trace, and the operator's screen
+   * («Платежи» → «Чеки») showed the queue as empty because the job had been
+   * retained, not because it had succeeded.
+   *
+   * Raised by the queue itself, once, when the LAST attempt fails — never on
+   * the retries in between. Operator-only (`OPERATOR_ONLY_EVENT_TYPES`): a
+   * customer is not told their receipt failed, and no integration may read it
+   * as a payment event. Metadata: `{ userId, paymentId, gatewayType, amount,
+   * currency, jobId, jobName, attempts, note }`.
+   */
+  PAYMENT_RECEIPT_FAILED: 'payment.receipt_failed',
 
   // Referral
   REFERRAL_ATTACHED: 'referral.attached',
@@ -435,6 +452,41 @@ export const EVENT_TYPES = {
   REMNAWAVE_SECOND_PART_BANDWIDTH_THRESHOLD: 'remnawave.user.second_part_bandwidth_threshold',
   REMNAWAVE_PANEL_STARTED: 'remnawave.panel.started',
   /**
+   * The panel's own login screen (panel 3.4+): who signed in to Remnawave, and
+   * who tried and failed. The panel is a second door into the whole product,
+   * and neither was visible anywhere in rezeis (D6).
+   */
+  REMNAWAVE_PANEL_LOGIN_FAILED: 'service.login_attempt_failed',
+  REMNAWAVE_PANEL_LOGIN_SUCCESS: 'service.login_attempt_success',
+  /** An API token was minted in the panel, or revoked — a credential changed. */
+  REMNAWAVE_API_TOKEN_CREATED: 'service.api_token_created',
+  REMNAWAVE_API_TOKEN_DELETED: 'service.api_token_deleted',
+  /** The panel's subscription-page config was edited — what every /sub visitor sees. */
+  REMNAWAVE_SUBPAGE_CONFIG_CHANGED: 'service.subpage_config_changed',
+  /**
+   * A node was deleted. Distinct from `node.disabled`: the node is gone, every
+   * host that pointed at it now reaches nothing, and Remnawave keeps billing
+   * lines that reference it. Nothing said so before (D6).
+   */
+  NODE_DELETED: 'node.deleted',
+  /**
+   * The panel's per-node billing reminders — seven names, one per horizon.
+   * An overdue line is the panel telling the operator a node is about to be
+   * cut off for non-payment; rezeis showed none of them (D6).
+   */
+  CRM_INFRA_BILLING_NODE_PAYMENT_IN_7_DAYS: 'crm.infra_billing_node_payment_in_7_days',
+  CRM_INFRA_BILLING_NODE_PAYMENT_IN_48HRS: 'crm.infra_billing_node_payment_in_48hrs',
+  CRM_INFRA_BILLING_NODE_PAYMENT_IN_24HRS: 'crm.infra_billing_node_payment_in_24hrs',
+  CRM_INFRA_BILLING_NODE_PAYMENT_DUE_TODAY: 'crm.infra_billing_node_payment_due_today',
+  CRM_INFRA_BILLING_NODE_PAYMENT_OVERDUE_24HRS: 'crm.infra_billing_node_payment_overdue_24hrs',
+  CRM_INFRA_BILLING_NODE_PAYMENT_OVERDUE_48HRS: 'crm.infra_billing_node_payment_overdue_48hrs',
+  CRM_INFRA_BILLING_NODE_PAYMENT_OVERDUE_7_DAYS: 'crm.infra_billing_node_payment_overdue_7_days',
+  /** The panel's torrent blocker filed a report about a profile. */
+  TORRENT_BLOCKER_REPORT: 'torrent_blocker.report',
+  /** A hardware device was attached to, or detached from, a profile. */
+  USER_HWID_DEVICE_ADDED: 'user_hwid_devices.added',
+  USER_HWID_DEVICE_DELETED: 'user_hwid_devices.deleted',
+  /**
    * Panel-wide device average crossed a band (`RemnawaveDetectors`, polled —
    * the panel has no webhook for it). An infrastructure fact about the whole
    * panel, so it names no customer and is not a fraud signal.
@@ -466,6 +518,20 @@ export const EVENT_TYPES = {
    * it, because every existing backup event is produced BY a backup run.
    */
   SYSTEM_BACKUP_STALE: 'system.backup_stale',
+  /**
+   * The backup volume is nearly full. Raised by the hourly watcher in
+   * `BackupService.checkBackupDiskSpace`, edge-triggered with a long cooldown.
+   * Exists because the dashboard gauge measured `df /` — the container's root
+   * overlay — and never the `rezeis-data` volume the dumps are written to, so
+   * a full backup disk first showed up as a failed `pg_dump`.
+   */
+  SYSTEM_DISK_LOW: 'system.disk_low',
+  /**
+   * A backup record was stuck (its job died before writing the file) or an
+   * orphaned archive sat in the backup directory with no record naming it.
+   * Raised by `BackupService.reconcileBackupStorage` after it repaired them.
+   */
+  SYSTEM_BACKUP_RECONCILED: 'system.backup_reconciled',
   /** A database restore finished — the counterpart of `system.backup_completed`. */
   SYSTEM_RESTORE_COMPLETED: 'system.restore_completed',
   SYSTEM_BROADCAST_SENT: 'system.broadcast_sent',
@@ -615,6 +681,9 @@ export const OPERATOR_ONLY_EVENT_TYPES: ReadonlySet<string> = new Set<string>([
   // A gateway setting to fix, or a charge to place by hand: not news for a
   // customer, and not a payment for any rule or integration to read.
   EVENT_TYPES.PAYMENT_AUTOPAY_ATTENTION,
+  // The shop's own tax paperwork is behind: an operator files the receipt
+  // again. Nothing a customer is told, and no money moved.
+  EVENT_TYPES.PAYMENT_RECEIPT_FAILED,
 ]);
 
 // ── Service ─────────────────────────────────────────────────────────────────
@@ -3922,6 +3991,9 @@ export const EVENT_PRESENTATION: Record<string, EventPresentation> = {
     emoji: '🔐',
     title: 'Автосписание ждёт подтверждения пользователя',
   },
+  // The shop is behind on its tax paperwork: the LAST attempt to file a
+  // «Мой налог» receipt failed, so a paid order is undeclared. Operator-only.
+  'payment.receipt_failed': { emoji: '🧾', title: 'Чек «Мой налог» не зарегистрирован' },
 
   // Referral
   'referral.attached': { emoji: '🔗', title: 'Реферал привязан' },
@@ -4007,6 +4079,12 @@ export const EVENT_PRESENTATION: Record<string, EventPresentation> = {
     emoji: '⏰',
     title: 'Бэкап устарел',
   },
+  // The volume the dumps are written to, not the container root the dashboard
+  // gauge used to measure. The producer's `note` says what to free.
+  'system.disk_low': { emoji: '💾', title: 'Мало места на диске бэкапов' },
+  // The hourly storage sweep repaired what it found: a record whose job died
+  // before writing the file, or an archive no record names.
+  'system.backup_reconciled': { emoji: '🧹', title: 'Хранилище бэкапов приведено в порядок' },
   // WARNING is the partial delivery; delivered-to-nobody is ERROR and gets the
   // incident card. Both counts are in the details block, so no message.
   'system.broadcast_sent': {
@@ -4214,6 +4292,11 @@ export const EVENT_PRESENTATION: Record<string, EventPresentation> = {
   'remnawave.user.second_part_limited': { emoji: '🚧', title: 'Закончился трафик второй части' },
   'remnawave.user.second_part_bandwidth_threshold': { emoji: '📊', title: 'Порог трафика второй части достигнут' },
   'remnawave.panel.started': { emoji: '🟢', title: 'Панель Remnawave запущена' },
+  'service.login_attempt_failed': { emoji: '🔐', title: 'Неудачный вход в панель Remnawave' },
+  'service.login_attempt_success': { emoji: '🔑', title: 'Вход в панель Remnawave' },
+  'service.api_token_created': { emoji: '🔑', title: 'Создан API-токен панели Remnawave' },
+  'service.api_token_deleted': { emoji: '🗑', title: 'Удалён API-токен панели Remnawave' },
+  'service.subpage_config_changed': { emoji: '🎨', title: 'Изменён конфиг публичной страницы подписки' },
   'remnawave.hwid_average_high': {
     emoji: '📈',
     title: 'Среднее число устройств на пользователя выросло',
@@ -4226,8 +4309,46 @@ export const EVENT_PRESENTATION: Record<string, EventPresentation> = {
   'node.modified': { emoji: '🛠', title: 'Нода изменена' },
   'node.enabled': { emoji: '🟢', title: 'Нода включена' },
   'node.disabled': { emoji: '🔴', title: 'Нода отключена' },
+  'node.deleted': { emoji: '🗑', title: 'Удалена нода' },
   'node.traffic_notify': { emoji: '📊', title: 'Уведомление о трафике ноды' },
   'node.geo_concentration': { emoji: '🌍', title: 'Концентрация онлайна в одной стране' },
+
+  // Infra billing (forwarded webhook events). One horizon per name; an overdue
+  // card is the one that says the node may be cut off — the card's own text
+  // names the horizon, so an operator does not have to read the type.
+  'crm.infra_billing_node_payment_in_7_days': {
+    emoji: '🗓',
+    title: 'Оплата ноды через 7 дней',
+  },
+  'crm.infra_billing_node_payment_in_48hrs': {
+    emoji: '🗓',
+    title: 'Оплата ноды через 48 часов',
+  },
+  'crm.infra_billing_node_payment_in_24hrs': {
+    emoji: '⏰',
+    title: 'Оплата ноды через 24 часа',
+  },
+  'crm.infra_billing_node_payment_due_today': {
+    emoji: '⏰',
+    title: 'Оплата ноды сегодня',
+  },
+  'crm.infra_billing_node_payment_overdue_24hrs': {
+    emoji: '⚠️',
+    title: 'Просрочена оплата ноды на 24 часа',
+  },
+  'crm.infra_billing_node_payment_overdue_48hrs': {
+    emoji: '⚠️',
+    title: 'Просрочена оплата ноды на 48 часов',
+  },
+  'crm.infra_billing_node_payment_overdue_7_days': {
+    emoji: '🚨',
+    title: 'Просрочена оплата ноды на 7 дней',
+  },
+
+  // Device and torrent reports (forwarded webhook events)
+  'user_hwid_devices.added': { emoji: '📱', title: 'Добавлено устройство в профиль' },
+  'user_hwid_devices.deleted': { emoji: '📴', title: 'Удалено устройство из профиля' },
+  'torrent_blocker.report': { emoji: '🌊', title: 'Torrent-блокер: отчёт по профилю' },
 };
 
 /**

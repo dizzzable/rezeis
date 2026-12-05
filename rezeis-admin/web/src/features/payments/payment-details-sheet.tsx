@@ -41,6 +41,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useHasPermission } from '@/features/rbac'
 import { PermissionRequiredNotice } from './permission-required-notice'
 import { paymentsRoutePermissions, useRouteAccess } from './payments-route-permissions'
+import { CancelInvoiceAction, IssueCheckoutAction } from './payment-actions'
 import { ProviderRefundSection } from './provider-refund'
 import { RefundPaymentAction } from './refund-payment'
 import { RefundDeclinedCard } from './refund-watch'
@@ -186,6 +187,13 @@ function PaymentDetailsBody({ transaction }: { readonly transaction: Transaction
       {/* A payment still waiting for money: the provider can be asked now
           instead of waiting for the five-minute sweep. */}
       {transaction.status === 'PENDING' ? <RecheckButton transactionId={transaction.id} /> : null}
+      {/* The two things support gets asked for on an unpaid payment: clear the
+          invoice the customer walked away from, or send them a new link. Each
+          component decides whether the server would allow it (see its header). */}
+      <div className="flex flex-wrap gap-2">
+        <CancelInvoiceAction transaction={transaction} />
+        <IssueCheckoutAction transaction={transaction} />
+      </div>
       <section aria-labelledby="payment-details-ids" className="space-y-3">
         <h3 id="payment-details-ids" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           {t('paymentsPage.details.idsTitle')}

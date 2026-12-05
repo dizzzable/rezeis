@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { AccessMode } from '@prisma/client';
 
@@ -265,6 +275,45 @@ export class InternalReferralsController {
     const user = await this.resolveUser(userRef);
     if (!user) return { totalSlots: null, usedSlots: 0, remainingSlots: null, canCreateInvite: true };
     return this.inviteLimitsService.getCapacity(user.id);
+  }
+
+  /**
+   * ── THE REVOKE THE CABINET HAS ALREADY BEEN CALLING ──────────────────────
+   *
+   * `reiwa` has had the whole chain for this — the BFF route
+   * (`src/api/routes/referrals.ts`), the admin-client method that builds this
+   * very path, and a client in the SPA — with nothing on THIS side of it. Every
+   * call answered 404, so a subscriber could not take back a link they had
+   * shared, and the panel could only do it for them under JWT.
+   *
+   * The invite must belong to the calling user. Without that check the route
+   * would revoke anybody's invite by id — the id is not a secret (it travels
+   * in the cabinet's own answer), so "look it up and revoke" is not a safety
+   * property, it is an authorization hole. A foreign or unknown invite therefore
+   * answers the SAME 404 as a missing one: whether a stranger's invite exists
+   * is not this user's business.
+   *
+   * An invite somebody already spent cannot be revoked: the referral exists and
+   * un-admitting the friend is not what "revoke the link" means.
+   */
+  @Post('invites/:inviteId/revoke')
+  public async revokeInvite(
+    @Param('userRef') userRef: string,
+    @Param('inviteId') inviteId: string,
+  ) {
+    const user = await this.resolveUser(userRef);
+    if (!user) return { error: 'User not found' };
+    const invite = await this.prismaService.referralInvite.findUnique({
+      where: { id: inviteId },
+      select: { inviterId: true, consumedAt: true },
+    });
+    if (invite === null || invite.inviterId !== user.id) {
+      throw new NotFoundException('Referral invite not found');
+    }
+    if (invite.consumedAt !== null) {
+      throw new BadRequestException('Referral invite has already been used');
+    }
+    return this.referralsService.revokeInvite(inviteId);
   }
 
   /**

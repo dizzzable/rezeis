@@ -145,6 +145,9 @@ describe('BroadcastDeliveryService', () => {
                 status: true,
                 audience: true,
                 audienceFilter: true,
+                // «Тариф» (`audiencePlanId`) is read so the staged recipients can
+                // be narrowed by it — it used to be stored, returned and ignored.
+                audiencePlanId: true,
                 payload: true,
                 promoCode: true,
               },
@@ -154,6 +157,7 @@ describe('BroadcastDeliveryService', () => {
               status: BroadcastStatus.DRAFT,
               audience: BroadcastAudience.TRIAL,
               audienceFilter: null,
+              audiencePlanId: null,
               payload: null,
               promoCode: null,
             };

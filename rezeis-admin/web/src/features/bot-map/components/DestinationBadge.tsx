@@ -106,6 +106,10 @@ function invalidReasonKey(reason: string | undefined): string {
       return 'botMapPage.destination.missingScreen'
     case 'unknown-mini-app-route':
       return 'botMapPage.destination.missingPage'
+    case 'support-without-username':
+      // The bot leaves a screen's support button out when the support handle
+      // is not a public @username — no chat, no help-screen fallback.
+      return 'botMapPage.destination.supportDropped'
     default:
       return 'botMapPage.destination.invalid'
   }

@@ -28,12 +28,28 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { Eye, EyeOff, GripVertical, Loader2, Tag } from 'lucide-react'
+import { Eye, EyeOff, GripVertical, Loader2, MoreVertical, Pencil, Plus, Tag, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { cn, truncate } from '@/lib/utils'
 
 import { remnawaveApi, type RemnawaveHost, type RemnawaveNode } from '../remnawave-api'
@@ -41,12 +57,34 @@ import { NodeFlag } from '../remnawave-flags'
 import { KEYS } from '../remnawave-query-keys'
 import { REZEIS_SEPARATOR_TAG, stripCountryPrefix } from '../remnawave-utils'
 import { StatusDot } from '../shared/status-dot'
+import { HostEditor } from './host-editor'
 
 export function InfraHostsSection() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { data: hosts, isLoading } = useQuery({ queryKey: KEYS.hosts, queryFn: remnawaveApi.getAllHosts })
   const { data: nodes } = useQuery({ queryKey: KEYS.nodes, queryFn: remnawaveApi.getAllNodes })
+  // The inbound a NEW host is created on comes from the config profiles the
+  // Catalog tab already reads; no second source of truth.
+  const { data: profiles } = useQuery({
+    queryKey: KEYS.configProfiles,
+    queryFn: remnawaveApi.getConfigProfiles,
+  })
+
+  // D4: one host editor and one delete confirmation for the whole list.
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editing, setEditing] = useState<RemnawaveHost | null>(null)
+  const [deleting, setDeleting] = useState<RemnawaveHost | null>(null)
+
+  const deleteMutation = useMutation({
+    mutationFn: (uuid: string) => remnawaveApi.deleteHost(uuid),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: KEYS.hosts })
+      toast.success(t('remnaWavePage.hosts.editor.deleted'))
+      setDeleting(null)
+    },
+    onError: () => toast.error(t('remnaWavePage.hosts.editor.deleteFailed')),
+  })
 
   // Resolve a country code per host by walking host.nodes[] and pulling the
   // first reachable countryCode. Memoised across renders so each row's flag
@@ -142,9 +180,27 @@ export function InfraHostsSection() {
   if (order.length === 0) {
     return (
       <Card>
-        <CardContent className="py-8 text-center text-sm text-muted-foreground">
-          {t('remnaWavePage.hosts.empty')}
+        <CardContent className="flex flex-col items-center gap-3 py-8 text-center text-sm text-muted-foreground">
+          <p>{t('remnaWavePage.hosts.empty')}</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setEditing(null)
+              setEditorOpen(true)
+            }}
+          >
+            <Plus className="mr-1 h-3.5 w-3.5" aria-hidden />
+            {t('remnaWavePage.hosts.add')}
+          </Button>
         </CardContent>
+        <HostEditor
+          open={editorOpen}
+          target={editing}
+          profiles={profiles ?? []}
+          onOpenChange={setEditorOpen}
+        />
       </Card>
     )
   }
@@ -152,6 +208,20 @@ export function InfraHostsSection() {
   return (
     <Card>
       <CardContent className="p-2">
+        <div className="flex justify-end pb-1">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setEditing(null)
+              setEditorOpen(true)
+            }}
+          >
+            <Plus className="mr-1 h-3.5 w-3.5" aria-hidden />
+            {t('remnaWavePage.hosts.add')}
+          </Button>
+        </div>
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
           <SortableContext items={order.map((h) => h.uuid)} strategy={verticalListSortingStrategy}>
             <ul className="divide-y divide-border/60">
@@ -166,12 +236,48 @@ export function InfraHostsSection() {
                   onToggleSeparator={(enabled) =>
                     separatorMutation.mutate({ uuid: host.uuid, enabled })
                   }
+                  onEdit={() => {
+                    setEditing(host)
+                    setEditorOpen(true)
+                  }}
+                  onDelete={() => setDeleting(host)}
                 />
               ))}
             </ul>
           </SortableContext>
         </DndContext>
       </CardContent>
+
+      <HostEditor
+        open={editorOpen}
+        target={editing}
+        profiles={profiles ?? []}
+        onOpenChange={setEditorOpen}
+      />
+
+      <AlertDialog open={deleting !== null} onOpenChange={(open) => (!open ? setDeleting(null) : undefined)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('remnaWavePage.hosts.editor.deleteTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('remnaWavePage.hosts.editor.deleteDescription', { name: deleting?.remark ?? '' })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('remnaWavePage.hosts.editor.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleteMutation.isPending}
+              onClick={(event) => {
+                event.preventDefault()
+                if (deleting !== null) deleteMutation.mutate(deleting.uuid)
+              }}
+            >
+              {deleteMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              {t('remnaWavePage.hosts.editor.deleteConfirm')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Card>
   )
 }
@@ -181,6 +287,8 @@ interface SortableHostRowProps {
   readonly countryCode: string
   readonly separatorPending: boolean
   readonly onToggleSeparator: (enabled: boolean) => void
+  readonly onEdit: () => void
+  readonly onDelete: () => void
 }
 
 function SortableHostRow({
@@ -188,6 +296,8 @@ function SortableHostRow({
   countryCode,
   separatorPending,
   onToggleSeparator,
+  onEdit,
+  onDelete,
 }: SortableHostRowProps) {
   const { t } = useTranslation()
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: host.uuid })
@@ -281,6 +391,30 @@ function SortableHostRow({
           <Tag className={cn('h-3.5 w-3.5', isSeparator ? 'text-primary' : 'text-muted-foreground/60')} aria-hidden />
         )}
       </Button>
+
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0"
+            aria-label={t('remnaWavePage.hosts.rowActionsLabel')}
+          >
+            <MoreVertical className="h-3.5 w-3.5" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onClick={onEdit}>
+            <Pencil className="mr-2 h-3.5 w-3.5" />
+            {t('remnaWavePage.hosts.actions.edit')}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={onDelete}>
+            <Trash2 className="mr-2 h-3.5 w-3.5" />
+            {t('remnaWavePage.hosts.actions.delete')}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
 
       <StatusDot status={status} label={statusLabel} className="shrink-0" />
 

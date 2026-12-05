@@ -43,7 +43,9 @@ describe('password login', () => {
       {} as never,
       {} as never,
       {} as never,
-      {} as never,
+      // A successful sign-in announces itself (`AUTH_WEB_LOGIN`); the refusal
+      // paths below must stay silent, so the sink records without asserting.
+      { info: () => undefined } as never,
       {} as never,
       {} as never,
       {} as never,

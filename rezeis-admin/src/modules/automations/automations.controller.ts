@@ -36,6 +36,7 @@ import {
 } from './interfaces/automation-action.interface';
 import {
   AutomationRuleInterface,
+  AutomationRulePreview,
   ListExecutionsResult,
 } from './interfaces/automation-rule.interface';
 import { AutomationsService, type AutomationWriteOptions, type RuleReadView } from './automations.service';
@@ -78,6 +79,13 @@ class RunRuleDto {
   @IsOptional()
   @IsBoolean()
   showAgain?: boolean;
+}
+
+class PreviewRuleDto {
+  /** The payload the rule would be tried on — typed by the operator, nothing stored. */
+  @IsOptional()
+  @IsObject()
+  triggerData?: Record<string, unknown>;
 }
 
 interface ResourceCatalog {
@@ -268,6 +276,30 @@ export class AutomationsController {
       requestIp: options.requestIp,
       audit: options.audit,
       authorize: (rule) => this.ruleAccess.assertMayUse(admin, rule.actions),
+    });
+  }
+
+  /**
+   * «Проверить на примере»: a DRY RUN. Nothing is executed, nothing is written.
+   *
+   * Asked for `automations:view` and not `run`: it reads the rule and resolves
+   * one audience, which is what the editor already does, and it cannot act.
+   * The run's own permission is still what «Запустить сейчас» needs.
+   */
+  @Post('rules/:id/preview')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('automations', 'view')
+  @ApiOperation({
+    summary: 'Dry run: evaluates the conditions on a payload and lists what would run',
+  })
+  @ApiOkResponse({ description: 'What the rule would do — nothing performed' })
+  public previewRule(
+    @Param('id') id: string,
+    @Body() dto: PreviewRuleDto,
+  ): Promise<AutomationRulePreview> {
+    return this.automationsService.previewRule({
+      ruleId: id,
+      triggerData: dto.triggerData ?? {},
     });
   }
 

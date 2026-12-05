@@ -390,6 +390,8 @@ export interface RemnawaveSnippet {
   name: string
   /** `snippet.length`; null when the panel sent a non-array. */
   entriesCount: number | null
+  /** The entries themselves, for the editor — `null` when the panel sent a non-array. */
+  entries: unknown[] | null
 }
 
 async function getSnippets(): Promise<RemnawaveSnippet[]> {
@@ -408,6 +410,8 @@ export interface RemnawaveSubpageConfig {
   name: string
   viewPosition: number
   hasConfig: boolean
+  /** The panel's opaque config blob, for the editor. */
+  config: unknown
 }
 
 async function getSubscriptionPageConfigs(): Promise<RemnawaveSubpageConfig[]> {
@@ -507,6 +511,190 @@ async function setHostTag(
 
 async function reorderHosts(uuids: string[]): Promise<void> {
   await api.post("/admin/remnawave/hosts/reorder", { uuids });
+}
+
+// ── Catalog writes (A1) ──────────────────────────────────────────────────────
+//
+// The catalog tab used to state in its own comment that mutations were out of
+// scope. These are the write half: profiles, snippets, public page configs and
+// a template rename. The panel's own name/uuid checks live server-side, so a
+// refusal arrives as a 400 with the field named.
+
+async function createSnippet(name: string, snippet: unknown[]): Promise<void> {
+  await api.post('/admin/remnawave/catalog/snippets', { name, snippet })
+}
+
+async function updateSnippet(name: string, snippet: unknown[]): Promise<void> {
+  await api.patch('/admin/remnawave/catalog/snippets', { name, snippet })
+}
+
+async function deleteSnippet(name: string): Promise<void> {
+  await api.post('/admin/remnawave/catalog/snippets/delete', { name })
+}
+
+/** Served from panel 3.2.3 on; the server refuses an older panel with a named 400. */
+async function syncSnippets(): Promise<void> {
+  await api.post('/admin/remnawave/catalog/snippets/sync')
+}
+
+async function createConfigProfile(name: string, config: Record<string, unknown>): Promise<void> {
+  await api.post('/admin/remnawave/catalog/config-profiles', { name, config })
+}
+
+async function updateConfigProfile(
+  uuid: string,
+  patch: { name?: string; config?: Record<string, unknown> },
+): Promise<void> {
+  await api.patch('/admin/remnawave/catalog/config-profiles', { uuid, ...patch })
+}
+
+async function deleteConfigProfile(uuid: string): Promise<void> {
+  await api.delete(`/admin/remnawave/catalog/config-profiles/${encodeURIComponent(uuid)}`)
+}
+
+async function createSubscriptionPageConfig(name: string): Promise<void> {
+  await api.post('/admin/remnawave/catalog/subscription-page-configs', { name })
+}
+
+async function updateSubscriptionPageConfig(
+  uuid: string,
+  patch: { name?: string; config?: unknown },
+): Promise<void> {
+  await api.patch('/admin/remnawave/catalog/subscription-page-configs', { uuid, ...patch })
+}
+
+async function deleteSubscriptionPageConfig(uuid: string): Promise<void> {
+  await api.delete(`/admin/remnawave/catalog/subscription-page-configs/${encodeURIComponent(uuid)}`)
+}
+
+async function renameSubscriptionTemplate(uuid: string, name: string): Promise<void> {
+  await api.patch('/admin/remnawave/catalog/subscription-templates', { uuid, name })
+}
+
+// ── Infrastructure writes (D4) ───────────────────────────────────────────────
+
+export interface RemnawaveNodeCreateInput {
+  name: string
+  address: string
+  port?: number
+  countryCode?: string
+  configProfileUuid: string
+  activeInbounds: string[]
+  tags?: string[]
+  note?: string
+}
+
+export interface RemnawaveNodeUpdateInput {
+  uuid: string
+  name?: string
+  address?: string
+  port?: number
+  countryCode?: string
+  tags?: string[]
+  note?: string
+  configProfileUuid?: string
+  activeInbounds?: string[]
+}
+
+async function createNode(input: RemnawaveNodeCreateInput): Promise<void> {
+  await api.post('/admin/remnawave/nodes', input)
+}
+
+async function updateNode(input: RemnawaveNodeUpdateInput): Promise<void> {
+  await api.patch('/admin/remnawave/nodes', input)
+}
+
+async function deleteNode(uuid: string): Promise<void> {
+  await api.delete(`/admin/remnawave/nodes/${encodeURIComponent(uuid)}`)
+}
+
+export interface RemnawaveHostCreateInput {
+  remark: string
+  address: string
+  port: number
+  configProfileUuid: string
+  configProfileInboundUuid: string
+  tags?: string[]
+  nodes?: string[]
+  isHidden?: boolean
+}
+
+export interface RemnawaveHostUpdateInput {
+  uuid: string
+  remark?: string
+  address?: string
+  port?: number
+  tags?: string[]
+  isDisabled?: boolean
+  isHidden?: boolean
+}
+
+async function createHost(input: RemnawaveHostCreateInput): Promise<void> {
+  await api.post('/admin/remnawave/hosts', input)
+}
+
+async function updateHost(input: RemnawaveHostUpdateInput): Promise<void> {
+  await api.patch('/admin/remnawave/hosts', input)
+}
+
+async function deleteHost(uuid: string): Promise<void> {
+  await api.delete(`/admin/remnawave/hosts/${encodeURIComponent(uuid)}`)
+}
+
+async function createInternalSquad(name: string, inbounds: string[]): Promise<void> {
+  await api.post('/admin/remnawave/internal-squads', { name, inbounds })
+}
+
+async function updateInternalSquad(
+  uuid: string,
+  patch: { name?: string; inbounds?: string[] },
+): Promise<void> {
+  await api.patch('/admin/remnawave/internal-squads', { uuid, ...patch })
+}
+
+async function deleteInternalSquad(uuid: string): Promise<void> {
+  await api.delete(`/admin/remnawave/internal-squads/${encodeURIComponent(uuid)}`)
+}
+
+async function createExternalSquad(name: string): Promise<void> {
+  await api.post('/admin/remnawave/external-squads', { name })
+}
+
+async function renameExternalSquad(uuid: string, name: string): Promise<void> {
+  await api.patch('/admin/remnawave/external-squads', { uuid, name })
+}
+
+async function deleteExternalSquad(uuid: string): Promise<void> {
+  await api.delete(`/admin/remnawave/external-squads/${encodeURIComponent(uuid)}`)
+}
+
+// ── «Что видит подписчик» (C2) ───────────────────────────────────────────────
+//
+// The cabinet's own narrow shape: a place, a state, an uptime, a
+// recommendation. Deliberately no address, port or node name.
+
+export interface RemnawaveSubscriberServer {
+  id: string
+  kind: 'server' | 'separator'
+  name: string
+  description: string | null
+  flag: string | null
+  countryCode: string | null
+  status: 'online' | 'connecting' | 'offline' | 'unknown'
+  uptimeSeconds: number | null
+  usersOnline: number | null
+}
+
+export interface RemnawaveSubscriberServers {
+  servers: RemnawaveSubscriberServer[]
+  recommendedServerId: string | null
+}
+
+async function getSubscriberServers(panelId: string): Promise<RemnawaveSubscriberServers> {
+  const res = await api.get<RemnawaveSubscriberServers>(
+    `/admin/remnawave/users/${encodeURIComponent(panelId)}/servers`,
+  )
+  return res.data
 }
 
 export interface RemnawaveGeoDistribution {
@@ -849,15 +1037,39 @@ export const remnawaveApi = {
   disableNode,
   restartNode,
   resetNodeTraffic,
+  createNode,
+  updateNode,
+  deleteNode,
   getAllHosts,
   reorderHosts,
+  createHost,
+  updateHost,
+  deleteHost,
   getInternalSquads,
   getExternalSquads,
+  createInternalSquad,
+  updateInternalSquad,
+  deleteInternalSquad,
+  createExternalSquad,
+  renameExternalSquad,
+  deleteExternalSquad,
   getConfigProfiles,
   getSubscriptionSettings,
   getSubscriptionTemplates,
   getSubscriptionPageConfigs,
   getSnippets,
+  createSnippet,
+  updateSnippet,
+  deleteSnippet,
+  syncSnippets,
+  createConfigProfile,
+  updateConfigProfile,
+  deleteConfigProfile,
+  createSubscriptionPageConfig,
+  updateSubscriptionPageConfig,
+  deleteSubscriptionPageConfig,
+  renameSubscriptionTemplate,
+  getSubscriberServers,
   getHwidStats,
   getHwidTopUsers,
   getSubscriptionRequestHistory,

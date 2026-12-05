@@ -307,6 +307,43 @@ function contactWhere(contact: AudienceContact): Prisma.UserWhereInput {
   }
 }
 
+/**
+ * «Тариф»: the one plan an audience may be narrowed to, as an AND-ed clause.
+ *
+ * `audiencePlanId` lived in the DTO, the response interface and the `broadcast`
+ * table, was written and read back — and no where-builder ever looked at it, so
+ * a broadcast created through the API with a plan set reached EVERYBODY the rest
+ * of the filter allowed. `audienceFilter.planIds` (the SPA's multi-select) is the
+ * newer shape; this is the legacy single-plan field, and it now means the same
+ * thing: a subscription whose plan snapshot names that plan.
+ *
+ * `null`/blank is "no plan", and then the clause is not added at all — an absent
+ * field must not narrow the audience, and must not appear in a query shape an
+ * existing test pins.
+ */
+export function planScopeWhere(planId: string | null | undefined): Prisma.UserWhereInput | null {
+  if (typeof planId !== 'string') return null;
+  const trimmed = planId.trim();
+  if (trimmed.length === 0) return null;
+  return {
+    subscriptions: {
+      some: {
+        planSnapshot: { path: ['id'], equals: trimmed },
+      },
+    },
+  };
+}
+
+/** `where` narrowed by a `«Тариф»` when one is named; unchanged otherwise. */
+export function withPlanScope(
+  where: Prisma.UserWhereInput,
+  planId: string | null | undefined,
+): Prisma.UserWhereInput {
+  const plan = planScopeWhere(planId);
+  if (plan === null) return where;
+  return { AND: [where, plan] };
+}
+
 function buildFromPreset(audience: BroadcastAudience): Prisma.UserWhereInput {
   switch (audience) {
     case BroadcastAudience.ACTIVE_SUBSCRIBERS:

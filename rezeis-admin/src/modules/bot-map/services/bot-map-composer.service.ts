@@ -76,6 +76,16 @@ interface ComposeInput {
    * Absent is «not set», when reiwa's own `.env` decides.
    */
   readonly supportUsername?: string | null;
+  /**
+   * What the bot actually serves (`getActive`: PUBLISHED → DRAFT). Absent in
+   * the pure tests, where `flow` is the only version there is.
+   */
+  readonly deliveredFlow?: FlowWithScreens | null;
+  /**
+   * The editable draft, when it exists. The map draws it; the header says
+   * whether the bot serves it or the published version (`meta`).
+   */
+  readonly draftFlow?: FlowWithScreens | null;
 }
 
 /** The text row holding the bot's «Username поддержки» (`internal-bot-config.service.ts`). */
@@ -122,14 +132,27 @@ export class BotMapComposerService {
 
   /** Live read — used by the controller. */
   public async build(): Promise<BotMapPayload> {
-    const [flow, replyButtons, templates, texts] = await Promise.all([
-      this.botFlowService.getDraft('Main Flow'),
+    // The draft is what the operator edits; the bot serves the published
+    // version while one exists (`getActive`). Reading only the draft (what this
+    // did) drew a map that could not match the bot at all after the first
+    // publish. `findDraft` never writes: opening the map no longer creates a
+    // flow or seeds three screens (a GET that mutated).
+    const [draft, delivered, replyButtons, templates, texts] = await Promise.all([
+      this.botFlowService.findDraft('Main Flow'),
+      this.botFlowService.getActive('Main Flow'),
       this.botButtonsService.listAll(),
       this.notificationTemplatesService.listAll(),
       this.botTextsService.listAll(),
     ]);
     const supportUsername = texts.find((text) => text.key === SUPPORT_USERNAME_TEXT_KEY)?.value ?? null;
-    return this.compose({ flow, replyButtons, templates, supportUsername });
+    return this.compose({
+      flow: draft ?? delivered,
+      replyButtons,
+      templates,
+      supportUsername,
+      deliveredFlow: delivered,
+      draftFlow: draft,
+    });
   }
 
   /** Pure synthesis — exposed for property tests. */
@@ -216,20 +239,30 @@ export class BotMapComposerService {
       nodes.push(toTerminalNode(terminal));
     }
 
+    // What the operator sees versus what the bot serves. The list draws the
+    // draft (the editable version); after the first publish the bot keeps
+    // serving the published one, and the header must say so — the old payload
+    // carried `flowStatus` for the draft only, and no consumer read it.
+    const delivered = input.deliveredFlow ?? input.flow;
+    const draft = input.draftFlow ?? (input.flow?.status === BotFlowStatus.DRAFT ? input.flow : null);
     return {
       nodes,
       edges,
       miniAppScreens: MINI_APP_TERMINALS,
       meta: {
-        flowStatus: input.flow
-          ? input.flow.status === BotFlowStatus.PUBLISHED
-            ? 'PUBLISHED'
-            : 'DRAFT'
-          : 'NONE',
+        flowStatus: statusOf(input.flow),
+        deliveredFlowStatus: statusOf(delivered),
+        draftVersion: draft?.version ?? null,
+        deliveredVersion: delivered?.version ?? null,
         composedAt: new Date().toISOString(),
       },
     };
   }
+}
+
+function statusOf(flow: BotFlow | null | undefined): 'DRAFT' | 'PUBLISHED' | 'NONE' {
+  if (flow === null || flow === undefined) return 'NONE';
+  return flow.status === BotFlowStatus.PUBLISHED ? 'PUBLISHED' : 'DRAFT';
 }
 
 // ── Node factories ─────────────────────────────────────────────────────
@@ -424,6 +457,23 @@ function composeGraphButtonEdge(
         valid: true,
       };
     case BotFlowButtonAction.SUPPORT_URL:
+      // «Username поддержки» is a numeric id or empty (nil): reiwa's
+      // `buildScreenKeyboard` leaves the button out entirely — no chat, no
+      // fallback to the help screen (unlike a main-menu button, which goes to
+      // `help`). The map drew it green (`valid: true`) while the customer saw
+      // nothing, so it is red with the reason instead. `null` — the panel
+      // cannot tell, reiwa's own `.env` decides — stays the chat it may be.
+      if (routes.context.supportChat === false) {
+        return {
+          id,
+          source,
+          sourceLabel: label,
+          target: 'invalid:support-without-username',
+          destination: { kind: 'chat' },
+          valid: false,
+          reason: 'support-without-username',
+        };
+      }
       return {
         id,
         source,

@@ -187,6 +187,38 @@ function actionProblem(t: TFunction, problem: string): string {
 }
 
 const RULES: readonly SentenceRule[] = [
+  (t, sentence) => {
+    // `Unknown action type: frobnicate` — a saved rule, or one sent by an API
+    // caller, naming an action this panel does not have. Used to reach the
+    // operator as that English sentence (B30).
+    const match = /^Unknown action type: (.+)$/.exec(sentence)
+    return match === null
+      ? null
+      : String(t('automationsPage.serverErrors.unknownAction', { type: match[1] }))
+  },
+  (t, sentence) => {
+    // `Invalid cron expression: 61 * * * * (the message cron-parser wrote)`.
+    // The parser's own wording is a detail line, not the sentence: the operator
+    // is told what the expression is and which five fields to check.
+    const match = /^Invalid cron expression: (.+?)(?: \((.+)\))?$/.exec(sentence)
+    if (match === null) return null
+    return match[2] === undefined
+      ? String(t('automationsPage.serverErrors.cronRejectedNoDetail', { expr: match[1] }))
+      : String(t('automationsPage.serverErrors.cronRejected', { expr: match[1], detail: match[2] }))
+  },
+  (t, sentence) => {
+    // `## A pop-up on an event that cannot carry one` — the refusal names the
+    // pattern and the events that DO work, and nothing parsed either before.
+    const match = /^"(.+)" cannot show a pop-up: .*?events that can: (.*)$/.exec(sentence)
+    return match === null
+      ? null
+      : String(
+          t('automationsPage.serverErrors.popupUnsupported', {
+            event: match[1],
+            events: match[2],
+          }),
+        )
+  },
   (t, sentence) =>
     sentence === 'The rule changed while it was being switched on — reload it and try again'
       ? String(t('automationsPage.serverErrors.ruleChanged'))
@@ -236,6 +268,19 @@ function translateSentence(t: TFunction, sentence: string): string {
     if (translated !== null) return translated
   }
   return translateServerSentence(t, sentence)
+}
+
+/**
+ * One sentence of the panel's prose in the operator's language, for a place that
+ * holds a sentence rather than an error.
+ *
+ * The dry run's answer carries the same English the refusals do — a condition
+ * problem (`Conditions: at /and/0, …`), an executor note — and the preview shows
+ * it directly. Exported so that screen words it through the very rules a save
+ * uses, instead of showing the server's English or growing a second parser.
+ */
+export function translateAutomationSentence(t: TFunction, sentence: string): string {
+  return translateSentence(t, sentence)
 }
 
 /** `response.data.message` — one sentence, or the list a refusal of several things carries. */

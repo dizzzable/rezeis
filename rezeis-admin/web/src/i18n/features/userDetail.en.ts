@@ -283,6 +283,8 @@ export const en = {
       expires: 'Expires:',
       // The subscription card's spelling of `profile.unlimitedExpiry`.
       unlimitedExpiry: 'Unlimited',
+      // The «clear the date» button: the server now takes `expiresAt: null`.
+      makeLifetime: 'No end date',
       resetTraffic: 'Reset traffic',
       giveSubDialog: 'Give subscription',
       quickActions: {
@@ -297,6 +299,9 @@ export const en = {
       plan: 'Plan',
       duration: 'Duration (days)',
       markTrial: 'Mark as trial',
+      // «Give subscription»: a lifetime subscription is `expiresAt = null`, a
+      // real product state, not a very long term.
+      lifetimeGrant: 'Lifetime (no end date)',
       cancel: 'Cancel',
       give: 'Give',
       limitReached:
@@ -1152,6 +1157,24 @@ export const en = {
       UPGRADE: 'Plan change',
       TRIAL: 'Trial',
     },
+  },
+  // Unspent discounts: the promocode grants the cabinet prices through. The
+  // panel showed only `purchaseDiscount`, which a restricted grant deliberately
+  // does not mirror — so the card read 0 %.
+  pendingDiscounts: {
+    title: 'Unspent discounts',
+    hint: 'Discounts a promocode granted and that are still unspent: the percent, the plans they may be spent on, and their own expiry. A spent discount cannot be revoked here — it is already inside a paid invoice, and undoing that is a refund, not a discount edit.',
+    empty: 'No unspent discounts',
+    loadFailed: 'Could not load the discounts',
+    anyPlan: 'any plan',
+    expiresAt: 'until {{date}}',
+    noExpiry: 'no expiry',
+    fromPromocode: 'promocode {{id}}',
+    spent: 'Spent',
+    expired: 'Expired',
+    revoke: 'Revoke',
+    revoked: 'Discount revoked',
+    revokeFailed: 'Could not revoke the discount',
   },
   trialClaims: {
     title: 'Trial attempts',

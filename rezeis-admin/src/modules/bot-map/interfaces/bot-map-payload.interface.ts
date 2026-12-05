@@ -132,8 +132,18 @@ export interface BotMapPayload {
    */
   readonly miniAppScreens: ReadonlyArray<MiniAppTerminal>;
   readonly meta: {
-    /** Active flow status for the graph screens, when one is published. */
+    /** Status of the flow the map draws: the draft (the editable one), else the published one. */
     readonly flowStatus: 'DRAFT' | 'PUBLISHED' | 'NONE';
+    /**
+     * Status of the flow the bot actually serves (`getActive`: PUBLISHED →
+     * DRAFT). The map draws the draft, so after the first publish this stays
+     * `PUBLISHED` while `flowStatus` is `DRAFT` — until the operator publishes.
+     */
+    readonly deliveredFlowStatus: 'DRAFT' | 'PUBLISHED' | 'NONE';
+    /** Draft version drawn, or `null` when no draft exists. */
+    readonly draftVersion: number | null;
+    /** Version the bot serves, or `null` when neither a published nor a draft flow exists. */
+    readonly deliveredVersion: number | null;
     /** ISO timestamp of composition — used as a cheap freshness marker. */
     readonly composedAt: string;
   };
