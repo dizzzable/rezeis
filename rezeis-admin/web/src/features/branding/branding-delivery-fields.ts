@@ -76,6 +76,9 @@ export const BRANDING_DELIVERY_FIELD_LABELS: Readonly<Record<string, BrandingDel
   platformBranding: elsewhere('brandingPage.deliveryNotice.elsewhere.platformBranding'),
   emailEnabled: elsewhere('brandingPage.deliveryNotice.elsewhere.emailEnabled'),
   telegramSupportButton: elsewhere('brandingPage.deliveryNotice.elsewhere.telegramSupportButton'),
+  // «Цены в кабинете» (owner, 05.12.2026): switches, not a section of the
+  // page — the same treatment as the other budget/price policy fields.
+  pricingDisplay: elsewhere('brandingPage.deliveryNotice.elsewhere.pricingDisplay'),
 }
 
 const BRANDING_PREFIX = 'branding.'
@@ -209,6 +212,7 @@ export const BRANDING_DELIVERY_REASONS: readonly string[] = [
   'not-a-valid-platform-branding',
   'not-a-boolean',
   'not-a-valid-plan-card-style-map',
+  'not-a-valid-pricing-display',
   'not-a-valid-nav-item',
   'duplicate-destination-id',
 ]

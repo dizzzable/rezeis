@@ -68,9 +68,9 @@ export interface InternalPublicConfigInterface {
    */
   readonly telegramSupportButton: boolean;
   /**
-   * «Цены в кабинете»: mr prints the effective monthly rate beside the
-   * period total, showPeriodTotal keeps that total visible. Always present —
-   * the panel fills it from DEFAULT_PRICING_DISPLAY.
+   * «Цены в кабинете»: `emr` prints the effective monthly rate beside the
+   * period total, `showPeriodTotal` keeps that total visible. Always present —
+   * the panel fills it from `DEFAULT_PRICING_DISPLAY`.
    */
   readonly pricingDisplay: PricingDisplaySettings;
 }

@@ -634,6 +634,7 @@ export const ru = {
         platformBranding: 'Название проекта и заголовок сайта (настройки платформы)',
         emailEnabled: 'Отправка писем (SMTP)',
         telegramSupportButton: 'Кнопка Telegram в поддержке кабинета (страница «Тикеты поддержки»)',
+        pricingDisplay: 'Цены в кабинете (как печатается цена тарифа)',
       },
       reasons: {
         'not-an-object': 'значение не того вида: кабинет ждёт набор настроек',
@@ -669,6 +670,7 @@ export const ru = {
         'not-a-valid-platform-branding': 'название проекта или заголовок сайта — не текст',
         'not-a-boolean': 'кабинет ждёт здесь «да» или «нет»',
         'not-a-valid-plan-card-style-map': 'оформление одной из тарифных карточек задано неверно',
+        'not-a-valid-pricing-display': 'настройка цен в кабинете задана неверно',
         'not-a-valid-nav-item': 'в навигации есть раздел, которого кабинет не знает',
         'duplicate-destination-id': 'один и тот же раздел стоит в навигации дважды',
         outOfRange: 'значение вне допустимых пределов: от {{min}} до {{max}}',

@@ -634,6 +634,7 @@ export const en = {
         platformBranding: 'Project name and site title (platform settings)',
         emailEnabled: 'E-mail delivery (SMTP)',
         telegramSupportButton: 'Telegram button in the cabinet support (“Support tickets” page)',
+        pricingDisplay: 'Prices in the cabinet (how a plan price is printed)',
       },
       reasons: {
         'not-an-object': 'not the right kind of value: the cabinet expects a set of settings',
@@ -669,6 +670,7 @@ export const en = {
         'not-a-valid-platform-branding': 'the project name or the site title is not text',
         'not-a-boolean': 'the cabinet expects yes or no here',
         'not-a-valid-plan-card-style-map': 'the look of one of the plan cards is set wrongly',
+        'not-a-valid-pricing-display': 'the price display setting is set wrongly',
         'not-a-valid-nav-item': 'the navigation has a section the cabinet does not know',
         'duplicate-destination-id': 'the same section appears twice in the navigation',
         outOfRange: 'out of range: from {{min}} to {{max}}',

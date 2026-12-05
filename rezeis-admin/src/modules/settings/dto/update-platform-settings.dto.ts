@@ -49,7 +49,7 @@ export class PricingDisplayDto {
   @IsBoolean()
   public emr?: boolean;
 
-  /** With mr on, still print the period total underneath. */
+  /** With mr on, still print the period total underneath. */
   @IsOptional()
   @IsBoolean()
   public showPeriodTotal?: boolean;
