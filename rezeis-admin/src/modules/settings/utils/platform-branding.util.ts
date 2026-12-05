@@ -7,6 +7,8 @@
  */
 import {
   DEFAULT_PLATFORM_BRANDING,
+  DEFAULT_PRICING_DISPLAY,
+  type PricingDisplaySettings,
   DEFAULT_PLATFORM_ENTRY,
   ENTRY_DENSITIES,
   ENTRY_FORMATS,
@@ -71,7 +73,43 @@ export function readPlatformBranding(value: unknown): PlatformBrandingInterface 
     // Absent — every install from before the section existed — reads as the
     // shipped entry screen: every block on, the sheet as glass.
     entry: readPlatformEntry(record['entry']),
+    // Absent reads as the shipped price display: the period total, no monthly
+    // equivalent — what every install that predates the switch already prints.
+    pricingDisplay: readPricingDisplay(record['pricingDisplay']),
   };
+}
+
+/**
+ * The price-display switches, normalised field by field. Stored in the same
+ * shared column as the branding texts and the entry screen.
+ */
+export function readPricingDisplay(value: unknown): PricingDisplaySettings {
+  const record = readRecord(value);
+  return {
+    emr: readBooleanOr(record['emr'], DEFAULT_PRICING_DISPLAY.emr),
+    showPeriodTotal: readBooleanOr(
+      record['showPeriodTotal'],
+      DEFAULT_PRICING_DISPLAY.showPeriodTotal,
+    ),
+  };
+}
+
+/** Same key-by-key rule as the rest of the column: an unnamed switch keeps its value. */
+export function mergePricingDisplay(
+  current: PricingDisplaySettings,
+  patch: PricingDisplayPatch | undefined,
+): PricingDisplaySettings {
+  if (patch === undefined) return current;
+  return {
+    emr: patch.emr !== undefined ? patch.emr : current.emr,
+    showPeriodTotal:
+      patch.showPeriodTotal !== undefined ? patch.showPeriodTotal : current.showPeriodTotal,
+  };
+}
+
+export interface PricingDisplayPatch {
+  readonly emr?: boolean;
+  readonly showPeriodTotal?: boolean;
 }
 
 /**
@@ -173,6 +211,7 @@ export function mergePlatformBranding(input: {
     // «Создать аккаунт» cannot switch the logo or the sheet back to defaults on
     // somebody else's save. Absent from the patch, a key keeps the stored value.
     entry: mergePlatformEntry(current.entry, patch.entry),
+    pricingDisplay: mergePricingDisplay(current.pricingDisplay, patch.pricingDisplay),
   };
 }
 
@@ -233,6 +272,8 @@ export interface PlatformBrandingPatch {
   readonly emailRegistration?: boolean;
   /** «Экран входа» — merged key by key, see `mergePlatformEntry`. */
   readonly entry?: PlatformEntryPatch;
+  /** How the cabinet prints prices — merged key by key too. */
+  readonly pricingDisplay?: PricingDisplayPatch;
 }
 
 /** The entry section as a patch: every key optional. */

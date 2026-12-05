@@ -45,6 +45,8 @@ interface BrandingSettings {
   readonly emailRegistration?: boolean
   /** «Экран входа» — see `EntryScreenSettings`. Absent reads as the shipped screen. */
   readonly entry?: EntryScreenSettings
+  /** «Цены в кабинете» — see `PricingDisplaySettings`. */
+  readonly pricingDisplay?: PricingDisplaySettings
 }
 
 /**
@@ -55,6 +57,15 @@ interface BrandingSettings {
  */
 type EntryVisual = 'none' | 'globe' | 'globe-mesh' | 'dither' | 'media' | 'brand' | 'effect'
 
+/**
+ * «Цены в кабинете» (owner, 05.12.2026): emr prints the effective monthly rate —
+ * the number a customer compares across durations — and showPeriodTotal keeps
+ * the period's own total beside it, so the rate can be checked.
+ */
+interface PricingDisplaySettings {
+  readonly emr?: boolean
+  readonly showPeriodTotal?: boolean
+}
 interface EntryScreenSettings {
   readonly showLogo?: boolean
   readonly showSubtitle?: boolean
@@ -644,6 +655,12 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
   // "unset", so the absence travels as an empty value and becomes null on save.
   const [entryLabelColor, setEntryLabelColor] = useState(entry.labelColor ?? '')
   const [entryRouteColor, setEntryRouteColor] = useState(entry.routeColor ?? '')
+  // «Цены в кабинете»: OFF / ON, the shipped pair — period total, no rate.
+  const pricingDisplay = branding.pricingDisplay ?? {}
+  const [pricingEmr, setPricingEmr] = useState(pricingDisplay.emr ?? false)
+  const [pricingShowPeriodTotal, setPricingShowPeriodTotal] = useState(
+    pricingDisplay.showPeriodTotal ?? true,
+  )
 
   const mutation = useMutation({
     mutationFn: (data: BrandingSettings) => api.patch('/admin/settings/platform', { platformBranding: data }),
@@ -682,6 +699,12 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
         showRoutes: entryShowRoutes,
         labelColor: entryLabelColor === '' ? null : entryLabelColor,
         routeColor: entryRouteColor === '' ? null : entryRouteColor,
+      },
+      // «Цены в кабинете»: the whole object on every save, merged key by key on
+      // the server like the rest of the column.
+      pricingDisplay: {
+        emr: pricingEmr,
+        showPeriodTotal: pricingShowPeriodTotal,
       },
     })
   }
@@ -1128,6 +1151,65 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
             width={entryWidth}
             density={entryDensity}
           />
+        </div>
+
+        <Separator />
+
+        {/* ── «Цены в кабинете» (owner, 05.12.2026) ─────────────────────────
+            The effective monthly rate is the number a customer actually
+            compares across durations: a 3-month plan at 2 970 is «990 в месяц».
+            The period total stays visible unless the operator removes it —
+            a rate nobody can check against the total is a sales trick. */}
+        <div className="space-y-3">
+          <div>
+            <Label>{t('settingsPage.pricing.title', { defaultValue: 'Цены в кабинете' })}</Label>
+            <p className="text-xs text-muted-foreground">
+              {t('settingsPage.pricing.hint', {
+                defaultValue:
+                  'Как кабинет печатает цену тарифа: сумма за период или цена в месяц (EMR — effective monthly rate).',
+              })}
+            </p>
+          </div>
+          <div className="flex items-center justify-between rounded-lg border p-3">
+            <div className="pr-3">
+              <Label htmlFor="settings-pricing-emr">
+                {t('settingsPage.pricing.emr', { defaultValue: 'Показывать цену в месяц (EMR)' })}
+              </Label>
+              <p className="text-xs text-muted-foreground">
+                {t('settingsPage.pricing.emrHint', {
+                  defaultValue:
+                    'Цена периода делится на число месяцев: 3 месяца за 2 970 — это 990 в месяц.',
+                })}
+              </p>
+            </div>
+            <Switch
+              id="settings-pricing-emr"
+              checked={pricingEmr}
+              onCheckedChange={setPricingEmr}
+              disabled={!canEdit}
+              aria-label={t('settingsPage.pricing.emr', { defaultValue: 'Показывать цену в месяц (EMR)' })}
+            />
+          </div>
+          <div className="flex items-center justify-between rounded-lg border p-3">
+            <div className="pr-3">
+              <Label htmlFor="settings-pricing-total">
+                {t('settingsPage.pricing.showPeriodTotal', { defaultValue: 'Оставлять сумму за период' })}
+              </Label>
+              <p className="text-xs text-muted-foreground">
+                {t('settingsPage.pricing.showPeriodTotalHint', {
+                  defaultValue:
+                    'Рядом с ценой в месяц — сумма, которую спишут за весь период. Выключено — остаётся только цена в месяц.',
+                })}
+              </p>
+            </div>
+            <Switch
+              id="settings-pricing-total"
+              checked={pricingShowPeriodTotal}
+              onCheckedChange={setPricingShowPeriodTotal}
+              disabled={!canEdit || !pricingEmr}
+              aria-label={t('settingsPage.pricing.showPeriodTotal', { defaultValue: 'Оставлять сумму за период' })}
+            />
+          </div>
         </div>
 
         <Button onClick={handleSave} disabled={mutation.isPending || !canEdit}>

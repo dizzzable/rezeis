@@ -92,8 +92,14 @@ describe('Settings → Branding: the entry screen', () => {
 
     expect(api.patch).toHaveBeenCalledTimes(1)
     const body = vi.mocked(api.patch).mock.calls[0]?.[1] as {
-      platformBranding: { entry: Record<string, unknown> }
+      platformBranding: {
+        entry: Record<string, unknown>
+        pricingDisplay: Record<string, unknown>
+      }
     }
+    // The price display travels with the same save, and defaults to the
+    // shipped pair: the period total, no monthly rate.
+    expect(body.platformBranding.pricingDisplay).toEqual({ emr: false, showPeriodTotal: true })
     expect(body.platformBranding.entry).toEqual({
       showLogo: false,
       showSubtitle: true,

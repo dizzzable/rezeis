@@ -39,6 +39,21 @@ import {
  * `title`/`subtitle` accept `null` — that means "use the cabinet's own,
  * translated text", which is the shipped state.
  */
+/**
+ * «Цены в кабинете» — how a plan's price is printed (owner, 05.12.2026).
+ * Both keys optional and merged key by key, like the entry section.
+ */
+export class PricingDisplayDto {
+  /** Show the effective monthly rate beside the period total. */
+  @IsOptional()
+  @IsBoolean()
+  public emr?: boolean;
+
+  /** With mr on, still print the period total underneath. */
+  @IsOptional()
+  @IsBoolean()
+  public showPeriodTotal?: boolean;
+}
 export class PlatformEntrySettingsDto {
   /** The brand mark above the sheet. */
   @IsOptional()
@@ -278,6 +293,12 @@ export class PlatformBrandingDto {
   @ValidateNested()
   @Type(() => PlatformEntrySettingsDto)
   public entry?: PlatformEntrySettingsDto;
+
+  /** «Цены в кабинете» — see PricingDisplayDto. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => PricingDisplayDto)
+  public pricingDisplay?: PricingDisplayDto;
 
   /** Accepted and ignored — see `VerificationTemplatesDto`. */
   @IsOptional()

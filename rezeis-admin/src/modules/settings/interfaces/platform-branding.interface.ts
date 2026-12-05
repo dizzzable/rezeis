@@ -81,6 +81,8 @@ export interface PlatformBrandingInterface {
    * field ignores the whole thing — which is the behaviour it already has.
    */
   readonly entry: PlatformEntrySettings;
+  /** How the cabinet prints a plan's price — see PricingDisplaySettings. */
+  readonly pricingDisplay: PricingDisplaySettings;
 }
 
 /** How wide the entry sheet is drawn. */
@@ -194,6 +196,30 @@ export const DEFAULT_PLATFORM_ENTRY: PlatformEntrySettings = {
   routeColor: null,
 };
 
+/**
+ * How the cabinet PRINTS a plan's price (owner, 05.12.2026).
+ *
+ * `emr` — the «effective monthly rate»: a 3-month plan at 2 970 is shown as
+ * 990/мес, because that is the number a customer actually compares across
+ * durations. The total is NOT hidden by that: `showPeriodTotal` keeps «2 970 за
+ * 3 месяца» beside it, so nothing is sold on a rate the reader cannot check.
+ */
+export interface PricingDisplaySettings {
+  /** Show the monthly equivalent instead of (or before) the period total. */
+  readonly emr: boolean;
+  /** With `emr` on, still print the period total underneath. */
+  readonly showPeriodTotal: boolean;
+}
+
+export const DEFAULT_PRICING_DISPLAY: PricingDisplaySettings = {
+  // OFF: every install that predates the switch keeps printing exactly the
+  // price of the period it sells.
+  emr: false,
+  // ON: the total is the honest half of the pair, so it stays unless the
+  // operator explicitly removes it.
+  showPeriodTotal: true,
+};
+
 export const DEFAULT_PLATFORM_BRANDING: PlatformBrandingInterface = {
   projectName: null,
   timezone: null,
@@ -208,4 +234,5 @@ export const DEFAULT_PLATFORM_BRANDING: PlatformBrandingInterface = {
   // Every block on, the sheet as glass: an install that never opens the
   // section keeps exactly the entry screen it ships with.
   entry: DEFAULT_PLATFORM_ENTRY,
+  pricingDisplay: DEFAULT_PRICING_DISPLAY,
 };

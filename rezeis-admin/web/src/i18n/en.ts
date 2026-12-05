@@ -1085,6 +1085,15 @@ export const en = {
       mediaUrlHint: 'An https link to an image or an mp4/webm. The clip plays muted, and pauses under «reduce motion».',
       mediaScrim: 'Dimming, %',
     },
+    // «Цены в кабинете»: the period total, or the effective monthly rate.
+    pricing: {
+      title: 'Prices in the cabinet',
+      hint: 'How the cabinet prints a plan price: the period total, or the monthly equivalent (EMR — effective monthly rate).',
+      emr: 'Show the monthly price (EMR)',
+      emrHint: 'The period price divided by its months: three months at 2 970 is 990 a month.',
+      showPeriodTotal: 'Keep the period total',
+      showPeriodTotalHint: 'Alongside the monthly price, the sum that will be charged for the whole period. Off leaves the monthly price alone.',
+    },
     multiSub: {
       title: 'Multi-Subscription',
       description: 'Allow users to have multiple active subscriptions simultaneously',

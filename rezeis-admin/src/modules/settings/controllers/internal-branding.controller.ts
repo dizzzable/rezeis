@@ -8,7 +8,10 @@ import { InternalAdminAuthGuard } from '../../auth/guards/internal-admin-auth.gu
 import { EmailDeliveryService } from '../../email/services/email-delivery.service';
 import { BrandingSettingsInterface } from '../interfaces/branding-settings.interface';
 import { CustomIconInterface } from '../interfaces/custom-icon.interface';
-import type { PlatformEntrySettings } from '../interfaces/platform-branding.interface';
+import type {
+  PlatformEntrySettings,
+  PricingDisplaySettings,
+} from '../interfaces/platform-branding.interface';
 import { SettingsService } from '../services/settings.service';
 
 /**
@@ -64,6 +67,12 @@ export interface InternalPublicConfigInterface {
    * (`BOT_SUPPORT_USERNAME`); this only says whether to offer it. A cabinet older than 0.9.7.58 ignores it.
    */
   readonly telegramSupportButton: boolean;
+  /**
+   * «Цены в кабинете»: mr prints the effective monthly rate beside the
+   * period total, showPeriodTotal keeps that total visible. Always present —
+   * the panel fills it from DEFAULT_PRICING_DISPLAY.
+   */
+  readonly pricingDisplay: PricingDisplaySettings;
 }
 
 @Controller('internal/branding')
@@ -122,6 +131,7 @@ export class InternalBrandingController {
       },
       emailEnabled: smtp.enabled === true && typeof smtp.host === 'string' && smtp.host.trim().length > 0,
       telegramSupportButton: support.cabinetTelegramButton,
+      pricingDisplay: platformBranding.pricingDisplay,
     };
   }
 }
