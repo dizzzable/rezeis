@@ -44,6 +44,7 @@ import {
   isQrLogoSrc,
   isUsableQrDark,
 } from '../src/modules/settings/utils/branding-qr-style.util';
+import { loginPolicy } from '../src/modules/auth/utils/login-policy.util';
 import { iconDecorSaves, planCardStyleSaves } from './helpers/reiwa-parity-saves';
 
 /**
@@ -254,6 +255,18 @@ const ICON_DECOR_SAVES_DIGEST =
  */
 const PLAN_CARD_STYLE_SAVES_DIGEST =
   'eb4b4e14d05076dc75d8f6db547e7d0bc9c4937be540db3db024dff65fce83a7';
+
+/**
+ * SHA-256 of the canonical form of the panel's login policy (`loginPolicy` in
+ * `src/modules/auth/utils/login-policy.util.ts`): the length bounds and the
+ * character class of a login.
+ *
+ * Identical to `LOGIN_POLICY_DIGEST` in `reiwa/test/web/credential-rules-parity.test.ts`,
+ * computed there from `PANEL_LOGIN_POLICY`, which it compares with the
+ * cabinet's browser and BFF copies.
+ */
+const LOGIN_POLICY_DIGEST =
+  '30d50db1b34608fbd6726ca894eba993fa69e29123a1537d7657842616347185';
 
 /**
  * The message printed when a digest moves. It has to carry a REMEDY: two hex
@@ -1232,6 +1245,34 @@ describe('reiwa parity digest', () => {
           'rezeis-admin/web/src/components/reactbits/originkit/globe-preferences.ts — the catalog the control offers',
           'rezeis-admin/web/src/components/reactbits/originkit/ — Globe.tsx, GlobeMesh.tsx, DitherGlobe.tsx, globe-land-110m.ts',
         ], "make the change in reiwa's originkit/ (the source) and run web/scripts/sync-originkit.mjs here — the copy is never edited by hand"),
+      );
+    });
+  });
+
+  describe('login policy surface', () => {
+    it('states the digest literal twice, over something', () => {
+      assert.equal(
+        LOGIN_POLICY_DIGEST,
+        '30d50db1b34608fbd6726ca894eba993fa69e29123a1537d7657842616347185',
+      );
+      assertCanonicaliserPinned();
+      assert.ok(loginPolicy.maxLength > loginPolicy.minLength);
+      assertNotEmptyDigest(LOGIN_POLICY_DIGEST, 'login policy');
+    });
+
+    it('computes the digest from the LIVE login policy', () => {
+      const computed = digestOf({
+        minLength: loginPolicy.minLength,
+        maxLength: loginPolicy.maxLength,
+        patternSource: loginPolicy.pattern.source,
+        patternFlags: loginPolicy.pattern.flags,
+      });
+      assert.equal(
+        computed,
+        LOGIN_POLICY_DIGEST,
+        driftMessage(computed, 'LOGIN_POLICY_DIGEST', 'LOGIN_POLICY_DIGEST', 'test/web/credential-rules-parity.test.ts', [
+          'rezeis-admin/src/modules/auth/utils/login-policy.util.ts — loginPolicy',
+        ], "mirror the change in the cabinet's web/src/features/auth/credential-rules.ts and src/api/lib/credential-policy.ts, then in PANEL_LOGIN_POLICY in reiwa/test/support/panel-parity-manifest.ts"),
       );
     });
   });
