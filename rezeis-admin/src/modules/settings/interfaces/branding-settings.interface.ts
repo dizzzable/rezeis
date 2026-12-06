@@ -881,6 +881,21 @@ export interface BrandingSettingsInterface {
   readonly adminPwaIconUrl: string | null;
 
   /**
+   * The ADMIN PANEL's own logo — its sidebar and its mobile header — or
+   * `null` for the built-in Rezeis mark. Distinct from `logoUrl`, which is
+   * the cabinet's: the panel and the cabinet are two brands (owner decision),
+   * exactly as `adminPanelName` is not `brandName`. Until this field existed
+   * the panel's «Кастомизация» tab wrote `logoUrl`, so changing the panel's
+   * logo changed the cabinet's entry screen, its emails and its pushes.
+   *
+   * Unlike `adminPanelName` nothing is inherited from `logoUrl`: an empty
+   * value is the Rezeis mark, never the cabinet's logo. The cabinet never
+   * receives this field — `toCabinetBranding` strips it from the internal
+   * payloads.
+   */
+  readonly adminLogoUrl: string | null;
+
+  /**
    * The ADMIN PANEL's own display name — its sidebar and its browser tab — or
    * `null` for the panel's built-in one. Distinct from `brandName`, which is
    * the cabinet's: until this field existed the panel showed `brandName` and
@@ -1157,6 +1172,7 @@ export const DEFAULT_BRANDING: BrandingSettingsInterface = {
     glow: 1,
   },
   adminPwaIconUrl: null,
+  adminLogoUrl: null,
   adminPanelName: null,
   primary: '#22c55e',
   primaryFg: '#0a0a0a',

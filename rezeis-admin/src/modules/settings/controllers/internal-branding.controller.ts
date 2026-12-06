@@ -6,13 +6,13 @@ import { SkipThrottle } from '@nestjs/throttler';
 import { appConfig } from '../../../common/config/app.config';
 import { InternalAdminAuthGuard } from '../../auth/guards/internal-admin-auth.guard';
 import { EmailDeliveryService } from '../../email/services/email-delivery.service';
-import { BrandingSettingsInterface } from '../interfaces/branding-settings.interface';
 import { CustomIconInterface } from '../interfaces/custom-icon.interface';
 import type {
   PlatformEntrySettings,
   PricingDisplaySettings,
 } from '../interfaces/platform-branding.interface';
 import { SettingsService } from '../services/settings.service';
+import { type CabinetBrandingInterface, toCabinetBranding } from '../utils/branding-settings.util';
 
 /**
  * Public-config payload sent down to reiwa on first SPA render.
@@ -24,7 +24,8 @@ import { SettingsService } from '../services/settings.service';
  *     (`REZEIS_LOCALES` / `REZEIS_DEFAULT_LOCALE`).
  */
 export interface InternalPublicConfigInterface {
-  readonly branding: BrandingSettingsInterface;
+  /** Without the panel's own logo — see `toCabinetBranding`. */
+  readonly branding: CabinetBrandingInterface;
   readonly locales: readonly string[];
   readonly defaultLocale: string;
   /** Operator's custom icon library (reusable glyphs the cabinet can render). */
@@ -98,8 +99,8 @@ export class InternalBrandingController {
    * visuals (e.g. payment-return page, public landing).
    */
   @Get()
-  public async getBranding(): Promise<BrandingSettingsInterface> {
-    return this.settingsService.getBrandingSettings();
+  public async getBranding(): Promise<CabinetBrandingInterface> {
+    return toCabinetBranding(await this.settingsService.getBrandingSettings());
   }
 
   /**
@@ -119,7 +120,7 @@ export class InternalBrandingController {
     const locales = this.appConfiguration.locales;
     const defaultLocale = this.appConfiguration.defaultLocale;
     return {
-      branding,
+      branding: toCabinetBranding(branding),
       locales,
       defaultLocale,
       customIcons,

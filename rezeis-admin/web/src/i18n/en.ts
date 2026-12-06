@@ -6861,7 +6861,7 @@ export const en = {
     panelNameHint: 'Shown in the header and the browser tab title.',
     logoUrl: 'Logo URL',
     logoUrlPlaceholder: 'https://example.com/logo.png',
-    logoUrlHint: 'Image URL displayed in the sidebar. Leave empty for the default icon.',
+    logoUrlHint: 'Image URL displayed in the panel sidebar. Leave empty for the Rezeis mark. The cabinet logo is set separately.',
     pwaIcon: {
       title: 'App icon (PWA)',
       hint: 'Icon shown when installing the admin panel to the home screen (Android/iOS). Separate from the Reiwa cabinet icon.',

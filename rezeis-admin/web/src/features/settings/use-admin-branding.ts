@@ -5,6 +5,10 @@ import { api } from '@/lib/api'
 export interface AdminBranding {
   /** The panel's name: its sidebar, the mobile menu and the browser tab. */
   readonly brandName: string
+  /**
+   * The panel's own logo (`branding.adminLogoUrl`), or `null` for the
+   * built-in Rezeis mark. Never `branding.logoUrl`: that one is the cabinet's.
+   */
   readonly logoUrl: string | null
   readonly adminPwaIconUrl: string | null
 }
@@ -12,7 +16,7 @@ export interface AdminBranding {
 interface AdminSettingsPayload {
   readonly branding?: {
     readonly adminPanelName?: string | null
-    readonly logoUrl?: string | null
+    readonly adminLogoUrl?: string | null
     readonly adminPwaIconUrl?: string | null
   } | null
 }
@@ -35,7 +39,9 @@ export function useAdminBranding(): AdminBranding {
   const branding = query.data?.branding
   return {
     brandName: branding?.adminPanelName?.trim() || DEFAULT_PANEL_NAME,
-    logoUrl: branding?.logoUrl?.trim() || null,
+    // The panel and the cabinet are two brands (owner decision): the panel
+    // shows its own logo or the Rezeis mark, never the cabinet's `logoUrl`.
+    logoUrl: branding?.adminLogoUrl?.trim() || null,
     adminPwaIconUrl: branding?.adminPwaIconUrl?.trim() || null,
   }
 }
