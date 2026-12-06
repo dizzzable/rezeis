@@ -282,11 +282,31 @@ function toGraphScreenNode(
     textRu: screen.textRu,
     textEn: screen.textEn,
     buttonCount: screen.buttons.length,
-    // Only a PHOTO counts as a per-screen banner (reiwa's `resolveScreenBannerRef`
-    // renders `mediaType==='photo'` + `mediaUrl`). Video/document/animation media
-    // isn't a banner, so it's not surfaced to the banner field.
-    bannerUrl: screen.mediaType === BotFlowMediaType.PHOTO ? screen.mediaUrl : null,
+    // The banner field holds pictures: a PHOTO or a GIF (ANIMATION — reiwa sends
+    // it with sendAnimation). A video is not a picture the field can show or
+    // pick; the map reads it from `mediaKind` instead.
+    bannerUrl:
+      screen.mediaType === BotFlowMediaType.PHOTO || screen.mediaType === BotFlowMediaType.ANIMATION
+        ? screen.mediaUrl
+        : null,
+    mediaKind: graphScreenMediaKind(screen.mediaType),
+    mediaUrl: screen.mediaUrl,
   };
+}
+
+function graphScreenMediaKind(type: BotFlowMediaType | null): GraphScreenMapNode['mediaKind'] {
+  switch (type) {
+    case BotFlowMediaType.PHOTO:
+      return 'photo';
+    case BotFlowMediaType.VIDEO:
+      return 'video';
+    case BotFlowMediaType.ANIMATION:
+      return 'animation';
+    case BotFlowMediaType.DOCUMENT:
+      return 'document';
+    default:
+      return null;
+  }
 }
 
 function toReplyKeyboardNode(buttons: ReadonlyArray<BotButton>): ReplyKeyboardMapNode {

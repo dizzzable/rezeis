@@ -245,6 +245,54 @@ describe('BotMapComposerService.compose', () => {
     assert.equal(screens.find((s) => s.id === 'screen-vid')?.bannerUrl, null);
   });
 
+  // The bot sends a screen's video and GIF as well as its photo (reiwa
+  // `screen-banner.ts`), so the map has to say which one a screen carries —
+  // a video screen used to look like a screen with no media at all.
+  it('says which media the bot shows on a graph screen: photo, video, GIF, document or none', () => {
+    const composer = makeComposer();
+    const screen = (id: string, mediaType: BotFlowMediaType | null, mediaUrl: string | null) => ({
+      ...(HELP_SCREEN as unknown as Record<string, unknown>),
+      id,
+      shortId: `sc_${id}`,
+      mediaType,
+      mediaUrl,
+    });
+    const flow = {
+      ...(PUBLISHED_FLOW as unknown as Record<string, unknown>),
+      screens: [
+        screen('none', null, null),
+        screen('photo', BotFlowMediaType.PHOTO, '/uploads/bot-flow/p.jpg'),
+        screen('video', BotFlowMediaType.VIDEO, '/uploads/bot-flow/v.mp4'),
+        screen('gif', BotFlowMediaType.ANIMATION, '/uploads/bot-flow/g.gif'),
+        screen('doc', BotFlowMediaType.DOCUMENT, '/uploads/bot-flow/d.pdf'),
+      ],
+    } as never;
+    const out = composer.compose({ flow, replyButtons: REPLY_BUTTONS, templates: [] });
+    const byId = new Map(
+      (out.nodes.filter((n) => n.kind === 'graph-screen') as Array<{
+        id: string;
+        bannerUrl: string | null;
+        mediaKind: string | null;
+        mediaUrl: string | null;
+      }>).map((n) => [n.id, n]),
+    );
+    assert.deepStrictEqual(
+      ['none', 'photo', 'video', 'gif', 'doc'].map((id) => {
+        const n = byId.get(id);
+        return [id, n?.mediaKind, n?.mediaUrl, n?.bannerUrl];
+      }),
+      [
+        ['none', null, null, null],
+        ['photo', 'photo', '/uploads/bot-flow/p.jpg', '/uploads/bot-flow/p.jpg'],
+        // A video is not a picture the banner field can hold.
+        ['video', 'video', '/uploads/bot-flow/v.mp4', null],
+        // A GIF is: the field takes GIFs from the banner library.
+        ['gif', 'animation', '/uploads/bot-flow/g.gif', '/uploads/bot-flow/g.gif'],
+        ['doc', 'document', '/uploads/bot-flow/d.pdf', null],
+      ],
+    );
+  });
+
   it('emits edges for every flow button — including URL/WEBAPP/BACK and broken NAVIGATE', () => {
     const composer = makeComposer();
     const out = composer.compose({
