@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
-import { getErrorMessage } from '@/lib/http-errors'
+import { reissueLinkRefusalMessage } from './reissue-link-refusal'
 
 /**
  * ── «ПЕРЕВЫПУСТИТЬ ССЫЛКУ» ──────────────────────────────────────────────────
@@ -64,13 +64,7 @@ export function SubscriptionReissueLink({
       }
       toast.success(t('userDetailPanel.reissueLink.done', { defaultValue: 'Ссылка перевыпущена' }))
     },
-    onError: (error) =>
-      toast.error(
-        getErrorMessage(
-          error,
-          t('userDetailPanel.reissueLink.failed', { defaultValue: 'Не удалось перевыпустить ссылку' }),
-        ),
-      ),
+    onError: (error) => toast.error(reissueLinkRefusalMessage(error, t)),
   })
 
   return (

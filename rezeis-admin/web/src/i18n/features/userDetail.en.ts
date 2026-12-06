@@ -19,6 +19,12 @@ export const en = {
       done: 'Link reissued',
       secondPartNotRotated: 'The link was reissued, but the second part’s link could not be reset',
       failed: 'Could not reissue the link',
+      refusals: {
+        stale:
+          'The link was not reissued: the subscription’s link to its Remnawave profile is out of date. The old link still works. Re-link the profile first («Subscriptions» → «Tools» → «Subscriptions not linked to Remnawave»).',
+        notFound: 'The subscription was not found or has no Remnawave profile',
+        unavailable: 'Remnawave is unavailable or did not return the new link. The old link was not changed — try again later',
+      },
     },
     addOnGrant: {
       rowLabel: 'Add-on',
