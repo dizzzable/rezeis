@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   Bell,
   Edit2,
+  Eye,
   FileText,
   Filter,
   Hash,
@@ -70,6 +71,7 @@ import { ConnectHelpCard } from './connect-help-card'
 import { WinbackCleanupWarning } from './winback-cleanup-warning'
 import { isUserNotificationOn } from '@/lib/winback-cleanup'
 import { NOTIFICATION_TEMPLATES_ANCHOR } from './connect-help-view'
+import { TemplatePreviewDialog, type TemplatePreviewDraft } from './template-preview-dialog'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -86,6 +88,10 @@ interface NotificationTemplate {
   titleEn?: string | null
   bodyEn?: string | null
   isActive: boolean
+  /** No code path sends this type (B4). Absent from an older panel. */
+  neverSent?: boolean
+  /** Also mailed to customers with a verified address (B35). Absent from an older panel. */
+  mailable?: boolean
 }
 
 // ── Label keys ───────────────────────────────────────────────────────────────
@@ -440,6 +446,10 @@ function UserNotificationsTab() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [editTemplate, setEditTemplate] = useState<NotificationTemplate | null>(null)
+  // D2: the preview dialog — of a stored template from the list, or of the
+  // edit dialog's unsaved text (`previewDraft`).
+  const [previewTarget, setPreviewTarget] = useState<NotificationTemplate | null>(null)
+  const [previewDraft, setPreviewDraft] = useState<TemplatePreviewDraft | undefined>(undefined)
   const [editTitle, setEditTitle] = useState('')
   const [editBody, setEditBody] = useState('')
   // The same two fields in English and the active flag. The panel replaces the
@@ -649,6 +659,35 @@ function UserNotificationsTab() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <Badge variant="outline" className="font-mono text-[10px]">{tpl.type}</Badge>
+                      {/* B4: editing a type nothing sends changed nothing, and
+                          the list did not say so. */}
+                      {tpl.neverSent === true && (
+                        <Badge
+                          variant="secondary"
+                          className="text-[10px]"
+                          data-testid="template-never-sent"
+                          title={t('notificationsPage.templates.neverSentHint', {
+                            defaultValue: 'Ни один сценарий панели или бота не отправляет уведомление этого типа. Текст можно править, но клиент его не получит.',
+                          })}
+                        >
+                          {t('notificationsPage.templates.neverSentBadge', { defaultValue: 'не отправляется' })}
+                        </Badge>
+                      )}
+                      {/* B35: which types also reach the inbox — the closed list
+                          the email leg reads. */}
+                      {tpl.mailable === true && tpl.neverSent !== true && (
+                        <Badge
+                          variant="outline"
+                          className="text-[10px]"
+                          data-testid="template-mailable"
+                          title={t('notificationsPage.templates.mailableHint', {
+                            defaultValue: 'Когда включена отправка уведомлений клиентам на почту, это уведомление уходит и письмом — тем, у кого подтверждён адрес.',
+                          })}
+                        >
+                          <Mail className="h-3 w-3 mr-1" />
+                          {t('notificationsPage.templates.mailableBadge', { defaultValue: 'и на почту' })}
+                        </Badge>
+                      )}
                       <span className="text-sm font-medium truncate">{tpl.title}</span>
                     </div>
                     <p className="text-xs text-muted-foreground mt-0.5 truncate max-w-lg">
@@ -656,6 +695,17 @@ function UserNotificationsTab() {
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setPreviewDraft(undefined)
+                        setPreviewTarget(tpl)
+                      }}
+                    >
+                      <Eye className="h-3.5 w-3.5 mr-1" />{' '}
+                      {t('notificationsPage.templates.previewButton', { defaultValue: 'Предпросмотр' })}
+                    </Button>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -685,6 +735,15 @@ function UserNotificationsTab() {
           )}
         </CardContent>
       </Card>
+
+      <TemplatePreviewDialog
+        template={previewTarget}
+        draft={previewDraft}
+        onClose={() => {
+          setPreviewTarget(null)
+          setPreviewDraft(undefined)
+        }}
+      />
 
       {/* Edit template dialog */}
       <Dialog open={!!editTemplate} onOpenChange={(v) => !v && setEditTemplate(null)}>
@@ -791,6 +850,19 @@ function UserNotificationsTab() {
             </p>
           </div>
           <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                if (!editTemplate) return
+                // The text being edited, saved or not: what the operator is
+                // about to save is what they want to see.
+                setPreviewDraft({ title: editTitle, body: editBody, titleEn: editTitleEn, bodyEn: editBodyEn })
+                setPreviewTarget(editTemplate)
+              }}
+            >
+              <Eye className="h-4 w-4 mr-2" />
+              {t('notificationsPage.templates.previewButton', { defaultValue: 'Предпросмотр' })}
+            </Button>
             <Button variant="outline" onClick={() => setEditTemplate(null)}>{t('notificationsPage.templates.cancel')}</Button>
             <Button
               onClick={() => editTemplate && updateTemplateMutation.mutate({

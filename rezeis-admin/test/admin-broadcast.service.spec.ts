@@ -78,6 +78,13 @@ describe('BroadcastService', () => {
           // bulk of "N ошибок" beside a button that never moved the number. The
           // reason string is the whole predicate — it must be the one the
           // delivery path writes and the one `getFailedMessageIds` excludes.
+          // «Нет Telegram» (B10): its own reason list, the other terminal kind.
+          if (args.where.status === 'FAILED' && typeof args.where.errorMessage === 'object') {
+            assert.deepStrictEqual(args.where.errorMessage, {
+              in: ['skipped_no_telegram', 'no Telegram account: media cannot be delivered'],
+            });
+            return [{ broadcastId: 'broadcast-1', _count: { _all: 1 } }];
+          }
           if (args.where.status === 'FAILED') {
             assert.equal(args.where.errorMessage, 'telegram_blocked_by_user');
             return [{ broadcastId: 'broadcast-1', _count: { _all: 2 } }];
@@ -103,6 +110,8 @@ describe('BroadcastService', () => {
       {
         id: 'broadcast-1',
         status: BroadcastStatus.PROCESSING,
+        // D4: not paused.
+        pausedAt: null,
         audience: BroadcastAudience.ACTIVE_SUBSCRIBERS,
         audiencePlanId: 'plan-1',
         audienceFilter: null,
@@ -112,6 +121,9 @@ describe('BroadcastService', () => {
           text: 'Hello subscribers',
           mediaType: 'photo',
           mediaFileId: 'telegram-file-id',
+          // C3: no upload copy on this row.
+          mediaUrl: null,
+          mediaKind: null,
           parseMode: 'HTML',
           emailEnabled: false,
           telegramChannelChatId: null,
@@ -136,6 +148,7 @@ describe('BroadcastService', () => {
         // COUNTED with the recall's own predicate, not `success - canceled`.
         recallableCount: 4,
         blockedCount: 2,
+        noTelegramCount: 1,
         // Counted live, so mid-flight the panel shows real progress instead of
         // the finaliser's zero.
         // 7 SENT plus the 1 since recalled: "reached" counted the same way
@@ -220,6 +233,8 @@ describe('BroadcastService', () => {
             text: 'Trial notice',
             mediaType: 'video',
             mediaFileId: 'video-file-id',
+            mediaUrl: null,
+            mediaKind: null,
             // «Без разметки» is a stored choice, not an absent key.
             parseMode: 'none',
             emailEnabled: false,
@@ -237,6 +252,8 @@ describe('BroadcastService', () => {
       text: 'Trial notice',
       mediaType: 'video',
       mediaFileId: 'video-file-id',
+      mediaUrl: null,
+      mediaKind: null,
       // The API has no "none" value: a plain caption is `null`, because that is
       // what every draft written before the toggle carries.
       parseMode: null,

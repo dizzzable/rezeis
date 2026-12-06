@@ -32,8 +32,14 @@ import type {
   ConnectSignalState,
 } from '../../connect-signal/services/connect-signal-health.service';
 import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.interface';
+import type { RequestMetadataInterface } from '../../auth/interfaces/request-metadata.interface';
 import { normalizeCode } from '../../promocodes/utils/code-normalizer.util';
-import { BROADCAST_BLOCKED_REASON, TELEGRAM_CAPTION_LIMIT } from '../broadcast.constants';
+import {
+  BROADCAST_BLOCKED_REASON,
+  BROADCAST_NO_TELEGRAM_LEGACY_REASON,
+  BROADCAST_NO_TELEGRAM_REASON,
+  TELEGRAM_CAPTION_LIMIT,
+} from '../broadcast.constants';
 import { captionOverflowOf } from '../utils/broadcast-caption.util';
 import { PROMOCODE_INCLUDE_ACTIVATIONS_COUNT } from '../../promocodes/utils/promocode-mappers.util';
 import {
@@ -47,6 +53,7 @@ import {
   BroadcastConnectRefusal,
   BroadcastInterface,
   BroadcastPayloadInterface,
+  BroadcastRecipientPageInterface,
 } from '../interfaces/broadcast.interface';
 import {
   BroadcastPromoStatus,
@@ -167,6 +174,7 @@ export class BroadcastService {
         recallable: number;
         delivered: number;
         blocked: number;
+        noTelegram: number;
       }
     >
   > {
@@ -178,18 +186,19 @@ export class BroadcastService {
         recallable: number;
         delivered: number;
         blocked: number;
+        noTelegram: number;
       }
     >();
     if (broadcastIds.length === 0) return counts;
     const entryFor = (broadcastId: string) => {
       const existing = counts.get(broadcastId);
       if (existing !== undefined) return existing;
-      const created = { pending: 0, canceled: 0, recallable: 0, delivered: 0, blocked: 0 };
+      const created = { pending: 0, canceled: 0, recallable: 0, delivered: 0, blocked: 0, noTelegram: 0 };
       counts.set(broadcastId, created);
       return created;
     };
 
-    const [states, recallable, recalled, blocked] = await Promise.all([
+    const [states, recallable, recalled, blocked, noTelegram] = await Promise.all([
       this.prismaService.broadcastMessage.groupBy({
         by: ['broadcastId', 'status'],
         where: {
@@ -242,6 +251,17 @@ export class BroadcastService {
         },
         _count: { _all: true },
       }),
+      // «Пропущены: нет Telegram» (B10): the other reason a retry leaves out.
+      // Rows written before B10 carry the old free-text reason and count too.
+      this.prismaService.broadcastMessage.groupBy({
+        by: ['broadcastId'],
+        where: {
+          broadcastId: { in: [...broadcastIds] },
+          status: 'FAILED',
+          errorMessage: { in: [BROADCAST_NO_TELEGRAM_REASON, BROADCAST_NO_TELEGRAM_LEGACY_REASON] },
+        },
+        _count: { _all: true },
+      }),
     ]);
 
     for (const row of states) {
@@ -258,6 +278,9 @@ export class BroadcastService {
     }
     for (const row of blocked) {
       entryFor(row.broadcastId).blocked = row._count._all;
+    }
+    for (const row of noTelegram) {
+      entryFor(row.broadcastId).noTelegram = row._count._all;
     }
     return counts;
   }
@@ -461,7 +484,145 @@ export class BroadcastService {
   public async updateStatus(broadcastId: string, status: BroadcastStatus): Promise<void> {
     await this.prismaService.broadcast.update({
       where: { id: broadcastId },
-      data: { status },
+      // Leaving PROCESSING ends a pause too (D4): a cancelled broadcast that
+      // was paused must not read as "paused" for ever.
+      data: { status, ...(status !== BroadcastStatus.PROCESSING ? { pausedAt: null } : {}) },
+    });
+  }
+
+  // ── PAUSE / RESUME (D4) ───────────────────────────────────────────────────
+  //
+  // Both transitions are ONE conditional UPDATE: the row moves only from the
+  // state the button was drawn for, so two operators pressing at once, or a
+  // pause racing the finaliser, change it at most once — the loser is told so
+  // instead of being answered with a success that did nothing. The queue side
+  // (dropping the waiting batches, enqueueing the resume) is the caller's,
+  // after the transition is won.
+
+  /**
+   * Pause a running broadcast: `pausedAt` set, only from PROCESSING and not
+   * already paused. Answers the moment it was paused.
+   */
+  public async pauseBroadcast(
+    broadcastId: string,
+    actor: CurrentAdminInterface,
+    requestMetadata: RequestMetadataInterface,
+  ): Promise<Date> {
+    const pausedAt = new Date();
+    const { count } = await this.prismaService.broadcast.updateMany({
+      where: { id: broadcastId, status: BroadcastStatus.PROCESSING, pausedAt: null },
+      data: { pausedAt },
+    });
+    if (count === 0) {
+      await this.assertExists(broadcastId);
+      throw new BadRequestException('Only a running broadcast that is not paused can be paused');
+    }
+    await this.audit(actor, requestMetadata, 'broadcast.paused', { broadcastId });
+    return pausedAt;
+  }
+
+  /** Resume a paused broadcast: `pausedAt` cleared, only from a pause of a PROCESSING one. */
+  public async resumeBroadcast(
+    broadcastId: string,
+    actor: CurrentAdminInterface,
+    requestMetadata: RequestMetadataInterface,
+  ): Promise<void> {
+    const { count } = await this.prismaService.broadcast.updateMany({
+      where: { id: broadcastId, status: BroadcastStatus.PROCESSING, pausedAt: { not: null } },
+      data: { pausedAt: null },
+    });
+    if (count === 0) {
+      await this.assertExists(broadcastId);
+      throw new BadRequestException('Only a paused broadcast can be resumed');
+    }
+    await this.audit(actor, requestMetadata, 'broadcast.resumed', { broadcastId });
+  }
+
+  /**
+   * One page of a broadcast's recipients with their outcome and the reason
+   * recorded for it (D4). `errorMessage` is what the delivery path wrote —
+   * the only place "who did not get it and why" existed, and no screen read it.
+   */
+  public async listRecipients(
+    broadcastId: string,
+    query: { readonly status?: BroadcastMessageStatus; readonly page: number; readonly limit: number },
+  ): Promise<BroadcastRecipientPageInterface> {
+    await this.assertExists(broadcastId);
+    const where: Prisma.BroadcastMessageWhereInput = {
+      broadcastId,
+      ...(query.status !== undefined ? { status: query.status } : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.prismaService.broadcastMessage.findMany({
+        where,
+        select: {
+          id: true,
+          userId: true,
+          status: true,
+          errorMessage: true,
+          sentAt: true,
+          telegramMessageId: true,
+        },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
+      this.prismaService.broadcastMessage.count({ where }),
+    ]);
+    // `BroadcastMessage` carries a user id and no relation, so the names come
+    // in one lookup for the page rather than one per row.
+    const users =
+      rows.length === 0
+        ? []
+        : await this.prismaService.user.findMany({
+            where: { id: { in: [...new Set(rows.map((row) => row.userId))] } },
+            select: { id: true, name: true, username: true, telegramId: true },
+          });
+    const byId = new Map(users.map((user) => [user.id, user]));
+    return {
+      items: rows.map((row) => {
+        const user = byId.get(row.userId);
+        return {
+          id: row.id,
+          userId: row.userId,
+          name: user?.name ? user.name : null,
+          username: user?.username ?? null,
+          telegramId: user?.telegramId != null ? user.telegramId.toString() : null,
+          status: row.status,
+          errorMessage: row.errorMessage,
+          sentAt: row.sentAt?.toISOString() ?? null,
+          inTelegram: row.telegramMessageId !== null,
+        };
+      }),
+      total,
+      page: query.page,
+      limit: query.limit,
+    };
+  }
+
+  private async assertExists(broadcastId: string): Promise<void> {
+    const found = await this.prismaService.broadcast.findUnique({
+      where: { id: broadcastId },
+      select: { id: true },
+    });
+    if (found === null) throw new NotFoundException('Broadcast not found');
+  }
+
+  /** One admin audit row, shaped like every other admin action's. */
+  private async audit(
+    actor: CurrentAdminInterface,
+    requestMetadata: RequestMetadataInterface,
+    action: string,
+    metadata: Record<string, unknown>,
+  ): Promise<void> {
+    await this.prismaService.adminAuditLog.create({
+      data: {
+        action,
+        ipAddress: requestMetadata.remoteAddress,
+        userAgent: requestMetadata.userAgent,
+        metadata: { requestId: requestMetadata.requestId, ...metadata } as Prisma.InputJsonObject,
+        adminUser: { connect: { id: actor.id } },
+      },
     });
   }
 
@@ -1015,6 +1176,8 @@ function payloadDtoToJson(
     text: payload?.text ?? null,
     mediaType: payload?.mediaType ?? 'none',
     mediaFileId: payload?.mediaFileId ?? null,
+    mediaUrl: payload?.mediaUrl ? payload.mediaUrl : null,
+    mediaKind: payload?.mediaKind ? payload.mediaKind : null,
     parseMode: payload?.parseMode ?? null,
     emailEnabled: payload?.emailEnabled ?? false,
     telegramChannelChatId: payload?.telegramChannelChatId ?? null,
@@ -1045,6 +1208,9 @@ function mergePayload(
   if (patch.text !== undefined) base.text = patch.text;
   if (patch.mediaType !== undefined) base.mediaType = patch.mediaType;
   if (patch.mediaFileId !== undefined) base.mediaFileId = patch.mediaFileId;
+  // '' is the form's "no upload copy": stored as null, like every other unset key.
+  if (patch.mediaUrl !== undefined) base.mediaUrl = patch.mediaUrl === '' ? null : patch.mediaUrl;
+  if (patch.mediaKind !== undefined) base.mediaKind = patch.mediaKind === '' ? null : patch.mediaKind;
   if (patch.parseMode !== undefined) base.parseMode = patch.parseMode;
   if (patch.emailEnabled !== undefined) base.emailEnabled = patch.emailEnabled;
   if (patch.telegramChannelChatId !== undefined) {
@@ -1062,11 +1228,14 @@ function mapBroadcast(
     readonly recallable: number;
     readonly delivered: number;
     readonly blocked: number;
+    readonly noTelegram: number;
   },
 ): BroadcastInterface {
   return {
     id: record.id,
     status: record.status,
+    // Absent on a row read before the column existed (hand-built in tests).
+    pausedAt: record.pausedAt?.toISOString() ?? null,
     audience: record.audience,
     audiencePlanId: record.audiencePlanId,
     audienceFilter: normalizeAudienceFilter(record.audienceFilter),
@@ -1089,6 +1258,7 @@ function mapBroadcast(
     canceledCount: counts?.canceled ?? 0,
     recallableCount: counts?.recallable ?? 0,
     blockedCount: counts?.blocked ?? 0,
+    noTelegramCount: counts?.noTelegram ?? 0,
     // ── THREE STATES, NOT TWO ─────────────────────────────────────────────
     //
     // A boolean could not say "there is a public copy and we cannot address
@@ -1142,6 +1312,8 @@ function readPayload(value: Prisma.JsonValue): BroadcastPayloadInterface {
       text: null,
       mediaType: 'none',
       mediaFileId: null,
+      mediaUrl: null,
+      mediaKind: null,
       parseMode: null,
       emailEnabled: false,
       telegramChannelChatId: null,
@@ -1155,6 +1327,16 @@ function readPayload(value: Prisma.JsonValue): BroadcastPayloadInterface {
     mediaType: readMediaType(candidate.mediaType),
     mediaFileId:
       typeof candidate.mediaFileId === 'string' ? candidate.mediaFileId : null,
+    mediaUrl:
+      typeof candidate.mediaUrl === 'string' && candidate.mediaUrl.length > 0
+        ? candidate.mediaUrl
+        : null,
+    mediaKind:
+      candidate.mediaKind === 'image' ||
+      candidate.mediaKind === 'video' ||
+      candidate.mediaKind === 'animation'
+        ? candidate.mediaKind
+        : null,
     parseMode: readParseMode(candidate.parseMode),
     emailEnabled: candidate.emailEnabled === true,
     telegramChannelChatId:

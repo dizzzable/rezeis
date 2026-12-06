@@ -83,9 +83,12 @@ export function resolveCabinetSiteUrl(): string | null {
 /**
  * A branding upload as the cabinet serves it itself — reiwa
  * `app.get('/uploads/branding/:file')`, with a disk cache that outlives a
- * panel outage — and with the same file-name rule (`isSafeBrandingFile`).
+ * panel outage — and with the same file-name rule (`isSafeBrandingFile`). A
+ * broadcast's picture (`/uploads/broadcast/<file>`, C3) is relayed by the
+ * cabinet the same way (`/uploads/broadcast/:file`), so a letter fetches it
+ * from there too.
  */
-const CABINET_SERVED_UPLOAD = /^\/uploads\/branding\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const CABINET_SERVED_UPLOAD = /^\/uploads\/(?:branding|broadcast)\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /**
  * A picture a letter embeds, as an address a mail client can fetch — or `null`

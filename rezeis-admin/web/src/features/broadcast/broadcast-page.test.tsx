@@ -125,6 +125,9 @@ describe('BroadcastPage create form validation', () => {
           text: 'Hello subscribers',
           mediaType: 'photo',
           mediaFileId: 'https://cdn.example.com/banner.jpg',
+          // A link has no panel upload copy: the server reads the link itself.
+          mediaUrl: '',
+          mediaKind: '',
           // The caption format is always sent now: HTML by default, which is
           // what the compose hint promises. Before it existed the form sent no
           // format at all and Telegram printed `<b>` as literal tags.
@@ -229,6 +232,37 @@ describe('BroadcastPage create form validation', () => {
 
     expect(await screen.findByText('(3 failed)')).toBeInTheDocument()
     expect(screen.queryByText(/still delivering/)).not.toBeInTheDocument()
+  })
+
+  it('counts recipients skipped for no Telegram apart and keeps them out of the retry (B10)', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      if (path === '/admin/broadcast/drafts') {
+        return {
+          data: [
+            {
+              id: 'broadcast-1',
+              audience: 'ALL',
+              status: 'COMPLETED',
+              successCount: 4,
+              totalCount: 9,
+              failedCount: 5,
+              blockedCount: 1,
+              noTelegramCount: 3,
+              createdAt: '2026-06-04T10:00:00.000Z',
+            },
+          ],
+        }
+      }
+      return { data: {} }
+    })
+    await loadFeatureBundle('broadcast')
+
+    renderWithProviders(<BroadcastPage />)
+
+    expect(await screen.findByText('(1 failed)')).toBeInTheDocument()
+    expect(screen.getByText('(3 without Telegram — skipped)')).toBeInTheDocument()
+    // 5 failed − 1 blocked − 3 without Telegram: one recipient a retry can still reach.
+    expect(screen.getByRole('button', { name: 'Retry for 1 undelivered' })).toBeInTheDocument()
   })
 
   it('confirms before deleting a completed broadcast draft', async () => {

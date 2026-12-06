@@ -98,6 +98,26 @@ export class BroadcastPayloadDto {
   public mediaFileId?: string;
 
   /**
+   * The panel's own copy of the uploaded file (`/uploads/broadcast/<file>`),
+   * returned by `upload-media` next to the Telegram `file_id`. It is what the
+   * cabinet feed and the letter show (C3): a `file_id` means nothing outside
+   * the bot. An empty string clears it — the form sends every key, and a file
+   * id typed by hand must not keep the picture of an earlier upload.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  @Matches(/^(?:|\/uploads\/broadcast\/[A-Za-z0-9][A-Za-z0-9._-]{0,200})$/, {
+    message: 'mediaUrl must be an /uploads/broadcast/ path returned by upload-media',
+  })
+  public mediaUrl?: string;
+
+  /** How the cabinet draws it: a picture, a GIF, or a player. Empty clears it. */
+  @IsOptional()
+  @IsIn(['', 'image', 'video', 'animation'])
+  public mediaKind?: '' | 'image' | 'video' | 'animation';
+
+  /**
    * The caption format, chosen in the compose form.
    *
    * `'HTML'` — what the form promises and offers first. `'none'` — "no
@@ -225,6 +245,26 @@ export class SendTestBroadcastDto {
   @IsString()
   @Matches(/^-?\d{1,20}$/, { message: 'telegramId must be a numeric Telegram id' })
   public telegramId?: string;
+}
+
+/** «Получатели» (D4): one page, optionally one status. */
+export class ListBroadcastRecipientsQueryDto {
+  @IsOptional()
+  @IsIn(['PENDING', 'SENT', 'FAILED', 'CANCELED'])
+  public status?: 'PENDING' | 'SENT' | 'FAILED' | 'CANCELED';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  public page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  public limit?: number;
 }
 
 export class EditBroadcastDto {

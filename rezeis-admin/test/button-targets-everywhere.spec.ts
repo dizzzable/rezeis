@@ -185,6 +185,8 @@ function notificationTemplates(written: Written, stored: Record<string, unknown>
   };
   return new AdminNotificationTemplatesController(
     new NotificationTemplatesService(prisma as never, { info: () => undefined } as never),
+    // The preview / send-test renderer (D2); these saves never reach it.
+    {} as never,
   );
 }
 

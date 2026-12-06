@@ -112,7 +112,9 @@ export class BroadcastReconcilerService {
   private async reviveStalledDeliveries(): Promise<void> {
     const cutoff = new Date(Date.now() - BroadcastReconcilerService.STALE_PROCESSING_MINUTES * 60_000);
     const stalled = await this.prismaService.broadcast.findMany({
-      where: { status: BroadcastStatus.PROCESSING, startedAt: { lt: cutoff } },
+      // A PAUSED broadcast is not stalled (D4): its PENDING rows wait for the
+      // operator's resume, and reviving it would undo the pause.
+      where: { status: BroadcastStatus.PROCESSING, startedAt: { lt: cutoff }, pausedAt: null },
       select: { id: true },
       take: 50,
     });

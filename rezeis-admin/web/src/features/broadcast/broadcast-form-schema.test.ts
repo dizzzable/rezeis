@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   createBroadcastFormSchema,
   flattenBroadcastFormErrors,
+  mediaCopyFor,
   type BroadcastFormDraft,
 } from './broadcast-form-schema'
 
@@ -52,6 +53,8 @@ describe('broadcast form schema', () => {
         text: 'Hello subscribers',
         mediaType: 'photo',
         mediaFileId: 'https://cdn.example.com/banner.jpg?version=1',
+        mediaUrl: '',
+        mediaKind: '',
         parseMode: 'none',
         emailEnabled: false,
         telegramChannelChatId: '',
@@ -79,6 +82,8 @@ describe('broadcast form schema', () => {
         text: '',
         mediaType: 'video',
         mediaFileId: 'BAACAgIAAxkBAAIB12345',
+        mediaUrl: '',
+        mediaKind: '',
         // Same rule as above: the caption format travels every time.
         parseMode: 'none',
         emailEnabled: false,
@@ -86,6 +91,43 @@ describe('broadcast form schema', () => {
         menuButton: false,
       },
     })
+  })
+
+  it('sends the upload copy with its media, and clears it with the media (C3)', () => {
+    const withCopy = createBroadcastFormSchema(messages).safeParse({
+      ...validDraft(),
+      mediaType: 'photo',
+      mediaSourceMode: 'upload',
+      mediaValue: 'AgACAgIAAxk',
+      mediaUrl: '/uploads/broadcast/abc.gif',
+      mediaKind: 'animation',
+    })
+    expect(withCopy.success).toBe(true)
+    if (!withCopy.success) return
+    expect(withCopy.data.payload.mediaUrl).toBe('/uploads/broadcast/abc.gif')
+    expect(withCopy.data.payload.mediaKind).toBe('animation')
+
+    const textOnly = createBroadcastFormSchema(messages).safeParse({
+      ...validDraft(),
+      mediaType: 'none',
+      mediaUrl: '/uploads/broadcast/abc.gif',
+      mediaKind: 'animation',
+    })
+    expect(textOnly.success).toBe(true)
+    if (!textOnly.success) return
+    expect(textOnly.data.payload.mediaUrl).toBe('')
+    expect(textOnly.data.payload.mediaKind).toBe('')
+  })
+
+  it('a copy belongs to ONE file id: typed over, it is not sent', () => {
+    const copy = { fileId: 'FILE-A', url: '/uploads/broadcast/a.png', kind: 'image' as const }
+    expect(mediaCopyFor(copy, 'photo', ' FILE-A ')).toEqual({
+      mediaUrl: '/uploads/broadcast/a.png',
+      mediaKind: 'image',
+    })
+    expect(mediaCopyFor(copy, 'photo', 'https://cdn.example.com/x.png')).toEqual({ mediaUrl: '', mediaKind: '' })
+    expect(mediaCopyFor(copy, 'none', 'FILE-A')).toEqual({ mediaUrl: '', mediaKind: '' })
+    expect(mediaCopyFor(null, 'photo', 'FILE-A')).toEqual({ mediaUrl: '', mediaKind: '' })
   })
 
   it('rejects unsupported audiences', () => {
@@ -236,6 +278,8 @@ function validDraft(): BroadcastFormDraft {
     mediaType: 'none',
     mediaSourceMode: 'upload',
     mediaValue: '',
+    mediaUrl: '',
+    mediaKind: '',
     mediaParseMode: 'none',
     emailEnabled: false,
     telegramChannelChatId: '',

@@ -7,7 +7,7 @@ import { runBullMqEnqueueWithTimeout } from '../../../common/queue/bullmq-enqueu
 import { toBullMqJobId } from '../../../common/queue/bullmq-job-id';
 import {
   BROADCAST_BATCH_SIZE,
-  BROADCAST_BLOCKED_REASON,
+  BROADCAST_TERMINAL_FAILURE_REASONS,
   BROADCAST_DELIVERY_QUEUE,
   BROADCAST_JOBS,
 } from '../broadcast.constants';
@@ -335,7 +335,9 @@ export class BroadcastQueueService {
   }
 
   /**
-   * Messages a retry could actually change — failures EXCEPT blocked bots.
+   * Messages a retry could actually change — failures EXCEPT blocked bots and
+   * recipients skipped for having no Telegram account (B10,
+   * `BROADCAST_TERMINAL_FAILURE_REASONS`).
    *
    * A recipient who has blocked the bot cannot receive this broadcast, and the
    * relay deduplicates the retry by the same event id anyway, so including them
@@ -348,7 +350,12 @@ export class BroadcastQueueService {
       where: {
         broadcastId,
         status: 'FAILED',
-        NOT: { errorMessage: BROADCAST_BLOCKED_REASON },
+        // Spelled out with the null arm: a FAILED row with no reason is
+        // retryable, and `NOT IN` alone would drop it in SQL.
+        OR: [
+          { errorMessage: null },
+          { errorMessage: { notIn: [...BROADCAST_TERMINAL_FAILURE_REASONS] } },
+        ],
       },
       select: { id: true },
       orderBy: { createdAt: 'asc' },

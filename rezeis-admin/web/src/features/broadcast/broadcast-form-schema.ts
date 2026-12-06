@@ -23,6 +23,13 @@ export interface BroadcastFormDraft {
   readonly mediaType: 'none' | 'photo' | 'video'
   readonly mediaSourceMode: 'upload' | 'url' | 'fileId'
   readonly mediaValue: string
+  /**
+   * The panel's upload copy (`/uploads/broadcast/<file>`) that belongs to
+   * `mediaValue` — what the cabinet feed and the letter show. '' when the media
+   * is a link or a hand-typed file id, or there is none.
+   */
+  readonly mediaUrl: string
+  readonly mediaKind: '' | 'image' | 'video' | 'animation'
   /** The caption format: `HTML` or `none` (see `BROADCAST_PARSE_MODES`). */
   readonly mediaParseMode: 'HTML' | 'none'
   readonly emailEnabled: boolean
@@ -39,6 +46,8 @@ export interface BroadcastCreateRequest {
     readonly text?: string
     readonly mediaType: 'none' | 'photo' | 'video'
     readonly mediaFileId?: string
+    readonly mediaUrl?: string
+    readonly mediaKind?: '' | 'image' | 'video' | 'animation'
     readonly parseMode?: 'HTML' | 'none'
     readonly emailEnabled?: boolean
     readonly telegramChannelChatId?: string
@@ -85,6 +94,8 @@ export function createBroadcastFormSchema(messages: BroadcastFormValidationMessa
       mediaType: z.enum(BROADCAST_MEDIA_TYPES, { error: messages.mediaTypeInvalid }),
       mediaSourceMode: z.enum(BROADCAST_MEDIA_SOURCE_MODES),
       mediaValue: z.string().trim().max(256, messages.mediaTooLong),
+      mediaUrl: z.string().trim().max(256),
+      mediaKind: z.enum(['', 'image', 'video', 'animation']),
       mediaParseMode: z.enum(BROADCAST_PARSE_MODES),
       emailEnabled: z.boolean(),
       telegramChannelChatId: z.string().trim().max(64),
@@ -168,6 +179,10 @@ export function createBroadcastFormSchema(messages: BroadcastFormValidationMessa
         title,
         text,
         mediaFileId: values.mediaType !== 'none' ? mediaValue : '',
+        // Cleared with the media, like the file id: a stale copy would put an
+        // earlier picture into the feed and the letter.
+        mediaUrl: values.mediaType !== 'none' ? values.mediaUrl.trim() : '',
+        mediaKind: values.mediaType !== 'none' && values.mediaUrl.trim().length > 0 ? values.mediaKind : '',
         // Sent every time, like every other key: an absent mode leaves the
         // stored value, and the operator's choice must win over it.
         parseMode: values.mediaParseMode,
@@ -183,6 +198,30 @@ export function createBroadcastFormSchema(messages: BroadcastFormValidationMessa
         payload,
       }
     })
+}
+
+/**
+ * The upload copy that belongs to ONE file id. Kept apart from `uploaded`
+ * (which only lives for the dialog's upload preview) so a reopened draft keeps
+ * its copy, and compared with the file id on save so a link or an id typed
+ * over it never carries the earlier picture into the feed.
+ */
+export interface MediaCopy {
+  readonly fileId: string
+  readonly url: string
+  readonly kind: 'image' | 'video' | 'animation'
+}
+
+/** The copy's url and kind when it still belongs to the media in the form. */
+export function mediaCopyFor(
+  copy: MediaCopy | null,
+  mediaType: 'none' | 'photo' | 'video',
+  mediaValue: string,
+): { readonly mediaUrl: string; readonly mediaKind: '' | 'image' | 'video' | 'animation' } {
+  if (copy === null || mediaType === 'none' || copy.fileId !== mediaValue.trim()) {
+    return { mediaUrl: '', mediaKind: '' }
+  }
+  return { mediaUrl: copy.url, mediaKind: copy.kind }
 }
 
 export function flattenBroadcastFormErrors(error: z.ZodError): Record<string, string> {

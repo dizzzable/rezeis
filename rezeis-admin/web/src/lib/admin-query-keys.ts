@@ -17,6 +17,8 @@ export const adminQueryKeys = {
     all: ['admin', 'broadcast'] as const,
     audienceCount: (audience: string) => ['admin', 'broadcast', 'audience-count', audience] as const,
     detail: (id: string) => ['admin', 'broadcast', 'detail', id] as const,
+    recipients: (id: string, status: string, page: number) =>
+      ['admin', 'broadcast', 'recipients', id, status, page] as const,
   },
   dashboard: {
     all: ['admin', 'dashboard'] as const,

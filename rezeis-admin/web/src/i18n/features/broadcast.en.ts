@@ -10,6 +10,36 @@ export const en = {
     title: 'Broadcasts',
     subtitle: 'Mass messaging to users via Telegram bot',
     newButton: 'New broadcast',
+    pauseBroadcast: 'Pause',
+    resumeBroadcast: 'Resume sending',
+    pausedBadge: 'Paused',
+    showRecipients: 'Recipients',
+    recipients: {
+      title: 'Broadcast recipients',
+      description: 'Who it reached, who it did not, and why — per recipient.',
+      filter: 'Status',
+      total: 'Total: {{count}}',
+      empty: 'No recipients with this status',
+      loadFailed: 'Could not load the recipients',
+      prev: 'Back',
+      next: 'Next',
+      pageOf: '{{page}} of {{pages}}',
+      columns: { recipient: 'Recipient', status: 'Status', reason: 'Reason', sentAt: 'When' },
+      statuses: {
+        ALL: 'All',
+        SENT: 'Delivered',
+        FAILED: 'Not delivered',
+        PENDING: 'Pending',
+        CANCELED: 'Cancelled / recalled',
+      },
+      reasons: {
+        blocked: 'Blocked the bot',
+        noTelegram: 'No Telegram — the media exists only there, skipped',
+        feedOnly: 'No Telegram — delivered to the cabinet feed',
+        optedOut: 'Turned broadcasts off — cabinet feed only',
+        telegramSkipped: 'Telegram not sent ({{detail}}), delivered to the cabinet feed',
+      },
+    },
     refreshBroadcasts: 'Refresh broadcasts',
     empty: 'No broadcasts yet',
     editDraft: 'Edit draft',
@@ -45,6 +75,8 @@ export const en = {
     canceledCount_other: '{{count}} cancelled',
     blockedCount_one: '{{count}} blocked the bot',
     blockedCount_other: '{{count}} blocked the bot',
+    noTelegramCount_one: '{{count}} without Telegram — skipped',
+    noTelegramCount_other: '{{count}} without Telegram — skipped',
     pendingCount_one: '{{count}} still delivering',
     pendingCount_other: '{{count}} still delivering',
     failedCount_one: '{{count}} failed',
@@ -156,8 +188,8 @@ export const en = {
       telegramChannel: 'Post to a Telegram channel/group',
       telegramChannelPlaceholder: 'e.g. -1001234567890 or @my_channel',
       telegramChannelHint: 'The bot must already be a member of the channel/group. Posted once, separate from the per-user broadcast.',
-      telegramOnlyHint:
-        'Media and buttons reach only the recipients whose message goes through Telegram. The cabinet feed and the email carry the title and the text alone.',
+      mediaReachHint:
+        'An uploaded photo, GIF or video, or a direct link to the file, reaches the cabinet feed and the email too (as a picture or a «Watch» link). Media given as a Telegram file_id goes to Telegram only: recipients without Telegram are then skipped and not retried. The promo button is everywhere; «Main menu» is Telegram only.',
     },
     statuses: {
       DRAFT: 'Draft',
@@ -170,6 +202,10 @@ export const en = {
     },
     toast: {
       created: 'Broadcast started',
+      paused: 'Broadcast paused. The batch already being sent will finish.',
+      pauseFailed: 'Could not pause the broadcast',
+      resumed: 'Sending resumed from the recipients not reached yet',
+      resumeFailed: 'Could not resume the broadcast',
       draftSaved: 'Draft saved',
       recallStarted: 'Recall queued — messages are being removed from chats and from the cabinet feed',
       recallChannelFailed:
@@ -198,7 +234,9 @@ export const en = {
     },
     edit: {
       title: 'Edit broadcast',
-      description: 'Change the text of an already-sent broadcast. The cabinet feed is updated and Telegram messages are edited (when within the 48h window).',
+      description: 'Change the text of an already-sent broadcast. The text is updated in the cabinet feed and in Telegram messages (while they are within the 48h window).',
+      onlyText:
+        'Only the text changes. The title, the photo or video and the buttons stay as they went out: the cabinet feed and Telegram keep the old title and media. Letters already sent do not change.',
       hint: 'HTML markup is supported, same as when creating.',
       save: 'Save changes',
       saved: 'Broadcast updated',

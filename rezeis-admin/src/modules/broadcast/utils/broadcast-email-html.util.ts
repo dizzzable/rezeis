@@ -203,6 +203,12 @@ export function renderBroadcastEmailHtml(
    * `List-Unsubscribe` header.
    */
   unsubscribeUrl?: string | null,
+  /**
+   * The broadcast's picture and link buttons, ALREADY absolute (C3). Built by
+   * the panel from its own upload copy and the relay's button list, never from
+   * operator HTML, so like the emoji pictures they bypass the allow-list.
+   */
+  extras?: BroadcastEmailExtras,
 ): string {
   const trimmedTitle = title?.trim() ?? '';
   // ── NO COLOURS OF ITS OWN ─────────────────────────────────────────────
@@ -233,7 +239,7 @@ export function renderBroadcastEmailHtml(
         `<a href="${escapeAttribute(unsubscribeUrl)}" target="_blank" rel="noopener noreferrer" style="color:#6b7280;">` +
         'Отписаться от рассылок · Unsubscribe from broadcasts</a></p>'
       : '';
-  return `${headingHtml}<div style="font-size:15px;line-height:1.6;">${bodyHtml}</div>${unsubscribeHtml}`;
+  return `${headingHtml}${renderEmailMedia(extras)}<div style="font-size:15px;line-height:1.6;">${bodyHtml}</div>${renderEmailButtons(extras)}${unsubscribeHtml}`;
 }
 
 /**
@@ -248,6 +254,8 @@ export function renderBroadcastEmailText(
   text: string,
   /** The same signed unsubscribe address the HTML part carries. */
   unsubscribeUrl?: string | null,
+  /** The same picture and buttons as the HTML part, written out as addresses. */
+  extras?: BroadcastEmailExtras,
 ): string {
   const stripped = text
     .replace(/<tg-emoji[^>]*>([\s\S]*?)<\/tg-emoji>/gi, '$1')
@@ -258,10 +266,68 @@ export function renderBroadcastEmailText(
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&');
   const trimmedTitle = title?.trim() ?? '';
-  const body = trimmedTitle.length > 0 ? `${trimmedTitle}\n\n${stripped}` : stripped;
+  const bare = trimmedTitle.length > 0 ? `${trimmedTitle}\n\n${stripped}` : stripped;
+  const body = `${bare}${renderEmailExtrasText(extras)}`;
   // The text alternative is the copy a client shows when it refuses HTML —
   // exactly where a reader with no rendered link needs the address written out.
   return typeof unsubscribeUrl === 'string' && unsubscribeUrl.length > 0
     ? `${body}\n\nОтписаться от рассылок · Unsubscribe from broadcasts:\n${unsubscribeUrl}`
     : body;
+}
+
+/**
+ * A broadcast's media and buttons for a letter, every address absolute.
+ *
+ * A picture goes in as `<img>`. A video or a GIF does not: most mail clients
+ * play neither (a GIF in Outlook is its first frame), so they become a
+ * «Смотреть» link to the file instead of a picture that pretends to move.
+ */
+export interface BroadcastEmailExtras {
+  readonly media?: { readonly url: string; readonly kind: 'image' | 'video' | 'animation' } | null;
+  readonly buttons?: ReadonlyArray<{ readonly label: string; readonly url: string }>;
+}
+
+/** Only https addresses reach an attribute: the caller resolved them, this re-checks. */
+const isSafeExtraUrl = (url: string): boolean => /^https:\/\//i.test(url) && !hrefHasSeparator(url);
+
+function renderEmailMedia(extras: BroadcastEmailExtras | undefined): string {
+  const media = extras?.media;
+  if (media === undefined || media === null || !isSafeExtraUrl(media.url)) return '';
+  const href = escapeAttribute(media.url);
+  if (media.kind === 'image') {
+    return (
+      `<p style="margin:0 0 16px 0;"><img src="${href}" alt="" ` +
+      'style="display:block;max-width:100%;height:auto;border:0;border-radius:8px;"></p>'
+    );
+  }
+  return (
+    `<p style="margin:0 0 16px 0;"><a href="${href}" target="_blank" rel="noopener noreferrer">` +
+    '▶ Смотреть · Watch</a></p>'
+  );
+}
+
+function renderEmailButtons(extras: BroadcastEmailExtras | undefined): string {
+  const buttons = (extras?.buttons ?? []).filter((b) => isSafeExtraUrl(b.url) && b.label.trim().length > 0);
+  if (buttons.length === 0) return '';
+  const links = buttons
+    .map(
+      (b) =>
+        `<a href="${escapeAttribute(b.url)}" target="_blank" rel="noopener noreferrer" ` +
+        'style="display:inline-block;margin:0 8px 8px 0;padding:10px 16px;border-radius:8px;' +
+        `border:1px solid currentColor;text-decoration:none;">${escapeHtml(b.label.trim())}</a>`,
+    )
+    .join('');
+  return `<p style="margin:20px 0 0 0;">${links}</p>`;
+}
+
+function renderEmailExtrasText(extras: BroadcastEmailExtras | undefined): string {
+  const lines: string[] = [];
+  const media = extras?.media;
+  if (media !== undefined && media !== null && isSafeExtraUrl(media.url)) {
+    lines.push(media.kind === 'image' ? media.url : `Смотреть · Watch: ${media.url}`);
+  }
+  for (const b of extras?.buttons ?? []) {
+    if (isSafeExtraUrl(b.url) && b.label.trim().length > 0) lines.push(`${b.label.trim()}: ${b.url}`);
+  }
+  return lines.length === 0 ? '' : `\n\n${lines.join('\n')}`;
 }

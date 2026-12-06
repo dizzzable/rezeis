@@ -33,7 +33,7 @@ const ALLOWED_IMAGE_TYPES = new Set([
 ]);
 const ALLOWED_VIDEO_TYPES = new Set(['video/mp4', 'video/webm', 'video/quicktime', 'video/ogg']);
 
-const EXT_BY_MIME = {
+export const EXT_BY_MIME = {
   'image/png': '.png',
   'image/jpeg': '.jpg',
   'image/webp': '.webp',
@@ -45,7 +45,7 @@ const EXT_BY_MIME = {
   'video/ogg': '.ogv',
 } as const;
 
-type SupportedMediaMime = keyof typeof EXT_BY_MIME;
+export type SupportedMediaMime = keyof typeof EXT_BY_MIME;
 
 /**
  * FaqMediaUploadService
@@ -212,8 +212,12 @@ const MP4_BRANDS = new Set([
   'F4V ',
 ]);
 
-/** Detect the supported format from the file header instead of trusting Multer. */
-function detectMediaMimeType(buffer: Buffer): SupportedMediaMime | null {
+/**
+ * Detect the supported format from the file header instead of trusting Multer.
+ * Exported for the broadcast upload, which keeps a copy of the file under the
+ * same rules (`broadcast-media-upload.service.ts`).
+ */
+export function detectMediaMimeType(buffer: Buffer): SupportedMediaMime | null {
   if (startsWith(buffer, PNG_SIGNATURE)) return 'image/png';
   if (startsWith(buffer, JPEG_SIGNATURE)) return 'image/jpeg';
 

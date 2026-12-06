@@ -1,4 +1,4 @@
-import { BroadcastAudience, BroadcastStatus } from '@prisma/client';
+import { BroadcastAudience, BroadcastMessageStatus, BroadcastStatus } from '@prisma/client';
 
 import type { ConnectAudienceHealthView } from '../../connect-audience/services/connect-audience.service';
 import type { BroadcastAudienceFilter } from '../utils/broadcast-audience.util';
@@ -8,6 +8,9 @@ export interface BroadcastPayloadInterface {
   readonly text: string | null;
   readonly mediaType: 'none' | 'photo' | 'video';
   readonly mediaFileId: string | null;
+  /** The panel's upload copy the cabinet feed and the letter show (C3); null when none. */
+  readonly mediaUrl: string | null;
+  readonly mediaKind: 'image' | 'video' | 'animation' | null;
   readonly parseMode: 'HTML' | 'MarkdownV2' | null;
   /** Additive channel: also email recipients who have an email. */
   readonly emailEnabled: boolean;
@@ -17,9 +20,36 @@ export interface BroadcastPayloadInterface {
   readonly menuButton: boolean;
 }
 
+/** One recipient of a broadcast, as the «Получатели» view shows it (D4). */
+export interface BroadcastRecipientInterface {
+  readonly id: string;
+  readonly userId: string;
+  readonly name: string | null;
+  readonly username: string | null;
+  readonly telegramId: string | null;
+  readonly status: BroadcastMessageStatus;
+  /** The reason the delivery path recorded (a failure, a skip, an opt-out); null for a clean send. */
+  readonly errorMessage: string | null;
+  readonly sentAt: string | null;
+  /** Whether a Telegram message exists for it (what edit and recall can reach). */
+  readonly inTelegram: boolean;
+}
+
+export interface BroadcastRecipientPageInterface {
+  readonly items: readonly BroadcastRecipientInterface[];
+  readonly total: number;
+  readonly page: number;
+  readonly limit: number;
+}
+
 export interface BroadcastInterface {
   readonly id: string;
   readonly status: BroadcastStatus;
+  /**
+   * When an operator paused this PROCESSING broadcast (D4); null when it is
+   * not paused. The status stays PROCESSING while paused.
+   */
+  readonly pausedAt: string | null;
   readonly audience: BroadcastAudience;
   readonly audiencePlanId: string | null;
   /** Structured multi-select filter; supersedes `audience` when non-null. */
@@ -78,6 +108,12 @@ export interface BroadcastInterface {
    * could never change the number.
    */
   readonly blockedCount: number;
+  /**
+   * Recipients skipped for having no Telegram account when the media could
+   * reach them nowhere else (B10). Like `blockedCount`: part of
+   * `failedCount`, terminal, and left out of "retry failed".
+   */
+  readonly noTelegramCount: number;
   /**
    * Recipients already delivered to, counted live.
    *

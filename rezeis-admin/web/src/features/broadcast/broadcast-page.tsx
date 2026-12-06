@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
-import { Plus, Megaphone, Send, XCircle, Trash2, Loader2, RefreshCw, RotateCcw, Upload, FileImage, FileVideo, X, Pencil, Clock, FlaskConical, Users, Undo2 } from 'lucide-react'
+import { Plus, Megaphone, Send, XCircle, Trash2, Loader2, RefreshCw, RotateCcw, Upload, FileImage, FileVideo, X, Pencil, Clock, FlaskConical, Users, Undo2, Pause, Play, ListChecks } from 'lucide-react'
 import { useForm, type FieldErrors, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { toast } from 'sonner'
@@ -40,10 +40,13 @@ import { DatePicker } from '@/components/ui/date-picker'
 import { FadeIn } from '@/lib/motion'
 import {
   createBroadcastFormSchema,
+  mediaCopyFor,
   type BroadcastCreateRequest,
   type BroadcastFormDraft,
   type BroadcastFormValidationMessages,
+  type MediaCopy,
 } from './broadcast-form-schema'
+import { BroadcastRecipientsDialog } from './broadcast-recipients-dialog'
 import {
   CONNECT_BUCKETS,
   CONNECT_HELP_BROADCAST_COPY,
@@ -288,12 +291,17 @@ function stillStandingOf(row: {
  * broadcast until they unblock it, and the relay deduplicates the retry by the
  * same event id, so pressing the button never moved the number. Counting them
  * together made "retry failed" look broken on every mature audience.
+ *
+ * Nor is a recipient skipped for having no Telegram account when the media
+ * could reach them nowhere else (B10, `noTelegramCount`): there is no chat to
+ * retry into.
  */
 function realFailuresOf(row: {
   readonly failedCount: number
   readonly blockedCount?: number
+  readonly noTelegramCount?: number
 }): number {
-  return Math.max(0, row.failedCount - (row.blockedCount ?? 0))
+  return Math.max(0, row.failedCount - (row.blockedCount ?? 0) - (row.noTelegramCount ?? 0))
 }
 
 function pendingOf(row: {
@@ -381,6 +389,9 @@ interface BroadcastDraftDetail {
     readonly text: string | null
     readonly mediaType: 'none' | 'photo' | 'video'
     readonly mediaFileId: string | null
+    /** The panel's upload copy (C3); absent from an older panel. */
+    readonly mediaUrl?: string | null
+    readonly mediaKind?: 'image' | 'video' | 'animation' | null
     /** The caption format; `null`/absent on a draft written before the toggle. */
     readonly parseMode?: 'HTML' | 'none' | 'MarkdownV2' | null
     readonly emailEnabled: boolean
@@ -407,6 +418,8 @@ interface BroadcastRow {
   readonly channelPost?: 'none' | 'addressable' | 'unaddressable'
   /** Recipients who have blocked the bot. Absent on an older API. */
   readonly blockedCount?: number
+  /** Skipped: no Telegram account for a Telegram-only media post (B10). Absent on an older API. */
+  readonly noTelegramCount?: number
   /** Delivered so far, counted live. Absent on an older API. */
   readonly deliveredCount?: number
   /** Addresses the email leg was called for. Absent on an older API. */
@@ -418,6 +431,8 @@ interface BroadcastRow {
   /** Due time of a scheduled send; `null` for an immediate one. */
   readonly scheduledAt: string | null
   readonly createdAt: string
+  /** Set while a PROCESSING broadcast is paused (D4). Absent on an older API. */
+  readonly pausedAt?: string | null
 }
 
 export default function BroadcastPage() {
@@ -454,6 +469,11 @@ export default function BroadcastPage() {
   // when a broadcast has gone out wrong and there is no time to find out that
   // the button was never going to work.
   const canDeleteBroadcasts = useHasPermission('broadcasts', 'delete')
+  // Pause carries cancel's permission, resume carries send's (D4) — the same
+  // as the server.
+  const canPauseBroadcasts = useHasPermission('broadcasts', 'edit')
+  const canResumeBroadcasts = useHasPermission('broadcasts', 'run')
+  const [recipientsId, setRecipientsId] = useState<string | null>(null)
 
   const { data, isLoading, refetch } = useQuery<ReadonlyArray<BroadcastRow>>({
     queryKey: adminQueryKeys.broadcast.all,
@@ -471,6 +491,36 @@ export default function BroadcastPage() {
     },
     onError: (err) =>
       toast.error(getErrorMessage(err, t('broadcastPage.toast.cancelFailed'))),
+  })
+
+  // ── PAUSE / RESUME (D4) ────────────────────────────────────────────────
+  //
+  // Pause stops the worker taking new batches; the batch already in flight
+  // finishes, which is why the toast says so. Resume continues from the
+  // recipients still pending. Cancel keeps working on a paused broadcast.
+  const pauseMutation = useMutation({
+    mutationFn: (id: string) => api.post(`/admin/broadcast/${id}/pause`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: adminQueryKeys.broadcast.all })
+      toast.success(
+        t('broadcastPage.toast.paused', {
+          defaultValue: 'Рассылка на паузе. Партия, которая уже отправляется, будет доставлена до конца.',
+        }),
+      )
+    },
+    onError: (err) =>
+      toast.error(getErrorMessage(err, t('broadcastPage.toast.pauseFailed', { defaultValue: 'Не удалось поставить на паузу' }))),
+  })
+  const resumeMutation = useMutation({
+    mutationFn: (id: string) => api.post(`/admin/broadcast/${id}/resume`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: adminQueryKeys.broadcast.all })
+      toast.success(
+        t('broadcastPage.toast.resumed', { defaultValue: 'Отправка продолжена с тех, кому ещё не отправлено' }),
+      )
+    },
+    onError: (err) =>
+      toast.error(getErrorMessage(err, t('broadcastPage.toast.resumeFailed', { defaultValue: 'Не удалось продолжить отправку' }))),
   })
 
   /**
@@ -616,7 +666,13 @@ export default function BroadcastPage() {
                     <TableCell className="font-mono text-xs">{b.id}</TableCell>
                     <TableCell><Badge variant="outline">{String(t(`broadcastPage.audiences.${b.audience}`, b.audience))}</Badge></TableCell>
                     <TableCell>
-                      <Badge variant={STATUS_VARIANT[b.status] ?? 'secondary'}>{String(t(`broadcastPage.statuses.${b.status}`, b.status))}</Badge>
+                      {b.status === 'PROCESSING' && b.pausedAt ? (
+                        <Badge variant="outline" data-testid="broadcast-paused-badge">
+                          {t('broadcastPage.pausedBadge', { defaultValue: 'На паузе' })}
+                        </Badge>
+                      ) : (
+                        <Badge variant={STATUS_VARIANT[b.status] ?? 'secondary'}>{String(t(`broadcastPage.statuses.${b.status}`, b.status))}</Badge>
+                      )}
                     </TableCell>
                     <TableCell className="tabular-nums text-sm">
                       {/*
@@ -642,6 +698,14 @@ export default function BroadcastPage() {
                       {(b.blockedCount ?? 0) > 0 && (
                         <span className="text-muted-foreground ml-1">
                           ({t('broadcastPage.blockedCount', { count: b.blockedCount ?? 0 })})
+                        </span>
+                      )}
+                      {(b.noTelegramCount ?? 0) > 0 && (
+                        <span className="text-muted-foreground ml-1" data-testid="broadcast-no-telegram">
+                          ({t('broadcastPage.noTelegramCount', {
+                            count: b.noTelegramCount ?? 0,
+                            defaultValue: '{{count}} без Telegram — пропущены',
+                          })})
                         </span>
                       )}
                       {/*
@@ -695,6 +759,32 @@ export default function BroadcastPage() {
                             title={t('broadcastPage.editDraft')}
                             onClick={() => setEditDraftId(b.id)}>
                             <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                        {canPauseBroadcasts && b.status === 'PROCESSING' && !b.pausedAt && (
+                          <Button size="icon" variant="ghost" className="h-7 w-7 text-muted-foreground"
+                            aria-label={t('broadcastPage.pauseBroadcast', { defaultValue: 'Поставить на паузу' })}
+                            title={t('broadcastPage.pauseBroadcast', { defaultValue: 'Поставить на паузу' })}
+                            disabled={pauseMutation.isPending}
+                            onClick={() => pauseMutation.mutate(b.id)}>
+                            <Pause className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                        {canResumeBroadcasts && b.status === 'PROCESSING' && !!b.pausedAt && (
+                          <Button size="icon" variant="ghost" className="h-7 w-7 text-muted-foreground"
+                            aria-label={t('broadcastPage.resumeBroadcast', { defaultValue: 'Продолжить отправку' })}
+                            title={t('broadcastPage.resumeBroadcast', { defaultValue: 'Продолжить отправку' })}
+                            disabled={resumeMutation.isPending}
+                            onClick={() => resumeMutation.mutate(b.id)}>
+                            <Play className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                        {!['DRAFT', 'SCHEDULED'].includes(b.status) && (
+                          <Button size="icon" variant="ghost" className="h-7 w-7 text-muted-foreground"
+                            aria-label={t('broadcastPage.showRecipients', { defaultValue: 'Получатели' })}
+                            title={t('broadcastPage.showRecipients', { defaultValue: 'Получатели' })}
+                            onClick={() => setRecipientsId(b.id)}>
+                            <ListChecks className="h-3.5 w-3.5" />
                           </Button>
                         )}
                         {['PROCESSING', 'SCHEDULED'].includes(b.status) && (
@@ -822,6 +912,8 @@ export default function BroadcastPage() {
         </CardContent>
       </Card>
 
+      <BroadcastRecipientsDialog broadcastId={recipientsId} onClose={() => setRecipientsId(null)} />
+
       {/* Create Dialog */}
       <Dialog open={createOpen} onOpenChange={(open) => (open ? setShowCreate(true) : closeCreate())}>
         <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
@@ -881,6 +973,9 @@ interface UploadedMedia {
   readonly fileName: string
   readonly mimeType: string
   readonly sizeBytes: number
+  /** The panel's own copy for the feed and the letter; null/absent when none was kept. */
+  readonly mediaUrl?: string | null
+  readonly mediaKind?: 'image' | 'video' | 'animation'
 }
 
 /**
@@ -928,6 +1023,8 @@ function CreateBroadcastForm({
       mediaType: 'none',
       mediaSourceMode: 'upload',
       mediaValue: '',
+      mediaUrl: '',
+      mediaKind: '',
       mediaParseMode: 'HTML',
       emailEnabled: false,
       telegramChannelChatId: '',
@@ -1015,6 +1112,7 @@ function CreateBroadcastForm({
   // every post); a draft keeps what it was saved with.
   const [menuButton, setMenuButton] = useState(true)
   const [uploaded, setUploaded] = useState<UploadedMedia | null>(null)
+  const [mediaCopy, setMediaCopy] = useState<MediaCopy | null>(null)
   // The raw selected file, kept only for the local inline preview (the actual
   // send uses the Telegram file_id returned by the upload endpoint).
   const [previewFile, setPreviewFile] = useState<File | null>(null)
@@ -1055,6 +1153,14 @@ function CreateBroadcastForm({
     if (editing.payload.mediaFileId !== null) {
       setMediaSourceMode('fileId')
       setMediaValue(editing.payload.mediaFileId)
+      const copyUrl = editing.payload.mediaUrl ?? null
+      if (copyUrl !== null && copyUrl.length > 0) {
+        setMediaCopy({
+          fileId: editing.payload.mediaFileId,
+          url: copyUrl,
+          kind: editing.payload.mediaKind ?? (editing.payload.mediaType === 'video' ? 'video' : 'image'),
+        })
+      }
     }
     setEmailEnabled(editing.payload.emailEnabled)
     setTelegramChannelChatId(editing.payload.telegramChannelChatId ?? '')
@@ -1144,6 +1250,15 @@ function CreateBroadcastForm({
       setUploaded(data)
       setMediaType(data.mediaType)
       setMediaValue(data.fileId)
+      setMediaCopy(
+        typeof data.mediaUrl === 'string' && data.mediaUrl.length > 0
+          ? {
+              fileId: data.fileId,
+              url: data.mediaUrl,
+              kind: data.mediaKind ?? (data.mediaType === 'video' ? 'video' : 'image'),
+            }
+          : null,
+      )
       toast.success(t('broadcastPage.upload.success'))
     },
     onError: (err: { response?: { data?: { message?: string } } }) => {
@@ -1179,6 +1294,7 @@ function CreateBroadcastForm({
 
   function clearUpload(): void {
     setUploaded(null)
+    setMediaCopy(null)
     setPreviewFile(null)
     setMediaValue('')
     if (fileInputRef.current) fileInputRef.current.value = ''
@@ -1358,6 +1474,7 @@ function CreateBroadcastForm({
       mediaType,
       mediaSourceMode,
       mediaValue,
+      ...mediaCopyFor(mediaCopy, mediaType, mediaValue),
       mediaParseMode,
       emailEnabled,
       telegramChannelChatId,
@@ -1615,11 +1732,17 @@ function CreateBroadcastForm({
           <p className="text-xs text-muted-foreground">{t('broadcastPage.channels.telegramChannelHint')}</p>
           <FieldError message={formErrors.telegramChannelChatId} />
         </div>
-        {/* Media rides Telegram only: the cabinet feed row and the letter carry
-            the title and the text, with no image and no buttons. Said here, on
+        {/* Where the media and the buttons go (C3). An UPLOADED file or an
+            https link reaches the cabinet feed (picture, GIF, player) and the
+            letter (picture, or a «Смотреть» link); a hand-typed file id means
+            nothing outside the bot. Link buttons (the promo) go everywhere;
+            «Главное меню» is a chat button and stays in Telegram. Said here, on
             the screen where the operator chooses them. */}
         <p className="text-xs text-muted-foreground">
-          {t('broadcastPage.channels.telegramOnlyHint')}
+          {t('broadcastPage.channels.mediaReachHint', {
+            defaultValue:
+              'Загруженное фото, GIF или видео и прямая ссылка на файл попадут и в ленту кабинета, и в письмо (картинкой или ссылкой «Смотреть»). Медиа, указанное как Telegram file_id, уходит только в Telegram: получатели без Telegram тогда пропускаются и в повтор не попадают. Кнопка промокода есть везде, «Главное меню» — только в Telegram.',
+          })}
         </p>
       </div>
 
@@ -2228,6 +2351,15 @@ function EditBroadcastForm({ broadcastId, onClose }: { broadcastId: string; onCl
           </EmojiFieldOverlay>
         )}
         <p className="text-xs text-muted-foreground">{t('broadcastPage.edit.hint')}</p>
+        {/* B12: the dialog promised an edit of "the broadcast", and the server
+            rewrites one key — the text (`EditBroadcastDto` = text + parse
+            mode; the feed row gets `jsonb_set(..., '{text}')`). Said here,
+            before the operator expects a new title or picture to appear. */}
+        <p className="text-xs text-amber-600 dark:text-amber-500" data-testid="broadcast-edit-only-text">
+          {t('broadcastPage.edit.onlyText', {
+            defaultValue: 'Меняется только текст. Заголовок, фото или видео и кнопки останутся такими, какими ушли: в ленте кабинета и в Telegram — прежний заголовок и прежнее медиа. Уже отправленные письма не изменятся.',
+          })}
+        </p>
         {/*
           A LOSS THE PANEL CANNOT PREVENT, SO IT SAYS SO.
 
