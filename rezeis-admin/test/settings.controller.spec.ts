@@ -261,6 +261,7 @@ describe('SettingsController', () => {
       pwaIconUrl: null,
       brandLogo: { size: 1, fill: 0.58, frame: 'glass', radius: 30, glow: 1 },
       adminPwaIconUrl: null,
+      adminLogoUrl: null,
       adminPanelName: null,
       primary: '#ffffff',
       primaryFg: '#000000',
