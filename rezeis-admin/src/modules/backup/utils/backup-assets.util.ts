@@ -239,7 +239,8 @@ async function assertOnlyPlainMembers(archivePath: string, runTar: TarRunner): P
   }
   for (const line of parseTarListing(result.stdout)) {
     const entry = VERBOSE_ENTRY.exec(line);
-    if (entry === null) continue;
+    // A line we cannot read the type of is refused, not skipped: fail closed.
+    if (entry === null) throw new UnsafeAssetsArchiveError(line);
     const type = entry[1];
     if (type !== '-' && type !== 'd') throw new UnsafeAssetsArchiveError(line);
   }
