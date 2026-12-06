@@ -771,7 +771,29 @@ async function waitForHttp(url: string, what: string, timeoutMs: number): Promis
  * be started after the panel has minted one — which is why the stack comes up
  * in two halves.
  */
-async function bootstrapCabinetToken(stack: Stack): Promise<string> {
+/** The first panel release whose API-token issuance asks for the admin's password (`panel.api-token-step-up` in e2e-runner.ts). */
+const TOKEN_STEP_UP_SINCE = '0.9.7.85';
+
+/**
+ * Whether this panel wants `confirmPassword` when a token is issued. A numeric
+ * release version is compared with the release that introduced it — an older
+ * panel's DTO forbids the field (400) — and anything else (an unreleased `:main`,
+ * a local build such as `0.9.7.84-local`, a version that could not be read) is
+ * the current panel. Same rule as the runner's pair table.
+ */
+function panelWantsTokenStepUp(panelVersion: string | null): boolean {
+  const version = (panelVersion ?? '').trim().replace(/^v/i, '');
+  if (!/^\d+(\.\d+)+$/.test(version)) return true;
+  const left = version.split('.').map(Number);
+  const right = TOKEN_STEP_UP_SINCE.split('.').map(Number);
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const difference = (left[i] ?? 0) - (right[i] ?? 0);
+    if (difference !== 0) return difference > 0;
+  }
+  return true;
+}
+
+async function bootstrapCabinetToken(stack: Stack, panelVersion: string | null): Promise<string> {
   const api = `${stack.adminBase}/api`;
   const status = expect(await http('GET', `${api}/admin/auth/status`), 200, 'GET /admin/auth/status');
   const credentials = { username: BOOTSTRAP_LOGIN, password: BOOTSTRAP_PASSWORD };
@@ -799,8 +821,14 @@ async function bootstrapCabinetToken(stack: Stack): Promise<string> {
     await http('DELETE', `${api}/admin/api-tokens/${old.id}`, undefined, auth);
   }
   const created = expect(
-    // @RequireStepUp(): the first admin has no 2FA, so the proof is their password.
-    await http('POST', `${api}/admin/api-tokens`, { name: CABINET_TOKEN_NAME, confirmPassword: BOOTSTRAP_PASSWORD }, auth),
+    // @RequireStepUp() on a panel that has it: the first admin has no 2FA, so the proof
+    // is their password. An older panel forbids the field, so it is not sent there.
+    await http(
+      'POST',
+      `${api}/admin/api-tokens`,
+      panelWantsTokenStepUp(panelVersion) ? { name: CABINET_TOKEN_NAME, confirmPassword: BOOTSTRAP_PASSWORD } : { name: CABINET_TOKEN_NAME },
+      auth,
+    ),
     201,
     'POST /admin/api-tokens',
   );
@@ -1022,7 +1050,7 @@ async function main(): Promise<number> {
       say(green(`  panel up · version ${versions.panel ?? 'unknown'} · health ${String(health.status)}`));
     });
 
-    current.cabinetToken = await stage('First admin + cabinet token', () => bootstrapCabinetToken(current));
+    current.cabinetToken = await stage('First admin + cabinet token', () => bootstrapCabinetToken(current, versions.panel));
 
     await stage('Cabinet', async () => {
       // --no-deps: the panel and the redis are up already and must not be

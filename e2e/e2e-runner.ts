@@ -258,9 +258,7 @@ async function scenarioApiToken(ctx: ScenarioContext): Promise<string> {
   assert(leaking.length === 0, `GET /admin/api-tokens exposes ${leaking.length} token value(s)`);
   const created = await ctx.admin.post<{ id: string; token: string }>(
     '/admin/api-tokens',
-    // Issuing a token is behind @RequireStepUp(): the admin has no 2FA here, so the
-    // proof is their current password, sent in the body as `confirmPassword`.
-    { name: 'reiwa-e2e', confirmPassword: BOOTSTRAP_PASSWORD },
+    tokenIssueBody(ctx, 'reiwa-e2e'),
     { headers: auth },
   );
   expectStatus(created, 201, 'POST /admin/api-tokens');
@@ -969,6 +967,13 @@ const PAIR_FEATURES = {
   'panel.knows-cashera-autopay-id': { half: 'panel', since: '0.9.7.82' },
   /** The cabinet declares {@link CASHERA_AUTOPAY_CAPABILITY_IDS} on every internal call. */
   'cabinet.declares-cashera-autopay-id': { half: 'cabinet', since: '0.9.7.64' },
+  /**
+   * Issuing an API token (`POST /admin/api-tokens`) is behind `@RequireStepUp()`:
+   * the panel wants the admin's current password as `confirmPassword`. An older
+   * panel has no step-up and its DTO FORBIDS unknown properties, so sending the
+   * field to it is a 400 — it is sent only where the table says the panel asks.
+   */
+  'panel.api-token-step-up': { half: 'panel', since: '0.9.7.85' },
 } as const satisfies Record<string, { readonly half: Half; readonly since: string }>;
 
 type PairFeature = keyof typeof PAIR_FEATURES;
@@ -1060,6 +1065,17 @@ function pairHas(pair: PairInfo, feature: PairFeature): boolean {
   if (effective === 'next') return true;
   if (since === 'next') return false;
   return compareVersions(effective, since) >= 0;
+}
+
+/**
+ * The body of `POST /admin/api-tokens` for THIS panel: the step-up proof (the
+ * admin has no 2FA here, so their current password as `confirmPassword`) only
+ * where the pair table says the panel asks for it. A pair that could not be read
+ * is treated as a current panel.
+ */
+function tokenIssueBody(ctx: ScenarioContext, name: string): Record<string, string> {
+  const steppedUp = ctx.pair === null || pairHas(ctx.pair, 'panel.api-token-step-up');
+  return steppedUp ? { name, confirmPassword: BOOTSTRAP_PASSWORD } : { name };
 }
 
 /**
@@ -1352,7 +1368,7 @@ async function directToken(ctx: ScenarioContext): Promise<string> {
   if (ctx.directToken !== null) return ctx.directToken;
   const created = await ctx.admin.post<{ token: string }>(
     '/admin/api-tokens',
-    { name: 'e2e-direct', confirmPassword: BOOTSTRAP_PASSWORD },
+    tokenIssueBody(ctx, 'e2e-direct'),
     { headers: { Authorization: `Bearer ${ctx.bearerToken}` } },
   );
   expectStatus(created, 201, 'POST /admin/api-tokens (e2e-direct)');
