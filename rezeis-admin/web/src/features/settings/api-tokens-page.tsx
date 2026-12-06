@@ -26,7 +26,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useHasPermission } from '@/features/rbac'
-import { StepUpField, useStepUpFactor } from '@/features/auth/step-up-field'
+import { StepUpField, stepUpRefusalMessage, useStepUpFactor } from '@/features/auth/step-up-field'
 import { settingsApi } from '@/features/settings/settings-api'
 import { activeLocale } from '@/lib/utils'
 
@@ -105,8 +105,8 @@ export function ApiTokensPage(): JSX.Element {
       setConfirmValue('')
       toast.success(t('settings.apiTokens.createSuccess'))
     },
-    onError: (): void => {
-      toast.error(t('settings.apiTokens.errors.create'))
+    onError: (error: unknown): void => {
+      toast.error(stepUpRefusalMessage(error, t) ?? t('settings.apiTokens.errors.create'))
     },
   })
 

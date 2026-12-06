@@ -286,6 +286,24 @@ describe('AdminSafeExceptionFilter', () => {
    * nothing, the password prompt never rendered, and 2FA could not be switched
    * on by anybody. Every layer was individually right; the seam was not tested.
    */
+  it('forwards the code and the factor of a wrong step-up credential, so the SPA can name it', () => {
+    for (const factor of ['password', 'totp'] as const) {
+      const captured = runFilter(
+        new UnauthorizedException({
+          statusCode: 401,
+          code: 'reauth_failed',
+          factor,
+          message: 'Re-authentication failed',
+        }),
+        { originalUrl: '/api/admin/api-tokens', headers: { 'x-request-id': 'request.step-up-failed' } },
+      );
+      assert.equal(captured.statusCode, 401);
+      const body = assertResponseBody(captured.body);
+      assert.equal(body.code, 'reauth_failed');
+      assert.equal(body.factor, factor);
+    }
+  });
+
   it('forwards both the code and the factor for totp_enroll_reauth_required, so 2FA can be switched on', () => {
     const captured = runFilter(
       new UnauthorizedException({

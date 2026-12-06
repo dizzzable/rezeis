@@ -131,7 +131,13 @@ describe('C3 step-up on sensitive mutations', () => {
 
       await assert.rejects(
         () => harness.service.assertConfirmed(STEP_UP_INPUT({ password: 'wrong' })),
-        (error: unknown) => error instanceof UnauthorizedException,
+        (error: unknown) => {
+          assert.ok(error instanceof UnauthorizedException);
+          const response = error.getResponse() as { code?: string; factor?: string };
+          assert.equal(response.code, 'reauth_failed');
+          assert.equal(response.factor, 'password');
+          return true;
+        },
       );
 
       assert.deepEqual(

@@ -14,7 +14,7 @@ import { formatDateTime } from '@/lib/utils'
 import { useTabSync } from '@/lib/use-tab-sync'
 import { HUB_TABS } from '@/components/layout/admin-nav-config'
 import { listRoles, roleDisplayName, type RbacRoleListItem } from '@/features/rbac'
-import { StepUpField, useStepUpFactor } from '@/features/auth/step-up-field'
+import { StepUpField, stepUpRefusalMessage, useStepUpFactor } from '@/features/auth/step-up-field'
 import { useAuth } from '@/features/auth/auth-provider'
 import { getAdminSecurityPolicy } from '@/features/two-factor/two-factor-api'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -280,7 +280,7 @@ function CreateAdminDialog({
     onError: (err: unknown) => {
       const message =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message
-      toast.error(message ?? t('adminsPage.toast.createFailed'))
+      toast.error(stepUpRefusalMessage(err, t) ?? message ?? t('adminsPage.toast.createFailed'))
     },
   })
 
@@ -517,7 +517,7 @@ function EditAdminDialog({
     onError: (err: unknown) => {
       const message =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message
-      toast.error(message ?? t('adminsPage.security.failed'))
+      toast.error(stepUpRefusalMessage(err, t) ?? message ?? t('adminsPage.security.failed'))
     },
   })
   const canManageSecurity = currentAdmin?.role === 'DEV' && currentAdmin.id !== admin.id
@@ -562,7 +562,7 @@ function EditAdminDialog({
     onError: (err: unknown) => {
       const message =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message
-      toast.error(message ?? t('adminsPage.toast.updateFailed'))
+      toast.error(stepUpRefusalMessage(err, t) ?? message ?? t('adminsPage.toast.updateFailed'))
     },
   })
 

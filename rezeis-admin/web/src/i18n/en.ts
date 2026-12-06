@@ -2507,6 +2507,8 @@ export const en = {
       totpLabel: '2FA code',
       totpHint: 'Enter a code from your authenticator app or one of your recovery codes.',
       required: 'Confirm the action first: enter your password or a 2FA code.',
+      wrongPassword: 'Wrong password',
+      wrongCode: 'Wrong 2FA code',
     },
     sessionExpiringSoon:
       'Your session ends in about {{minutes}} min. Save your work — you will have to sign in again afterwards.',

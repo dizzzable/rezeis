@@ -20,6 +20,13 @@ type LoginGuardServiceLike =
 /** The wire code the SPA branches on to raise the confirmation prompt. */
 export const STEP_UP_REQUIRED_CODE = 'reauth_required';
 
+/**
+ * The wire code of a factor that WAS supplied and was wrong. Distinct from the
+ * prompt above so the SPA can say «Неверный пароль» / «Неверный код» instead of
+ * a generic failure; carries the factor like the prompt does.
+ */
+export const STEP_UP_FAILED_CODE = 'reauth_failed';
+
 export type StepUpFactor = 'totp' | 'password';
 
 export interface StepUpCredential {
@@ -132,9 +139,12 @@ export class AdminStepUpService {
         false,
         `step_up_invalid_${factor}`,
       );
-      throw new UnauthorizedException(
-        factor === 'totp' ? 'Invalid verification code' : 'Re-authentication failed',
-      );
+      throw new UnauthorizedException({
+        statusCode: 401,
+        code: STEP_UP_FAILED_CODE,
+        factor,
+        message: factor === 'totp' ? 'Invalid verification code' : 'Re-authentication failed',
+      });
     }
 
     // A proven factor is recorded like a successful sign-in attempt: a burst of

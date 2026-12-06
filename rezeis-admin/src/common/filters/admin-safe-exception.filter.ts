@@ -286,6 +286,8 @@ export const SAFE_PRODUCT_CODES: ReadonlySet<string> = new Set<string>([
   // without a fresh factor. It carries which factor the account needs, through
   // `CODES_CARRYING_REAUTH_FACTOR` below, because only the server may choose it.
   'reauth_required',
+  // The same guard's answer to a factor that was supplied and was wrong.
+  'reauth_failed',
   // EVERY OPERATOR-FACING REFUSAL ON THE PLAN WRITE PATHS, from
   // `plans-admin.validators.ts`. They are here because the panel SPA has to
   // TRANSLATE them and the server cannot: it has no idea which language the
@@ -501,6 +503,9 @@ export const CODES_CARRYING_REAUTH_FACTOR: ReadonlySet<string> = new Set<string>
   // neighbours: the SPA cannot guess whether to ask for a password or a code,
   // and the choice is made from the account, so the factor must reach the wire.
   'reauth_required',
+  // The wrong-factor refusal says which factor was wrong («Неверный пароль» or
+  // «Неверный код»), so it carries the factor the same way.
+  'reauth_failed',
 ]);
 /**
  * And the values that field may hold. The point of a second allowlist on the

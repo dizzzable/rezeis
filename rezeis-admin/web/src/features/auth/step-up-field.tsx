@@ -1,5 +1,6 @@
 import type { JSX } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 
 import { Input } from '@/components/ui/input'
@@ -25,6 +26,22 @@ export function useStepUpFactor(): StepUpFactor {
     staleTime: 60_000,
   })
   return data?.enabled === true ? 'totp' : 'password'
+}
+
+/**
+ * The specific refusal for a step-up credential that was supplied and was wrong
+ * (`StepUpGuard` answers 401 `reauth_failed` with the factor it checked), or
+ * `null` for any other error so the caller keeps its own wording. Shared by
+ * every step-up-gated action: «Неверный пароль» / «Неверный код 2FA».
+ */
+export function stepUpRefusalMessage(error: unknown, t: TFunction): string | null {
+  const body = (error as { response?: { data?: unknown } } | null)?.response?.data
+  if (typeof body !== 'object' || body === null) return null
+  const { code, factor } = body as { code?: unknown; factor?: unknown }
+  if (code !== 'reauth_failed') return null
+  return factor === 'totp'
+    ? t('auth.stepUp.wrongCode', { defaultValue: 'Неверный код 2FA' })
+    : t('auth.stepUp.wrongPassword', { defaultValue: 'Неверный пароль' })
 }
 
 /**
