@@ -2,6 +2,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
+import { ReiwaPublicLinksModule } from '../advertising/reiwa-public-links.module';
 import { AuthModule } from '../auth/auth.module';
 import { ConnectAudienceModule } from '../connect-audience/connect-audience.module';
 import { CustomEmojiModule } from '../custom-emoji/custom-emoji.module';
@@ -34,6 +35,8 @@ import { BroadcastService } from './services/broadcast.service';
     // «Подключение VPN»: `BroadcastService` resolves its people for the preview
     // and for staging, and writes the once-marker when a broadcast is staged.
     ConnectAudienceModule,
+    // The cabinet's address, for the absolute links in a broadcast letter (C3).
+    ReiwaPublicLinksModule,
     BullModule.registerQueue({ name: BROADCAST_DELIVERY_QUEUE }),
   ],
   controllers: [AdminBroadcastController, PublicBroadcastController],

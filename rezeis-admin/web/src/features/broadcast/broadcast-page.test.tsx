@@ -125,6 +125,9 @@ describe('BroadcastPage create form validation', () => {
           text: 'Hello subscribers',
           mediaType: 'photo',
           mediaFileId: 'https://cdn.example.com/banner.jpg',
+          // A link has no panel upload copy: the server reads the link itself.
+          mediaUrl: '',
+          mediaKind: '',
           // The caption format is always sent now: HTML by default, which is
           // what the compose hint promises. Before it existed the form sent no
           // format at all and Telegram printed `<b>` as literal tags.

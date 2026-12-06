@@ -8,6 +8,9 @@ export interface BroadcastPayloadInterface {
   readonly text: string | null;
   readonly mediaType: 'none' | 'photo' | 'video';
   readonly mediaFileId: string | null;
+  /** The panel's upload copy the cabinet feed and the letter show (C3); null when none. */
+  readonly mediaUrl: string | null;
+  readonly mediaKind: 'image' | 'video' | 'animation' | null;
   readonly parseMode: 'HTML' | 'MarkdownV2' | null;
   /** Additive channel: also email recipients who have an email. */
   readonly emailEnabled: boolean;

@@ -112,6 +112,9 @@ describe('BroadcastService', () => {
           text: 'Hello subscribers',
           mediaType: 'photo',
           mediaFileId: 'telegram-file-id',
+          // C3: no upload copy on this row.
+          mediaUrl: null,
+          mediaKind: null,
           parseMode: 'HTML',
           emailEnabled: false,
           telegramChannelChatId: null,
@@ -220,6 +223,8 @@ describe('BroadcastService', () => {
             text: 'Trial notice',
             mediaType: 'video',
             mediaFileId: 'video-file-id',
+            mediaUrl: null,
+            mediaKind: null,
             // «Без разметки» is a stored choice, not an absent key.
             parseMode: 'none',
             emailEnabled: false,
@@ -237,6 +242,8 @@ describe('BroadcastService', () => {
       text: 'Trial notice',
       mediaType: 'video',
       mediaFileId: 'video-file-id',
+      mediaUrl: null,
+      mediaKind: null,
       // The API has no "none" value: a plain caption is `null`, because that is
       // what every draft written before the toggle carries.
       parseMode: null,

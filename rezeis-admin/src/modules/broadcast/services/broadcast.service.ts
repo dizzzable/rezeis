@@ -1015,6 +1015,8 @@ function payloadDtoToJson(
     text: payload?.text ?? null,
     mediaType: payload?.mediaType ?? 'none',
     mediaFileId: payload?.mediaFileId ?? null,
+    mediaUrl: payload?.mediaUrl ? payload.mediaUrl : null,
+    mediaKind: payload?.mediaKind ? payload.mediaKind : null,
     parseMode: payload?.parseMode ?? null,
     emailEnabled: payload?.emailEnabled ?? false,
     telegramChannelChatId: payload?.telegramChannelChatId ?? null,
@@ -1045,6 +1047,9 @@ function mergePayload(
   if (patch.text !== undefined) base.text = patch.text;
   if (patch.mediaType !== undefined) base.mediaType = patch.mediaType;
   if (patch.mediaFileId !== undefined) base.mediaFileId = patch.mediaFileId;
+  // '' is the form's "no upload copy": stored as null, like every other unset key.
+  if (patch.mediaUrl !== undefined) base.mediaUrl = patch.mediaUrl === '' ? null : patch.mediaUrl;
+  if (patch.mediaKind !== undefined) base.mediaKind = patch.mediaKind === '' ? null : patch.mediaKind;
   if (patch.parseMode !== undefined) base.parseMode = patch.parseMode;
   if (patch.emailEnabled !== undefined) base.emailEnabled = patch.emailEnabled;
   if (patch.telegramChannelChatId !== undefined) {
@@ -1142,6 +1147,8 @@ function readPayload(value: Prisma.JsonValue): BroadcastPayloadInterface {
       text: null,
       mediaType: 'none',
       mediaFileId: null,
+      mediaUrl: null,
+      mediaKind: null,
       parseMode: null,
       emailEnabled: false,
       telegramChannelChatId: null,
@@ -1155,6 +1162,16 @@ function readPayload(value: Prisma.JsonValue): BroadcastPayloadInterface {
     mediaType: readMediaType(candidate.mediaType),
     mediaFileId:
       typeof candidate.mediaFileId === 'string' ? candidate.mediaFileId : null,
+    mediaUrl:
+      typeof candidate.mediaUrl === 'string' && candidate.mediaUrl.length > 0
+        ? candidate.mediaUrl
+        : null,
+    mediaKind:
+      candidate.mediaKind === 'image' ||
+      candidate.mediaKind === 'video' ||
+      candidate.mediaKind === 'animation'
+        ? candidate.mediaKind
+        : null,
     parseMode: readParseMode(candidate.parseMode),
     emailEnabled: candidate.emailEnabled === true,
     telegramChannelChatId:

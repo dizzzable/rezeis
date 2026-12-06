@@ -1,4 +1,7 @@
 import { Buffer } from 'node:buffer';
+import { randomBytes } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 import {
   BadRequestException,
@@ -13,6 +16,14 @@ import { paymentsConfig } from '../../../common/config/payments.config';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { readPaymentOpsAlertSettings } from '../../../common/utils/payment-ops-alert-settings.util';
 import { SettingsService } from '../../settings/services/settings.service';
+import {
+  EXT_BY_MIME,
+  detectMediaMimeType,
+} from '../../faq/services/faq-media-upload.service';
+import {
+  BROADCAST_UPLOAD_PREFIX,
+  type BroadcastFeedMediaKind,
+} from '../utils/broadcast-rich-content.util';
 
 /**
  * Broadcast media upload — accepts a raw file buffer from the operator,
@@ -52,6 +63,14 @@ export interface UploadedMediaInterface {
   readonly fileName: string
   readonly mimeType: string
   readonly sizeBytes: number
+  /**
+   * The panel's own copy, `/uploads/broadcast/<file>` — what the cabinet feed
+   * and the letter show (C3). `null` when the copy could not be kept (a format
+   * the header check does not know, a disk error): Telegram still has the file,
+   * and the broadcast reaches the feed and the inbox as text, as it always did.
+   */
+  readonly mediaUrl: string | null
+  readonly mediaKind: BroadcastFeedMediaKind
 }
 
 interface UploadInput {
@@ -126,12 +145,41 @@ export class BroadcastMediaUploadService {
       throw new ServiceUnavailableException('Telegram response did not include a file_id')
     }
 
+    const mediaKind: BroadcastFeedMediaKind =
+      input.mediaType === 'video' ? 'video' : input.mimeType === 'image/gif' ? 'animation' : 'image'
+
     return {
       mediaType: input.mediaType,
       fileId,
       fileName: input.originalName,
       mimeType: input.mimeType,
       sizeBytes: input.buffer.length,
+      mediaUrl: await this.keepCopy(input),
+      mediaKind,
+    }
+  }
+
+  /**
+   * Keep the uploaded bytes on the panel, served under `/uploads/broadcast/`
+   * by the same static route as every other upload (`main.ts`) and relayed by
+   * the cabinet. Only after Telegram accepted the file, and only for a format
+   * the header check recognises AND that matches what the browser declared —
+   * the same rule the FAQ uploads follow, so nothing executable is ever served
+   * from the panel's origin. Best-effort: a failure costs the feed its picture,
+   * never the upload.
+   */
+  private async keepCopy(input: UploadInput): Promise<string | null> {
+    const detected = detectMediaMimeType(input.buffer)
+    if (detected === null || detected !== input.mimeType) return null
+    const fileName = `${randomBytes(16).toString('hex')}${EXT_BY_MIME[detected]}`
+    try {
+      const dir = resolveBroadcastUploadsDir()
+      await fs.mkdir(dir, { recursive: true })
+      await fs.writeFile(join(dir, fileName), input.buffer, { mode: 0o644 })
+      return `${BROADCAST_UPLOAD_PREFIX}${fileName}`
+    } catch (err) {
+      this.logger.warn(`Broadcast media copy not kept: ${(err as Error).message}`)
+      return null
     }
   }
 
@@ -210,6 +258,14 @@ export class BroadcastMediaUploadService {
     const video = result.video as { file_id?: string } | undefined
     return typeof video?.file_id === 'string' ? video.file_id : null
   }
+}
+
+/** `<ADMIN_UPLOADS_DIR or data/uploads>/broadcast` — the root `main.ts` serves as `/uploads`. */
+function resolveBroadcastUploadsDir(): string {
+  const fromEnv = process.env.ADMIN_UPLOADS_DIR
+  const root =
+    fromEnv && fromEnv.trim().length > 0 ? resolve(fromEnv) : resolve(process.cwd(), 'data', 'uploads')
+  return join(root, 'broadcast')
 }
 
 interface TelegramResponse {

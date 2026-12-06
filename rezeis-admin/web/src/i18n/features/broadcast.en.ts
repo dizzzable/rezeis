@@ -156,8 +156,8 @@ export const en = {
       telegramChannel: 'Post to a Telegram channel/group',
       telegramChannelPlaceholder: 'e.g. -1001234567890 or @my_channel',
       telegramChannelHint: 'The bot must already be a member of the channel/group. Posted once, separate from the per-user broadcast.',
-      telegramOnlyHint:
-        'Media and buttons reach only the recipients whose message goes through Telegram. The cabinet feed and the email carry the title and the text alone.',
+      mediaReachHint:
+        'An uploaded photo, GIF or video, or a direct link to the file, reaches the cabinet feed and the email too (as a picture or a «Watch» link). Media given as a Telegram file_id goes to Telegram only. The promo button is everywhere; «Main menu» is Telegram only.',
     },
     statuses: {
       DRAFT: 'Draft',

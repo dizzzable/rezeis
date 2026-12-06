@@ -40,9 +40,11 @@ import { DatePicker } from '@/components/ui/date-picker'
 import { FadeIn } from '@/lib/motion'
 import {
   createBroadcastFormSchema,
+  mediaCopyFor,
   type BroadcastCreateRequest,
   type BroadcastFormDraft,
   type BroadcastFormValidationMessages,
+  type MediaCopy,
 } from './broadcast-form-schema'
 import {
   CONNECT_BUCKETS,
@@ -381,6 +383,9 @@ interface BroadcastDraftDetail {
     readonly text: string | null
     readonly mediaType: 'none' | 'photo' | 'video'
     readonly mediaFileId: string | null
+    /** The panel's upload copy (C3); absent from an older panel. */
+    readonly mediaUrl?: string | null
+    readonly mediaKind?: 'image' | 'video' | 'animation' | null
     /** The caption format; `null`/absent on a draft written before the toggle. */
     readonly parseMode?: 'HTML' | 'none' | 'MarkdownV2' | null
     readonly emailEnabled: boolean
@@ -881,6 +886,9 @@ interface UploadedMedia {
   readonly fileName: string
   readonly mimeType: string
   readonly sizeBytes: number
+  /** The panel's own copy for the feed and the letter; null/absent when none was kept. */
+  readonly mediaUrl?: string | null
+  readonly mediaKind?: 'image' | 'video' | 'animation'
 }
 
 /**
@@ -928,6 +936,8 @@ function CreateBroadcastForm({
       mediaType: 'none',
       mediaSourceMode: 'upload',
       mediaValue: '',
+      mediaUrl: '',
+      mediaKind: '',
       mediaParseMode: 'HTML',
       emailEnabled: false,
       telegramChannelChatId: '',
@@ -1015,6 +1025,7 @@ function CreateBroadcastForm({
   // every post); a draft keeps what it was saved with.
   const [menuButton, setMenuButton] = useState(true)
   const [uploaded, setUploaded] = useState<UploadedMedia | null>(null)
+  const [mediaCopy, setMediaCopy] = useState<MediaCopy | null>(null)
   // The raw selected file, kept only for the local inline preview (the actual
   // send uses the Telegram file_id returned by the upload endpoint).
   const [previewFile, setPreviewFile] = useState<File | null>(null)
@@ -1055,6 +1066,14 @@ function CreateBroadcastForm({
     if (editing.payload.mediaFileId !== null) {
       setMediaSourceMode('fileId')
       setMediaValue(editing.payload.mediaFileId)
+      const copyUrl = editing.payload.mediaUrl ?? null
+      if (copyUrl !== null && copyUrl.length > 0) {
+        setMediaCopy({
+          fileId: editing.payload.mediaFileId,
+          url: copyUrl,
+          kind: editing.payload.mediaKind ?? (editing.payload.mediaType === 'video' ? 'video' : 'image'),
+        })
+      }
     }
     setEmailEnabled(editing.payload.emailEnabled)
     setTelegramChannelChatId(editing.payload.telegramChannelChatId ?? '')
@@ -1144,6 +1163,15 @@ function CreateBroadcastForm({
       setUploaded(data)
       setMediaType(data.mediaType)
       setMediaValue(data.fileId)
+      setMediaCopy(
+        typeof data.mediaUrl === 'string' && data.mediaUrl.length > 0
+          ? {
+              fileId: data.fileId,
+              url: data.mediaUrl,
+              kind: data.mediaKind ?? (data.mediaType === 'video' ? 'video' : 'image'),
+            }
+          : null,
+      )
       toast.success(t('broadcastPage.upload.success'))
     },
     onError: (err: { response?: { data?: { message?: string } } }) => {
@@ -1179,6 +1207,7 @@ function CreateBroadcastForm({
 
   function clearUpload(): void {
     setUploaded(null)
+    setMediaCopy(null)
     setPreviewFile(null)
     setMediaValue('')
     if (fileInputRef.current) fileInputRef.current.value = ''
@@ -1358,6 +1387,7 @@ function CreateBroadcastForm({
       mediaType,
       mediaSourceMode,
       mediaValue,
+      ...mediaCopyFor(mediaCopy, mediaType, mediaValue),
       mediaParseMode,
       emailEnabled,
       telegramChannelChatId,
@@ -1615,11 +1645,17 @@ function CreateBroadcastForm({
           <p className="text-xs text-muted-foreground">{t('broadcastPage.channels.telegramChannelHint')}</p>
           <FieldError message={formErrors.telegramChannelChatId} />
         </div>
-        {/* Media rides Telegram only: the cabinet feed row and the letter carry
-            the title and the text, with no image and no buttons. Said here, on
+        {/* Where the media and the buttons go (C3). An UPLOADED file or an
+            https link reaches the cabinet feed (picture, GIF, player) and the
+            letter (picture, or a «Смотреть» link); a hand-typed file id means
+            nothing outside the bot. Link buttons (the promo) go everywhere;
+            «Главное меню» is a chat button and stays in Telegram. Said here, on
             the screen where the operator chooses them. */}
         <p className="text-xs text-muted-foreground">
-          {t('broadcastPage.channels.telegramOnlyHint')}
+          {t('broadcastPage.channels.mediaReachHint', {
+            defaultValue:
+              'Загруженное фото, GIF или видео и прямая ссылка на файл попадут и в ленту кабинета, и в письмо (картинкой или ссылкой «Смотреть»). Медиа, указанное как Telegram file_id, уходит только в Telegram. Кнопка промокода есть везде, «Главное меню» — только в Telegram.',
+          })}
         </p>
       </div>
 

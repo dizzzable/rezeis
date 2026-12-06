@@ -43,8 +43,21 @@ import { CONNECT_AUDIENCE_TRANSACTION_OPTIONS } from '../../connect-audience/ser
 // copy under the same name, so adding the util beside it changed nothing: both
 // call sites kept resolving to the local one, and the reported "HTML does not
 // work in the email" stayed live while its unit tests went green.
-import { resolvePublicSiteUrl } from '../../../common/config/public-site-url.util';
-import type { EmailEmojiInterface } from '../utils/broadcast-email-html.util';
+import {
+  resolveCabinetSiteUrl,
+  resolveEmailImageUrl,
+  resolvePublicSiteUrl,
+} from '../../../common/config/public-site-url.util';
+import type { BroadcastEmailExtras, EmailEmojiInterface } from '../utils/broadcast-email-html.util';
+import {
+  absoluteEmailLink,
+  broadcastFeedExtras,
+  broadcastLinkButtons,
+  resolveBroadcastMedia,
+  type BroadcastFeedMedia,
+  type BroadcastLinkButton,
+} from '../utils/broadcast-rich-content.util';
+import { ReiwaAdvertisingLinkConfigService } from '../../advertising/services/reiwa-advertising-link-config.service';
 import {
   renderBroadcastEmailHtml,
   renderBroadcastEmailText,
@@ -89,6 +102,15 @@ export class BroadcastDeliveryService {
      */
     @Optional()
     private readonly reiwaPeers?: ReiwaPeerRegistry,
+    /**
+     * The cabinet's public address, for the absolute links a LETTER needs
+     * (C3): the promo button's `/promo?code=…` and the broadcast picture the
+     * cabinet relays. Absent in hand-built unit tests: the .env part
+     * (`resolveCabinetSiteUrl`) is used instead, and a link with no cabinet
+     * address is left out rather than pointed at the admin panel.
+     */
+    @Optional()
+    private readonly cabinetLinks?: ReiwaAdvertisingLinkConfigService,
   ) {}
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -178,6 +200,9 @@ export class BroadcastDeliveryService {
       menuButton: readMenuButton(payload),
       hasMedia: hasMedia && !(await this.canRelayMedia()),
     });
+    // The feed row's and the letter's picture and links, as delivery builds
+    // them (C3) — a preview that drops them would preview something else.
+    const richContent = this.richContentOf(payload, broadcast.promoCode);
 
     // ── «КОМУ»: an explicit test account ────────────────────────────────
     //
@@ -194,6 +219,7 @@ export class BroadcastDeliveryService {
         captionMode,
         composed,
         buttons,
+        richContent,
       });
     }
 
@@ -241,7 +267,12 @@ export class BroadcastDeliveryService {
         await this.userNotifications.create({
           userId: dev.id,
           type: BROADCAST_FEED_NOTIFICATION_TYPE,
-          payload: { broadcastId, text, ...(title ? { title } : {}) },
+          payload: {
+            broadcastId,
+            text,
+            ...(title ? { title } : {}),
+            ...broadcastFeedExtras(richContent.media, richContent.buttons),
+          },
           preRenderedText: composed || ' ',
           skipTelegram: true,
         });
@@ -299,6 +330,7 @@ export class BroadcastDeliveryService {
           ? await this.customEmojiService.substituteFallbacks(rawPreviewTitle)
           : rawPreviewTitle;
       if (address !== null) {
+        const previewExtras = await this.emailExtrasOf(richContent);
         try {
           await this.emailDeliveryService.send({
             to: address,
@@ -308,8 +340,14 @@ export class BroadcastDeliveryService {
             // Substituted the same way the real send substitutes it — a
             // preview that renders differently from the thing it previews is
             // worse than no preview.
-            rawHtml: renderBroadcastEmailHtml(title || null, text, await this.emailEmojiMap()),
-            text: renderBroadcastEmailText(previewTitle, previewBody),
+            rawHtml: renderBroadcastEmailHtml(
+              title || null,
+              text,
+              await this.emailEmojiMap(),
+              undefined,
+              previewExtras,
+            ),
+            text: renderBroadcastEmailText(previewTitle, previewBody, undefined, previewExtras),
           });
           emailPreviewed = true;
         } catch (err: unknown) {
@@ -351,6 +389,10 @@ export class BroadcastDeliveryService {
       readonly captionMode: 'HTML' | 'MarkdownV2' | undefined;
       readonly composed: string;
       readonly buttons: ReturnType<typeof recipientPostButtons>;
+      readonly richContent: {
+        readonly media: BroadcastFeedMedia | null;
+        readonly buttons: BroadcastLinkButton[];
+      };
     },
   ): Promise<{ ok: boolean; reason?: string; emailPreviewed?: boolean }> {
     const stored = await this.prismaService.broadcast.findUnique({
@@ -399,6 +441,7 @@ export class BroadcastDeliveryService {
             broadcastId,
             text: preview.text,
             ...(preview.title ? { title: preview.title } : {}),
+            ...broadcastFeedExtras(preview.richContent.media, preview.richContent.buttons),
           },
           preRenderedText: preview.composed || ' ',
           skipTelegram: true,
@@ -416,6 +459,7 @@ export class BroadcastDeliveryService {
       if (payload?.emailEnabled === true && emailAddress !== null && this.emailDeliveryService) {
         try {
           const unsubscribeUrl = this.broadcastUnsubscribeUrl(targetUser.id);
+          const previewExtras = await this.emailExtrasOf(preview.richContent);
           await this.emailDeliveryService.send({
             to: emailAddress,
             subject: preview.title || 'Уведомление',
@@ -426,8 +470,14 @@ export class BroadcastDeliveryService {
               preview.text,
               await this.emailEmojiMap(),
               unsubscribeUrl,
+              previewExtras,
             ),
-            text: renderBroadcastEmailText(preview.title || null, preview.text, unsubscribeUrl),
+            text: renderBroadcastEmailText(
+              preview.title || null,
+              preview.text,
+              unsubscribeUrl,
+              previewExtras,
+            ),
             ...(unsubscribeUrl === null ? {} : { headers: unsubscribeHeaders(unsubscribeUrl) }),
           });
           emailPreviewed = true;
@@ -486,6 +536,65 @@ export class BroadcastDeliveryService {
     const token = signBroadcastUnsubscribeToken(userId, process.env.REZEIS_CRYPT_KEY ?? '');
     if (token === null) return null;
     return `${base}/api/broadcast/unsubscribe?token=${encodeURIComponent(token)}`;
+  }
+
+  /**
+   * The picture and link buttons a broadcast's feed row and letter carry (C3),
+   * decided once per batch — the same for every recipient.
+   *
+   * The buttons are the recipients' own (`recipientPostButtons`) asked as for
+   * a TEXT post: the promo's «Активировать промокод» is a cabinet link here,
+   * which a feed row and a letter can always carry, even when the Telegram copy
+   * of a photo post cannot draw it. «🏠 Главное меню» is a callback and drops
+   * out in `broadcastLinkButtons`.
+   */
+  private richContentOf(
+    payload: Record<string, unknown> | null,
+    promoCode: string | null | undefined,
+  ): { readonly media: BroadcastFeedMedia | null; readonly buttons: BroadcastLinkButton[] } {
+    return {
+      media: resolveBroadcastMedia(payload),
+      buttons: broadcastLinkButtons(
+        recipientPostButtons({ promoCode, menuButton: readMenuButton(payload), hasMedia: false }),
+      ),
+    };
+  }
+
+  /**
+   * The same content with every address absolute, for a letter. The cabinet's
+   * address is asked once per call (the resolver caches it); without one, a
+   * cabinet path is left out and an upload falls back to the panel's public
+   * site, exactly like the letter's logo.
+   */
+  private async emailExtrasOf(rich: {
+    readonly media: BroadcastFeedMedia | null;
+    readonly buttons: readonly BroadcastLinkButton[];
+  }): Promise<BroadcastEmailExtras> {
+    if (rich.media === null && rich.buttons.length === 0) return {};
+    let cabinetBase: string | null;
+    try {
+      cabinetBase = this.cabinetLinks
+        ? await this.cabinetLinks.resolveCabinetWebBaseUrl()
+        : resolveCabinetSiteUrl();
+    } catch {
+      cabinetBase = resolveCabinetSiteUrl();
+    }
+    const resolveUpload = (path: string): string | null => {
+      const absolute = resolveEmailImageUrl(path, cabinetBase);
+      // `resolveEmailImageUrl` also passes `http://` and `data:` through; a
+      // letter's media link is https or nothing.
+      return absolute !== null && /^https:\/\//i.test(absolute) ? absolute : null;
+    };
+    const mediaUrl =
+      rich.media === null ? null : absoluteEmailLink(rich.media.url, cabinetBase, resolveUpload);
+    const buttons = rich.buttons.flatMap((button) => {
+      const url = absoluteEmailLink(button.url, cabinetBase, resolveUpload);
+      return url === null ? [] : [{ label: button.label, url }];
+    });
+    return {
+      ...(rich.media !== null && mediaUrl !== null ? { media: { url: mediaUrl, kind: rich.media.kind } } : {}),
+      ...(buttons.length > 0 ? { buttons } : {}),
+    };
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -1039,6 +1148,14 @@ export class BroadcastDeliveryService {
       hasMedia: hasMedia && !relayMedia,
     });
 
+    // The picture and link buttons for the feed row and the letter (C3).
+    // The letter's absolute addresses are only worked out when a letter can go.
+    const richContent = this.richContentOf(payload, broadcast.promoCode);
+    const feedExtras = broadcastFeedExtras(richContent.media, richContent.buttons);
+    const emailExtras: BroadcastEmailExtras = emailEnabled
+      ? await this.emailExtrasOf(richContent)
+      : {};
+
     const messages = await this.prismaService.broadcastMessage.findMany({
       where: { id: { in: messageIds }, status: BroadcastMessageStatus.PENDING },
       select: { id: true, userId: true },
@@ -1200,8 +1317,8 @@ export class BroadcastDeliveryService {
             variables: {},
             // RAW text for the HTML part: the shortcodes have to survive as far
             // as the image substitution, which runs after the sanitiser.
-            rawHtml: renderBroadcastEmailHtml(title, text, emailEmoji, unsubscribeUrl),
-            text: renderBroadcastEmailText(emailTitle, emailBody, unsubscribeUrl),
+            rawHtml: renderBroadcastEmailHtml(title, text, emailEmoji, unsubscribeUrl, emailExtras),
+            text: renderBroadcastEmailText(emailTitle, emailBody, unsubscribeUrl, emailExtras),
             // The mailbox's own «Отписаться» control, when there is an address
             // to point it at.
             ...(unsubscribeUrl === null ? {} : { headers: unsubscribeHeaders(unsubscribeUrl) }),
@@ -1266,6 +1383,9 @@ export class BroadcastDeliveryService {
               broadcastMessageId: message.id,
               text,
               ...(title ? { title } : {}),
+              // `media` / `buttons` (C3): the cabinet draws the picture or the
+              // player and the links; absent for a text post, as before.
+              ...feedExtras,
             },
             preRenderedText: telegramText || ' ',
             skipTelegram: true,
@@ -1408,10 +1528,28 @@ export class BroadcastDeliveryService {
       }
 
       if (!telegramAttempted) {
-        // ── A MEDIA BROADCAST HAS ONLY ONE ROUTE ───────────────────────────
+        // ── A MEDIA BROADCAST WITH NO ADDRESS HAS ONLY ONE ROUTE ───────────
         //
-        // The cabinet feed row carries the text and nothing else — there is no
-        // image in it, and none in the email either. So for a media broadcast
+        // The cabinet feed row and the letter carry the picture only when the
+        // broadcast has an ADDRESS for it (`resolveBroadcastMedia`: the panel's
+        // upload copy or the operator's https link, C3). Then a recipient with
+        // no Telegram account got what the operator sent — in the cabinet —
+        // and that is a delivery, with the reason the chat was skipped kept.
+        if (hasMedia && !telegramAddressable && feedOk && richContent.media !== null) {
+          await this.prismaService.broadcastMessage.update({
+            where: { id: message.id },
+            data: {
+              status: BroadcastMessageStatus.SENT,
+              telegramMessageId: null,
+              sentAt: new Date(),
+              errorMessage: 'telegram_skipped_no_account',
+            },
+          });
+          sent++;
+          continue;
+        }
+
+        // A bare Telegram `file_id` has no address, so for such a broadcast
         // the Telegram leg IS the delivery, and a recipient it could not reach
         // did not get what the operator sent.
         //
