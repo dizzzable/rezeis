@@ -88,6 +88,10 @@ interface NotificationTemplate {
   titleEn?: string | null
   bodyEn?: string | null
   isActive: boolean
+  /** No code path sends this type (B4). Absent from an older panel. */
+  neverSent?: boolean
+  /** Also mailed to customers with a verified address (B35). Absent from an older panel. */
+  mailable?: boolean
 }
 
 // ── Label keys ───────────────────────────────────────────────────────────────
@@ -655,6 +659,35 @@ function UserNotificationsTab() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <Badge variant="outline" className="font-mono text-[10px]">{tpl.type}</Badge>
+                      {/* B4: editing a type nothing sends changed nothing, and
+                          the list did not say so. */}
+                      {tpl.neverSent === true && (
+                        <Badge
+                          variant="secondary"
+                          className="text-[10px]"
+                          data-testid="template-never-sent"
+                          title={t('notificationsPage.templates.neverSentHint', {
+                            defaultValue: 'Ни один сценарий панели или бота не отправляет уведомление этого типа. Текст можно править, но клиент его не получит.',
+                          })}
+                        >
+                          {t('notificationsPage.templates.neverSentBadge', { defaultValue: 'не отправляется' })}
+                        </Badge>
+                      )}
+                      {/* B35: which types also reach the inbox — the closed list
+                          the email leg reads. */}
+                      {tpl.mailable === true && tpl.neverSent !== true && (
+                        <Badge
+                          variant="outline"
+                          className="text-[10px]"
+                          data-testid="template-mailable"
+                          title={t('notificationsPage.templates.mailableHint', {
+                            defaultValue: 'Когда включена отправка уведомлений клиентам на почту, это уведомление уходит и письмом — тем, у кого подтверждён адрес.',
+                          })}
+                        >
+                          <Mail className="h-3 w-3 mr-1" />
+                          {t('notificationsPage.templates.mailableBadge', { defaultValue: 'и на почту' })}
+                        </Badge>
+                      )}
                       <span className="text-sm font-medium truncate">{tpl.title}</span>
                     </div>
                     <p className="text-xs text-muted-foreground mt-0.5 truncate max-w-lg">

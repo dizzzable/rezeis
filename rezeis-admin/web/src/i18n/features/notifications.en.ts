@@ -280,6 +280,10 @@ export const en = {
       empty: 'No templates yet. Click "Create templates" to generate.',
       editButton: 'Edit',
       previewButton: 'Preview',
+      neverSentBadge: 'never sent',
+      neverSentHint: 'No scenario of the panel or the bot sends a notification of this type. The text can be edited, but no customer will receive it.',
+      mailableBadge: 'also by email',
+      mailableHint: 'When sending notifications to customers by email is on, this one also goes as a letter — to those with a confirmed address.',
       preview: {
         title: 'Preview: {{type}}',
         description: 'The template with sample values — as a customer sees it. A variable with no sample shows as ‹name›.',

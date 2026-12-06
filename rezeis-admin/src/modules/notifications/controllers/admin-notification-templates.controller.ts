@@ -23,6 +23,8 @@ import {
   UpdateNotificationTemplateDto,
 } from '../dto/notification-template.dto';
 import { NotificationTemplatesService } from '../services/notification-templates.service';
+import { isNeverSentTemplateType } from '../catalog/never-sent-template-types';
+import { isSubscriberMailableType } from '../utils/notification-toggle.util';
 import {
   type TemplatePreviewDraft,
   type TemplatePreviewResult,
@@ -51,8 +53,16 @@ export class AdminNotificationTemplatesController {
 
   @Get()
   @ApiOperation({ summary: 'List all notification templates' })
-  public async list(): Promise<readonly NotificationTemplate[]> {
-    return this.notificationTemplatesService.listAll();
+  public async list(): Promise<readonly NotificationTemplateListItem[]> {
+    const templates = await this.notificationTemplatesService.listAll();
+    // Two facts the list could not show (B4, B35): whether anything ever
+    // sends this type, and whether it may also go to the customer's inbox —
+    // the same closed list the email leg reads (`isSubscriberMailableType`).
+    return templates.map((template) => ({
+      ...template,
+      neverSent: isNeverSentTemplateType(template.type),
+      mailable: isSubscriberMailableType(template.type),
+    }));
   }
 
   @Post()
@@ -151,3 +161,11 @@ function draftOf(body: PreviewNotificationTemplateDto): TemplatePreviewDraft {
     ...(body.bodyEn !== undefined ? { bodyEn: body.bodyEn } : {}),
   };
 }
+
+/** A template row as the list returns it (B4, B35). */
+export type NotificationTemplateListItem = NotificationTemplate & {
+  /** No code path sends this type: editing it changes nothing a customer sees. */
+  readonly neverSent: boolean;
+  /** Also mailed to a customer with a verified address when the operator's mail switch is on. */
+  readonly mailable: boolean;
+};
