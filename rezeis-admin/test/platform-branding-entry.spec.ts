@@ -19,6 +19,25 @@ import {
  *  - a PATCH merges KEY BY KEY, so the section can be saved one control at a
  *    time and a form that predates a field cannot reset it.
  */
+describe('«Показывать тарифы гостям»', () => {
+  it('is off on an install that never set it, and on anything but a boolean', () => {
+    assert.equal(readPlatformBranding({}).entry.showTariffs, false);
+    assert.equal(readPlatformBranding({ entry: { showTariffs: 'yes' } }).entry.showTariffs, false);
+    assert.equal(readPlatformBranding({ entry: { showTariffs: true } }).entry.showTariffs, true);
+  });
+
+  it('is merged on its own: a save without it keeps it, a save with it changes only it', () => {
+    const on = readPlatformBranding(mergePlatformBranding({ existing: {}, patch: { entry: { showTariffs: true } } }));
+    assert.equal(on.entry.showTariffs, true);
+    assert.equal(on.entry.showSupport, true);
+    const stored = mergePlatformBranding({ existing: { entry: on.entry }, patch: { entry: { showSupport: false } } });
+    const kept = readPlatformBranding(stored);
+    assert.equal(kept.entry.showTariffs, true, 'an older form that does not send it cannot reset it');
+    const off = readPlatformBranding(mergePlatformBranding({ existing: stored, patch: { entry: { showTariffs: false } } }));
+    assert.equal(off.entry.showTariffs, false);
+  });
+});
+
 describe('reading the entry section', () => {
   it('gives the shipped composition when the column has no section at all', () => {
     assert.deepEqual(readPlatformBranding({}).entry, DEFAULT_PLATFORM_ENTRY);

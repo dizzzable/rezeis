@@ -140,6 +140,13 @@ export interface PlatformEntrySettings {
   readonly showProviders: boolean;
   /** The guest-support capsule at the foot of the sheet. */
   readonly showSupport: boolean;
+  /**
+   * «Показывать тарифы гостям»: the cabinet serves the public catalogue at
+   * `/tariffs` and links it from the entry screens. Off (the default) — that
+   * page sends a visitor to sign in, as it always did. The catalogue it shows
+   * is the anonymous one: no personal price or discount reaches a guest.
+   */
+  readonly showTariffs: boolean;
   readonly sheet: EntrySheet;
   readonly width: EntryPanelWidth;
   readonly density: EntryDensity;
@@ -206,6 +213,9 @@ export const DEFAULT_PLATFORM_ENTRY: PlatformEntrySettings = {
   showCreateAccount: true,
   showProviders: true,
   showSupport: true,
+  // Off until the operator opens the catalogue to guests: a cabinet that never
+  // showed prices before sign-in must not start on its own.
+  showTariffs: false,
   sheet: 'glass',
   width: 'medium',
   density: 'regular',
