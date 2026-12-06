@@ -1,92 +1,54 @@
 # Переменные окружения
 
-## Назначение env-модели
+Здесь только имена и смысл. Значения, примеры и комментарии к каждой переменной — в шаблонах: панель `rezeis-admin/.env.example`, кабинет `.env.example` в репозитории reiwa. Шаблон копируется в `.env` рядом с compose-файлом (см. [Quick Start](../../README.md#-quick-start) и [deployment-modes.md](deployment-modes.md)). Источник истины по именам — схемы валидации: `rezeis-admin/src/common/config/env.schema.ts` у панели и `src/core/config/app.config.ts` у кабинета.
 
-В проекте переменные окружения разделены по шаблонам под конкретный режим запуска Docker Compose. Такой подход фиксирует, какие значения нужны для монолитного запуска, локальной разработки и split deployment, где admin-side и user-side поднимаются отдельно.
+Операторские настройки (шлюзы, бот, тексты, тарифы, оформление) в `.env` не живут — их хранит панель и правит через свой интерфейс.
 
-## Существующие env templates
+## Панель (`rezeis-admin`)
 
-### `.env.example`
+| Переменные | Смысл |
+|---|---|
+| `REZEIS_CRYPT_KEY` | **Обязательна**, не короче 32 символов. Мастер-ключ: шифрует секреты в базе (TOTP, OAuth, ключи шлюзов); из него через SHA-256 выводится секрет подписи JWT администратора. Отдельного `JWT_SECRET` нет |
+| `PAYMENT_GATEWAY_CRYPT_KEY` | Необязательный отдельный ключ для учётных данных платёжных шлюзов (для своей ротации); без него используется `REZEIS_CRYPT_KEY` |
+| `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD` | PostgreSQL; пароль обязателен. `DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW`, `DATABASE_POOL_TIMEOUT`, `DATABASE_POOL_RECYCLE` — пул. `DATABASE_URL` — только старый ручной override, production compose его обнуляет |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_NAME`, `REDIS_PASSWORD` | Valkey/Redis (`REDIS_NAME` — номер базы). `REDIS_MAXMEMORY` читает только compose для `valkey-server` |
+| `NODE_ENV`, `REZEIS_DOMAIN`, `REZEIS_HOST`, `REZEIS_PORT` | Режим, публичный домен панели, адрес и порт HTTP (по умолчанию `8000`) |
+| `ADMIN_CORS_ORIGINS` | Список разрешённых origin браузера; в `production` обязателен, `*` отклоняется |
+| `ADMIN_TRUST_PROXY` | Каким прокси верить при определении IP клиента: `disabled`, `loopback`, `linklocal`, `uniquelocal` (по умолчанию) |
+| `API_DOCS_ENABLED` | Включает Swagger на `/api/docs` (по умолчанию выключен) |
+| `REZEIS_LOCALES`, `REZEIS_DEFAULT_LOCALE` | Языки панели (по умолчанию `ru,en` и `ru`) |
+| `REZEIS_ADMIN_SESSION_TTL` | Срок сессии администратора (`<число><s\|m\|h\|d>`, 5 минут…30 дней, по умолчанию `24h`) |
+| `RUID_PROCESS_ROLE` | Роль процесса: `all` (по умолчанию), `api`, `worker`; compose задаёт её сам |
+| `REIWA_URL` | Адрес кабинета для вебхуков панели (по умолчанию `http://reiwa:5000`) |
+| `WEBHOOK_SECRET_HEADER` | Секрет подписи вебхуков панели → кабинет; должен совпадать с `REZEIS_WEBHOOK_SECRET` кабинета. `WEBHOOK_ENABLED`, `WEBHOOK_URL` — исходящие вебхуки |
+| `REZEIS_INTERNAL_SHARED_SECRET`, `REZEIS_INTERNAL_SIGNATURE_MODE` | Общий с кабинетом HMAC-секрет подписи запросов к `/api/internal/*` (байт в байт как у кабинета) и строгость проверки: `off`, `log` (по умолчанию), `require` |
+| `REMNAWAVE_HOST`, `REMNAWAVE_PORT`, `REMNAWAVE_TOKEN`, `REMNAWAVE_WEBHOOK_SECRET` | Подключение к Remnawave и секрет его вебхуков; без секрета в `production` все вебхуки Remnawave отклоняются |
+| `BACKUP_AUTO_ENABLED`, `BACKUP_INTERVAL_HOURS`, `BACKUP_MAX_KEEP`, `BACKUP_LOCATION`, `BACKUP_SEND_ENABLED`, `BACKUP_SEND_CHAT_ID`, `BACKUP_SEND_TOPIC_ID` | Автобэкапы базы и их отправка в Telegram |
+| `EMAIL_ENABLED`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USERNAME`, `EMAIL_PASSWORD`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME`, `EMAIL_USE_TLS`, `EMAIL_USE_SSL` | SMTP |
+| `REZEIS_SUBPAGE_URL`, `REZEIS_SUBPAGE_WEBHOOK_SECRET` | Сброс кэша страницы подписки (`rezeis-subpage`) после сохранения её настроек |
+| `QUEST_PARTNER_SECRETS` | JSON `{"<slug партнёра>":"<секрет>"}` для подписи колбэков партнёрских заданий |
+| `REZEIS_UPDATE_REPO`, `REZEIS_REIWA_UPDATE_REPO` | Свой GitHub-репозиторий для проверки обновлений (только для форков) |
 
-Используется вместе с `docker-compose.yml` для полного production-подобного запуска всех сервисов в одном compose-файле. Шаблон содержит настройки базы данных, Redis, admin API, интеграции с Remnawave, bot-переменные, `TELEGRAM_ADMIN_CHAT_ID`, а также backend session-переменные `TELEGRAM_AUTH_MAX_AGE_SECONDS`, `RUID_SESSION_TTL_SECONDS`, `RUID_SESSION_COOKIE_*` и `RUID_BROWSER_ALLOWED_ORIGINS` для Telegram bootstrap + cookie session модели.
+Ещё несколько тонких настроек (каталоги загрузок, лимиты вложений поддержки, антифрод, параллельность фоновых задач) код читает напрямую из окружения; они перечислены с пояснениями в `rezeis-admin/.env.example`. `OPENAI_*` остались в схеме, но кодом не читаются: ключи AI-чата хранятся в панели в зашифрованном виде.
 
-### `.env.dev.example`
+## Кабинет (`reiwa`)
 
-Используется вместе с `docker-compose.dev.yml` для локальной разработки. Включает те же базовые переменные, что и полный запуск, и дополнительно содержит `APP_CRYPT_KEY`, внутренний блок `REZEIS_*` и тот же session-блок `TELEGRAM_AUTH_MAX_AGE_SECONDS`, `RUID_SESSION_TTL_SECONDS`, `RUID_SESSION_COOKIE_*`, `RUID_BROWSER_ALLOWED_ORIGINS`, но с явным `RUID_SESSION_COOKIE_SECURE=false` для plain HTTP разработки.
+| Переменные | Смысл |
+|---|---|
+| `NODE_ENV`, `REIWA_HOST`, `REIWA_PORT` | Режим, адрес и порт API (по умолчанию `0.0.0.0:5000`; `PORT` — запасное имя) |
+| `REIWA_DOMAIN` | Публичный адрес кабинета: кнопки бота, реферальные ссылки, возврат из оплаты, CORS/CSRF. `REIWA_PUBLIC_WEB_URL` — устаревшее имя |
+| `REIWA_CORS_ORIGIN` | Явный origin для CORS; в `production` нужен он или `REIWA_DOMAIN` |
+| `REIWA_COOKIE_SECURE`, `REIWA_ALLOW_INSECURE_COOKIES` | Флаг `Secure` у cookie сессии и аварийный выход для сред без TLS |
+| `REIWA_ALLOW_DEGRADED` | Разрешить старт без Redis в `production` (по умолчанию API отказывается стартовать) |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_NAME`, `REDIS_PASSWORD` | Valkey/Redis кабинета; `REDIS_URL` — явный override |
+| `REZEIS_HOST`, `REZEIS_PORT` | Адрес панели (по умолчанию порт `8000`) |
+| `REZEIS_TOKEN` | API-токен, выпущенный панелью (Settings → API tokens); придуманная строка не пройдёт |
+| `REZEIS_INTERNAL_SHARED_SECRET` | Тот же HMAC-секрет, что у панели; в `production` обязателен |
+| `REZEIS_WEBHOOK_SECRET` | Проверка вебхуков от панели; равен `WEBHOOK_SECRET_HEADER` панели. Без него приёмник отклоняет всё |
+| `BOT_TOKEN`, `BOT_USERNAME`, `BOT_SUPPORT_USERNAME`, `BOT_DEV_ID` | Telegram-бот: токен, имя для deep link, запасной контакт поддержки, id для служебных оповещений |
+| `TELEGRAM_BOT_API_ROOT` | Адрес Bot API (например локальный `telegram-bot-api` для файлов до 2 ГБ) |
+| `BOT_INVALIDATE_PORT`, `REIWA_BOT_INTERNAL_URL` | Внутренний слушатель бота (по умолчанию `5100`) и адрес, по которому API передаёт ему вебхуки панели |
+| `SUPPORT_TURNSTILE_SECRET`, `SUPPORT_TURNSTILE_SITE_KEY` | Cloudflare Turnstile для гостевой поддержки |
+| `BRANDING_CACHE_DIR` | Каталог дискового кэша оформления (совпадает с томом `reiwa-branding-cache`) |
 
-### `.env.external.admin.example`
-
-Используется вместе с `docker-compose.external.admin.yml` для admin-side в split deployment. Содержит DB/Redis-параметры, `APP_CRYPT_KEY`, admin secrets, внутренние `REZEIS_*`, `REZEIS_ADMIN_API_PORT` и настройки Remnawave. Комментарий в шаблоне отдельно отмечает, что DB/Redis указываются здесь только если admin-side владеет этими сервисами.
-
-### `.env.external.user.example`
-
-Используется вместе с `docker-compose.external.user.yml` для user-side в split deployment. Содержит Redis-параметры, внутренние `REZEIS_*`, настройки Remnawave, bot-переменные, `TELEGRAM_ADMIN_CHAT_ID` и backend session-переменные `TELEGRAM_AUTH_MAX_AGE_SECONDS`, `RUID_SESSION_TTL_SECONDS`, `RUID_SESSION_COOKIE_*`, `RUID_BROWSER_ALLOWED_ORIGINS`. В шаблоне прямо указано, что bot обычно живет рядом с user service.
-
-## Группы переменных
-
-### `DATABASE_*`
-
-Блок `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD` описывает подключение к PostgreSQL. Production `docker-compose.yml` требует явный `DATABASE_PASSWORD` из `.env` или shell и больше не содержит фиксированный пароль или фиксированный `DATABASE_URL`. Runtime и Prisma config строят DSN из split `DATABASE_*`; `DATABASE_URL` остается только backward-compatible override для внешних/ручных запусков и не нужен для нового production compose.
-
-### `REDIS_*`
-
-Блок `REDIS_HOST`, `REDIS_PORT`, `REDIS_NAME`, `REDIS_PASSWORD` задает подключение к Valkey (drop-in замена Redis, протокол совместим — переменные сохраняют префикс `REDIS_*`). Production `docker-compose.yml` требует явный `REDIS_PASSWORD` из `.env` или shell, передает его в `valkey-server --requirepass` и использует `REDISCLI_AUTH` для healthcheck без hardcoded пароля. `REDIS_URL` не нужен для нового production compose; если отдельный legacy компонент ожидает URL, он должен быть собран из тех же split `REDIS_*` значений.
-
-### `ADMIN_CORS_ORIGINS`
-
-`ADMIN_CORS_ORIGINS` задает comma-separated список trusted browser origins для credentialed CORS к `rezeis-admin`. Runtime нормализует значения до `scheme://host[:port]`, удаляет дубликаты и отклоняет `*`, не-HTTP(S) схемы, invalid URLs, embedded credentials, path, query и hash. В `NODE_ENV=production` переменная обязательна: если список пустой или не задан, backend завершит env validation до старта вместо отражения любого browser origin. Для same-origin deploy укажите публичный origin админки, например `https://admin.example.com`; для локальной разработки через Vite proxy переменную можно не задавать, потому что browser обращается к API same-origin через `/api` proxy.
-
-### `APP_CRYPT_KEY`
-
-`APP_CRYPT_KEY` используется для шифрования чувствительных значений, сохраненных из Admin Panel. Эта переменная есть в `.env.dev.example` и `.env.external.admin.example`. В `.env.example` и `.env.external.user.example` она отсутствует.
-
-Отдельно важно: credentials платежных шлюзов не лежат в root `.env`. В шаблонах прямо сказано, что они настраиваются через Admin Panel и шифруются с помощью `APP_CRYPT_KEY`.
-
-### `REZEIS_*`
-
-Внутренний блок `REZEIS_BASE_URL`, `REZEIS_HOST`, `REZEIS_PORT`, `REZEIS_TOKEN`, `REZEIS_WEBHOOK_SECRET` используется для взаимодействия с admin-side. `REZEIS_BASE_URL` нужен для split deployment между разными VPS и поддерживает явный `https://...` URL. `REZEIS_HOST` и `REZEIS_PORT` остаются fallback-вариантом для same-network/Docker topology. Этот блок присутствует в `.env.dev.example`, `.env.external.admin.example` и `.env.external.user.example`. В `.env.example` используются `REZEIS_ADMIN_JWT_SECRET`, `REZEIS_ADMIN_INTERNAL_API_KEY`, а также fallback-пара `REZEIS_HOST`/`REZEIS_PORT` для single-stack запуска `ruid`.
-
-### `REZEIS_ADMIN_SMTP_*`
-
-Блок `REZEIS_ADMIN_SMTP_HOST`, `REZEIS_ADMIN_SMTP_PORT`, `REZEIS_ADMIN_SMTP_SECURE`, `REZEIS_ADMIN_SMTP_USER`, `REZEIS_ADMIN_SMTP_PASSWORD`, `REZEIS_ADMIN_SMTP_FROM_ADDRESS`, `REZEIS_ADMIN_SMTP_FROM_NAME`, `REZEIS_ADMIN_SMTP_REPLY_TO`, `REZEIS_ADMIN_SMTP_IDENTITY_DOMAIN`, `REZEIS_ADMIN_SMTP_TIMEOUT_MS` используется `rezeis-admin` для синхронной отправки кода подтверждения email для linked web account. `REZEIS_ADMIN_SMTP_TIMEOUT_MS` покрывает и фазу TCP/TLS-подключения, и последующие SMTP-команды. `REZEIS_ADMIN_SMTP_USER` и `REZEIS_ADMIN_SMTP_PASSWORD` можно оставлять пустыми только вместе, если SMTP-провайдер допускает relay без аутентификации; для authenticated SMTP обе переменные обязательны. `REZEIS_ADMIN_SMTP_IDENTITY_DOMAIN` опционален: если он не задан, `rezeis-admin` использует домен из `REZEIS_ADMIN_SMTP_FROM_ADDRESS` для `EHLO` и `Message-ID`. Whitespace-only значения для optional SMTP-полей нормализуются как unset. Эти переменные нужны только на admin-side, поэтому они добавлены в `.env.example`, `.env.dev.example` и `.env.external.admin.example`.
-
-### `TELEGRAM_AUTH_MAX_AGE_SECONDS`
-
-`TELEGRAM_AUTH_MAX_AGE_SECONDS` задает допустимый возраст Telegram `initData` для `POST /api/v1/auth/telegram/bootstrap`. Значение из backend defaults - `300` секунд. Переменная документируется в `.env.example`, `.env.dev.example` и `.env.external.user.example`.
-
-### `RUID_SESSION_TTL_SECONDS` и `RUID_SESSION_COOKIE_*`
-
-`RUID_SESSION_TTL_SECONDS` задает TTL opaque session, которую backend создает после успешного Telegram bootstrap. Блок `RUID_SESSION_COOKIE_NAME`, `RUID_SESSION_COOKIE_SECURE`, `RUID_SESSION_COOKIE_DOMAIN`, `RUID_SESSION_COOKIE_PATH`, `RUID_SESSION_COOKIE_SAMESITE` управляет cookie-параметрами этой session.
-
-Для production-подобных шаблонов `.env.example` и `.env.external.user.example` пример должен оставаться secure-by-default: `RUID_SESSION_COOKIE_SECURE=true`, пустой `RUID_SESSION_COOKIE_DOMAIN` и `RUID_SESSION_COOKIE_SAMESITE=lax`, пока не нужна явная cross-subdomain схема.
-
-Для локальной разработки в `.env.dev.example` нужен явный override `RUID_SESSION_COOKIE_SECURE=false`, иначе cookie не будет записываться браузером на plain HTTP origin вроде `http://localhost:3001`.
-
-### `RUID_BROWSER_ALLOWED_ORIGINS`
-
-`RUID_BROWSER_ALLOWED_ORIGINS` задает дополнительный comma-separated список trusted browser origins для credentialed CORS к `ruid-api`. Backend нормализует origins до схемы и host:port, объединяет их с `RUID_PUBLIC_WEB_URL`, а затем использует итоговый allowlist и для `CORSMiddleware`, и для проверки browser origin на `POST /api/v1/auth/telegram/bootstrap`.
-
-Переменная нужна только когда `ruid-web` или другие доверенные browser clients работают с API cross-origin. Для same-origin deployment и для локальной Vite proxy-схемы ее можно оставлять пустой.
-
-### `REZEIS_ADMIN_API_PORT`
-
-`REZEIS_ADMIN_API_PORT` задает внешний host port для `rezeis-admin-api` в `docker-compose.external.admin.yml`. Это отделяет admin API от admin web и устраняет конфликт двух сервисов на порту `3000`.
-
-### `REMNAWAVE_*`
-
-Блок `REMNAWAVE_HOST`, `REMNAWAVE_PORT`, `REMNAWAVE_TOKEN`, `REMNAWAVE_WEBHOOK_SECRET`, `REMNAWAVE_CADDY_TOKEN`, `REMNAWAVE_COOKIE` описывает интеграцию с Remnawave API и webhook-проверкой. Этот блок присутствует во всех четырех шаблонах.
-
-### `BOT_*`
-
-Блок `BOT_TOKEN`, `BOT_SECRET_TOKEN`, `BOT_DEV_ID`, `BOT_SUPPORT_USERNAME`, `BOT_MINI_APP`, `BOT_RESET_WEBHOOK`, `BOT_DROP_PENDING_UPDATES`, `BOT_SETUP_COMMANDS`, `BOT_USE_BANNERS`, `BOT_SETUP_WEBHOOK` управляет Telegram-ботом и его webhook/runtime-поведением. Он есть в `.env.example`, `.env.dev.example` и `.env.external.user.example`. В текущем routed shell `BOT_MINI_APP` должен указывать на корень опубликованного `ruid-web`, а не на `/miniapp`, потому что web-клиент теперь получает raw Telegram `initData`, вызывает `POST /api/v1/auth/telegram/bootstrap` и дальше живет на cookie-backed session. Практически это означает, что `BOT_MINI_APP` должен совпадать с тем public origin, на который backend ставит session cookie. В `.env.external.admin.example` bot-переменных нет.
-
-### `TELEGRAM_ADMIN_CHAT_ID`
-
-`TELEGRAM_ADMIN_CHAT_ID` задается в шаблонах, где присутствует bot/user-side: `.env.example`, `.env.dev.example` и `.env.external.user.example`. В `.env.external.admin.example` этой переменной нет.
-
-## Как выбирать шаблон
-
-- Для полного запуска всех сервисов одним стеком используйте `.env.example`.
-- Для локальной разработки используйте `.env.dev.example`.
-- Для admin-side в split deployment используйте `.env.external.admin.example`.
-- Для user-side в split deployment используйте `.env.external.user.example`.
+`OPENAI_*` в схеме кабинета устарели и игнорируются (ключи AI хранит панель). `REMNAWAVE_BASE_URL` и `REMNAWAVE_TOKEN` объявлены в схеме, но кодом кабинета не читаются.

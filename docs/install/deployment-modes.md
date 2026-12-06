@@ -1,105 +1,44 @@
 # Режимы развертывания
 
-## `docker-compose.yml`
+Пара — это два репозитория и два набора контейнеров: панель `rezeis` (этот репозиторий) и кабинет [`reiwa`](https://github.com/dizzzable/reiwa). Пошаговая установка — в [Quick Start](../../README.md#-quick-start); здесь только карта compose-файлов и сервисов. Переменные окружения — в [environment-variables.md](environment-variables.md).
 
-Полный production-подобный стек в одном compose-файле. Поднимает `postgres`, `redis`, `rezeis-admin-api`, `rezeis-admin-worker`, `ruid-api`, `ruid-worker`, `rezeis-web`, `ruid-web`.
+## Панель: `rezeis-admin/docker-compose.yml` (production)
 
-Исходники web-приложений теперь лежат внутри соответствующих сервисов: admin web в `rezeis-admin/web`, user web в `ruid/web`.
+Готовый образ `ghcr.io/dizzzable/rezeis:${REZEIS_IMAGE_TAG:-latest}`, исходники на сервере не нужны. Запуск из каталога `rezeis-admin`: `docker compose pull && docker compose up -d`. Переменные читаются из `rezeis-admin/.env` (шаблон — `rezeis-admin/.env.example`).
 
-В связанном `.env.example` актуальная модель для dashboard/subscription - Telegram bootstrap плюс cookie session с production-default `RUID_SESSION_COOKIE_SECURE=true`.
+| Сервис | Что это |
+|---|---|
+| `rezeis` | API и SPA панели (`RUID_PROCESS_ROLE=api`), порт `8000` только внутри docker-сети (`expose`), наружу публикует reverse proxy |
+| `rezeis-worker` | тот же образ, `node dist/worker.js` (`RUID_PROCESS_ROLE=worker`): очереди BullMQ, cron, бэкапы |
+| `rezeis-db` | `postgres:17-alpine` |
+| `rezeis-redis` | `valkey/valkey:9-alpine` (переменные сохраняют префикс `REDIS_*`) |
 
-Внешние порты:
+Сети: `rezeis-private` (внутренняя, база и Redis видны только панели) и внешняя `remnawave-network` — общая с кабинетом и, если он на том же сервере, с Remnawave. Её должен создать Remnawave или оператор (`docker network create remnawave-network`).
 
-- `3000:80` - `rezeis-web`
-- `3001:80` - `ruid-web`
-- `3100:3000` - `rezeis-admin-api`
-- `8100:8000` - `ruid-api`
-
-Соответствующий env template: `.env.example`.
-
-Команда запуска:
+Сборка образа из исходников вместо готового — оверлей `rezeis-admin/docker-compose.build.yml`:
 
 ```bash
-docker compose -f docker-compose.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ```
 
-## `docker-compose.dev.yml`
+Reverse proxy (caddy / nginx / angie / traefik, только `:443`) — стеки в `deploy/proxies/`, см. [`deploy/proxies/README.md`](../../deploy/proxies/README.md).
 
-Локальный режим разработки с bind mounts и dev-командами внутри контейнеров. Поднимает те же сервисы, что и полный стек, но с открытыми портами базы и Redis и с командами разработки для Node.js и Python приложений. Frontend bind mounts направлены в `rezeis-admin/web` и `ruid/web`.
+## Кабинет: `docker-compose.yml` в репозитории reiwa
 
-Текущий `ruid/web` больше не открывает user-specific страницы по `userId` / `telegramId` / `email` в query string, а для локального plain HTTP dev шаблон явно задает `RUID_SESSION_COOKIE_SECURE=false`, чтобы bootstrap cookie сохранялась в браузере.
+| Сервис | Что это |
+|---|---|
+| `reiwa` | Express BFF + собранная SPA/PWA, `127.0.0.1:${REIWA_PORT:-5000}` |
+| `reiwa-bot` | тот же образ, `node dist/bot/main.js` — Telegram-бот |
+| `reiwa-redis` | `valkey/valkey:9-alpine`: веб-сессии, rate limit, копии настроек панели |
+| `telegram-bot-api` | необязательный локальный Bot API (профиль `bigfiles`) для отправки больших файлов |
 
-Внешние порты:
+Кабинет ходит в панель по `remnawave-network` (`rezeis:8000`, `REZEIS_HOST`/`REZEIS_PORT`), панель шлёт кабинету вебхуки на `REIWA_URL` (по умолчанию `http://reiwa:5000`). Если половинки на разных серверах, оба адреса — публичные https-домены. Оверлеи кабинета: `docker-compose.build.yml` (сборка из исходников) и `docker-compose.dev.yml` (bind mount исходников и watch-режим).
 
-- `3000:3000` - `rezeis-web`
-- `3001:3001` - `ruid-web`
-- `3100:3000` - `rezeis-admin-api`
-- `5432:5432` - `postgres`
-- `6379:6379` - `redis`
-- `8100:8000` - `ruid-api`
+## Прочие compose-файлы панели (не для production)
 
-Соответствующий env template: `.env.dev.example`.
+| Файл | Назначение |
+|---|---|
+| `demo/docker-compose.demo.yml` | самодостаточный демо-стек без Remnawave и бота: панель, worker, отдельный web, кабинетный BFF, свои Postgres и Redis; демо-секреты внутри файла |
+| `e2e/docker-compose.e2e.yml` | стенд сквозных тестов пары; поднимается только через `node run-e2e.mts` из каталога `e2e/` (CI-workflow `e2e.yml`) |
 
-Команда запуска:
-
-```bash
-docker compose -f docker-compose.dev.yml up -d
-```
-
-## `docker-compose.external.admin.yml`
-
-Admin-side для split deployment. Поднимает `postgres`, `redis`, `rezeis-admin-api`, `rezeis-admin-worker`, `rezeis-web`. Этот compose-файл отвечает за admin API, admin worker, admin web из `rezeis-admin/web` и, при необходимости, собственные DB/Redis.
-
-Внешние порты:
-
-- `127.0.0.1:${REZEIS_ADMIN_API_PORT:-3100}:3000` - `rezeis-admin-api`
-- `127.0.0.1:3000:80` - `rezeis-web`
-
-Соответствующий env template: `.env.external.admin.example`.
-
-Команда запуска:
-
-```bash
-docker compose -f docker-compose.external.admin.yml up -d
-```
-
-## `docker-compose.external.user.yml`
-
-User-side для split deployment. Поднимает `redis`, `ruid-api`, `ruid-worker`, `ruid-web`. PostgreSQL здесь не нужен, но Redis остается обязательным, пока `ruid-worker` использует `REDIS_URL`. Web-часть собирается из `ruid/web` и по умолчанию проксирует same-origin запросы `/api/*` в `ruid-api`. Также именно user-side обычно несет bot-нагрузку: это подтверждается шаблоном `.env.external.user.example`, где присутствуют все `BOT_*` переменные и `TELEGRAM_ADMIN_CHAT_ID`.
-
-Для текущего Telegram-first shell важно, чтобы `BOT_MINI_APP` вел на тот же публичный origin, который отдает `ruid-web`. Тогда Telegram WebApp передает raw `initData`, `POST /api/v1/auth/telegram/bootstrap` ставит opaque cookie session, а последующие `GET /api/v1/session` и `GET /api/v1/subscription` читаются уже из cookie.
-
-В production/split deployment примеры рассчитаны на secure cookie: `RUID_SESSION_COOKIE_SECURE=true`, `RUID_SESSION_COOKIE_SAMESITE=lax`, `RUID_SESSION_COOKIE_DOMAIN=`. Заполняйте `RUID_SESSION_COOKIE_DOMAIN` только если cookie должна шариться между поддоменами одного registrable domain.
-
-В локальной разработке по plain HTTP нужно явно держать `RUID_SESSION_COOKIE_SECURE=false`. Это не меняет deployment mode, а только позволяет браузеру принять bootstrap cookie на `http://localhost`.
-
-Если `ruid-web` и `ruid-api` разнесены по разным origin через `VITE_RUID_API_URL`, на API стороне нужно разрешить credentialed CORS и подобрать cookie `domain`/`samesite` под такую схему. Без этого bootstrap может пройти, но browser session не будет переиспользоваться последующими запросами.
-
-Внешние порты:
-
-- `127.0.0.1:3001:80` - `ruid-web`
-- `127.0.0.1:8100:8000` - `ruid-api`
-
-Соответствующий env template: `.env.external.user.example`.
-
-Команда запуска:
-
-```bash
-docker compose -f docker-compose.external.user.yml up -d
-```
-
-## Соответствие compose и env template
-
-- `docker-compose.yml` -> `.env.example`
-- `docker-compose.dev.yml` -> `.env.dev.example`
-- `docker-compose.external.admin.yml` -> `.env.external.admin.example`
-- `docker-compose.external.user.yml` -> `.env.external.user.example`
-
-## Короткий smoke checklist
-
-- Убедиться, что контейнеры в статусе `Up` и healthcheck не падает.
-- Открыть admin web на порту `3000` в том режиме, где он поднимается.
-- Открыть user web на порту `3001` в том режиме, где он поднимается.
-- Проверить `http://127.0.0.1:${REZEIS_ADMIN_API_PORT:-3100}/api/health` для `rezeis-admin-api`, если используется admin-side compose.
-- Проверить `http://127.0.0.1:8100/api/v1/health` для `ruid-api`, если используется full/dev/user-side compose.
-- Для split deployment между VPS задавать `REZEIS_BASE_URL=https://admin.example.com` на user-side. `REZEIS_HOST` и `REZEIS_PORT` остаются запасным вариантом только для same-network topology.
+Разработка без docker (панель через `npm run start:dev`, SPA через `npm run dev`) — в разделе README «Локальная разработка / сборка из исходников».
