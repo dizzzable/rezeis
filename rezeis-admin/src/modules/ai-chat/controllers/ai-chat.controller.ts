@@ -34,8 +34,9 @@ import {
  *   already carry: configuring the assistant and driving it are one feature and
  *   share one permission rather than drifting apart.
  *
- *   Admin JWT alone was not enough here for two reasons that outlive the
- *   current lack of a frontend caller:
+ *   Admin JWT alone was not enough here for two reasons, both of which the
+ *   panel's «Песочница» card on «AI-Support» (the one frontend caller,
+ *   `web/src/features/settings/ai-sandbox-card.tsx`) now exercises:
  *     - `POST message` spends the operator's money — it calls the configured
  *       OpenAI-compatible endpoint with the stored API key, in a tool-calling
  *       loop that can issue several completions per request.

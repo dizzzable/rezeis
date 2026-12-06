@@ -43,6 +43,7 @@ import {
 } from '@/components/ui/select'
 import { FadeIn } from '@/lib/motion'
 import { nextInstructionOrderIndex, planInstructionMove, type OrderPatch } from './ai-instruction-order'
+import { AiSandboxCard } from './ai-sandbox-card'
 
 interface AiSupportSettings {
   readonly baseUrl: string
@@ -572,6 +573,10 @@ export default function AiSupportPage() {
             </Button>
           </CardContent>
         </Card>
+      </FadeIn>
+
+      <FadeIn>
+        <AiSandboxCard settings={settings} />
       </FadeIn>
 
       <Dialog open={instructionDialogOpen} onOpenChange={setInstructionDialogOpen}>
