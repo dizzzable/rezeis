@@ -187,7 +187,8 @@ describe('the links', () => {
         expect(planned, `${size} at ${displayPixels} px`).toBe(400)
       }
     }
-  })
+    // A compute-bound sample: well past the default timeout under v8 coverage.
+  }, 120_000)
 })
 
 describe('the picture', () => {
