@@ -244,6 +244,9 @@ export const en = {
     delete: 'Delete',
     create: 'Create',
     instrContentPlaceholder: '# Instruction...',
+    instrMoveUp: 'Move up: “{{title}}”',
+    instrMoveDown: 'Move down: “{{title}}”',
+    instrMoveError: 'Could not change the order',
   },
   referralsPage: {
     title: 'Referrals',

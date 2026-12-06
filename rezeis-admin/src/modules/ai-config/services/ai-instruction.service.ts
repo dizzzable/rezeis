@@ -34,6 +34,9 @@ interface UpdateAiInstructionInput {
   isActive?: boolean;
 }
 
+/** The one order instructions are listed and read in, by the panel and the ticket assistant alike. */
+const INSTRUCTION_ORDER = [{ orderIndex: 'asc' as const }, { createdAt: 'asc' as const }];
+
 @Injectable()
 export class AiInstructionService implements OnModuleInit {
   private readonly logger = new Logger(AiInstructionService.name);
@@ -111,13 +114,16 @@ export class AiInstructionService implements OnModuleInit {
   }
 
   async listAll(): Promise<AiInstruction[]> {
-    return this.prisma.aiInstruction.findMany({ orderBy: { orderIndex: 'asc' } });
+    // createdAt breaks ties: entries made before the form sent `orderIndex`
+    // all share 0, and an unordered tie would let the list reshuffle between
+    // reads — the panel's up/down arrows renumber from the order shown here.
+    return this.prisma.aiInstruction.findMany({ orderBy: INSTRUCTION_ORDER });
   }
 
   async getPublicInstructions(): Promise<AiInstruction[]> {
     return this.prisma.aiInstruction.findMany({
       where: { isActive: true },
-      orderBy: { orderIndex: 'asc' },
+      orderBy: INSTRUCTION_ORDER,
     });
   }
 

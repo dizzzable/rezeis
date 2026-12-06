@@ -252,6 +252,9 @@ export const ru = {
     delete: 'Удалить',
     create: 'Создать',
     instrContentPlaceholder: '# Инструкция...',
+    instrMoveUp: 'Выше: «{{title}}»',
+    instrMoveDown: 'Ниже: «{{title}}»',
+    instrMoveError: 'Не удалось изменить порядок',
   },
   referralsPage: {
     title: 'Рефералы',

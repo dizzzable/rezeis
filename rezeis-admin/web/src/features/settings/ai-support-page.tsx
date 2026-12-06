@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Save, Loader2, Plus, Pencil, Trash2, Eye, EyeOff, Bot } from 'lucide-react'
+import { Save, Loader2, Plus, Pencil, Trash2, Eye, EyeOff, Bot, ChevronUp, ChevronDown } from 'lucide-react'
 
 import { api } from '@/lib/api'
 import { expectArray } from '@/lib/api-utils'
@@ -42,6 +42,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { FadeIn } from '@/lib/motion'
+import { nextInstructionOrderIndex, planInstructionMove, type OrderPatch } from './ai-instruction-order'
 
 interface AiSupportSettings {
   readonly baseUrl: string
@@ -167,7 +168,7 @@ export default function AiSupportPage() {
   })
 
   const createInstructionMutation = useMutation({
-    mutationFn: (payload: { title: string; slug: string; content: string; category: string }) =>
+    mutationFn: (payload: { title: string; slug: string; content: string; category: string; orderIndex: number }) =>
       api.post('/admin/ai-instructions', payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'ai-instructions'] })
@@ -220,6 +221,25 @@ export default function AiSupportPage() {
     },
   })
 
+  // One PATCH per instruction whose number changes, then one refetch. The
+  // list refetches on failure too, so a half-applied move shows as it is.
+  const reorderMutation = useMutation({
+    mutationFn: async (patches: readonly OrderPatch[]) => {
+      await Promise.all(
+        patches.map((patch) => api.patch(`/admin/ai-instructions/${patch.id}`, { orderIndex: patch.orderIndex })),
+      )
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'ai-instructions'] })
+    },
+    onError: () => toast.error(t('aiSupport.instrMoveError', { defaultValue: 'Не удалось изменить порядок' })),
+  })
+
+  function handleMoveInstruction(id: string, direction: -1 | 1) {
+    const patches = planInstructionMove(instructions ?? [], id, direction)
+    if (patches.length > 0) reorderMutation.mutate(patches)
+  }
+
   function handleSaveSettings() {
     updateSettingsMutation.mutate(settingsForm)
   }
@@ -264,6 +284,9 @@ export default function AiSupportPage() {
       slug: instructionForm.slug || slugify(trimmedTitle),
       content: trimmedContent,
       category: instructionForm.category,
+      // Editing keeps the entry where it is; a new one goes last. Moving is the
+      // list's arrows, not a number in the form.
+      orderIndex: editingInstruction ? instructionForm.orderIndex : nextInstructionOrderIndex(instructions ?? []),
     }
 
     if (editingInstruction) {
@@ -440,7 +463,7 @@ export default function AiSupportPage() {
                 <p>{t('aiSupport.instrEmpty')}</p>
               </div>
             ) : (
-              instructions.map((instruction) => (
+              instructions.map((instruction, index) => (
                 <div key={instruction.id} className="flex items-center justify-between rounded-lg border p-3">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
@@ -454,11 +477,33 @@ export default function AiSupportPage() {
                     <p className="text-sm text-muted-foreground truncate mt-1">{truncate(instruction.content, 100)}</p>
                   </div>
                   <div className="flex items-center gap-2 ml-4">
+                    <div className="flex flex-col">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-5 px-1"
+                        aria-label={t('aiSupport.instrMoveUp', { defaultValue: 'Выше: «{{title}}»', title: instruction.title })}
+                        disabled={index === 0 || reorderMutation.isPending}
+                        onClick={() => handleMoveInstruction(instruction.id, -1)}
+                      >
+                        <ChevronUp className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-5 px-1"
+                        aria-label={t('aiSupport.instrMoveDown', { defaultValue: 'Ниже: «{{title}}»', title: instruction.title })}
+                        disabled={index === instructions.length - 1 || reorderMutation.isPending}
+                        onClick={() => handleMoveInstruction(instruction.id, 1)}
+                      >
+                        <ChevronDown className="h-4 w-4" />
+                      </Button>
+                    </div>
                     <Switch
                       checked={instruction.isActive}
                       onCheckedChange={(isActive: boolean) => toggleInstructionMutation.mutate({ id: instruction.id, isActive })}
                     />
-                    <Button variant="ghost" size="sm" onClick={() => openInstructionEdit(instruction)}>
+                    <Button variant="ghost" size="sm" aria-label={t('aiSupport.instrEditTitle')} onClick={() => openInstructionEdit(instruction)}>
                       <Pencil className="h-4 w-4" />
                     </Button>
                     <AlertDialog>
