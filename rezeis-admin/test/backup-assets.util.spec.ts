@@ -84,6 +84,35 @@ describe('inspectAssetsArchive', () => {
     assert.deepEqual([...members], ['uploads/faq/a.png', 'support-attachments/x.pdf']);
   });
 
+  it('refuses an archive that lists no members: GNU tar reads a non-tar file as an empty archive and exits 0', async () => {
+    await assert.rejects(
+      () => inspectAssetsArchive('/tmp/not-a-tar.tar.gz', async () => ({ code: 0, stdout: '', stderr: '' })),
+      /no archive members/u,
+    );
+  });
+
+  it('refuses a symlink or a hard link member even when its name is inside the asset directories', async () => {
+    for (const line of [
+      'lrwxrwxrwx 0/0 0 2026-12-06 21:00 uploads/escape -> /etc/passwd',
+      'hrw-r--r-- 0/0 0 2026-12-06 21:00 uploads/hard link to ../outside',
+    ]) {
+      await assert.rejects(
+        () => inspectAssetsArchive('/tmp/link.tar.gz', listing(['uploads/escape'], [line])),
+        (error: unknown) => error instanceof UnsafeAssetsArchiveError && error.member === line,
+      );
+    }
+  });
+
+  it('refuses an archive whose verbose listing cannot be read', async () => {
+    await assert.rejects(
+      () =>
+        inspectAssetsArchive('/tmp/x.tar.gz', async (args) =>
+          args[0] === '-tvzf' ? { code: 2, stdout: '', stderr: 'boom' } : { code: 0, stdout: 'uploads/a\n', stderr: '' },
+        ),
+      /Could not read the assets archive/u,
+    );
+  });
+
   it('refuses an archive with a traversal member instead of extracting it', async () => {
     await assert.rejects(
       () => inspectAssetsArchive('/tmp/evil.tar.gz', listing(['uploads/faq/a.png', '../../etc/passwd'])),
@@ -154,6 +183,9 @@ describe('extractAssetsArchive', () => {
     const runner: TarRunner = async (args) => {
       if (args[0] === '-tzf') {
         return { code: 0, stdout: 'uploads/\nuploads/faq/\nuploads/faq/a.png\nsupport-attachments/x.pdf\n', stderr: '' };
+      }
+      if (args[0] === '-tvzf') {
+        return { code: 0, stdout: '-rw-r--r-- 0/0 3 2026-12-06 21:00 uploads/faq/a.png\n', stderr: '' };
       }
       const staging = args[args.indexOf('-C') + 1] ?? '';
       await fsp.mkdir(path.join(staging, 'uploads', 'faq'), { recursive: true });
@@ -226,8 +258,15 @@ describe('assets provenance sidecar', () => {
   });
 });
 
-function listing(members: readonly string[]): TarRunner {
+function listing(members: readonly string[], verbose?: readonly string[]): TarRunner {
   return async (args): Promise<TarResult> => {
+    if (args[0] === '-tvzf') {
+      // What GNU tar prints: a type letter and permissions, then the rest.
+      const lines =
+        verbose ??
+        members.map((member) => `${member.endsWith('/') ? 'd' : '-'}rw-r--r-- 0/0 3 2026-12-06 21:00 ${member}`);
+      return { code: 0, stdout: `${lines.join('\n')}\n`, stderr: '' };
+    }
     assert.equal(args[0], '-tzf');
     return { code: 0, stdout: `${members.join('\n')}\n`, stderr: '' };
   };

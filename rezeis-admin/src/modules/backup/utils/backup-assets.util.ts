@@ -218,17 +218,56 @@ export async function listAssetsArchiveMembers(
 }
 
 /**
- * Read the member list and refuse the archive outright if any member could
- * escape the two asset directories.
+ * The type column of a `tar -tv` line: one type letter, then nine permission
+ * characters. Only a line in that shape is read as a verbose entry.
+ */
+const VERBOSE_ENTRY = /^([-dlhcbpsCDMNSV])[rwxsStT-]{9}\s/u;
+
+/**
+ * Refuse every member that is not a plain file or a directory: a symlink or a
+ * hard link (its target could point anywhere outside the asset directories and
+ * the restore's recursive copy would carry it in), a device, a FIFO. Assets are
+ * plain files, so nothing legitimate is lost. Read from `tar -tvzf`, whose
+ * first character is the member's type; a run that fails is refused too.
+ */
+async function assertOnlyPlainMembers(archivePath: string, runTar: TarRunner): Promise<void> {
+  const result = await runTar(['-tvzf', archivePath]);
+  if (result.code !== 0) {
+    throw new AssetsArchiveError(
+      `Could not read the assets archive (tar exited ${result.code}): ${result.stderr.trim() || 'unknown error'}`,
+    );
+  }
+  for (const line of parseTarListing(result.stdout)) {
+    const entry = VERBOSE_ENTRY.exec(line);
+    if (entry === null) continue;
+    const type = entry[1];
+    if (type !== '-' && type !== 'd') throw new UnsafeAssetsArchiveError(line);
+  }
+}
+
+/**
+ * Read the member list and refuse the archive outright if it is not a readable
+ * archive with members, or if any member could escape the two asset
+ * directories.
+ *
+ * An EMPTY listing is refused, not accepted. GNU tar reads a file that is not a
+ * tar archive at all — a short text, a few hundred plain bytes, even after gzip —
+ * as an empty archive and exits 0 with nothing on stdout, so "tar did not
+ * complain" proves nothing. A real assets archive always has members: the
+ * directories, or the marker file when there was nothing to archive.
  */
 export async function inspectAssetsArchive(
   archivePath: string,
   runTar: TarRunner = spawnTar,
 ): Promise<readonly string[]> {
   const members = await listAssetsArchiveMembers(archivePath, runTar);
+  if (members.length === 0) {
+    throw new AssetsArchiveError('The file has no archive members, so it is not a tar archive');
+  }
   for (const member of members) {
     if (!isSafeAssetMember(member)) throw new UnsafeAssetsArchiveError(member);
   }
+  await assertOnlyPlainMembers(archivePath, runTar);
   return members;
 }
 
