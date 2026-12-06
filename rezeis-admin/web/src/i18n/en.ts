@@ -247,6 +247,11 @@ export const en = {
     instrMoveUp: 'Move up: “{{title}}”',
     instrMoveDown: 'Move down: “{{title}}”',
     instrMoveError: 'Could not change the order',
+    catService: 'Service',
+    importButton: 'Import missing',
+    importHint: 'Adds the panel’s built-in guides (apps, connection, troubleshooting, the service FAQ and plans) that are not in the list yet, as drafts. Your instructions are never changed or deleted.',
+    importResult: 'Drafts added: {{added}}, skipped: {{skipped}} (already there or no file).',
+    importError: 'Could not import instructions',
   },
   referralsPage: {
     title: 'Referrals',

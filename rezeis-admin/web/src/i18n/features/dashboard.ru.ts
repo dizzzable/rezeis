@@ -460,6 +460,7 @@ export const ru = {
         settings_branding_updated: 'Изменено оформление',
         settings_notifications_updated: 'Изменены настройки уведомлений',
         settings_connectHelp_updated: 'Изменена инструкция по подключению',
+        ai_instructions_imported: 'Импортированы недостающие AI-инструкции',
         settings_telegramDelivery_updated: 'Изменена доставка в Telegram',
         settings_telegramDelivery_test_sent: 'Отправлено тестовое сообщение в Telegram',
         settings_paymentOpsAlert_updated: 'Изменены оповещения по платежам',

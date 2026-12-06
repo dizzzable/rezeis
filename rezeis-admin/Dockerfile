@@ -118,6 +118,10 @@ COPY --from=build-backend /app/dist ./dist
 COPY --from=build-backend /app/prisma ./prisma
 COPY --from=build-backend /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=build-frontend /app/dist ./web
+# The AI instruction seeder and «Импортировать недостающие» read these Markdown
+# files at runtime (`src/modules/ai-config/knowledge-import.ts`); without them
+# the image seeded no knowledge at all.
+COPY knowledge ./knowledge
 
 RUN mkdir -p /app/data/backups /app/data/uploads \
  && chmod +x /usr/local/bin/docker-entrypoint.sh \

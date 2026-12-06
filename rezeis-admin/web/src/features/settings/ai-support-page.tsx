@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Save, Loader2, Plus, Pencil, Trash2, Eye, EyeOff, Bot, ChevronUp, ChevronDown } from 'lucide-react'
+import { Save, Loader2, Plus, Pencil, Trash2, Eye, EyeOff, Bot, ChevronUp, ChevronDown, FileDown } from 'lucide-react'
 
 import { api } from '@/lib/api'
 import { expectArray } from '@/lib/api-utils'
@@ -202,6 +202,24 @@ export default function AiSupportPage() {
       toast.success(t('aiSupport.learnResult', res.data))
     },
     onError: () => toast.error(t('aiSupport.learnError')),
+  })
+
+  // Adds the knowledge files shipped with the panel that are not in the list
+  // yet, as drafts. The server never overwrites or deletes an existing entry.
+  const importMissingMutation = useMutation({
+    mutationFn: () =>
+      api.post<{ added: number; skipped: number }>('/admin/ai-instructions/import-missing'),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'ai-instructions'] })
+      toast.success(
+        t('aiSupport.importResult', {
+          added: res.data.added,
+          skipped: res.data.skipped,
+          defaultValue: 'Добавлено черновиков: {{added}}, пропущено: {{skipped}} (уже есть или нет файла).',
+        }),
+      )
+    },
+    onError: () => toast.error(t('aiSupport.importError', { defaultValue: 'Не удалось импортировать инструкции' })),
   })
 
   const deleteInstructionMutation = useMutation({
@@ -437,22 +455,43 @@ export default function AiSupportPage() {
                 <CardTitle>{t('aiSupport.instrTitle')}</CardTitle>
                 <CardDescription>{t('aiSupport.instrDesc')}</CardDescription>
               </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => learnFromTicketsMutation.mutate()}
-                disabled={learnFromTicketsMutation.isPending}
-                title={t('aiSupport.learnHint')}
-              >
-                {learnFromTicketsMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Bot className="h-4 w-4" />
-                )}
-                {learnFromTicketsMutation.isPending ? t('aiSupport.learnRunning') : t('aiSupport.learnButton')}
-              </Button>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => learnFromTicketsMutation.mutate()}
+                  disabled={learnFromTicketsMutation.isPending}
+                  title={t('aiSupport.learnHint')}
+                >
+                  {learnFromTicketsMutation.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Bot className="h-4 w-4" />
+                  )}
+                  {learnFromTicketsMutation.isPending ? t('aiSupport.learnRunning') : t('aiSupport.learnButton')}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => importMissingMutation.mutate()}
+                  disabled={importMissingMutation.isPending}
+                >
+                  {importMissingMutation.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <FileDown className="h-4 w-4" />
+                  )}
+                  {t('aiSupport.importButton', { defaultValue: 'Импортировать недостающие' })}
+                </Button>
+              </div>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">{t('aiSupport.learnHint')}</p>
+            <p className="text-xs text-muted-foreground">
+              {t('aiSupport.importHint', {
+                defaultValue:
+                  'Добавляет черновиками встроенные гайды панели (приложения, подключение, решение проблем, FAQ и тарифы сервиса), которых ещё нет в списке. Ваши инструкции не меняются и не удаляются.',
+              })}
+            </p>
           </CardHeader>
           <CardContent className="space-y-2">
             {instructionsLoading ? (
@@ -562,6 +601,7 @@ export default function AiSupportPage() {
                 <SelectContent>
                   <SelectItem value="app">{t('aiSupport.catApp')}</SelectItem>
                   <SelectItem value="vpn">VPN</SelectItem>
+                  <SelectItem value="service">{t('aiSupport.catService', { defaultValue: 'Сервис' })}</SelectItem>
                 </SelectContent>
               </Select>
             </div>

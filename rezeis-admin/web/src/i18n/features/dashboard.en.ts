@@ -452,6 +452,7 @@ export const en = {
         settings_branding_updated: 'Branding changed',
         settings_notifications_updated: 'Notification settings changed',
         settings_connectHelp_updated: 'Connection guide changed',
+        ai_instructions_imported: 'Missing AI instructions imported',
         settings_telegramDelivery_updated: 'Telegram delivery changed',
         settings_telegramDelivery_test_sent: 'Test Telegram message sent',
         settings_paymentOpsAlert_updated: 'Payment alerts changed',

@@ -135,6 +135,24 @@ describe('AiSupportPage instruction order', () => {
     )
   })
 
+  it('imports the missing knowledge files on request and rereads the list', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.post).mockResolvedValue({ data: { added: 3, skipped: 4, addedSlugs: [], skippedItems: [] } })
+    renderWithProviders(<AiSupportPage />)
+
+    await screen.findByText('Happ')
+    await user.click(
+      screen.getByRole('button', {
+        name: i18n.t('aiSupport.importButton', { defaultValue: 'Импортировать недостающие' }),
+      }),
+    )
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/admin/ai-instructions/import-missing'))
+    await waitFor(() =>
+      expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/admin/ai-instructions').length).toBeGreaterThan(1),
+    )
+  })
+
   it('keeps the orderIndex of an instruction being edited', async () => {
     const user = userEvent.setup()
     vi.mocked(api.get).mockImplementation(async (url: string) => {
