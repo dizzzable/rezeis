@@ -5,9 +5,11 @@ import { validateSync } from 'class-validator';
 
 import { UpdateBrandingSettingsDto } from '../../src/modules/settings/dto/update-branding-settings.dto';
 import {
+  APP_BACKGROUND_TEXTURES,
   DASHBOARD_ICON_KEYS,
   ICON_EFFECTS,
   ICON_GLYPHS,
+  PLAN_CARD_TEXT_MODES,
 } from '../../src/modules/settings/interfaces/branding-settings.interface';
 import {
   mergeBrandingSettings,
@@ -106,6 +108,114 @@ export function iconDecorProbes(): Readonly<Record<string, unknown>> {
   for (const effect of ICON_EFFECTS) probes[`the '${effect}' effect`] = { quests: { effect } };
   for (const glyph of ICON_GLYPHS) probes[`the '${glyph}' glyph`] = { quests: { glyph } };
   return probes;
+}
+
+/** The plan every single-entry `planCardStyles` probe is filed under. */
+export const PLAN_CARD_PROBE_PLAN = 'plan_alpha';
+
+/**
+ * The `planCardStyles` probes: every shape each of the card's seven controls
+ * can emit — gradients from the builder and pasted by hand, every accent
+ * spelling, every texture preset, upload and URL shapes, an effect with and
+ * without its props, every text mode — the spellings that must be refused,
+ * and the 500-entry cap from both sides. Texture presets and text modes come
+ * from the LIVE vocabularies, so a new one joins the probes by itself.
+ */
+export function planCardStyleProbes(): Readonly<Record<string, unknown>> {
+  const one = (style: Record<string, unknown>): Record<string, unknown> => ({ [PLAN_CARD_PROBE_PLAN]: style });
+  const gradient = 'linear-gradient(90deg,#111,#222)';
+  const probes: Record<string, unknown> = {
+    'a builder gradient': one({ gradient: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' }),
+    'a two-stop gradient': one({ gradient }),
+    'a radial gradient': one({ gradient: 'radial-gradient(circle at 30% 20%, #0ea5e9, #1e3a8a)' }),
+    'a pasted gradient with colour functions and layers': one({
+      gradient:
+        'linear-gradient(135deg, rgba(99, 102, 241, 0.9) 0%, hsl(262 83% 58%) 100%), linear-gradient(45deg, #000 0%, #111 100%)',
+    }),
+    'a cleared gradient': one({ gradient: '', accent: '#22c55e' }),
+    'a colour where a gradient belongs': one({ gradient: 'red' }),
+    'a gradient carrying a url()': one({ gradient: 'linear-gradient(90deg,#111,#222), url(https://example.com/x.png)' }),
+    'a lower-case accent': one({ accent: '#22c55e' }),
+    'an upper-case accent': one({ accent: '#22C55E' }),
+    'a three-digit accent': one({ accent: '#2c5' }),
+    'an accent with alpha': one({ accent: '#22c55e80' }),
+    'a padded accent': one({ accent: '  #22c55e  ' }),
+    'a half-typed accent': one({ accent: '#22c5e' }),
+    'a cleared accent': one({ accent: '', gradient }),
+    'an uploaded texture': one({ textureUrl: '/uploads/branding/texture.png', texturePreset: null }),
+    'a texture by https URL': one({ textureUrl: 'https://cdn.example.com/texture.png' }),
+    'a texture as a data URI': one({ textureUrl: 'data:image/png;base64,iVBORw0KGgo=' }),
+    'a texture by javascript URL': one({ textureUrl: 'javascript:alert(1)' }),
+    'a texture back to none': one({ gradient, texturePreset: null, textureUrl: null }),
+    'an unknown texture preset': one({ texturePreset: 'plaid' }),
+    'an effect with its props': one({ gradient, cardEffect: 'silk', cardEffectProps: { speed: 4, scale: 1 } }),
+    'an effect at an opacity step': one({ gradient, cardEffect: 'silk', cardEffectOpacity: 0.35000000000000003 }),
+    'an effect turned off': one({ gradient, cardEffect: null }),
+    'an effect from a newer panel': one({ gradient, cardEffect: 'hologram-rain' }),
+    'an opacity out of range': one({ gradient, cardEffect: 'silk', cardEffectOpacity: 2 }),
+    'a custom text colour, short': one({ gradient, text: { mode: 'custom', color: '#fff' } }),
+    'a custom text colour, upper-case': one({ gradient, text: { mode: 'custom', color: '#22C55E' } }),
+    'a custom text colour with alpha': one({ text: { mode: 'custom', color: '#22c55eff' } }),
+    'a custom text mode without a colour': one({ text: { mode: 'custom', color: null } }),
+    'a text mode from a newer panel': one({ gradient, text: { mode: 'shimmer', color: null } }),
+    'an entry with every field empty': one({ gradient: '', accent: '', texturePreset: null, textureUrl: null }),
+    'an unknown member': one({ gradient, sparkle: true }),
+    'no plan styles at all': {},
+    'the 500-entry cap': Object.fromEntries(
+      Array.from({ length: 500 }, (_, index) => [`plan_${index}`, { accent: '#22c55e', gradient }]),
+    ),
+    'one over the cap': Object.fromEntries(
+      Array.from({ length: 501 }, (_, index) => [`plan_${index}`, { accent: '#22c55e' }]),
+    ),
+  };
+  for (const texturePreset of APP_BACKGROUND_TEXTURES) {
+    probes[`the '${texturePreset}' texture`] = one({ texturePreset, textureUrl: null });
+  }
+  for (const mode of PLAN_CARD_TEXT_MODES) {
+    if (mode === 'custom') continue;
+    probes[`the '${mode}' text mode`] = one({ gradient, text: { mode, color: null } });
+  }
+  return probes;
+}
+
+/**
+ * A map of `count` identical entries keyed `<keyPrefix>0 … <keyPrefix>(count-1)`,
+ * written down as that sentence rather than as hundreds of lines. Only the
+ * cap probes take this form; reiwa expands it back before its guard sees it.
+ */
+export interface UniformMap {
+  readonly uniformEntries: number;
+  readonly keyPrefix: string;
+  readonly entry: unknown;
+}
+
+/** `map` as a `UniformMap` when it is a large one of identical entries, else unchanged. */
+function summariseUniform(map: unknown, keyPrefix: string): unknown {
+  if (typeof map !== 'object' || map === null || Array.isArray(map)) return map;
+  const entries = Object.entries(map as Record<string, unknown>);
+  if (entries.length < 100) return map;
+  const first = JSON.stringify(entries[0]?.[1]);
+  const uniform = entries.every(
+    ([key, value], index) => key === `${keyPrefix}${index}` && JSON.stringify(value) === first,
+  );
+  return uniform ? { uniformEntries: entries.length, keyPrefix, entry: entries[0]?.[1] } : map;
+}
+
+/** Every `planCardStyles` probe through the panel's stages 2–4; the cap probes summarised. */
+export function planCardStyleSaves(): Readonly<Record<string, PanelSaveOutcome>> {
+  return Object.fromEntries(
+    Object.entries(planCardStyleProbes()).map(([name, value]) => {
+      const outcome = panelBrandingSave('planCardStyles', value);
+      return [
+        name,
+        {
+          input: summariseUniform(outcome.input, 'plan_'),
+          accepted: outcome.accepted,
+          delivered: summariseUniform(outcome.delivered, 'plan_'),
+        },
+      ];
+    }),
+  );
 }
 
 /** Every `iconDecor` probe through the panel's stages 2–4. */

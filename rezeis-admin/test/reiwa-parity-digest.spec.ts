@@ -44,7 +44,7 @@ import {
   isQrLogoSrc,
   isUsableQrDark,
 } from '../src/modules/settings/utils/branding-qr-style.util';
-import { iconDecorSaves } from './helpers/reiwa-parity-saves';
+import { iconDecorSaves, planCardStyleSaves } from './helpers/reiwa-parity-saves';
 
 /**
  * THE PANEL'S HALF OF THE CROSS-REPO PARITY DIGEST.
@@ -243,6 +243,17 @@ const SERVERS_GLOBE_DIGEST =
  */
 const ICON_DECOR_SAVES_DIGEST =
   'b9f8ab8879c4b0bdee0ff123ecf474aa2174be1f6428f83fd123c912e6cbba54';
+
+/**
+ * SHA-256 of what this panel's API makes of a fixed list of per-plan tariff-card
+ * style saves (`planCardStyleSaves()` in `test/helpers/reiwa-parity-saves.ts`).
+ *
+ * Identical to `PLAN_CARD_STYLE_SAVES_DIGEST` in `reiwa/test/web/plan-card-styles-round-trip.test.ts`,
+ * computed there from `PANEL_PLAN_CARD_STYLE_SAVES`, whose every accepted value
+ * it pushes through the cabinet's snapshot guard and `resolvePlanCardStyle`.
+ */
+const PLAN_CARD_STYLE_SAVES_DIGEST =
+  'eb4b4e14d05076dc75d8f6db547e7d0bc9c4937be540db3db024dff65fce83a7';
 
 /**
  * The message printed when a digest moves. It has to carry a REMEDY: two hex
@@ -1255,6 +1266,37 @@ describe('reiwa parity digest', () => {
           'rezeis-admin/src/modules/settings/utils/branding-settings.util.ts — readIconDecorMap, mergeBrandingSettings, toCabinetBranding',
           'rezeis-admin/test/helpers/reiwa-parity-saves.ts — the probes',
         ], "regenerate PANEL_ICON_DECOR_SAVES in reiwa/test/support/panel-parity-manifest.ts from iconDecorSaves() and run reiwa's icon-decor round trip — it is what says whether the cabinet still takes every value this API now sends"),
+      );
+    });
+  });
+
+  describe('plan card style saves surface', () => {
+    it('states the digest literal twice, over something', () => {
+      assert.equal(
+        PLAN_CARD_STYLE_SAVES_DIGEST,
+        'eb4b4e14d05076dc75d8f6db547e7d0bc9c4937be540db3db024dff65fce83a7',
+      );
+      assertCanonicaliserPinned();
+
+      const saves = planCardStyleSaves();
+      const outcomes = Object.values(saves);
+      assert.ok(outcomes.length > 40, `only ${outcomes.length} planCardStyles probes`);
+      assert.ok(outcomes.some((outcome) => outcome.accepted), 'the API refused every planCardStyles probe');
+      assert.ok(outcomes.some((outcome) => !outcome.accepted), 'the API took every planCardStyles probe');
+      assert.equal(saves['a builder gradient']?.accepted, true);
+      assertNotEmptyDigest(PLAN_CARD_STYLE_SAVES_DIGEST, 'plan card style saves');
+    });
+
+    it('computes the digest from the LIVE DTO, persistence and cabinet projection', () => {
+      const computed = digestOf(planCardStyleSaves());
+      assert.equal(
+        computed,
+        PLAN_CARD_STYLE_SAVES_DIGEST,
+        driftMessage(computed, 'PLAN_CARD_STYLE_SAVES_DIGEST', 'PLAN_CARD_STYLE_SAVES_DIGEST', 'test/web/plan-card-styles-round-trip.test.ts', [
+          'rezeis-admin/src/modules/settings/dto/update-branding-settings.dto.ts — the planCardStyles validators',
+          'rezeis-admin/src/modules/settings/utils/branding-settings.util.ts — readPlanCardStyles, mergeBrandingSettings, toCabinetBranding',
+          'rezeis-admin/test/helpers/reiwa-parity-saves.ts — the probes',
+        ], "regenerate PANEL_PLAN_CARD_STYLE_SAVES in reiwa/test/support/panel-parity-manifest.ts from planCardStyleSaves() and run reiwa's plan-card round trip — it is what says whether the cabinet still takes every value this API now sends"),
       );
     });
   });
