@@ -95,6 +95,8 @@ interface EntryScreenSettings {
   readonly showCreateAccount?: boolean
   readonly showProviders?: boolean
   readonly showSupport?: boolean
+  /** «Показывать тарифы гостям»: the cabinet's public `/tariffs` and its link. */
+  readonly showTariffs?: boolean
   readonly sheet?: 'glass' | 'none'
   readonly width?: 'narrow' | 'medium' | 'wide'
   readonly density?: 'compact' | 'regular'
@@ -664,6 +666,7 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
   const [entryShowCreateAccount, setEntryShowCreateAccount] = useState(entry.showCreateAccount ?? true)
   const [entryShowProviders, setEntryShowProviders] = useState(entry.showProviders ?? true)
   const [entryShowSupport, setEntryShowSupport] = useState(entry.showSupport ?? true)
+  const [entryShowTariffs, setEntryShowTariffs] = useState(entry.showTariffs ?? false)
   const [entrySheet, setEntrySheet] = useState<'glass' | 'none'>(entry.sheet ?? 'glass')
   const [entryWidth, setEntryWidth] = useState<'narrow' | 'medium' | 'wide'>(entry.width ?? 'medium')
   const [entryDensity, setEntryDensity] = useState<'compact' | 'regular'>(entry.density ?? 'regular')
@@ -766,6 +769,7 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
         showCreateAccount: entryShowCreateAccount,
         showProviders: entryShowProviders,
         showSupport: entryShowSupport,
+        showTariffs: entryShowTariffs,
         sheet: entrySheet,
         width: entryWidth,
         density: entryDensity,
@@ -969,6 +973,24 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
                 onCheckedChange={setEntryShowSupport}
                 disabled={!canEdit}
                 aria-label={t('settingsPage.entry.showSupport', { defaultValue: 'Капсула поддержки' })}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+              <div className="space-y-0.5">
+                <Label htmlFor="settings-entry-tariffs">{t('settingsPage.entry.showTariffs', { defaultValue: 'Показывать тарифы гостям' })}</Label>
+                <p className="text-xs text-muted-foreground">
+                  {t('settingsPage.entry.showTariffsHint', {
+                    defaultValue:
+                      'Страница /tariffs в кабинете и ссылка «Тарифы» на экранах входа: каталог с общими ценами, без личных скидок. Кнопка на карточке ведёт в регистрацию, а после входа — к покупке этого тарифа. Выключено — /tariffs ведёт на вход.',
+                  })}
+                </p>
+              </div>
+              <Switch
+                id="settings-entry-tariffs"
+                checked={entryShowTariffs}
+                onCheckedChange={setEntryShowTariffs}
+                disabled={!canEdit}
+                aria-label={t('settingsPage.entry.showTariffs', { defaultValue: 'Показывать тарифы гостям' })}
               />
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">

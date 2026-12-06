@@ -109,6 +109,8 @@ describe('Settings → Branding: the entry screen', () => {
       showCreateAccount: false,
       showProviders: true,
       showSupport: false,
+      // Never stored here: off, the shipped value.
+      showTariffs: false,
       sheet: 'none',
       width: 'wide',
       density: 'compact',
@@ -189,5 +191,37 @@ describe('Settings → Branding: the entry screen', () => {
     await user.upload(input, new File(['x'], 'notes.txt', { type: 'text/plain' }))
 
     expect(api.post).not.toHaveBeenCalled()
+  })
+})
+
+describe('Settings → Branding: «Показывать тарифы гостям»', () => {
+  it('is off on an install that never set it, and saves false', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<BrandingTab settings={settingsWithEntry(undefined)} />)
+
+    expect(screen.getByRole('switch', { name: 'Show plans to guests' })).toHaveAttribute('aria-checked', 'false')
+    await user.click(screen.getByRole('button', { name: 'Save Branding' }))
+    const body = vi.mocked(api.patch).mock.calls[0]?.[1] as { platformBranding: { entry: Record<string, unknown> } }
+    expect(body.platformBranding.entry['showTariffs']).toBe(false)
+  })
+
+  it('shows what is stored and sends the operator’s choice with the section', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<BrandingTab settings={settingsWithEntry({ showTariffs: false })} />)
+
+    await user.click(screen.getByRole('switch', { name: 'Show plans to guests' }))
+    expect(screen.getByRole('switch', { name: 'Show plans to guests' })).toHaveAttribute('aria-checked', 'true')
+    await user.click(screen.getByRole('button', { name: 'Save Branding' }))
+    const body = vi.mocked(api.patch).mock.calls[0]?.[1] as { platformBranding: { entry: Record<string, unknown> } }
+    expect(body.platformBranding.entry['showTariffs']).toBe(true)
+  })
+
+  it('cannot be switched without the right to edit settings', () => {
+    grant(['settings:view'])
+    renderWithProviders(<BrandingTab settings={settingsWithEntry({ showTariffs: true })} />)
+
+    const toggle = screen.getByRole('switch', { name: 'Show plans to guests' })
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    expect(toggle).toBeDisabled()
   })
 })

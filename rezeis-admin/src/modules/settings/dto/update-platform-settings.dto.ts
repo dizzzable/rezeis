@@ -119,6 +119,11 @@ export class PlatformEntrySettingsDto {
   @IsBoolean()
   public showSupport?: boolean;
 
+  /** «Показывать тарифы гостям»: the public catalogue at `/tariffs` and its link. */
+  @IsOptional()
+  @IsBoolean()
+  public showTariffs?: boolean;
+
   /** `glass` paints the sheet, `none` leaves the form on the background. */
   @IsOptional()
   @IsIn(ENTRY_SHEETS)

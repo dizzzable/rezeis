@@ -136,6 +136,7 @@ export function readPlatformEntry(value: unknown): PlatformEntrySettings {
     ),
     showProviders: readBooleanOr(record['showProviders'], DEFAULT_PLATFORM_ENTRY.showProviders),
     showSupport: readBooleanOr(record['showSupport'], DEFAULT_PLATFORM_ENTRY.showSupport),
+    showTariffs: readBooleanOr(record['showTariffs'], DEFAULT_PLATFORM_ENTRY.showTariffs),
     sheet: readOneOf(record['sheet'], ENTRY_SHEETS, DEFAULT_PLATFORM_ENTRY.sheet),
     width: readOneOf(record['width'], ENTRY_PANEL_WIDTHS, DEFAULT_PLATFORM_ENTRY.width),
     density: readOneOf(record['density'], ENTRY_DENSITIES, DEFAULT_PLATFORM_ENTRY.density),
@@ -242,6 +243,7 @@ function mergePlatformEntry(
     showProviders:
       patch.showProviders !== undefined ? patch.showProviders : current.showProviders,
     showSupport: patch.showSupport !== undefined ? patch.showSupport : current.showSupport,
+    showTariffs: patch.showTariffs !== undefined ? patch.showTariffs : current.showTariffs,
     sheet: patch.sheet !== undefined ? patch.sheet : current.sheet,
     format: patch.format !== undefined ? patch.format : current.format,
     side: patch.side !== undefined ? patch.side : current.side,
@@ -292,6 +294,7 @@ export interface PlatformEntryPatch {
   readonly showCreateAccount?: boolean;
   readonly showProviders?: boolean;
   readonly showSupport?: boolean;
+  readonly showTariffs?: boolean;
   readonly sheet?: EntrySheet;
   readonly width?: EntryPanelWidth;
   readonly density?: EntryDensity;

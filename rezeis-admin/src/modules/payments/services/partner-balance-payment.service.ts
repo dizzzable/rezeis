@@ -1,9 +1,11 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
@@ -13,6 +15,7 @@ import {
   Prisma,
   PurchaseChannel,
   PurchaseType,
+  TransactionStatus,
 } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -29,6 +32,9 @@ import { PaymentSubscriptionMutationService } from './payment-subscription-mutat
 import { PaymentsTransactionsService } from './payments-transactions.service';
 import { releasePaidTrialClaim } from '../../subscriptions/services/trial-claim-ledger.util';
 import { assertPartnerBalanceNotHeld } from '../../web-auth/utils/recovery-withdrawal-hold.util';
+import type { AddOnTargetPart } from '../../add-on-entitlements/domain/add-on-target-part';
+import type { CabinetView } from '../../reiwa-peers/cabinet-capabilities';
+import { AddOnPurchaseService } from './addon-purchase.service';
 
 /**
  * Key under `Transaction.gatewayData` holding a balance restore we still owe a
@@ -90,11 +96,30 @@ export interface PartnerBalancePaymentInput {
   readonly deviceType?: string;
 }
 
+/** An add-on bought with the partner balance: the add-on checkout's own fields, a key required. */
+export interface PartnerBalanceAddOnPaymentInput {
+  readonly userId?: string;
+  readonly telegramId?: string;
+  readonly addOnId: string;
+  readonly subscriptionId: string;
+  /** Required: the balance is spent at once, so a repeat must replay, never buy again. */
+  readonly idempotencyKey: string;
+  readonly expectedAddOnRevision?: number;
+  readonly contractVersion?: number;
+  readonly targetPart?: AddOnTargetPart;
+  readonly channel?: PurchaseChannel;
+  /** The cabinet asking, as on the gateway checkout: it sells only what that cabinet was offered. */
+  readonly audience: CabinetView;
+}
+
 /**
  * PartnerBalancePaymentService
  * ────────────────────────────
  * Lets an active partner pay for a subscription (NEW / ADDITIONAL / RENEW /
  * UPGRADE) with their accrued partner balance instead of an external gateway.
+ * An add-on is paid through {@link PartnerBalancePaymentService.payAddOn},
+ * which takes the debit inside the add-on capture's own transaction instead of
+ * the compensating flow described below.
  *
  * Flow (mirrors the synchronous "free add-on" completion path):
  *   1. Gate by access mode + the `partnerSettings.allowBalancePayment` toggle.
@@ -130,6 +155,10 @@ export class PartnerBalancePaymentService {
     private readonly paymentSubscriptionMutationService: PaymentSubscriptionMutationService,
     private readonly profileSyncQueueService: ProfileSyncQueueService,
     private readonly events: SystemEventsService,
+    // Provided by `PaymentsModule` like every service here; `@Optional()`
+    // only keeps the hand-built doubles of the subscription specs compiling.
+    // Without it `payAddOn` refuses — it never sells around the add-on guards.
+    @Optional() private readonly addOnPurchaseService?: AddOnPurchaseService,
   ) {}
 
   public async pay(input: PartnerBalancePaymentInput): Promise<InternalPaymentCheckoutInterface> {
@@ -330,6 +359,205 @@ export class PartnerBalancePaymentService {
       providerMode: 'NONE',
       createdAt: finalTransaction.createdAt.toISOString(),
     };
+  }
+
+  /**
+   * An add-on (extra traffic, extra devices, a traffic reset) paid for with the
+   * partner balance — D2 of the completeness review.
+   *
+   * The partner's gates are the subscription path's, in the same order: access
+   * mode (here the add-on gate), a blocked buyer, the operator's toggle, an
+   * active partner, the recovery hold, the balance currency. The add-on's are
+   * the add-on checkout's, run by the very same code
+   * (`AddOnPurchaseService.composePartnerBalanceSale`): offer availability, the
+   * resource and lifetime guards, the part of a subscription of two parts with
+   * its own refusal codes, the revision pin, and an idempotency fingerprint
+   * that names the part. The transaction is the add-on checkout's too —
+   * ADDITIONAL with the add-on marker — so fulfilment, «Мои докупки», the
+   * refund rules and the analytics read it like any other add-on payment.
+   *
+   * Unlike the subscription path there is no compensating refund: the debit is
+   * taken INSIDE the add-on capture's own database transaction
+   * (`applyCompletedTransaction` with `settleInTransaction`), together with the
+   * PENDING → COMPLETED claim, the entitlement and `fulfilledAt`. Either the
+   * balance is debited and the add-on is delivered, or neither happened. A
+   * capture that would record the add-on as not applied is refused inside that
+   * transaction as well (`ADDON_NOT_DELIVERABLE`), so no money is taken for
+   * nothing.
+   *
+   * Two presses resolve to one draft under the required key, and only the
+   * request that drafted it can debit; the other replays it — the payment when
+   * it is done, `PARTNER_BALANCE_PAYMENT_IN_PROGRESS` while it is not.
+   */
+  public async payAddOn(
+    input: PartnerBalanceAddOnPaymentInput,
+  ): Promise<InternalPaymentCheckoutInterface> {
+    if (this.addOnPurchaseService === undefined) {
+      throw new ServiceUnavailableException('Add-on purchase is not available');
+    }
+    const channel = input.channel ?? PurchaseChannel.WEB;
+
+    const policy = await this.settingsService.getInternalPlatformPolicy();
+    const rejection = this.accessModeGuard.evaluate({ gate: 'purchase.addon', mode: policy.accessMode });
+    if (rejection !== null) {
+      throw rejection.status === 503
+        ? new ServiceUnavailableException({ code: rejection.code, message: rejection.message })
+        : new ForbiddenException({ code: rejection.code, message: rejection.message });
+    }
+
+    const user = await this.resolveUser(input);
+    await assertPurchaserNotBlocked(this.prismaService, { userId: user.id });
+
+    const partnerSettings = await this.settingsService.getPartnerSettings();
+    if (partnerSettings['allowBalancePayment'] !== true) {
+      throw new ForbiddenException({
+        code: 'PARTNER_BALANCE_DISABLED',
+        message: 'Paying with partner balance is disabled.',
+      });
+    }
+    const partner = await this.prismaService.partner.findUnique({
+      where: { userId: user.id },
+      select: { id: true, isActive: true, balance: true },
+    });
+    if (partner === null || !partner.isActive) {
+      throw new ForbiddenException({
+        code: 'PARTNER_BALANCE_NOT_AVAILABLE',
+        message: 'You are not an active partner.',
+      });
+    }
+    await assertPartnerBalanceNotHeld(this.prismaService, user.id);
+
+    const balanceCurrency: Currency =
+      user.partnerBalanceCurrencyOverride ?? (policy.defaultCurrency as Currency);
+
+    // Every add-on guard, priced in the balance currency. Writes no draft.
+    const sale = await this.addOnPurchaseService.composePartnerBalanceSale(
+      {
+        addOnId: input.addOnId,
+        subscriptionId: input.subscriptionId,
+        channel,
+        contractVersion: input.contractVersion,
+        idempotencyKey: input.idempotencyKey,
+        expectedAddOnRevision: input.expectedAddOnRevision,
+        targetPart: input.targetPart,
+        audience: input.audience,
+      },
+      user.id,
+      balanceCurrency,
+    );
+
+    // Refused before any draft exists: nothing to release afterwards. A free
+    // add-on is not paid from the balance — the ordinary checkout grants it.
+    const amountMinor = toExactMinorUnits(sale.snapshot.price);
+    if (amountMinor === null || amountMinor <= 0) {
+      throw new BadRequestException('PARTNER_BALANCE_INVALID_AMOUNT');
+    }
+
+    const drafted = await this.addOnPurchaseService.draftPartnerBalanceSale(user.id, channel, sale);
+    if (drafted.kind === 'EXISTING') return replayBalanceAddOn(drafted.existing);
+    const draft = drafted.transaction;
+
+    // The cheap early answer; the guarded debit below is the real one.
+    if (partner.balance < amountMinor) {
+      await this.cancelAddOnDraft(draft.id);
+      throw insufficientBalance();
+    }
+
+    let syncJobs: readonly { readonly id: string }[];
+    try {
+      ({ syncJobs } = await this.paymentSubscriptionMutationService.applyCompletedTransaction(draft, {
+        settleInTransaction: async (tx) => {
+          // Guarded: of two purchases racing for one balance only one finds
+          // `balance >= amount` — the other rolls back with nothing taken.
+          const debit = await tx.partner.updateMany({
+            where: { id: partner.id, balance: { gte: amountMinor } },
+            data: { balance: { decrement: amountMinor } },
+          });
+          if (debit.count === 0) throw insufficientBalance();
+          const claim = await tx.transaction.updateMany({
+            where: { id: draft.id, status: TransactionStatus.PENDING, fulfilledAt: null },
+            data: { status: TransactionStatus.COMPLETED },
+          });
+          if (claim.count === 0) {
+            throw new ConflictException({
+              code: 'PARTNER_BALANCE_PAYMENT_IN_PROGRESS',
+              message: 'This purchase is already being paid',
+            });
+          }
+        },
+      }));
+    } catch (err: unknown) {
+      // One transaction, so a throw normally means nothing was written. The one
+      // exception is a commit whose acknowledgement was lost: the row then says
+      // COMPLETED and fulfilled, and the purchase did happen.
+      const after = await this.prismaService.transaction
+        .findUnique({ where: { id: draft.id } })
+        .catch(() => null);
+      if (after === null || after.status !== TransactionStatus.COMPLETED || after.fulfilledAt === null) {
+        await this.cancelAddOnDraft(draft.id);
+        throw err;
+      }
+      this.logger.warn(
+        `Partner-balance add-on ${draft.paymentId} reported "${describeFailure(err)}" but committed`,
+      );
+      // Its sync job was written with it; the profile-sync sweep picks it up.
+      syncJobs = [];
+    }
+    for (const syncJob of syncJobs) {
+      try {
+        await this.profileSyncQueueService.enqueue(syncJob.id);
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Partner-balance add-on sync enqueue failed for transaction ${draft.id} ` +
+            `(sweep will recover): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    this.events.info(
+      EVENT_TYPES.PARTNER_BALANCE_ADJUSTED,
+      'PARTNER',
+      `Partner paid ${sale.snapshot.price} ${balanceCurrency} from balance for an add-on`,
+      {
+        userId: user.id,
+        amountMinor,
+        purchaseType: PurchaseType.ADDITIONAL,
+        addOnId: sale.addOn.id,
+        paymentId: draft.paymentId,
+      },
+    );
+
+    const finalTransaction =
+      (await this.prismaService.transaction.findUnique({ where: { id: draft.id } })) ?? draft;
+    return {
+      paymentId: finalTransaction.paymentId,
+      transactionStatus: finalTransaction.status,
+      gatewayType: finalTransaction.gatewayType,
+      purchaseType: finalTransaction.purchaseType,
+      amount: finalTransaction.amount.toString(),
+      currency: finalTransaction.currency,
+      checkoutUrl: null,
+      providerMode: 'NONE',
+      createdAt: finalTransaction.createdAt.toISOString(),
+    };
+  }
+
+  /**
+   * Closes a partner-balance add-on draft that took no money, so a replay of
+   * its key says so instead of waiting on it, and the expiry sweep has nothing
+   * to file as an abandoned cart. Only a PENDING, unfulfilled row moves.
+   */
+  private async cancelAddOnDraft(transactionId: string): Promise<void> {
+    await this.prismaService.transaction
+      .updateMany({
+        where: { id: transactionId, status: TransactionStatus.PENDING, fulfilledAt: null },
+        data: { status: TransactionStatus.CANCELED },
+      })
+      .catch((err: unknown) => {
+        this.logger.warn(
+          `Could not close partner-balance add-on draft ${transactionId}: ${describeFailure(err)}`,
+        );
+      });
   }
 
   /**
@@ -784,7 +1012,10 @@ export class PartnerBalancePaymentService {
     }
   }
 
-  private async resolveUser(input: PartnerBalancePaymentInput): Promise<{
+  private async resolveUser(input: {
+    readonly userId?: string;
+    readonly telegramId?: string;
+  }): Promise<{
     readonly id: string;
     readonly partnerBalanceCurrencyOverride: Currency | null;
   }> {
@@ -887,6 +1118,33 @@ function mergeGatewayData(
 function describeFailure(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
   return redactPaymentDiagnosticMessage(raw) ?? 'UNKNOWN_ERROR';
+}
+
+function insufficientBalance(): BadRequestException {
+  return new BadRequestException({
+    code: 'INSUFFICIENT_PARTNER_BALANCE',
+    message: 'Partner balance is insufficient for this purchase.',
+  });
+}
+
+/**
+ * A repeat of a partner-balance add-on purchase under the same key. Done: the
+ * same answer the first request gave. Still being paid: a refusal that says so
+ * — never a PENDING «success» the cabinet would read as paid. Closed without a
+ * payment: that attempt is over, and the cabinet's next attempt carries a new key.
+ */
+function replayBalanceAddOn(existing: InternalPaymentCheckoutInterface): InternalPaymentCheckoutInterface {
+  if (existing.transactionStatus === TransactionStatus.COMPLETED) return existing;
+  if (existing.transactionStatus === TransactionStatus.PENDING) {
+    throw new ConflictException({
+      code: 'PARTNER_BALANCE_PAYMENT_IN_PROGRESS',
+      message: 'This purchase is already being paid',
+    });
+  }
+  throw new ConflictException({
+    code: 'IDEMPOTENCY_KEY_CONFLICT',
+    message: 'This purchase attempt is closed; start a new one',
+  });
 }
 
 function toExactMinorUnits(amount: string): number | null {

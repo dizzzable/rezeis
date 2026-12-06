@@ -1086,6 +1086,9 @@ export const en = {
       showCreateAccountHint: 'Hidden without this switch too, when registration is closed.',
       showProviders: 'Sign-in providers',
       showSupport: 'Support capsule',
+      showTariffs: 'Show plans to guests',
+      showTariffsHint:
+        'The /tariffs page in the cabinet and a “Plans” link on the sign-in screens: the catalogue with general prices, no personal discounts. A card’s button leads to sign-up and, after signing in, to buying that plan. Off — /tariffs leads to sign-in.',
       sheet: 'Sheet',
       sheetGlass: 'Glass',
       sheetNone: 'No sheet',

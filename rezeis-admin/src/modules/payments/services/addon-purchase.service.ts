@@ -92,6 +92,25 @@ export interface AddOnCheckoutInput {
   readonly audience: CabinetView;
 }
 
+/** What a sale asks for, whatever pays for it: the checkout input without the gateway and its return URLs. */
+export type AddOnSaleRequest = Omit<AddOnCheckoutInput, 'gatewayType' | 'successUrl' | 'failUrl'>;
+
+/** What the sale is paid with: the method on the draft and the currency its price is read in. */
+interface AddOnSaleTerms {
+  readonly gatewayType: PaymentGatewayType;
+  readonly currency: Currency;
+}
+
+/** A sale every guard has passed: its price, its marker, its idempotency identity. */
+export interface ComposedAddOnSale {
+  readonly addOn: Prisma.AddOnGetPayload<{ include: { prices: true } }>;
+  readonly snapshot: ReturnType<PricingService['buildSnapshot']>;
+  readonly currency: Currency;
+  readonly planSnapshot: Record<string, unknown>;
+  readonly checkoutFingerprint: string;
+  readonly idempotencyKey: string | null;
+}
+
 /** What an operator's «Выдать доп. услугу» asks for (`grantByOperator`). */
 export interface OperatorAddOnGrantInput {
   readonly subscriptionId: string;
@@ -238,87 +257,20 @@ export class AddOnPurchaseService {
       throw new BadRequestException('PAYMENT_GATEWAY_CHANNEL_UNSUPPORTED');
     }
 
-    // ── The sale itself: subscription, add-on, lifetime, part ────────────
-    // Shared with the operator's grant (`grantByOperator`), so the two can
-    // never disagree about what this subscription can take.
-    const { subscription, addOn, lifetimeGrant, targetPart } = await this.resolveSale({
-      userId,
-      subscriptionId: input.subscriptionId,
-      addOnId: input.addOnId,
-      targetPart: input.targetPart,
-      audience: input.audience,
-    });
-    // ── Pricing (per gateway currency) ────────────────────────────────────
-    const currency = gateway.currency;
-    const priceRow = addOn.prices.find((p) => p.currency === currency);
-    if (priceRow === undefined) {
-      throw new BadRequestException('Add-on has no price for the selected payment method');
-    }
-    // Add-ons are sold at face value — no plan discounts apply. We still
-    // run the amount through the pricing service to honour per-currency
-    // rounding / minimum rules.
-    const snapshot = this.pricingService.buildSnapshot({
-      amount: priceRow.price.toString(),
-      currency: currency as Currency,
-      purchaseDiscount: 0,
-      personalDiscount: 0,
-    });
-
-    // ── Optimistic catalog-revision guard ────────────────────────────────
-    // If the client pinned the revision it saw, reject a stale composition
-    // rather than silently selling the repriced/changed add-on.
-    if (input.expectedAddOnRevision !== undefined && input.expectedAddOnRevision !== addOn.revision) {
-      throw new ConflictException({
-        code: 'ADDON_REVISION_CONFLICT',
-        message: 'Add-on changed since it was shown; refresh and try again',
+    const { addOn, snapshot, currency, planSnapshot, checkoutFingerprint, idempotencyKey } =
+      await this.composeSale(input, userId, channel, {
+        gatewayType: gateway.type,
+        currency: gateway.currency,
       });
-    }
 
-    // ── Request-level idempotency ────────────────────────────────────────
-    // A logical checkout attempt is identified by its canonical composition.
-    // Same key + same composition → return the existing draft; same key +
-    // different composition → IDEMPOTENCY_KEY_CONFLICT. Keyless (legacy)
-    // requests skip this and always create a fresh draft.
-    const checkoutFingerprint = buildAddOnCheckoutFingerprint({
-      contractVersion: input.contractVersion ?? 1,
-      userId,
-      subscriptionId: subscription.id,
-      termId: null,
-      addOnId: addOn.id,
-      addOnRevision: addOn.revision,
-      type: addOn.type,
-      value: addOn.value,
-      lifetime: addOn.lifetime,
-      gatewayType: gateway.type,
-      channel,
-      currency,
-      amount: snapshot.price,
-      // Named only on two parts, so a one-part checkout hashes as it always
-      // did; the same key asked again for the OTHER part is a conflict.
-      ...(targetPart === null ? {} : { targetPart }),
-    });
-    const idempotencyKey =
-      typeof input.idempotencyKey === 'string' && input.idempotencyKey.length > 0
-        ? input.idempotencyKey
-        : null;
+    // Same key + same composition → the existing draft; same key + different
+    // composition → IDEMPOTENCY_KEY_CONFLICT (`composeSale`).
     if (idempotencyKey !== null) {
       const existing = await this.findByIdempotencyKey(userId, idempotencyKey);
       if (existing !== null) {
         return this.replayOrConflict(existing, checkoutFingerprint);
       }
     }
-
-    // ── Draft transaction ─────────────────────────────────────────────────
-    const planSnapshot = addOnPurchaseMarker({
-      addOn,
-      subscriptionId: subscription.id,
-      gatewayType: gateway.type,
-      amount: snapshot.price,
-      currency,
-      contractVersion: input.contractVersion ?? 1,
-      lifetimeGrant,
-      targetPart,
-    });
 
     const transaction = await this.createDraftTransaction(
       {
@@ -473,6 +425,169 @@ export class AddOnPurchaseService {
       providerMode: providerCheckout.providerMode,
       createdAt: updatedTransaction.createdAt.toISOString(),
     };
+  }
+
+  /**
+   * An add-on sale paid from the partner balance
+   * (`PartnerBalancePaymentService.payAddOn`), composed by exactly the guards
+   * the gateway checkout runs and priced in the balance's currency. No gateway
+   * row is read: `PARTNER_BALANCE` is the panel's own synthetic method, as on
+   * the subscription path. The caller has already run the access-mode gate,
+   * the blocked-buyer check and the partner's own gates.
+   */
+  public async composePartnerBalanceSale(
+    input: AddOnSaleRequest,
+    userId: string,
+    currency: Currency,
+  ): Promise<ComposedAddOnSale> {
+    return this.composeSale(input, userId, input.channel ?? PurchaseChannel.WEB, {
+      gatewayType: PaymentGatewayType.PARTNER_BALANCE,
+      currency,
+    });
+  }
+
+  /**
+   * The PENDING draft of a partner-balance add-on sale, or the payment an
+   * earlier request with the same key already made.
+   *
+   * A key is REQUIRED here, unlike the gateway checkout's legacy keyless form:
+   * the balance is spent synchronously, so a second press without a key would
+   * be a second purchase. With one, two presses resolve to one draft — the
+   * unique (user, key) index lets one request create it, and the other replays
+   * it (`createDraftTransaction`) — so only one of them can ever debit.
+   */
+  public async draftPartnerBalanceSale(
+    userId: string,
+    channel: PurchaseChannel,
+    sale: ComposedAddOnSale,
+  ): Promise<
+    | { readonly kind: 'DRAFT'; readonly transaction: Transaction }
+    | { readonly kind: 'EXISTING'; readonly existing: InternalPaymentCheckoutInterface }
+  > {
+    if (sale.idempotencyKey === null) {
+      throw new BadRequestException({
+        code: 'IDEMPOTENCY_KEY_REQUIRED',
+        message: 'A partner-balance add-on purchase needs an idempotency key',
+      });
+    }
+    const existing = await this.findByIdempotencyKey(userId, sale.idempotencyKey);
+    if (existing !== null) {
+      return { kind: 'EXISTING', existing: this.replayOrConflict(existing, sale.checkoutFingerprint) };
+    }
+    const transaction = await this.createDraftTransaction(
+      {
+        userId,
+        // As on the gateway checkout: the target lives in the marker and is
+        // stamped onto the row by the fulfilment that delivers it.
+        subscriptionId: null,
+        status: TransactionStatus.PENDING,
+        purchaseType: PurchaseType.ADDITIONAL,
+        channel,
+        gatewayType: PaymentGatewayType.PARTNER_BALANCE,
+        currency: sale.currency,
+        amount: sale.snapshot.price,
+        planSnapshot: sale.planSnapshot as Prisma.InputJsonValue,
+        deviceTypes: [],
+        idempotencyKey: sale.idempotencyKey,
+        checkoutFingerprint: sale.checkoutFingerprint,
+      },
+      userId,
+      sale.idempotencyKey,
+      sale.checkoutFingerprint,
+    );
+    if ('replay' in transaction) return { kind: 'EXISTING', existing: transaction.replay };
+    return { kind: 'DRAFT', transaction };
+  }
+
+  /**
+   * Everything an add-on sale is checked against and priced by, for the
+   * payment it will be made with — no write but the term alignment the window
+   * read needs. The gateway checkout and the partner-balance purchase
+   * (`PartnerBalancePaymentService.payAddOn`) both come through here, on top
+   * of `resolveSale` (the operator's grant's guard core too), so they cannot
+   * drift into selling different things: the same subscription and add-on
+   * guards, the same target-part refusals, the same quote on the marker, and
+   * an idempotency fingerprint that names the part.
+   */
+  private async composeSale(
+    input: AddOnSaleRequest,
+    userId: string,
+    channel: PurchaseChannel,
+    terms: AddOnSaleTerms,
+  ): Promise<ComposedAddOnSale> {
+    const { subscription, addOn, lifetimeGrant, targetPart } = await this.resolveSale({
+      userId,
+      subscriptionId: input.subscriptionId,
+      addOnId: input.addOnId,
+      targetPart: input.targetPart,
+      audience: input.audience,
+    });
+    // ── Pricing (per gateway currency) ────────────────────────────────────
+    const currency = terms.currency;
+    const priceRow = addOn.prices.find((p) => p.currency === currency);
+    if (priceRow === undefined) {
+      throw new BadRequestException('Add-on has no price for the selected payment method');
+    }
+    // Add-ons are sold at face value — no plan discounts apply. We still
+    // run the amount through the pricing service to honour per-currency
+    // rounding / minimum rules.
+    const snapshot = this.pricingService.buildSnapshot({
+      amount: priceRow.price.toString(),
+      currency: currency as Currency,
+      purchaseDiscount: 0,
+      personalDiscount: 0,
+    });
+
+    // ── Optimistic catalog-revision guard ────────────────────────────────
+    // If the client pinned the revision it saw, reject a stale composition
+    // rather than silently selling the repriced/changed add-on.
+    if (input.expectedAddOnRevision !== undefined && input.expectedAddOnRevision !== addOn.revision) {
+      throw new ConflictException({
+        code: 'ADDON_REVISION_CONFLICT',
+        message: 'Add-on changed since it was shown; refresh and try again',
+      });
+    }
+
+    // ── Request-level idempotency ────────────────────────────────────────
+    // A logical checkout attempt is identified by its canonical composition.
+    // Same key + same composition → return the existing draft; same key +
+    // different composition → IDEMPOTENCY_KEY_CONFLICT. Keyless (legacy)
+    // requests skip this and always create a fresh draft.
+    const checkoutFingerprint = buildAddOnCheckoutFingerprint({
+      contractVersion: input.contractVersion ?? 1,
+      userId,
+      subscriptionId: subscription.id,
+      termId: null,
+      addOnId: addOn.id,
+      addOnRevision: addOn.revision,
+      type: addOn.type,
+      value: addOn.value,
+      lifetime: addOn.lifetime,
+      gatewayType: terms.gatewayType,
+      channel,
+      currency,
+      amount: snapshot.price,
+      // Named only on two parts, so a one-part checkout hashes as it always
+      // did; the same key asked again for the OTHER part is a conflict.
+      ...(targetPart === null ? {} : { targetPart }),
+    });
+    const idempotencyKey =
+      typeof input.idempotencyKey === 'string' && input.idempotencyKey.length > 0
+        ? input.idempotencyKey
+        : null;
+
+    const planSnapshot = addOnPurchaseMarker({
+      addOn,
+      subscriptionId: subscription.id,
+      gatewayType: terms.gatewayType,
+      amount: snapshot.price,
+      currency,
+      contractVersion: input.contractVersion ?? 1,
+      lifetimeGrant,
+      targetPart,
+    });
+
+    return { addOn, snapshot, currency, planSnapshot, checkoutFingerprint, idempotencyKey };
   }
 
   /**
