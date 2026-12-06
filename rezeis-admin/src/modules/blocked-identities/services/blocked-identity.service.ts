@@ -8,6 +8,60 @@ import {
 } from '../utils/normalise-identity.util';
 
 /**
+ * The `source` that marks a row as owned by the REMOTE blocklist.
+ *
+ * A fourth source beside `manual`, `automation` and `cascade` — and it
+ * carries the one meaning the remote sync itself depends on: WHO OWNS THIS ROW.
+ *
+ * The sync may create rows under this source and may remove ONLY rows under
+ * it. A row an operator typed (`manual`) and a row a ban captured
+ * (`cascade`) are somebody else's decision, and the upstream list dropping an
+ * entry — an appeal that succeeded — must not quietly unblock a person this
+ * panel's own operator banned.
+ *
+ * It is also what makes an operator's own paste WIN. `addMany` promotes a
+ * row to `manual` when a person lists a value that is already here, so a
+ * value the remote list carries can be taken over by hand — and the sync,
+ * which only manages `remote` rows, then leaves that row alone for good.
+ */
+export const REMOTE_BLOCKLIST_SOURCE = 'remote';
+
+/** How many rows one page of the blocklist holds. */
+const LIST_DEFAULT_PAGE_SIZE = 50;
+/** The ceiling on a page size, so a caller cannot ask for the whole table. */
+const LIST_MAX_PAGE_SIZE = 500;
+/**
+ * How many values one "which of these are already listed" query may carry.
+ *
+ * The remote list alone brings fifteen thousand values, and a single `IN`
+ * with fifteen thousand entries is a statement the database has to plan like
+ * any other. A thousand at a time keeps each query small enough to stay
+ * cheap and to fail without taking the whole reconciliation down with it.
+ */
+const OCCUPIED_QUERY_CHUNK = 1_000;
+
+/**
+ * What one reconciliation did, or WOULD have done.
+ *
+ * `applied: false` is a dry run: the counts are real, the table is not
+ * touched. `skipped` counts values the remote list carries that this panel
+ * already refuses under a source of its own — an operator's paste or a
+ * captured ban — which is not an error and not a duplication: the value is
+ * refused either way, and it must survive the next upstream removal.
+ */
+export interface RemoteBlocklistReconcileResult {
+  readonly added: number;
+  readonly removed: number;
+  readonly unchanged: number;
+  readonly skipped: number;
+  /** Values the remote list carried that are not an identity at all. */
+  readonly rejected: ReadonlyArray<{ readonly value: string; readonly reason: string }>;
+  /** Rows whose reason upstream changed. */
+  readonly reasonUpdates: number;
+  readonly applied: boolean;
+}
+
+/**
  * Source of truth for the identity blocklist.
  *
  * ── Why this exists next to `users.is_blocked` ────────────────────────────
@@ -103,26 +157,258 @@ export class BlockedIdentityService {
     return this.find(BlockedIdentityKind.TELEGRAM_ID, value);
   }
 
+  /**
+   * A PAGE of the blocklist, and how many rows there are in total.
+   *
+   * PAGINATED, because the remote list alone puts fifteen thousand rows on
+   * this table. The old `take: 500` answered the operator's question ("what
+   * is on the list?") with the five hundred rows that happened to be newest —
+   * a list that looked short and was not, and a screen where the operator
+   * could not reach the entry they were looking for.
+   *
+   * The count is a separate query rather than a window function so the
+   * answer stays exact on a table this size.
+   */
   public async list(input: {
     readonly kind?: BlockedIdentityKind;
     readonly search?: string;
-  } = {}): Promise<readonly BlockedIdentity[]> {
+    /** Restrict to one owner — `manual`, `cascade`, `remote`, … */
+    readonly source?: string;
+    readonly page?: number;
+    readonly pageSize?: number;
+  } = {}): Promise<{ readonly items: readonly BlockedIdentity[]; readonly total: number }> {
     const search = (input.search ?? '').trim();
-    return this.prismaService.blockedIdentity.findMany({
-      where: {
-        ...(input.kind === undefined ? {} : { kind: input.kind }),
-        ...(search.length === 0
-          ? {}
-          : {
-              OR: [
-                { value: { contains: search, mode: 'insensitive' } },
-                { reason: { contains: search, mode: 'insensitive' } },
-              ],
-            }),
-      },
+    const page = Math.max(1, Math.floor(input.page ?? 1));
+    const pageSize = Math.min(
+      LIST_MAX_PAGE_SIZE,
+      Math.max(1, Math.floor(input.pageSize ?? LIST_DEFAULT_PAGE_SIZE)),
+    );
+    const where: Prisma.BlockedIdentityWhereInput = {
+      ...(input.kind === undefined ? {} : { kind: input.kind }),
+      ...(input.source === undefined ? {} : { source: input.source }),
+      ...(search.length === 0
+        ? {}
+        : {
+            OR: [
+              { value: { contains: search, mode: 'insensitive' } },
+              { reason: { contains: search, mode: 'insensitive' } },
+            ],
+          }),
+    };
+    const items = await this.prismaService.blockedIdentity.findMany({
+      where,
       orderBy: { createdAt: 'desc' },
-      take: 500,
+      skip: (page - 1) * pageSize,
+      take: pageSize,
     });
+    const total = await this.prismaService.blockedIdentity.count({ where });
+    return { items, total };
+  }
+
+  /**
+   * Reconciles the table against a remote list of identities.
+   *
+   * ── What it changes, and what it refuses to ──────────────────────────────
+   *
+   * Three kinds of row, and the difference between them is the whole point:
+   *
+   *   `remote`   — this sync's own rows. It creates them, it removes them,
+   *                 and it removes them ONLY when the upstream list no
+   *                 longer names them (an appeal that succeeded upstream).
+   *   `manual`   — a person typed it. The sync never removes it, and never
+   *                 rewrites its terms: an operator's decision is not
+   *                 upstream's to undo.
+   *   `cascade`  — a ban captured it. The same: the ban is this panel's own
+   *                 decision, and lifting it is the operator's business.
+   *
+   * A value the remote list carries that this panel already refuses under one
+   * of its own sources is counted as `skipped` and left alone. It is NOT
+   * inserted a second time — the unique index on `(kind, value)` would
+   * refuse it anyway — and it is NOT adopted: adopting it would make the sync
+   * the owner of somebody else's row, and the next upstream removal would
+   * then delete it.
+   *
+   * ── Why it is a set difference and not a loop of writes ──────────────────
+   *
+   * `addMany` inserts one row per value, and fifteen thousand values are
+   * fifteen thousand statements. This reads what the panel already holds and
+   * writes only the DIFFERENCE: one read of the `remote` rows, one
+   * `createMany` for the new ones, one `deleteMany` for the ones upstream
+   * dropped, and a handful of updates for the reasons that changed.
+   *
+   * `dryRun` computes exactly the same difference and writes none of it.
+   */
+  public async reconcileRemoteSet(input: {
+    readonly entries: ReadonlyArray<{
+      readonly kind: BlockedIdentityKind;
+      readonly value: string;
+      readonly reason?: string | null;
+    }>;
+    readonly dryRun?: boolean;
+  }): Promise<RemoteBlocklistReconcileResult> {
+    const normalised: Array<{
+      kind: BlockedIdentityKind;
+      value: string;
+      reason: string | null;
+    }> = [];
+    const rejected: Array<{ value: string; reason: string }> = [];
+    const seen = new Set<string>();
+    for (const entry of input.entries) {
+      const result = normaliseBlockedIdentity(entry.kind, entry.value);
+      if (!result.ok) {
+        rejected.push({ value: entry.value, reason: result.reason });
+        continue;
+      }
+      const key = remoteKey(entry.kind, result.value);
+      // A remote list may name the same value twice; the second occurrence is
+      // the first one, not a second identity.
+      if (seen.has(key)) continue;
+      seen.add(key);
+      normalised.push({ kind: entry.kind, value: result.value, reason: entry.reason ?? null });
+    }
+
+    const remoteRows = await this.prismaService.blockedIdentity.findMany({
+      where: { source: REMOTE_BLOCKLIST_SOURCE },
+      select: { id: true, kind: true, value: true, reason: true },
+    });
+    const remoteByKey = new Map<string, { id: string; reason: string | null }>();
+    for (const row of remoteRows) {
+      remoteByKey.set(remoteKey(row.kind, row.value), { id: row.id, reason: row.reason });
+    }
+
+    const occupied = await this.findOccupiedKeys(normalised);
+
+    const toAdd: Array<{
+      kind: BlockedIdentityKind;
+      value: string;
+      reason: string | null;
+    }> = [];
+    const reasonUpdates: Array<{ id: string; reason: string | null }> = [];
+    let unchanged = 0;
+    let skipped = 0;
+    for (const entry of normalised) {
+      const key = remoteKey(entry.kind, entry.value);
+      const owned = remoteByKey.get(key);
+      if (owned !== undefined) {
+        unchanged += 1;
+        // The upstream reason is the operator's only explanation of WHY this
+        // person is refused, and upstream is the one that knows it. It changes
+        // when the upstream list is corrected, and the row must follow.
+        if (owned.reason !== entry.reason) {
+          reasonUpdates.push({ id: owned.id, reason: entry.reason });
+        }
+        continue;
+      }
+      if (occupied.has(key)) {
+        skipped += 1;
+        continue;
+      }
+      toAdd.push(entry);
+    }
+
+    const incomingKeys = new Set(normalised.map((entry) => remoteKey(entry.kind, entry.value)));
+    const toRemove = remoteRows.filter(
+      (row) => !incomingKeys.has(remoteKey(row.kind, row.value)),
+    );
+
+    if (input.dryRun === true) {
+      return {
+        added: toAdd.length,
+        removed: toRemove.length,
+        unchanged,
+        skipped,
+        rejected,
+        reasonUpdates: reasonUpdates.length,
+        applied: false,
+      };
+    }
+
+    if (toAdd.length > 0) {
+      await this.prismaService.blockedIdentity.createMany({
+        data: toAdd.map((entry) => ({
+          kind: entry.kind,
+          value: entry.value,
+          reason: entry.reason,
+          source: REMOTE_BLOCKLIST_SOURCE,
+          // The sync is not a person: there is no admin behind it, and no
+          // account the row came from. Both stay empty on purpose — the
+          // cascade release finds rows by `originUserId`, and a remote row
+          // must never be caught by an unblock of somebody else's account.
+          createdById: null,
+          originUserId: null,
+          // The upstream list has no expiry: an entry there is a decision
+          // about a person, and it ends when upstream ends it.
+          expiresAt: null,
+        })),
+        // A concurrent write may have taken one of these values between the
+        // read above and this insert. The unique index is the authority on
+        // what is listed, and skipping the duplicate is what keeps the sync
+        // from failing over a race it did not cause.
+        skipDuplicates: true,
+      });
+    }
+
+    for (const update of reasonUpdates) {
+      await this.prismaService.blockedIdentity.update({
+        where: { id: update.id },
+        data: { reason: update.reason },
+      });
+    }
+
+    if (toRemove.length > 0) {
+      await this.prismaService.blockedIdentity.deleteMany({
+        where: { id: { in: toRemove.map((row) => row.id) } },
+      });
+    }
+
+    return {
+      added: toAdd.length,
+      removed: toRemove.length,
+      unchanged,
+      skipped,
+      rejected,
+      reasonUpdates: reasonUpdates.length,
+      applied: true,
+    };
+  }
+
+  /**
+   * The incoming values this panel ALREADY refuses under a source of its own.
+   *
+   * Everything except `remote` — an operator's paste, a captured ban — so
+   * that the reconciliation can leave those rows alone instead of trying to
+   * insert a second row for a value the unique index already holds.
+   *
+   * Read in chunks, because the remote list brings fifteen thousand values
+   * and one `IN` list that long is a statement nobody wants to plan.
+   */
+  private async findOccupiedKeys(
+    entries: ReadonlyArray<{ kind: BlockedIdentityKind; value: string }>,
+  ): Promise<Set<string>> {
+    const byKind = new Map<BlockedIdentityKind, string[]>();
+    for (const entry of entries) {
+      const values = byKind.get(entry.kind) ?? [];
+      values.push(entry.value);
+      byKind.set(entry.kind, values);
+    }
+    const occupied = new Set<string>();
+    for (const [kind, values] of byKind) {
+      for (let offset = 0; offset < values.length; offset += OCCUPIED_QUERY_CHUNK) {
+        const chunk = values.slice(offset, offset + OCCUPIED_QUERY_CHUNK);
+        const rows = await this.prismaService.blockedIdentity.findMany({
+          where: {
+            kind,
+            value: { in: chunk },
+            source: { not: REMOTE_BLOCKLIST_SOURCE },
+          },
+          select: { kind: true, value: true },
+        });
+        for (const row of rows) {
+          occupied.add(remoteKey(row.kind, row.value));
+        }
+      }
+    }
+    return occupied;
   }
 
   // ── Write API ──────────────────────────────────────────────────────────
@@ -395,6 +681,17 @@ export class BlockedIdentityService {
 /** An entry with no expiry, or one whose expiry has not passed yet. */
 function isLive(entry: BlockedIdentity): boolean {
   return entry.expiresAt === null || entry.expiresAt.getTime() > Date.now();
+}
+
+/**
+ * The key two identities share.
+ *
+ * `(kind, value)` is what the unique index is built on, so it is what "the
+ * same identity" means here too — a Telegram id `111` and an e-mail
+ * `111@x.com` are two different people as far as the table is concerned.
+ */
+function remoteKey(kind: BlockedIdentityKind, value: string): string {
+  return `${kind}:${value}`;
 }
 
 /** Thrown by enforcement points so the refusal reads the same everywhere. */

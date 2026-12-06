@@ -29,4 +29,10 @@ export const JOBS_INTERVALS = {
 
   // ── Metrics ─────────────────────────────────────────────────────────────
   EXPORT_METRICS: '*/15 * * * * *', // every 15 seconds
+
+  // ── Remote blocklist ────────────────────────────────────────────────────
+  // Daily, in the small hours: the upstream list changes about once a week,
+  // and a daily pull is what lets a withdrawn entry (an appeal that succeeded
+  // upstream) stop being refused here within a day rather than a week.
+  SYNC_REMOTE_BLOCKLIST: '25 4 * * *', // 04:25 daily
 } as const;

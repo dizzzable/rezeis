@@ -9,19 +9,36 @@
  * space-separated log line. A single-value field would turn a list of two
  * hundred into two hundred submissions.
  *
- * A PER-ROW REPORT. Three typos in a two-hundred-line paste must not fail as a
- * unit, and the operator has to see WHICH three. The result panel stays on
+ * A PER-ROW REPORT. Three typos in a two-hundred-line paste must not fail as
+ * a unit, and the operator has to see WHICH three. The result panel stays on
  * screen after a submit for exactly that, rather than collapsing into a toast
  * that says "some entries were rejected".
  *
  * PROVENANCE IS VISIBLE. `cascade` rows were captured automatically when a user
- * was blocked; `manual` rows somebody typed. Unblocking that user removes only
- * the first kind, so an operator deleting entries needs to know which is which
- * before deciding whether their edit will survive.
+ * was blocked; `manual` rows somebody typed; `remote` rows the upstream list
+ * carries. Unblocking that user removes only the first kind, so an operator
+ * deleting entries needs to know which is which before deciding whether their
+ * edit will survive.
+ *
+ * ── Why the list is paginated and filtered ────────────────────────────────
+ *
+ * The remote list alone puts fifteen thousand rows on this table. A screen
+ * that showed the first five hundred looked short and was not, and the entry
+ * an operator was looking for was simply not on it. So the list is paginated,
+ * the total is counted, and the source is a filter — because the question an
+ * operator actually has about fifteen thousand rows is "which of them came
+ * from where".
  */
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Plus, ShieldBan, Trash2 } from 'lucide-react'
+import {
+  CloudDownload,
+  Loader2,
+  Plus,
+  RefreshCw,
+  ShieldBan,
+  Trash2,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -54,6 +71,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
 import {
   Table,
   TableBody,
@@ -67,14 +85,23 @@ import { formatDateTime } from '@/lib/utils'
 import {
   addBlockedIdentities,
   type AddBlockedIdentitiesResult,
+  type BlockedIdentitiesPage,
   type BlockedIdentity,
   type BlockedIdentityKind,
+  type BlockedIdentitySource,
+  type BlocklistSyncResult,
   deleteBlockedIdentity,
+  getBlocklistSyncStatus,
   listBlockedIdentities,
   splitPastedValues,
+  syncRemoteBlocklist,
+  updateBlocklistSyncSettings,
 } from './blocked-identities-api'
 
 const KEY = ['admin', 'blocked-identities'] as const
+
+/** How many rows a page holds. */
+const PAGE_SIZE = 50
 
 /**
  * The kinds an operator may TYPE.
@@ -85,6 +112,22 @@ const KEY = ['admin', 'blocked-identities'] as const
  */
 const TYPEABLE_KINDS: readonly BlockedIdentityKind[] = ['TELEGRAM_ID', 'EMAIL', 'WEB_LOGIN']
 
+/**
+ * The owners a row can have, and `all` for "do not care".
+ *
+ * A BUTTON GROUP rather than a select: the set is closed and small, and a
+ * select here would put a second combobox on a screen whose one combobox is
+ * the kind picker in the paste dialog — two controls with the same role and
+ * different meanings, which is exactly what a screen reader cannot resolve.
+ */
+const SOURCE_FILTERS: ReadonlyArray<BlockedIdentitySource | 'all'> = [
+  'all',
+  'manual',
+  'cascade',
+  'automation',
+  'remote',
+]
+
 interface BlockedIdentitiesPageProps {
   readonly embedded?: boolean
 }
@@ -94,9 +137,17 @@ export default function BlockedIdentitiesPage({
 }: BlockedIdentitiesPageProps = {}) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const [source, setSource] = useState<BlockedIdentitySource | 'all'>('all')
+  const [page, setPage] = useState(1)
+
   const { data, isLoading, error } = useQuery({
-    queryKey: KEY,
-    queryFn: () => listBlockedIdentities(),
+    queryKey: [...KEY, { source, page }],
+    queryFn: () =>
+      listBlockedIdentities({
+        ...(source === 'all' ? {} : { source }),
+        page,
+        pageSize: PAGE_SIZE,
+      }),
   })
 
   const deleteMutation = useMutation({
@@ -110,6 +161,9 @@ export default function BlockedIdentitiesPage({
         t('blockedIdentitiesPage.toast.deleteFailed', { message: (err as Error).message }),
       ),
   })
+
+  const total = data?.total ?? 0
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   return (
     <div className="space-y-6">
@@ -137,16 +191,39 @@ export default function BlockedIdentitiesPage({
         </Alert>
       ) : null}
 
+      <SyncPanel />
+
       <Card>
         <CardHeader>
           <CardTitle>{t('blockedIdentitiesPage.entriesTitle')}</CardTitle>
           <CardDescription>
-            {data
-              ? t('blockedIdentitiesPage.entriesSummary', { total: data.items.length })
-              : ''}
+            {data ? t('blockedIdentitiesPage.entriesSummary', { total }) : ''}
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
+          <div
+            className="flex flex-wrap gap-1"
+            role="group"
+            aria-label={t('blockedIdentitiesPage.filters.label')}
+          >
+            {SOURCE_FILTERS.map((option) => (
+              <Button
+                key={option}
+                variant={source === option ? 'default' : 'outline'}
+                size="sm"
+                aria-pressed={source === option}
+                onClick={() => {
+                  setSource(option)
+                  setPage(1)
+                }}
+              >
+                {option === 'all'
+                  ? t('blockedIdentitiesPage.filters.all')
+                  : t(`blockedIdentitiesPage.sources.${option}`, option)}
+              </Button>
+            ))}
+          </div>
+
           {isLoading ? (
             <div className="space-y-2">
               {Array.from({ length: 5 }).map((_, idx) => (
@@ -178,6 +255,32 @@ export default function BlockedIdentitiesPage({
               </TableBody>
             </Table>
           )}
+
+          {total > PAGE_SIZE ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-muted-foreground">
+                {t('blockedIdentitiesPage.pagination.summary', { page, pages, total })}
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1}
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                >
+                  {t('blockedIdentitiesPage.pagination.previous')}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= pages}
+                  onClick={() => setPage((current) => Math.min(pages, current + 1))}
+                >
+                  {t('blockedIdentitiesPage.pagination.next')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </CardContent>
       </Card>
     </div>
@@ -231,6 +334,213 @@ function Row({ row, onDelete }: { row: BlockedIdentity; onDelete: (id: string) =
         </Button>
       </TableCell>
     </TableRow>
+  )
+}
+
+/**
+ * The remote list, and what it did.
+ *
+ * TWO BUTTONS, because the difference between them is the whole point: the
+ * preview computes what a run WOULD do and writes none of it, and the run
+ * does it. Fifteen thousand entries is a decision, and the preview is how an
+ * operator sees it before making it.
+ *
+ * The panel also shows the last run and how many entries the panel holds from
+ * this source — the number that makes the rest of the screen legible.
+ */
+function SyncPanel() {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const { data: status, isLoading } = useQuery({
+    queryKey: [...KEY, 'sync-status'],
+    queryFn: getBlocklistSyncStatus,
+  })
+
+  const syncMutation = useMutation({
+    mutationFn: (dryRun: boolean) => syncRemoteBlocklist(dryRun),
+    onSuccess: (result) => {
+      toast.success(
+        t(`blockedIdentitiesPage.sync.toast.${result.status}`, {
+          added: result.added,
+          removed: result.removed,
+        }),
+      )
+      queryClient.invalidateQueries({ queryKey: KEY })
+    },
+    onError: (err) =>
+      toast.error(
+        t('blockedIdentitiesPage.sync.toast.failed', { message: (err as Error).message }),
+      ),
+  })
+
+  const settingsMutation = useMutation({
+    mutationFn: (payload: { enabled?: boolean; url?: string }) =>
+      updateBlocklistSyncSettings(payload),
+    onSuccess: () => {
+      toast.success(t('blockedIdentitiesPage.sync.toast.saved'))
+      queryClient.invalidateQueries({ queryKey: KEY })
+    },
+    onError: (err) =>
+      toast.error(
+        t('blockedIdentitiesPage.sync.toast.failed', { message: (err as Error).message }),
+      ),
+  })
+
+  if (isLoading) {
+    return <Skeleton className="h-44 w-full" />
+  }
+  if (!status) return null
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <CloudDownload className="h-5 w-5" />
+          {t('blockedIdentitiesPage.sync.title')}
+        </CardTitle>
+        <CardDescription>{t('blockedIdentitiesPage.sync.description')}</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <SyncSettingsForm
+          // Re-mounted when the stored URL changes, so the field shows what is
+          // stored rather than what was there when the panel first drew.
+          key={status.settings.url}
+          settings={status.settings}
+          saving={settingsMutation.isPending}
+          onSave={(payload) => settingsMutation.mutate(payload)}
+        />
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => syncMutation.mutate(true)}
+            disabled={syncMutation.isPending}
+          >
+            {syncMutation.isPending ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <RefreshCw className="mr-2 h-4 w-4" />
+            )}
+            {t('blockedIdentitiesPage.sync.preview')}
+          </Button>
+          <Button
+            onClick={() => syncMutation.mutate(false)}
+            disabled={syncMutation.isPending}
+          >
+            {t('blockedIdentitiesPage.sync.run')}
+          </Button>
+        </div>
+
+        {syncMutation.data ? <SyncResult result={syncMutation.data} /> : null}
+
+        {status.lastResult ? (
+          <p className="text-xs text-muted-foreground">
+            {t('blockedIdentitiesPage.sync.lastRun', {
+              status: t(
+                `blockedIdentitiesPage.sync.statuses.${status.lastResult.status}`,
+                status.lastResult.status,
+              ),
+              finishedAt: formatDateTime(status.lastResult.finishedAt),
+            })}
+          </p>
+        ) : null}
+
+        <p className="text-xs text-muted-foreground">
+          {t('blockedIdentitiesPage.sync.held', { value: status.heldEntries })}
+        </p>
+      </CardContent>
+    </Card>
+  )
+}
+
+/**
+ * The sync's own settings.
+ *
+ * A SEPARATE component, keyed on the stored URL, so the fields start from
+ * what the panel holds rather than from an empty string — and so a save that
+ * lands does not leave the form describing the previous URL.
+ */
+function SyncSettingsForm({
+  settings,
+  saving,
+  onSave,
+}: {
+  settings: { enabled: boolean; url: string }
+  saving: boolean
+  onSave: (payload: { enabled: boolean; url: string }) => void
+}) {
+  const { t } = useTranslation()
+  const [url, setUrl] = useState(settings.url)
+  const [enabled, setEnabled] = useState(settings.enabled)
+
+  return (
+    <div className="space-y-3">
+      <div className="space-y-1.5">
+        <Label htmlFor="blocklist-sync-url">
+          {t('blockedIdentitiesPage.sync.urlLabel')}
+        </Label>
+        <Input
+          id="blocklist-sync-url"
+          value={url}
+          onChange={(event) => setUrl(event.target.value)}
+          placeholder="https://raw.githubusercontent.com/…/blacklist.txt"
+        />
+      </div>
+
+      <div className="flex items-center justify-between gap-3 rounded-md border p-3">
+        <div className="space-y-0.5">
+          <Label htmlFor="blocklist-sync-enabled">
+            {t('blockedIdentitiesPage.sync.scheduleLabel')}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t('blockedIdentitiesPage.sync.scheduleHint')}
+          </p>
+        </div>
+        <Switch
+          id="blocklist-sync-enabled"
+          checked={enabled}
+          onCheckedChange={setEnabled}
+        />
+      </div>
+
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => onSave({ url, enabled })}
+        disabled={saving}
+      >
+        {t('blockedIdentitiesPage.sync.save')}
+      </Button>
+    </div>
+  )
+}
+
+/**
+ * What one run did, in one line.
+ *
+ * The counts, because "the sync ran" is not a thing an operator can act on.
+ * `refused` is named as such: a run that changed nothing because the list
+ * looked wrong is not a run that found nothing to change.
+ */
+function SyncResult({ result }: { result: BlocklistSyncResult }) {
+  const { t } = useTranslation()
+  return (
+    <div className="space-y-1 rounded-md border bg-muted/40 p-3 text-xs">
+      <p className="font-medium">
+        {t(`blockedIdentitiesPage.sync.statuses.${result.status}`, result.status)}
+      </p>
+      <p className="text-muted-foreground">
+        {t('blockedIdentitiesPage.sync.result', {
+          added: result.added,
+          removed: result.removed,
+          unchanged: result.unchanged,
+          skipped: result.skipped,
+        })}
+      </p>
+      {result.reason ? (
+        <p className="text-muted-foreground">{result.reason}</p>
+      ) : null}
+    </div>
   )
 }
 

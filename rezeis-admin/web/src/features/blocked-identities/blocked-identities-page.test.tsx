@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { api } from '@/lib/api'
@@ -61,7 +61,39 @@ describe('the blocklist screen', () => {
     renderWithProviders(<BlockedIdentitiesPage />)
 
     expect(await screen.findByText('123456789')).toBeInTheDocument()
-    expect(screen.getByText('Manual')).toBeInTheDocument()
+    // Scoped to the row: the source filter above offers the same owners as
+    // buttons, so an unscoped "Manual" would match the filter AND the badge.
+    const row = screen.getByText('123456789').closest('tr')
+    expect(row).not.toBeNull()
+    expect(within(row as HTMLElement).getByText('Manual')).toBeInTheDocument()
+  })
+
+  it('previews the remote list before applying it', async () => {
+    // Fifteen thousand entries is a decision. The preview computes what a run
+    // WOULD do and writes none of it, so the first press a careful operator
+    // makes cannot be the one that changes everything.
+    vi.spyOn(api, 'get').mockResolvedValue({ data: { items: [] } })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        status: 'preview',
+        url: 'https://example.com/list.txt',
+        finishedAt: '2026-12-06T00:00:00.000Z',
+        durationMs: 12,
+        total: 100,
+        added: 100,
+        removed: 0,
+        unchanged: 0,
+        skipped: 0,
+        rejected: 0,
+      },
+    })
+
+    const user = userEvent.setup()
+    renderWithProviders(<BlockedIdentitiesPage />)
+
+    await user.click(await screen.findByRole('button', { name: /Preview/ }))
+    await waitFor(() => expect(post).toHaveBeenCalled())
+    expect(post.mock.calls[0][1]).toMatchObject({ dryRun: true })
   })
 
   it('keeps the per-row report on screen after a partial paste', async () => {

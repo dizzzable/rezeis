@@ -34,6 +34,10 @@ PRISMA="./node_modules/.bin/prisma"
 # way — applied, then applied again on the same database, second run clean with
 # nothing but `NOTICE ... already exists, skipping`.
 #
+# The settings-column entry is guarded the same way in its own SQL: one
+# `ADD COLUMN IF NOT EXISTS` against a single-row table, so a replay is a no-op
+# and needs no cleanup step.
+#
 # THE AUGUST ENTRIES BELOW WERE CHECKED THE SAME WAY, and adding them closes a
 # gap that had been widening for three releases. Every one of them is guarded
 # throughout and says so in its own header — but writing "replay-safe" at the top
@@ -121,6 +125,9 @@ is_auto_recoverable_migration() {
       return 0
       ;;
     20261029120000_contest_finish)
+      return 0
+      ;;
+    20261206190000_settings_blacklist_sync)
       return 0
       ;;
     *)

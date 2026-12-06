@@ -3638,6 +3638,43 @@ export const en = {
       manual: 'Manual',
       cascade: 'From a block',
       automation: 'Automation',
+      remote: 'From the remote list',
+    },
+    filters: {
+      label: 'Source',
+      all: 'All',
+    },
+    pagination: {
+      previous: 'Previous',
+      next: 'Next',
+      summary: 'Page {{page}} of {{pages}} · {{total}} total',
+    },
+    sync: {
+      title: 'Remote blocklist',
+      description:
+        'Telegram IDs and e-mails of people other installs blocked for sharing subscriptions, abusing trials or outright fraud. Syncing lists them here, where the cabinet refuses them at sign-up.',
+      urlLabel: 'List URL',
+      scheduleLabel: 'Scheduled sync',
+      scheduleHint: 'Once a day, overnight. A manual run always works.',
+      save: 'Save settings',
+      preview: 'Preview',
+      run: 'Sync now',
+      held: 'Entries from the remote list: {{value}}',
+      lastRun: 'Last run: {{status}} · {{finishedAt}}',
+      statuses: {
+        applied: 'Applied',
+        preview: 'Preview',
+        refused: 'Refused',
+      },
+      result:
+        'Added {{added}}, removed {{removed}}, unchanged {{unchanged}}, skipped {{skipped}}',
+      toast: {
+        applied: 'Sync applied: {{added}} added, {{removed}} removed',
+        preview: 'Preview ready: {{added}} to add, {{removed}} to remove',
+        refused: 'Sync refused — the list was not applied',
+        saved: 'Settings saved',
+        failed: 'Could not sync: {{message}}',
+      },
     },
     rejections: {
       EMPTY: 'empty',

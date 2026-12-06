@@ -19,6 +19,58 @@ import { normaliseBlockedIdentity } from '../src/modules/blocked-identities/util
  * list that quietly does nothing.
  */
 
+/**
+ * Does a row satisfy a `where` clause?
+ *
+ * Only the shapes this service actually issues: an equality, `in`, `not`,
+ * `contains`, `gt`, and the `AND` / `OR` arms. The fake has to be
+ * HONEST about the filters, or a test that asserts "the sync left the manual
+ * rows alone" would pass against a fake that ignored the very clause the
+ * assertion is about.
+ */
+function matches(row: Record<string, unknown>, where: unknown): boolean {
+  if (where === undefined || where === null) return true;
+  const clauses = where as Record<string, unknown>;
+  for (const [field, condition] of Object.entries(clauses)) {
+    if (field === 'AND') {
+      const arms = condition as Record<string, unknown>[];
+      if (!arms.every((arm) => matches(row, arm))) return false;
+      continue;
+    }
+    if (field === 'OR') {
+      const arms = condition as Record<string, unknown>[];
+      if (!arms.some((arm) => matches(row, arm))) return false;
+      continue;
+    }
+    const value = row[field];
+    if (condition !== null && typeof condition === 'object' && !Array.isArray(condition)) {
+      const op = condition as Record<string, unknown>;
+      if ('in' in op) {
+        const list = op['in'];
+        if (!Array.isArray(list) || !list.includes(value)) return false;
+        continue;
+      }
+      if ('not' in op) {
+        if (value === op['not']) return false;
+        continue;
+      }
+      if ('contains' in op) {
+        const needle = String(op['contains']).toLowerCase();
+        const haystack = String(value ?? '').toLowerCase();
+        if (!haystack.includes(needle)) return false;
+        continue;
+      }
+      if ('gt' in op) {
+        if (!(value instanceof Date)) return false;
+        if (value.getTime() <= (op['gt'] as Date).getTime()) return false;
+        continue;
+      }
+    }
+    if (value !== condition) return false;
+  }
+  return true;
+}
+
 function fakePrisma(rows: Array<Record<string, unknown>> = []) {
   const store = [...rows];
   const calls: unknown[] = [];
@@ -34,13 +86,24 @@ function fakePrisma(rows: Array<Record<string, unknown>> = []) {
           ) ?? null
         );
       },
-      findFirst: async (args: unknown) => {
+      findFirst: async (args: { where?: Record<string, unknown> }) => {
         calls.push(['findFirst', args]);
-        return store[0] ?? null;
+        return store.find((r) => matches(r, args.where)) ?? null;
       },
-      findMany: async (args: unknown) => {
+      findMany: async (args: {
+        where?: Record<string, unknown>;
+        skip?: number;
+        take?: number;
+      }) => {
         calls.push(['findMany', args]);
-        return store;
+        const found = store.filter((r) => matches(r, args.where));
+        const skip = args.skip ?? 0;
+        const take = args.take ?? found.length;
+        return found.slice(skip, skip + take);
+      },
+      count: async (args: { where?: Record<string, unknown> }) => {
+        calls.push(['count', args]);
+        return store.filter((r) => matches(r, args.where)).length;
       },
       create: async ({ data }: { data: Record<string, unknown> }) => {
         if (store.some((r) => r.kind === data.kind && r.value === data.value)) {
@@ -52,6 +115,28 @@ function fakePrisma(rows: Array<Record<string, unknown>> = []) {
         const row = { id: `row-${store.length + 1}`, expiresAt: null, ...data };
         store.push(row);
         return row;
+      },
+      createMany: async ({
+        data,
+        skipDuplicates,
+      }: {
+        data: Array<Record<string, unknown>>;
+        skipDuplicates?: boolean;
+      }) => {
+        calls.push(['createMany', data.length]);
+        let count = 0;
+        for (const row of data) {
+          if (store.some((r) => r.kind === row.kind && r.value === row.value)) {
+            if (skipDuplicates === true) continue;
+            throw new Prisma.PrismaClientKnownRequestError('duplicate', {
+              code: 'P2002',
+              clientVersion: 'test',
+            });
+          }
+          store.push({ id: `row-${store.length + 1}`, expiresAt: null, ...row });
+          count += 1;
+        }
+        return { count };
       },
       update: async ({
         where,
@@ -72,7 +157,12 @@ function fakePrisma(rows: Array<Record<string, unknown>> = []) {
       },
       deleteMany: async (args: { where: Record<string, unknown> }) => {
         calls.push(['deleteMany', args.where]);
-        return { count: 1 };
+        const doomed = store.filter((r) => matches(r, args.where));
+        for (const row of doomed) {
+          const index = store.indexOf(row);
+          if (index >= 0) store.splice(index, 1);
+        }
+        return { count: doomed.length };
       },
     },
   };
@@ -321,7 +411,7 @@ describe('reading the blocklist', () => {
     assert.equal(await service.find(BlockedIdentityKind.TELEGRAM_ID, '111'), null);
     // Still on the list — the row was not removed by reading it.
     assert.equal(prisma.store.length, 1);
-    assert.equal((await service.list()).length, 1);
+    assert.equal((await service.list()).items.length, 1);
   });
 
   it('honours an expiry still in the future', async () => {
@@ -429,5 +519,118 @@ describe('cascading a user block onto their identities', () => {
       { originUserId: 'user-1' },
       { kind: BlockedIdentityKind.TELEGRAM_ID, value: '123' },
     ]);
+  });
+});
+
+describe('reconciling against a remote list', () => {
+  it('adds what the remote list carries and keeps what it still carries', async () => {
+    const { service, prisma } = buildService([
+      { id: 'row-1', kind: BlockedIdentityKind.TELEGRAM_ID, value: '111', source: 'remote', reason: 'old', expiresAt: null },
+    ]);
+    const result = await service.reconcileRemoteSet({
+      entries: [
+        { kind: BlockedIdentityKind.TELEGRAM_ID, value: '111', reason: 'still bad' },
+        { kind: BlockedIdentityKind.TELEGRAM_ID, value: '444', reason: 'new' },
+      ],
+    });
+
+    assert.equal(result.added, 1);
+    assert.equal(result.unchanged, 1);
+    assert.equal(result.removed, 0);
+    assert.equal(result.applied, true);
+    const added = prisma.store.find((r) => r.value === '444');
+    assert.equal(added?.source, 'remote');
+    assert.equal(added?.reason, 'new');
+    // The row the sync owns carries no admin and no origin account: it must
+    // not be caught by the unblock of somebody else's account.
+    assert.equal(added?.createdById, null);
+    assert.equal(added?.originUserId, null);
+    assert.equal(added?.expiresAt, null);
+  });
+
+  it('removes only the rows the sync itself owns', async () => {
+    // The upstream list dropping an entry is an appeal that succeeded THERE.
+    // It says nothing about a ban this panel's own operator made, and nothing
+    // about a row somebody typed by hand.
+    const { service, prisma } = buildService([
+      { id: 'row-1', kind: BlockedIdentityKind.TELEGRAM_ID, value: '111', source: 'remote', expiresAt: null },
+      { id: 'row-2', kind: BlockedIdentityKind.TELEGRAM_ID, value: '222', source: 'manual', expiresAt: null },
+      { id: 'row-3', kind: BlockedIdentityKind.TELEGRAM_ID, value: '333', source: 'cascade', expiresAt: null },
+    ]);
+    const result = await service.reconcileRemoteSet({ entries: [] });
+
+    assert.equal(result.removed, 1);
+    assert.equal(result.added, 0);
+    assert.deepStrictEqual(
+      prisma.store.map((r) => r.value).sort(),
+      ['222', '333'],
+      "the operator's row and the ban's row must both survive",
+    );
+  });
+
+  it('leaves a value this panel already refuses under its own source alone', async () => {
+    // The unique index would refuse the insert anyway — but the sync must not
+    // even TRY, because adopting somebody else's row would make the sync its
+    // owner and the next upstream removal would then delete it.
+    const { service, prisma } = buildService([
+      {
+        id: 'row-1',
+        kind: BlockedIdentityKind.TELEGRAM_ID,
+        value: '111',
+        source: 'manual',
+        reason: null,
+        expiresAt: null,
+      },
+    ]);
+    const result = await service.reconcileRemoteSet({
+      entries: [{ kind: BlockedIdentityKind.TELEGRAM_ID, value: '111', reason: 'upstream' }],
+    });
+
+    assert.equal(result.added, 0);
+    assert.equal(result.skipped, 1);
+    assert.equal(result.unchanged, 0);
+    assert.equal(prisma.store.length, 1);
+    // The operator's row keeps its own terms — the upstream reason did not
+    // overwrite it.
+    assert.equal(prisma.store[0]?.source, 'manual');
+    assert.equal(prisma.store[0]?.reason, null);
+  });
+
+  it('writes nothing in a dry run', async () => {
+    const { service, prisma } = buildService([
+      { id: 'row-1', kind: BlockedIdentityKind.TELEGRAM_ID, value: '111', source: 'remote', expiresAt: null },
+    ]);
+    const result = await service.reconcileRemoteSet({
+      entries: [{ kind: BlockedIdentityKind.TELEGRAM_ID, value: '444' }],
+      dryRun: true,
+    });
+
+    assert.equal(result.applied, false);
+    assert.equal(result.added, 1);
+    assert.equal(result.removed, 1);
+    assert.equal(prisma.store.length, 1, 'the table must be untouched');
+  });
+
+  it('follows the reason upstream corrected', async () => {
+    const { service, prisma } = buildService([
+      { id: 'row-1', kind: BlockedIdentityKind.TELEGRAM_ID, value: '111', source: 'remote', reason: 'wrong reason', expiresAt: null },
+    ]);
+    const result = await service.reconcileRemoteSet({
+      entries: [{ kind: BlockedIdentityKind.TELEGRAM_ID, value: '111', reason: 'right reason' }],
+    });
+
+    assert.equal(result.reasonUpdates, 1);
+    assert.equal(result.unchanged, 1);
+    assert.equal(prisma.store[0]?.reason, 'right reason');
+  });
+
+  it('refuses a value that is not an identity at all', async () => {
+    const { service } = buildService();
+    const result = await service.reconcileRemoteSet({
+      entries: [{ kind: BlockedIdentityKind.TELEGRAM_ID, value: 'not-a-number' }],
+    });
+
+    assert.deepStrictEqual(result.rejected, [{ value: 'not-a-number', reason: 'NOT_NUMERIC' }]);
+    assert.equal(result.added, 0);
   });
 });

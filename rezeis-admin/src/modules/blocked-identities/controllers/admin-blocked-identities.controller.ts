@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -20,13 +21,22 @@ import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
 import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.interface';
 import { extractRequestMetadata } from '../../auth/utils/request-metadata.util';
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import { RequirePermission } from '../../rbac/decorators/require-permission.decorator';
+import {
+  RequireAllPermissions,
+  RequirePermission,
+} from '../../rbac/decorators/require-permission.decorator';
 import { RbacGuard } from '../../rbac/guards/rbac.guard';
 import {
   AddBlockedIdentitiesDto,
   ListBlockedIdentitiesDto,
+  SyncRemoteBlocklistDto,
+  UpdateBlocklistSyncSettingsDto,
 } from '../dto/blocked-identity.dto';
 import { BlockedIdentityService } from '../services/blocked-identity.service';
+import {
+  BlocklistSyncService,
+  type BlocklistSyncResult,
+} from '../services/blocklist-sync.service';
 
 /**
  * Identity blocklist — the pre-emptive half of banning.
@@ -44,9 +54,21 @@ import { BlockedIdentityService } from '../services/blocked-identity.service';
 @ApiBearerAuth('JWT')
 @UseGuards(AdminJwtAuthGuard, RbacGuard)
 @Controller('admin/blocked-identities')
+/**
+ * The class-level `view` is the FLOOR, not the rule.
+ *
+ * `RbacGuard` resolves the metadata with `getAllAndOverride`, so a handler's
+ * own decorator REPLACES this one — which is why the routes below that need
+ * more than `view` (adding entries, removing them, running a sync) say so
+ * themselves. What this buys is the other direction: a handler added later
+ * without a decorator falls to `view` rather than to nothing, because the
+ * guard waves an undecorated route straight through by design.
+ */
+@RequirePermission('blocked_identities', 'view')
 export class AdminBlockedIdentitiesController {
   public constructor(
     private readonly blockedIdentityService: BlockedIdentityService,
+    private readonly blocklistSyncService: BlocklistSyncService,
     private readonly prismaService: PrismaService,
   ) {}
 
@@ -55,12 +77,22 @@ export class AdminBlockedIdentitiesController {
   @ApiOperation({ summary: 'Lists blocklist entries' })
   public async list(
     @Query() query: ListBlockedIdentitiesDto,
-  ): Promise<{ readonly items: readonly BlockedIdentity[] }> {
-    const items = await this.blockedIdentityService.list({
+  ): Promise<{
+    readonly items: readonly BlockedIdentity[];
+    readonly total: number;
+    readonly page: number;
+    readonly pageSize: number;
+  }> {
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 50;
+    const result = await this.blockedIdentityService.list({
       ...(query.kind === undefined ? {} : { kind: query.kind }),
       ...(query.search === undefined ? {} : { search: query.search }),
+      ...(query.source === undefined ? {} : { source: query.source }),
+      page,
+      pageSize,
     });
-    return { items };
+    return { items: result.items, total: result.total, page, pageSize };
   }
 
   @Post()
@@ -130,17 +162,109 @@ export class AdminBlockedIdentitiesController {
     await this.audit(admin, req, { removedId: id });
   }
 
+  /**
+   * Fetches the remote blocklist and reconciles the table against it.
+   *
+   * `dryRun` computes the same difference and writes none of it: the preview
+   * is how an operator sees what fifteen thousand entries would do BEFORE it
+   * does it.
+   *
+   * Gated on BOTH `create` and `delete`, because a run does both — it
+   * writes the entries the upstream list carries and removes the ones it
+   * dropped. A permission that only said "add" would let an operator trigger
+   * a removal they never asked for.
+   */
+  @Post('sync')
+  @HttpCode(HttpStatus.OK)
+  @RequireAllPermissions(['blocked_identities', 'create'], ['blocked_identities', 'delete'])
+  @ApiOperation({ summary: 'Syncs the remote blocklist into the identity blocklist' })
+  public async sync(
+    @Body() dto: SyncRemoteBlocklistDto,
+    @CurrentAdmin() admin: CurrentAdminInterface,
+    @Req() req: Request,
+  ): Promise<BlocklistSyncResult> {
+    // A body that says nothing gets a PREVIEW. The endpoint that changes
+    // fifteen thousand rows asks for that explicitly (`dryRun: false`), and
+    // the safe reading of an absent flag is the one that writes nothing.
+    const dryRun = dto.dryRun !== false;
+    const result = await this.blocklistSyncService.run({ dryRun });
+    await this.audit(
+      admin,
+      req,
+      {
+        status: result.status,
+        dryRun,
+        total: result.total,
+        added: result.added,
+        removed: result.removed,
+        skipped: result.skipped,
+      },
+      'blocked_identity.sync',
+    );
+    return result;
+  }
+
+  /**
+   * What the last run did, what the next one will use, and how many entries
+   * the panel holds from this source.
+   *
+   * Readable on `view`: it is the operator's own screen, and it names no
+   * identity — only counts.
+   */
+  @Get('sync/status')
+  @RequirePermission('blocked_identities', 'view')
+  @ApiOperation({ summary: 'Remote blocklist sync status' })
+  public async syncStatus(): Promise<{
+    readonly settings: {
+      readonly enabled: boolean;
+      readonly url: string;
+    };
+    readonly lastResult: BlocklistSyncResult | null;
+    readonly heldEntries: number;
+  }> {
+    return this.blocklistSyncService.getStatus();
+  }
+
+  /**
+   * The sync's own settings: whether the SCHEDULED run happens, and where the
+   * list comes from.
+   *
+   * Gated like the run itself: this URL decides what is written and what is
+   * removed, so pointing it somewhere else is the same power the button has.
+   */
+  @Patch('sync/settings')
+  @RequireAllPermissions(['blocked_identities', 'create'], ['blocked_identities', 'delete'])
+  @ApiOperation({ summary: 'Update the remote blocklist sync settings' })
+  public async updateSyncSettings(
+    @Body() dto: UpdateBlocklistSyncSettingsDto,
+    @CurrentAdmin() admin: CurrentAdminInterface,
+    @Req() req: Request,
+  ): Promise<{ readonly enabled: boolean; readonly url: string }> {
+    const settings = await this.blocklistSyncService.updateSettings({
+      ...(dto.enabled === undefined ? {} : { enabled: dto.enabled }),
+      ...(dto.url === undefined ? {} : { url: dto.url }),
+    });
+    await this.audit(
+      admin,
+      req,
+      { enabled: settings.enabled, url: settings.url },
+      'blocked_identity.sync_settings',
+    );
+    return settings;
+  }
+
   private async audit(
     admin: CurrentAdminInterface,
     req: Request,
     metadata: Record<string, unknown>,
+    action = 'blocked_identity.changed',
   ): Promise<void> {
     const requestMetadata = extractRequestMetadata(req);
     await this.prismaService.adminAuditLog
       .create({
         data: {
           adminUserId: admin.id,
-          action: 'blocked_identity.changed',
+          action,
           ipAddress: requestMetadata.remoteAddress,
           userAgent: requestMetadata.userAgent,
           metadata: metadata as never,
