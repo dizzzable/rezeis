@@ -121,6 +121,8 @@ describe('Settings → Branding: the entry screen', () => {
       mediaUrl: null,
       mediaScrim: 35,
       showMarkers: true,
+      planetSize: 100,
+      placeStrip: true,
       showRoutes: false,
       // Unset colours travel as null: «как у маркеров», not a white of their own.
       labelColor: null,
@@ -223,5 +225,50 @@ describe('Settings → Branding: «Показывать тарифы гостя�
     const toggle = screen.getByRole('switch', { name: 'Show plans to guests' })
     expect(toggle).toHaveAttribute('aria-checked', 'true')
     expect(toggle).toBeDisabled()
+  })
+})
+
+describe('Settings → Branding: the planet’s size and the strip of countries', () => {
+  type Body = { platformBranding: { entry: Record<string, unknown> } }
+  const savedEntry = (): Record<string, unknown> =>
+    (vi.mocked(api.patch).mock.calls[0]?.[1] as Body).platformBranding.entry
+
+  it('shows the shipped look on an install that never set them, and saves it unchanged', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<BrandingTab settings={settingsWithEntry({ format: 'split' })} />)
+
+    expect(screen.getByRole('slider', { name: 'Planet size' })).toHaveAttribute('aria-valuenow', '100')
+    expect(screen.getByRole('switch', { name: 'Country cards under the planet' })).toHaveAttribute('aria-checked', 'true')
+    await user.click(screen.getByRole('button', { name: 'Save Branding' }))
+    expect(savedEntry()['planetSize']).toBe(100)
+    expect(savedEntry()['placeStrip']).toBe(true)
+  })
+
+  it('sends what the operator chose', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(
+      <BrandingTab settings={settingsWithEntry({ format: 'split', planetSize: 120, placeStrip: true })} />,
+    )
+
+    const slider = screen.getByRole('slider', { name: 'Planet size' })
+    expect(slider).toHaveAttribute('aria-valuenow', '120')
+    slider.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(slider).toHaveAttribute('aria-valuenow', '121')
+    await user.click(screen.getByRole('switch', { name: 'Country cards under the planet' }))
+    await user.click(screen.getByRole('button', { name: 'Save Branding' }))
+    expect(savedEntry()['planetSize']).toBe(121)
+    expect(savedEntry()['placeStrip']).toBe(false)
+  })
+
+  it('bounds the slider to 60–140 and locks both controls without the right to edit', () => {
+    grant(['settings:view'])
+    renderWithProviders(<BrandingTab settings={settingsWithEntry({ format: 'split' })} />)
+
+    const slider = screen.getByRole('slider', { name: 'Planet size' })
+    expect(slider).toHaveAttribute('aria-valuemin', '60')
+    expect(slider).toHaveAttribute('aria-valuemax', '140')
+    expect(slider).toHaveAttribute('data-disabled')
+    expect(screen.getByRole('switch', { name: 'Country cards under the planet' })).toBeDisabled()
   })
 })

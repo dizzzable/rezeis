@@ -1,6 +1,11 @@
+import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+
+import { PlatformEntrySettingsDto } from '../src/modules/settings/dto/update-platform-settings.dto';
 import { DEFAULT_PLATFORM_ENTRY } from '../src/modules/settings/interfaces/platform-branding.interface';
 import {
   mergePlatformBranding,
@@ -35,6 +40,48 @@ describe('«Показывать тарифы гостям»', () => {
     assert.equal(kept.entry.showTariffs, true, 'an older form that does not send it cannot reset it');
     const off = readPlatformBranding(mergePlatformBranding({ existing: stored, patch: { entry: { showTariffs: false } } }));
     assert.equal(off.entry.showTariffs, false);
+  });
+});
+
+describe('the planet on the entry screen: size and the strip of countries', () => {
+  it('keeps today\'s look on an install that never set them', () => {
+    const entry = readPlatformBranding({}).entry;
+    assert.equal(entry.planetSize, 100);
+    assert.equal(entry.placeStrip, true);
+  });
+
+  it('reads the size only as a whole percent from 60 to 140, and the strip only as a boolean', () => {
+    assert.equal(readPlatformBranding({ entry: { planetSize: 60 } }).entry.planetSize, 60);
+    assert.equal(readPlatformBranding({ entry: { planetSize: 140 } }).entry.planetSize, 140);
+    for (const bad of [59, 141, 99.5, '120', null]) {
+      assert.equal(readPlatformBranding({ entry: { planetSize: bad } }).entry.planetSize, 100, String(bad));
+    }
+    assert.equal(readPlatformBranding({ entry: { placeStrip: false } }).entry.placeStrip, false);
+    assert.equal(readPlatformBranding({ entry: { placeStrip: 'no' } }).entry.placeStrip, true);
+  });
+
+  it('is merged on its own: a save without them keeps them, a save with them changes only them', () => {
+    const set = mergePlatformBranding({
+      existing: {},
+      patch: { entry: { planetSize: 120, placeStrip: false } },
+    });
+    const stored = mergePlatformBranding({ existing: set, patch: { entry: { showSupport: false } } });
+    const kept = readPlatformBranding(stored).entry;
+    assert.equal(kept.planetSize, 120, 'an older form that does not send it cannot reset it');
+    assert.equal(kept.placeStrip, false);
+    const outOfRange = mergePlatformBranding({ existing: stored, patch: { entry: { planetSize: 500 } } });
+    assert.equal(readPlatformBranding(outOfRange).entry.planetSize, 120, 'an out-of-range value keeps the stored one');
+  });
+
+  it('is validated by the DTO: 60–140 whole percent, boolean strip', async () => {
+    const problems = async (plain: Record<string, unknown>) =>
+      (await validate(plainToInstance(PlatformEntrySettingsDto, plain))).map((error) => error.property);
+    assert.deepEqual(await problems({ planetSize: 60, placeStrip: false }), []);
+    assert.deepEqual(await problems({ planetSize: 140 }), []);
+    assert.deepEqual(await problems({ planetSize: 59 }), ['planetSize']);
+    assert.deepEqual(await problems({ planetSize: 141 }), ['planetSize']);
+    assert.deepEqual(await problems({ planetSize: 100.5 }), ['planetSize']);
+    assert.deepEqual(await problems({ placeStrip: 'yes' }), ['placeStrip']);
   });
 });
 

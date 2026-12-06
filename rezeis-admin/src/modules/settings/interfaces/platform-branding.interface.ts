@@ -164,6 +164,10 @@ export interface PlatformEntrySettings {
   readonly mediaScrim: number;
   /** Draw the servers' country markers on the planet; off leaves a bare planet. */
   readonly showMarkers: boolean;
+  /** The planet's size in percent of its default: 60–140. */
+  readonly planetSize: number;
+  /** The strip of country cards under the planet. */
+  readonly placeStrip: boolean;
   /**
    * Draw each marker's country name and the travelling routes between them.
    * Needs showMarkers: without markers there is nothing to name or connect.
@@ -228,6 +232,8 @@ export const DEFAULT_PLATFORM_ENTRY: PlatformEntrySettings = {
   mediaUrl: null,
   mediaScrim: 35,
   showMarkers: true,
+  planetSize: 100,
+  placeStrip: true,
   // OFF: the routes are an extra flourish, and an install that never opened
   // the section must not start animating a second scene on its own.
   showRoutes: false,

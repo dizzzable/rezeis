@@ -179,6 +179,18 @@ export class PlatformEntrySettingsDto {
   @IsBoolean()
   public showMarkers?: boolean;
 
+  /** The planet's size on the entry screen, in percent of its default: 60–140. */
+  @IsOptional()
+  @IsInt()
+  @Min(60)
+  @Max(140)
+  public planetSize?: number;
+
+  /** The strip of country cards under the planet; off leaves the flags on the planet only. */
+  @IsOptional()
+  @IsBoolean()
+  public placeStrip?: boolean;
+
   /** Country names beside the markers and the travelling routes between them. */
   @IsOptional()
   @IsBoolean()

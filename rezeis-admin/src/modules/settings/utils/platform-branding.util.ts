@@ -148,6 +148,8 @@ export function readPlatformEntry(value: unknown): PlatformEntrySettings {
     // shipped value rather than a scrim of 300 % that hides the whole pane.
     mediaScrim: readIntInRange(record['mediaScrim'], 0, 80, DEFAULT_PLATFORM_ENTRY.mediaScrim),
     showMarkers: readBooleanOr(record['showMarkers'], DEFAULT_PLATFORM_ENTRY.showMarkers),
+    planetSize: readIntInRange(record['planetSize'], 60, 140, DEFAULT_PLATFORM_ENTRY.planetSize),
+    placeStrip: readBooleanOr(record['placeStrip'], DEFAULT_PLATFORM_ENTRY.placeStrip),
     showRoutes: readBooleanOr(record['showRoutes'], DEFAULT_PLATFORM_ENTRY.showRoutes),
     labelColor: readHexColor(record['labelColor']),
     routeColor: readHexColor(record['routeColor']),
@@ -254,6 +256,11 @@ function mergePlatformEntry(
         ? readIntInRange(patch.mediaScrim, 0, 80, current.mediaScrim)
         : current.mediaScrim,
     showMarkers: patch.showMarkers !== undefined ? patch.showMarkers : current.showMarkers,
+    planetSize:
+      patch.planetSize !== undefined
+        ? readIntInRange(patch.planetSize, 60, 140, current.planetSize)
+        : current.planetSize,
+    placeStrip: patch.placeStrip !== undefined ? patch.placeStrip : current.placeStrip,
     showRoutes: patch.showRoutes !== undefined ? patch.showRoutes : current.showRoutes,
     labelColor: patch.labelColor !== undefined ? readHexColor(patch.labelColor) : current.labelColor,
     routeColor: patch.routeColor !== undefined ? readHexColor(patch.routeColor) : current.routeColor,
@@ -304,6 +311,8 @@ export interface PlatformEntryPatch {
   readonly mediaUrl?: string | null;
   readonly mediaScrim?: number;
   readonly showMarkers?: boolean;
+  readonly planetSize?: number;
+  readonly placeStrip?: boolean;
   readonly showRoutes?: boolean;
   readonly labelColor?: string | null;
   readonly routeColor?: string | null;

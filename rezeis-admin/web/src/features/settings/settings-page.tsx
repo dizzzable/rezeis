@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input'
 import { InfoTip } from '@/components/ui/info-tip'
 import { useHasPermission } from '@/features/rbac'
 import { Label } from '@/components/ui/label'
+import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -110,6 +111,10 @@ interface EntryScreenSettings {
   readonly mediaScrim?: number
   /** Draw the planet's country markers; off leaves it bare. */
   readonly showMarkers?: boolean
+  /** The planet's size in percent of its default: 60–140. */
+  readonly planetSize?: number
+  /** The strip of country cards under the planet. */
+  readonly placeStrip?: boolean
   /** Country names beside the markers, and the routes between them. */
   readonly showRoutes?: boolean
   /** `#rrggbb` for the names over the planet; `null` follows the markers. */
@@ -676,6 +681,8 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
   const [entryMediaUrl, setEntryMediaUrl] = useState(entry.mediaUrl ?? '')
   const [entryMediaScrim, setEntryMediaScrim] = useState(entry.mediaScrim ?? 35)
   const [entryShowMarkers, setEntryShowMarkers] = useState(entry.showMarkers ?? true)
+  const [entryPlanetSize, setEntryPlanetSize] = useState(entry.planetSize ?? 100)
+  const [entryPlaceStrip, setEntryPlaceStrip] = useState(entry.placeStrip ?? true)
   const [entryShowRoutes, setEntryShowRoutes] = useState(entry.showRoutes ?? false)
   // An empty string means «как у маркеров» — a colour input cannot express
   // "unset", so the absence travels as an empty value and becomes null on save.
@@ -779,6 +786,8 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
         mediaUrl: entryMediaUrl.trim() === '' ? null : entryMediaUrl.trim(),
         mediaScrim: entryMediaScrim,
         showMarkers: entryShowMarkers,
+        planetSize: entryPlanetSize,
+        placeStrip: entryPlaceStrip,
         showRoutes: entryShowRoutes,
         labelColor: entryLabelColor === '' ? null : entryLabelColor,
         routeColor: entryRouteColor === '' ? null : entryRouteColor,
@@ -1130,6 +1139,44 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
                 onCheckedChange={setEntryShowMarkers}
                 disabled={!canEdit || entryFormat !== 'split'}
                 aria-label={t('settingsPage.entry.showMarkers', { defaultValue: 'Маркеры стран' })}
+              />
+            </div>
+            <div className="space-y-2 rounded-lg border p-3">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="settings-entry-planet-size">{t('settingsPage.entry.planetSize', { defaultValue: 'Размер планеты' })}</Label>
+                <span className="font-mono text-xs text-muted-foreground">{entryPlanetSize}%</span>
+              </div>
+              <Slider
+                id="settings-entry-planet-size"
+                value={[entryPlanetSize]}
+                min={60}
+                max={140}
+                step={1}
+                onValueChange={(next: number[]) => setEntryPlanetSize(next[0] ?? 100)}
+                disabled={!canEdit || entryFormat !== 'split'}
+                aria-label={t('settingsPage.entry.planetSize', { defaultValue: 'Размер планеты' })}
+              />
+              <p className="text-xs text-muted-foreground">
+                {t('settingsPage.entry.planetSizeHint', {
+                  defaultValue: '100% — как сейчас. Планета не выходит за свою половину экрана, даже при 140%.',
+                })}
+              </p>
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="pr-3">
+                <Label htmlFor="settings-entry-place-strip">{t('settingsPage.entry.placeStrip', { defaultValue: 'Плашки стран под планетой' })}</Label>
+                <p className="text-xs text-muted-foreground">
+                  {t('settingsPage.entry.placeStripHint', {
+                    defaultValue: 'Выключено — флаги остаются только на самой планете.',
+                  })}
+                </p>
+              </div>
+              <Switch
+                id="settings-entry-place-strip"
+                checked={entryPlaceStrip}
+                onCheckedChange={setEntryPlaceStrip}
+                disabled={!canEdit || entryFormat !== 'split'}
+                aria-label={t('settingsPage.entry.placeStrip', { defaultValue: 'Плашки стран под планетой' })}
               />
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
