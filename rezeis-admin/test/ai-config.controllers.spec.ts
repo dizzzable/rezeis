@@ -172,7 +172,13 @@ describe('AdminAiInstructionController', () => {
       AdminJwtAuthGuard,
       RbacGuard,
     ]);
-    assertRouteHandlers(AdminAiInstructionController, ['create', 'delete', 'listAll', 'update']);
+    assertRouteHandlers(AdminAiInstructionController, [
+      'create',
+      'delete',
+      'importMissing',
+      'listAll',
+      'update',
+    ]);
 
     const routes: readonly RouteContract[] = [
       {
@@ -184,6 +190,13 @@ describe('AdminAiInstructionController', () => {
         handler: AdminAiInstructionController.prototype.create,
         method: RequestMethod.POST,
         path: '/',
+      },
+      {
+        // Adds the shipped knowledge files that are missing, as drafts. Same
+        // gate as editing an instruction: it writes the same rows.
+        handler: AdminAiInstructionController.prototype.importMissing,
+        method: RequestMethod.POST,
+        path: 'import-missing',
       },
       {
         handler: AdminAiInstructionController.prototype.update,

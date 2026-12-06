@@ -4,6 +4,18 @@ import { InternalAdminAuthGuard } from '../../auth/guards/internal-admin-auth.gu
 import { AiConfigService } from '../services/ai-config.service';
 import { AiInstructionService } from '../services/ai-instruction.service';
 
+/**
+ * NO CALLER TODAY (checked 06.12.2026). The cabinet declares a client for
+ * both routes (`reiwa` `src/infrastructure/admin-client/namespaces/ai-config.ts`,
+ * created in `admin-client.ts`) and nothing in `reiwa` calls it: the cabinet's
+ * AI chat was retired, and neither the cabinet nor the bot shows instructions.
+ * The instructions are read in-process by the ticket assistant
+ * (`SupportAiResponderService`) and the panel's sandbox (`AiChatService`).
+ * Kept, not removed, because the cabinet client still compiles against it; the
+ * panel's «AI-Support» copy says plainly that customers never see this text
+ * directly. Note what `settings` hands out — the DECRYPTED provider key — before
+ * wiring a caller to it.
+ */
 @Controller('internal/ai-config')
 @UseGuards(InternalAdminAuthGuard)
 // NOT THROTTLED PER ADDRESS. Every call here comes from the cabinet’s

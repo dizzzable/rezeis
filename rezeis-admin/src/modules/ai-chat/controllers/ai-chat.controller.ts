@@ -18,7 +18,9 @@ import { SearchKnowledgeDto } from '../dto/search-knowledge.dto';
 import { SendMessageDto } from '../dto/send-message.dto';
 import {
   AiChatService,
+  type AiChatReply,
   type ConversationRecord,
+  type KnowledgeSearchResult,
   type MessageRecord,
 } from '../services/ai-chat.service';
 
@@ -32,8 +34,9 @@ import {
  *   already carry: configuring the assistant and driving it are one feature and
  *   share one permission rather than drifting apart.
  *
- *   Admin JWT alone was not enough here for two reasons that outlive the
- *   current lack of a frontend caller:
+ *   Admin JWT alone was not enough here for two reasons, both of which the
+ *   panel's «Песочница» card on «AI-Support» (the one frontend caller,
+ *   `web/src/features/settings/ai-sandbox-card.tsx`) now exercises:
  *     - `POST message` spends the operator's money — it calls the configured
  *       OpenAI-compatible endpoint with the stored API key, in a tool-calling
  *       loop that can issue several completions per request.
@@ -76,7 +79,7 @@ export class AiChatController {
   public async sendMessage(
     @CurrentAdmin() admin: CurrentAdminInterface,
     @Body() body: SendMessageDto,
-  ): Promise<{ reply: string; conversationId: string }> {
+  ): Promise<AiChatReply> {
     return this.aiChatService.generateResponse(
       admin.id,
       body.message,
@@ -128,7 +131,9 @@ export class AiChatController {
   }
 
   /**
-   * Searches the knowledge base.
+   * Searches the knowledge base: active instructions and FAQ, best chunks
+   * first. `result` is the chunks as the model reads them; `chunks` is the
+   * same list for a screen to show.
    *
    * The body is a DTO rather than an inline shape for a reason worth stating:
    * an inline type is erased at compile time, so the global `ValidationPipe`
@@ -138,8 +143,7 @@ export class AiChatController {
   @ApiOperation({ summary: 'Search the knowledge base' })
   public async searchKnowledge(
     @Body() body: SearchKnowledgeDto,
-  ): Promise<{ result: string }> {
-    const result = await this.aiChatService.searchKnowledge(body.query);
-    return { result };
+  ): Promise<KnowledgeSearchResult> {
+    return this.aiChatService.searchKnowledge(body.query);
   }
 }

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Save, Loader2, Plus, Pencil, Trash2, Eye, EyeOff, Bot } from 'lucide-react'
+import { Save, Loader2, Plus, Pencil, Trash2, Eye, EyeOff, Bot, ChevronUp, ChevronDown, FileDown } from 'lucide-react'
 
 import { api } from '@/lib/api'
 import { expectArray } from '@/lib/api-utils'
@@ -42,6 +42,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { FadeIn } from '@/lib/motion'
+import { nextInstructionOrderIndex, planInstructionMove, type OrderPatch } from './ai-instruction-order'
+import { AiSandboxCard } from './ai-sandbox-card'
 
 interface AiSupportSettings {
   readonly baseUrl: string
@@ -167,7 +169,7 @@ export default function AiSupportPage() {
   })
 
   const createInstructionMutation = useMutation({
-    mutationFn: (payload: { title: string; slug: string; content: string; category: string }) =>
+    mutationFn: (payload: { title: string; slug: string; content: string; category: string; orderIndex: number }) =>
       api.post('/admin/ai-instructions', payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'ai-instructions'] })
@@ -203,6 +205,24 @@ export default function AiSupportPage() {
     onError: () => toast.error(t('aiSupport.learnError')),
   })
 
+  // Adds the knowledge files shipped with the panel that are not in the list
+  // yet, as drafts. The server never overwrites or deletes an existing entry.
+  const importMissingMutation = useMutation({
+    mutationFn: () =>
+      api.post<{ added: number; skipped: number }>('/admin/ai-instructions/import-missing'),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'ai-instructions'] })
+      toast.success(
+        t('aiSupport.importResult', {
+          added: res.data.added,
+          skipped: res.data.skipped,
+          defaultValue: 'Добавлено черновиков: {{added}}, пропущено: {{skipped}} (уже есть или нет файла).',
+        }),
+      )
+    },
+    onError: () => toast.error(t('aiSupport.importError', { defaultValue: 'Не удалось импортировать инструкции' })),
+  })
+
   const deleteInstructionMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/admin/ai-instructions/${id}`),
     onSuccess: () => {
@@ -219,6 +239,25 @@ export default function AiSupportPage() {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'ai-instructions'] })
     },
   })
+
+  // One PATCH per instruction whose number changes, then one refetch. The
+  // list refetches on failure too, so a half-applied move shows as it is.
+  const reorderMutation = useMutation({
+    mutationFn: async (patches: readonly OrderPatch[]) => {
+      await Promise.all(
+        patches.map((patch) => api.patch(`/admin/ai-instructions/${patch.id}`, { orderIndex: patch.orderIndex })),
+      )
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'ai-instructions'] })
+    },
+    onError: () => toast.error(t('aiSupport.instrMoveError', { defaultValue: 'Не удалось изменить порядок' })),
+  })
+
+  function handleMoveInstruction(id: string, direction: -1 | 1) {
+    const patches = planInstructionMove(instructions ?? [], id, direction)
+    if (patches.length > 0) reorderMutation.mutate(patches)
+  }
 
   function handleSaveSettings() {
     updateSettingsMutation.mutate(settingsForm)
@@ -264,6 +303,9 @@ export default function AiSupportPage() {
       slug: instructionForm.slug || slugify(trimmedTitle),
       content: trimmedContent,
       category: instructionForm.category,
+      // Editing keeps the entry where it is; a new one goes last. Moving is the
+      // list's arrows, not a number in the form.
+      orderIndex: editingInstruction ? instructionForm.orderIndex : nextInstructionOrderIndex(instructions ?? []),
     }
 
     if (editingInstruction) {
@@ -414,22 +456,46 @@ export default function AiSupportPage() {
                 <CardTitle>{t('aiSupport.instrTitle')}</CardTitle>
                 <CardDescription>{t('aiSupport.instrDesc')}</CardDescription>
               </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => learnFromTicketsMutation.mutate()}
-                disabled={learnFromTicketsMutation.isPending}
-                title={t('aiSupport.learnHint')}
-              >
-                {learnFromTicketsMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Bot className="h-4 w-4" />
-                )}
-                {learnFromTicketsMutation.isPending ? t('aiSupport.learnRunning') : t('aiSupport.learnButton')}
-              </Button>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => learnFromTicketsMutation.mutate()}
+                  disabled={learnFromTicketsMutation.isPending}
+                  title={t('aiSupport.learnHint')}
+                >
+                  {learnFromTicketsMutation.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Bot className="h-4 w-4" />
+                  )}
+                  {learnFromTicketsMutation.isPending ? t('aiSupport.learnRunning') : t('aiSupport.learnButton')}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => importMissingMutation.mutate()}
+                  disabled={importMissingMutation.isPending}
+                >
+                  {importMissingMutation.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <FileDown className="h-4 w-4" />
+                  )}
+                  {t('aiSupport.importButton', { defaultValue: 'Импортировать недостающие' })}
+                </Button>
+              </div>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">{t('aiSupport.learnHint')}</p>
+            <p className="mt-2 rounded-lg border border-dashed p-2 text-xs text-muted-foreground">
+              {t('aiSupport.instrUsageHint', { defaultValue: 'Где используются сейчас. Ассистент в тикетах получает все включённые инструкции по порядку этого списка вместе с системным промптом — до 12 000 символов, что не поместилось, отрезается с конца. Песочница ниже подбирает фрагменты инструкций и FAQ под вопрос. Кабинет и бот инструкции не показывают: клиент видит их только в пересказе ассистента. Выключенные (черновики) не используются нигде.' })}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {t('aiSupport.importHint', {
+                defaultValue:
+                  'Добавляет черновиками встроенные гайды панели (приложения, подключение, решение проблем, FAQ и тарифы сервиса), которых ещё нет в списке. Ваши инструкции не меняются и не удаляются.',
+              })}
+            </p>
           </CardHeader>
           <CardContent className="space-y-2">
             {instructionsLoading ? (
@@ -440,7 +506,7 @@ export default function AiSupportPage() {
                 <p>{t('aiSupport.instrEmpty')}</p>
               </div>
             ) : (
-              instructions.map((instruction) => (
+              instructions.map((instruction, index) => (
                 <div key={instruction.id} className="flex items-center justify-between rounded-lg border p-3">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
@@ -454,11 +520,33 @@ export default function AiSupportPage() {
                     <p className="text-sm text-muted-foreground truncate mt-1">{truncate(instruction.content, 100)}</p>
                   </div>
                   <div className="flex items-center gap-2 ml-4">
+                    <div className="flex flex-col">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-5 px-1"
+                        aria-label={t('aiSupport.instrMoveUp', { defaultValue: 'Выше: «{{title}}»', title: instruction.title })}
+                        disabled={index === 0 || reorderMutation.isPending}
+                        onClick={() => handleMoveInstruction(instruction.id, -1)}
+                      >
+                        <ChevronUp className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-5 px-1"
+                        aria-label={t('aiSupport.instrMoveDown', { defaultValue: 'Ниже: «{{title}}»', title: instruction.title })}
+                        disabled={index === instructions.length - 1 || reorderMutation.isPending}
+                        onClick={() => handleMoveInstruction(instruction.id, 1)}
+                      >
+                        <ChevronDown className="h-4 w-4" />
+                      </Button>
+                    </div>
                     <Switch
                       checked={instruction.isActive}
                       onCheckedChange={(isActive: boolean) => toggleInstructionMutation.mutate({ id: instruction.id, isActive })}
                     />
-                    <Button variant="ghost" size="sm" onClick={() => openInstructionEdit(instruction)}>
+                    <Button variant="ghost" size="sm" aria-label={t('aiSupport.instrEditTitle')} onClick={() => openInstructionEdit(instruction)}>
                       <Pencil className="h-4 w-4" />
                     </Button>
                     <AlertDialog>
@@ -490,6 +578,10 @@ export default function AiSupportPage() {
         </Card>
       </FadeIn>
 
+      <FadeIn>
+        <AiSandboxCard settings={settings} />
+      </FadeIn>
+
       <Dialog open={instructionDialogOpen} onOpenChange={setInstructionDialogOpen}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -517,6 +609,7 @@ export default function AiSupportPage() {
                 <SelectContent>
                   <SelectItem value="app">{t('aiSupport.catApp')}</SelectItem>
                   <SelectItem value="vpn">VPN</SelectItem>
+                  <SelectItem value="service">{t('aiSupport.catService', { defaultValue: 'Сервис' })}</SelectItem>
                 </SelectContent>
               </Select>
             </div>

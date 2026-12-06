@@ -11,8 +11,10 @@ import { Test } from '@nestjs/testing';
 
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { AiConfigService } from '../src/modules/ai-config/services/ai-config.service';
+import { AiInstructionService } from '../src/modules/ai-config/services/ai-instruction.service';
 import {
   AiChatService,
+  KNOWLEDGE_NOTHING_FOUND,
   selectEvictableConversations,
   type ConversationRecord,
 } from '../src/modules/ai-chat/services/ai-chat.service';
@@ -56,11 +58,17 @@ const ADMIN_B = 'admin-b';
  */
 let baseUrl = '';
 let server: http.Server;
+/** The body of the last completion request — what the model was told. */
+let lastRequestBody = '';
 
 before(async () => {
   server = http.createServer((request, response) => {
-    request.on('data', () => undefined);
+    let body = '';
+    request.on('data', (chunk: Buffer) => {
+      body += chunk.toString('utf8');
+    });
     request.on('end', () => {
+      lastRequestBody = body;
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(
         JSON.stringify({
@@ -229,8 +237,84 @@ describe('AiChatService conversation ownership', () => {
   });
 });
 
+describe('AiChatService knowledge search', () => {
+  it('searches the active instructions and FAQ, not a placeholder', async () => {
+    const service = await createService();
+    const found = await service.searchKnowledge('медленная скорость');
+    assert.equal(found.chunks[0]?.documentId, 'ins-speed');
+    assert.match(found.result, /### Скорость › Медленная скорость/);
+    assert.ok(!found.result.includes('будет доступна'), 'the old stub answer is back');
+
+    const faq = await service.searchKnowledge('возврат денег');
+    assert.equal(faq.chunks[0]?.source, 'faq');
+
+    const nothing = await service.searchKnowledge('квантовая физика');
+    assert.deepStrictEqual(nothing, { result: KNOWLEDGE_NOTHING_FOUND, chunks: [] });
+  });
+
+  it('asks only for active instructions — a draft is not knowledge yet', async () => {
+    let asked = 0;
+    const service = await createService({
+      getPublicInstructions: async () => {
+        asked += 1;
+        return [];
+      },
+    });
+    await service.searchKnowledge('скорость');
+    assert.equal(asked, 1);
+  });
+
+  it('still searches the FAQ when the instructions cannot be read', async () => {
+    const service = await createService({
+      getPublicInstructions: async () => {
+        throw new Error('db down');
+      },
+    });
+    const found = await service.searchKnowledge('возврат денег');
+    assert.equal(found.chunks[0]?.documentId, 'faq-refund');
+  });
+
+  it('gives the model the chunks the question found and returns them with the reply', async () => {
+    const service = await createService();
+    const answer = await service.generateResponse(ADMIN_A, 'Почему медленная скорость?');
+    assert.equal(answer.reply, 'stub reply');
+    assert.equal(answer.knowledge[0]?.documentId, 'ins-speed');
+    const sent = JSON.parse(lastRequestBody) as { messages: Array<{ role: string; content: string }> };
+    const system = sent.messages.find((message) => message.role === 'system')?.content ?? '';
+    assert.match(system, /Справка из инструкций и FAQ/);
+    assert.match(system, /Переключись на ближайший сервер/);
+  });
+});
+
+/** Active rows the knowledge search reads in these tests. */
+const STUB_INSTRUCTIONS = [
+  {
+    id: 'ins-speed',
+    title: 'Скорость',
+    slug: 'speed',
+    content: '## Медленная скорость\nПереключись на ближайший сервер.',
+    category: 'vpn',
+    orderIndex: 1,
+    isActive: true,
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+  },
+];
+const STUB_FAQ = [
+  {
+    id: 'faq-refund',
+    question: 'Как вернуть деньги?',
+    answer: 'Возврат рассматривает поддержка.',
+    mediaUrls: [],
+    orderIndex: 0,
+    isActive: true,
+  },
+];
+
 /** The service with a stub provider set: only the AI endpoint has to be real. */
-async function createService(): Promise<AiChatService> {
+async function createService(
+  instructions: Partial<Pick<AiInstructionService, 'getPublicInstructions'>> = {},
+): Promise<AiChatService> {
   const moduleRef = await Test.createTestingModule({
     providers: [
       AiChatService,
@@ -239,7 +323,11 @@ async function createService(): Promise<AiChatService> {
       // not run and these three are only here to satisfy the constructor.
       { provide: PrismaService, useValue: {} },
       { provide: PlanCatalogService, useValue: {} },
-      { provide: FaqService, useValue: {} },
+      { provide: FaqService, useValue: { getPublicFaq: async () => STUB_FAQ } },
+      {
+        provide: AiInstructionService,
+        useValue: { getPublicInstructions: async () => STUB_INSTRUCTIONS, ...instructions },
+      },
       {
         provide: AiConfigService,
         useValue: {

@@ -161,7 +161,7 @@ describe('AiChatController', () => {
     const stub = {
       generateResponse: async (ownerAdminId: string, message: string, conversationId?: string) => {
         calls.push(['generateResponse', ownerAdminId, message, conversationId]);
-        return { reply: 'hi', conversationId: 'conv_1' };
+        return { reply: 'hi', conversationId: 'conv_1', knowledge: [] };
       },
       createConversation: (ownerAdminId: string) => {
         calls.push(['createConversation', ownerAdminId]);
@@ -182,7 +182,7 @@ describe('AiChatController', () => {
       },
       searchKnowledge: async (query: string) => {
         calls.push(['searchKnowledge', query]);
-        return 'nothing yet';
+        return { result: 'nothing yet', chunks: [] };
       },
     } satisfies Pick<
       AiChatService,
@@ -217,13 +217,14 @@ describe('AiChatController', () => {
 
     assert.deepStrictEqual(
       await controller.sendMessage(admin, { message: 'hello', conversationId: 'conv_1' }),
-      { reply: 'hi', conversationId: 'conv_1' },
+      { reply: 'hi', conversationId: 'conv_1', knowledge: [] },
     );
     assert.deepStrictEqual(controller.createConversation(admin), { id: 'conv_1' });
     assert.deepStrictEqual(controller.listConversations(admin), []);
     assert.deepStrictEqual(controller.getConversationMessages(admin, 'conv_1'), []);
     assert.deepStrictEqual(await controller.searchKnowledge({ query: 'vpn' }), {
       result: 'nothing yet',
+      chunks: [],
     });
 
     // Every subject below is `admin-7` — the id from the token — and none of it
