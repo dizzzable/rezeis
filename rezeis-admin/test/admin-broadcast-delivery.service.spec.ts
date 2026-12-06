@@ -150,6 +150,9 @@ describe('BroadcastDeliveryService', () => {
                 audiencePlanId: true,
                 payload: true,
                 promoCode: true,
+                // Read so a start job that fires while the broadcast is paused
+                // stands down instead of staging.
+                pausedAt: true,
               },
             });
             return {
