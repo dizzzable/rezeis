@@ -473,6 +473,19 @@ export const ru = {
         settings_customIcons_update: 'Изменены иконки оформления',
         settings_remnawaveCleanupSettings_update: 'Изменены настройки очистки Remnawave',
         settings_addOnSwitches_update: 'Изменены переключатели учёта докупок',
+        // Рассылки: по строке на каждое действие с рассылкой (`BROADCAST_AUDIT_ACTIONS`).
+        broadcast_created: 'Создана рассылка',
+        broadcast_draft_updated: 'Изменён черновик рассылки',
+        broadcast_sent: 'Рассылка запущена',
+        broadcast_scheduled: 'Рассылка запланирована',
+        broadcast_test_sent: 'Отправлен тест рассылки',
+        broadcast_canceled: 'Рассылка отменена',
+        broadcast_paused: 'Рассылка приостановлена',
+        broadcast_resumed: 'Рассылка возобновлена',
+        broadcast_edited: 'Исправлен текст отправленной рассылки',
+        broadcast_recalled: 'Рассылка отозвана у получателей',
+        broadcast_retried: 'Повторены неудавшиеся отправки рассылки',
+        broadcast_deleted: 'Рассылка удалена',
       },
       entries: {
         import: {

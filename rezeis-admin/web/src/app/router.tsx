@@ -121,7 +121,12 @@ const PartnerSettingsPage = lazy(() => import('@/features/settings/partner-setti
 const ImportsPage = lazy(
   withFeatureBundle('imports', () => import('@/features/imports/imports-page')),
 );
-const AuditPage = lazy(() => import('@/features/audit/audit-page'));
+// The dashboard bundle carries the names of admin actions
+// (`dashboardPage.timelines.auditActions`), which the audit list shows above
+// each code — without it the list would show only the codes.
+const AuditPage = lazy(
+  withFeatureBundle('dashboard', () => import('@/features/audit/audit-page')),
+);
 const FraudSignalsPage = lazy(() => import('@/features/fraud/fraud-page'));
 const AdvertisingPage = lazy(
   withFeatureBundle('advertising', () => import('@/features/advertising/advertising-page')),

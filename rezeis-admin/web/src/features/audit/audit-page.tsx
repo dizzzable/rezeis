@@ -17,6 +17,7 @@ import { HUB_TABS } from '@/components/layout/admin-nav-config';
 import { SavedFiltersBar } from '@/components/SavedFiltersBar';
 import { ExportDropdown } from '@/components/ExportDropdown';
 import { PermissionGate } from '@/features/rbac';
+import { auditActionLabel } from './audit-action-label';
 import {
   Select,
   SelectContent,
@@ -438,7 +439,9 @@ function AuditLogTab() {
               <SelectContent>
                 <SelectItem value="all">{t('auditPage.filters.allKinds')}</SelectItem>
                 {facets?.kinds.map((k) => (
-                  <SelectItem key={k} value={k}>{k}</SelectItem>
+                  <SelectItem key={k} value={k}>
+                    {auditActionLabel(t, k) === k ? k : `${auditActionLabel(t, k)} · ${k}`}
+                  </SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -536,9 +539,19 @@ function AuditLogTab() {
                         {formatDateTime(event.createdAt)}
                       </TableCell>
                       <TableCell>
-                        <Badge variant={kindVariant(event.kind)} className="font-mono text-xs">
-                          {event.kind}
-                        </Badge>
+                        {/* The operator-facing name above the code, from the same table
+                            the dashboard timeline reads; a code nobody has named shows
+                            once, as itself. */}
+                        <div className="flex flex-col items-start gap-1">
+                          {auditActionLabel(t, event.kind) !== event.kind && (
+                            <span className="text-sm" data-testid="audit-event-label">
+                              {auditActionLabel(t, event.kind)}
+                            </span>
+                          )}
+                          <Badge variant={kindVariant(event.kind)} className="font-mono text-xs">
+                            {event.kind}
+                          </Badge>
+                        </div>
                       </TableCell>
                       <TableCell className="text-sm">
                         {event.actorLogin ?? event.actorId ?? (

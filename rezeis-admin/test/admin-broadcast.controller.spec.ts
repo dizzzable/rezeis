@@ -28,6 +28,9 @@ import {
   EditBroadcastDto,
 } from '../src/modules/broadcast/dto/broadcast-payload.dto';
 
+/** What `extractRequestMetadata` reads off a request; the audit rows are written from it. */
+const REQ = { headers: {}, socket: {} } as never;
+
 describe('AdminBroadcastController', () => {
   it('is guarded by admin jwt guard', () => {
     assert.deepStrictEqual(
@@ -303,6 +306,7 @@ describe('AdminBroadcastController', () => {
           deleteBroadcast: async (broadcastId: string) => {
             deleted.push(broadcastId);
           },
+          recordAdminAction: async () => undefined,
         } as never,
         {} as never,
         {} as never,
@@ -316,7 +320,7 @@ describe('AdminBroadcastController', () => {
       const { controller, deleted, asked } = buildTestSend({ mayDelete: false });
       const admin = currentAdmin({ id: 'operator-7', rbacRoleId: 'rbac-role-operator' });
 
-      assert.deepStrictEqual(await controller.sendTestBroadcast('someone-elses-draft', {}, admin), {
+      assert.deepStrictEqual(await controller.sendTestBroadcast('someone-elses-draft', {}, admin, REQ), {
         ok: true,
         // SAID OUT LOUD. The panel used to forget the draft id after every test
         // send, so this caller — who keeps the shell by design — got a second
@@ -347,7 +351,7 @@ describe('AdminBroadcastController', () => {
     it('still cleans the preview shell up for a caller who holds delete', async () => {
       const { controller, deleted } = buildTestSend({ mayDelete: true });
 
-      await controller.sendTestBroadcast('preview-shell-1', {}, currentAdmin());
+      await controller.sendTestBroadcast('preview-shell-1', {}, currentAdmin(), REQ);
 
       assert.deepStrictEqual(
         deleted,
@@ -377,6 +381,9 @@ describe('AdminBroadcastController', () => {
           calls.push(['update', input]);
           return { id: 'broadcast-updated' };
         },
+        recordAdminAction: async (_actor: unknown, _meta: unknown, action: string, id: string) => {
+          calls.push(['audit', action, id]);
+        },
         previewAudience: async (broadcastId: string) => {
           calls.push(['preview', broadcastId]);
           return { broadcastId, totalRecipients: 3 };
@@ -392,8 +399,8 @@ describe('AdminBroadcastController', () => {
 
     assert.deepStrictEqual(await controller.listDrafts(), [{ id: 'broadcast-1' }]);
     assert.deepStrictEqual(await controller.getBroadcast('broadcast-1'), { id: 'broadcast-1' });
-    assert.deepStrictEqual(await controller.createDraft(createDto, admin), { id: 'broadcast-created' });
-    assert.deepStrictEqual(await controller.updateDraft('broadcast-1', { payload: { text: 'New' } }), {
+    assert.deepStrictEqual(await controller.createDraft(createDto, admin, REQ), { id: 'broadcast-created' });
+    assert.deepStrictEqual(await controller.updateDraft('broadcast-1', { payload: { text: 'New' } }, admin, REQ), {
       id: 'broadcast-updated',
     });
     assert.deepStrictEqual(await controller.previewAudience('broadcast-1'), {
@@ -404,6 +411,10 @@ describe('AdminBroadcastController', () => {
       'list',
       ['get', 'broadcast-1'],
       ['create', { dto: createDto, currentAdmin: admin }],
+      ['audit', 'broadcast.created', 'broadcast-created'],
+      // Read before the update, so the trail can name what moved. These stubs
+      // move nothing, so no `broadcast.draft_updated` row is written.
+      ['get', 'broadcast-1'],
       ['update', { broadcastId: 'broadcast-1', dto: { payload: { text: 'New' } } }],
       ['preview', 'broadcast-1'],
     ]);
@@ -418,7 +429,11 @@ describe('AdminBroadcastController', () => {
           if (broadcastId === 'draft-1') return { id: broadcastId, status: BroadcastStatus.DRAFT };
           if (broadcastId === 'processing-1') return { id: broadcastId, status: BroadcastStatus.PROCESSING };
           if (broadcastId === 'failed-1') return { id: broadcastId, status: BroadcastStatus.FAILED };
-          return { id: broadcastId, status: BroadcastStatus.COMPLETED };
+          return {
+            id: broadcastId,
+            status: BroadcastStatus.COMPLETED,
+            payload: { text: 'Original text', parseMode: 'HTML' },
+          };
         },
         updateStatus: async (broadcastId: string, status: BroadcastStatus) => {
           calls.push(['status', broadcastId, status]);
@@ -453,6 +468,10 @@ describe('AdminBroadcastController', () => {
         deleteBroadcastFeedRows: async (broadcastId: string) => {
           calls.push(['deleteFeedRows', broadcastId]);
           return 3;
+        },
+        // One row per mutation, written once the mutation has succeeded.
+        recordAdminAction: async (_actor: unknown, _meta: unknown, action: string, id: string) => {
+          calls.push(['audit', action, id]);
         },
       } as never,
       {} as never,
@@ -513,28 +532,28 @@ describe('AdminBroadcastController', () => {
     const admin = currentAdmin();
     const editDto: EditBroadcastDto = { text: 'Updated text', parseMode: 'HTML' };
 
-    assert.deepStrictEqual(await controller.sendBroadcast('draft-1', {}, admin), {
+    assert.deepStrictEqual(await controller.sendBroadcast('draft-1', {}, admin, REQ), {
       jobId: 'job-1',
       message: 'Broadcast delivery enqueued',
     });
-    assert.deepStrictEqual(await controller.cancelBroadcast('processing-1', admin), {
+    assert.deepStrictEqual(await controller.cancelBroadcast('processing-1', admin, REQ), {
       canceledMessages: 2,
       message: 'Broadcast canceled',
     });
-    assert.deepStrictEqual(await controller.editBroadcast('completed-1', editDto, admin), {
+    assert.deepStrictEqual(await controller.editBroadcast('completed-1', editDto, admin, REQ), {
       batches: 1,
       totalMessages: 2,
       channel: 'edited',
       message: 'Broadcast updated',
     });
-    assert.deepStrictEqual(await controller.deleteBroadcastMessages('completed-1', admin), {
+    assert.deepStrictEqual(await controller.deleteBroadcastMessages('completed-1', admin, REQ), {
       batches: 1,
       totalMessages: 2,
       feedRowsRemoved: 3,
       channel: 'deleted',
       message: 'Delete enqueued',
     });
-    assert.deepStrictEqual(await controller.retryFailed('failed-1', admin), {
+    assert.deepStrictEqual(await controller.retryFailed('failed-1', admin, REQ), {
       batches: 1,
       totalMessages: 1,
       message: 'Retry enqueued',
@@ -546,6 +565,7 @@ describe('AdminBroadcastController', () => {
       // Written down even for an immediate send: the job id is what cancel
       // and reschedule address, instead of scanning the whole queue.
       ['recordSchedule', 'draft-1', null, 'job-1'],
+      ['audit', 'broadcast.sent', 'draft-1'],
       ['get', 'processing-1'],
       // The BROADCAST is flipped to CANCELED before its messages are, and the
       // order is load-bearing rather than incidental. A running batch now
@@ -557,6 +577,7 @@ describe('AdminBroadcastController', () => {
       // just cancelled.
       ['status', 'processing-1', BroadcastStatus.CANCELED],
       ['cancelQueue', 'processing-1'],
+      ['audit', 'broadcast.canceled', 'processing-1'],
       ['get', 'completed-1'],
       ['updateContent', { broadcastId: 'completed-1', text: 'Updated text', parseMode: 'HTML' }],
       ['sentIds', 'completed-1'],
@@ -570,12 +591,14 @@ describe('AdminBroadcastController', () => {
         },
       ],
       ['syncChannelPost', 'completed-1'],
+      ['audit', 'broadcast.edited', 'completed-1'],
       ['get', 'completed-1'],
       ['sentIds', 'completed-1'],
       ['channelPostState', 'completed-1'],
       ['enqueueDelete', { broadcastId: 'completed-1', messageIds: ['message-1', 'message-2'] }],
       ['deleteChannelPost', 'completed-1'],
       ['deleteFeedRows', 'completed-1'],
+      ['audit', 'broadcast.recalled', 'completed-1'],
       ['get', 'failed-1'],
       ['failedIds', 'failed-1'],
       // The PROCESSING claim comes BEFORE the enqueue now. Written after it, a
@@ -590,6 +613,7 @@ describe('AdminBroadcastController', () => {
       // still FAILED.
       ['markForRetry', 'failed-1', ['failed-message-1']],
       ['enqueueRetry', { broadcastId: 'failed-1', messageIds: ['failed-message-1'] }],
+      ['audit', 'broadcast.retried', 'failed-1'],
     ]);
   });
 
