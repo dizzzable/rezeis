@@ -20,6 +20,7 @@ import { ProfileSyncQueueService } from '../../profile-sync/profile-sync-queue.s
 import { RewardGrantService } from '../../rewards/reward-grant.service';
 import { SubscriptionMutationsService } from '../../subscriptions/services/subscription-mutations.service';
 import { QuestClaimResult } from '../interfaces/quest-claim.interface';
+import { readCurrentCycle } from './quest-cycle';
 
 /** Bot recheck runs more often; this is the hard server-side claim boundary. */
 const CHANNEL_MEMBERSHIP_MAX_AGE_MS = 15 * 60 * 1000;
@@ -57,7 +58,6 @@ export class QuestRewardService {
     readonly questId: string;
     readonly periodKey?: string;
   }): Promise<QuestClaimResult> {
-    const periodKey = input.periodKey ?? '';
     const quest = await this.prismaService.quest.findUnique({ where: { id: input.questId } });
     if (quest === null) {
       throw new NotFoundException('Quest not found');
@@ -66,6 +66,11 @@ export class QuestRewardService {
       throw new BadRequestException('Quest is not available');
     }
     assertWindowActive(quest);
+    // No key named — the cabinet never names one — is the CURRENT cycle
+    // (`quest-cycle.ts`): `''` for a one-shot quest, the open cycle of a
+    // repeatable one. Each cycle's row is claimed and paid once, below.
+    const periodKey =
+      input.periodKey ?? (await readCurrentCycle(this.prismaService, quest, input.userId)).periodKey;
 
     const completion = await this.prismaService.questCompletion.findUnique({
       where: {

@@ -290,3 +290,4 @@ jobs:
           test/landing-retired-postgres.spec.ts
           test/account-merge-children-postgres.spec.ts
           test/operator-add-on-grant-postgres.spec.ts
+          test/quest-repeat-cooldown-postgres.spec.ts

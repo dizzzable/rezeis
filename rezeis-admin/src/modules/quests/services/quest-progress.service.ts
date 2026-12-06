@@ -8,6 +8,7 @@ import {
 } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { readCurrentCycle } from './quest-cycle';
 import {
   buildAudienceWhere,
   normalizeAudienceFilter,
@@ -19,6 +20,11 @@ import {
  * (backstop). Every write is idempotent on the (questId, userId, periodKey="")
  * unique — a repeated signal never creates a duplicate or re-opens a CLAIMED
  * completion.
+ *
+ * A REPEATABLE quest has one row per cycle (`quest-cycle.ts`): the signal
+ * advances the CURRENT cycle's row — and creates the next cycle's once the
+ * cooldown after the last claim is over. The same unique key makes that
+ * creation single-winner, so a CLAIMED row is still never re-opened.
  */
 @Injectable()
 export class QuestProgressService {
@@ -57,12 +63,21 @@ export class QuestProgressService {
     if (!(await this.isEligible(quest, userId))) return;
 
     const required = quest.type === QuestType.INVITE_FRIENDS ? readRequiredFriends(quest.params) : 1;
+
+    // The cycle this signal belongs to: `''` for a one-shot quest, the open
+    // cycle of a repeatable one. While a claimed cycle is cooling down the
+    // signal changes nothing — the CLAIMED guard below returns.
+    const cycle = await readCurrentCycle(this.prismaService, quest, userId);
+    // A repeated count starts again with its cycle: the friends invited for
+    // the previous reward do not pay for the next one.
+    if (progress !== undefined && cycle.startedAt !== null && quest.type === QuestType.INVITE_FRIENDS) {
+      progress = await this.prismaService.referral.count({
+        where: { referrerId: userId, qualifiedAt: { gte: cycle.startedAt } },
+      });
+    }
     const reached = progress === undefined ? true : progress >= required;
 
-    const existing = await this.prismaService.questCompletion.findUnique({
-      where: { questId_userId_periodKey: { questId: quest.id, userId, periodKey: '' } },
-      select: { id: true, status: true },
-    });
+    const existing = cycle.completion;
 
     if (existing === null) {
       try {
@@ -70,6 +85,7 @@ export class QuestProgressService {
           data: {
             questId: quest.id,
             userId,
+            periodKey: cycle.periodKey,
             status: reached ? QuestCompletionStatus.COMPLETED : QuestCompletionStatus.IN_PROGRESS,
             progress: progress ?? 0,
             completedAt: reached ? new Date() : null,

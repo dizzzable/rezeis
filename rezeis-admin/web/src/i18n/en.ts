@@ -1820,7 +1820,7 @@ export const en = {
         'Plan used when granting/extending the trial. Lists active plans (Trial availability first).',
       audience: 'Who the quest is shown to. E.g. "Link email" — only users without a linked email.',
       repeat:
-        'Once — completed a single time. Repeatable — can be completed again after a cooldown.',
+        'Once — completed a single time. Repeatable — can be completed again once the cooldown after the reward was claimed is over; each completion is rewarded once. Repeats only invitations (friends are counted again from the start of each round), channel subscriptions and partner tasks; linking Telegram or email and installing the app happen once and stay single.',
       maxCompletions:
         'Maximum successful completions across all users (activity budget). Empty — no limit.',
       icon: 'The quest icon in the cabinet. Pick a preset or upload your own SVG (e.g. an advertiser logo).',
