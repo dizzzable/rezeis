@@ -27,8 +27,22 @@ import {
   NAV_ESSENTIAL_DESTINATIONS,
   NAV_MAX_VISIBLE,
   PLAN_CARD_TEXT_MODES,
+  QR_EYE_SHAPES,
+  QR_LOGO_PLATES,
+  QR_LOGO_SIZES,
+  QR_MODULE_SHAPES,
+  QR_STYLE_PLAIN,
   SUBSCRIPTION_CARD_TEXT_MODES,
 } from '../src/modules/settings/interfaces/branding-settings.interface';
+import {
+  QR_DARK_HEX_PATTERN,
+  QR_LOGO_SRC_MAX_LENGTH,
+  QR_LOGO_SRC_PATTERN,
+  QR_LOGO_SVG_MAX_BYTES,
+  QR_MAX_DARK_LUMINANCE,
+  isQrLogoSrc,
+  isUsableQrDark,
+} from '../src/modules/settings/utils/branding-qr-style.util';
 
 /**
  * THE PANEL'S HALF OF THE CROSS-REPO PARITY DIGEST.
@@ -181,6 +195,28 @@ const ICON_EFFECT_CSS_DIGEST =
  */
 const CARD_EFFECT_COMPONENTS_DIGEST =
   'd2ea6b8d59f24301844f5f3a9e143d2a03d0e44e557cc4cbfba743907f88602a';
+
+/**
+ * SHA-256 of `{ files: { name: lfSha256(content) } }` over the four files of
+ * the vendored QR renderer (`web/src/lib/qr/kit/`, copied from reiwa's
+ * `web/src/lib/` by `web/scripts/sync-landing-kit.mjs`).
+ *
+ * Identical to `QR_KIT_DIGEST` in `reiwa/test/web/qr-style-round-trip.test.ts`,
+ * which hashes the source files.
+ */
+const QR_KIT_DIGEST =
+  'ac4f884e0db33c0653d85dc7bcf94d5a250877aa2379585d9e8fd59e377e1be4';
+
+/**
+ * SHA-256 of the canonical QR contract: the backend's closed vocabularies,
+ * plain style, colour floor, logo address rule and size caps, and the
+ * verdicts of `isUsableQrDark` / `isQrLogoSrc` on fixed probe lists.
+ *
+ * Identical to `QR_STYLE_CONTRACT_DIGEST` in `reiwa/test/web/qr-style-round-trip.test.ts`,
+ * computed there from the cabinet's renderer.
+ */
+const QR_STYLE_CONTRACT_DIGEST =
+  '495b9e91905fb94f2d9eb83e5731583ba5781531637b253fda33873407af03e7';
 
 /**
  * The message printed when a digest moves. It has to carry a REMEDY: two hex
@@ -761,6 +797,66 @@ function liveCardEffectComponents(): {
   };
 }
 
+// ── Surface 7: the QR renderer kit and the QR style contract ────────────────
+
+const QR_KIT_DIR = join(__dirname, '..', 'web', 'src', 'lib', 'qr', 'kit');
+const QR_KIT_FILES = ['qr-logo-source.ts', 'qr-logo.ts', 'qr-options.ts', 'qr-style.ts'] as const;
+
+/**
+ * Colours the two contrast rules must give the same verdict on. The SAME list
+ * is written in reiwa's `qr-style-round-trip.test.ts`; it is part of the
+ * digest, so editing it on one side only is itself a drift.
+ */
+const QR_DARK_PROBES = [
+  '#000', '#000000', '#595959', '#5a5a5a', '#5A5A5A', '#1e3a8a', '#1E3A8A', '#123',
+  '#767676', '#808080', '#ffffff', '#ff0000', '#00ff00', '#0000ff', '#7f1d1d',
+  '#14532d', '#3b0764', '#5959', '#gggggg', '000000', '#0000007f',
+] as const;
+
+/** Logo addresses the two address rules must give the same verdict on. Same list in reiwa. */
+const QR_LOGO_SRC_PROBES = [
+  '/uploads/branding/qr-logo.png',
+  '/uploads/branding/QR_Logo-2.JPEG',
+  '/uploads/branding/a.jpg',
+  '/uploads/branding/a.webp',
+  '/uploads/branding/a.svg',
+  '/uploads/branding/a.gif',
+  '/uploads/branding/.png',
+  '/uploads/branding/../icons/a.png',
+  '/uploads/branding/a..png',
+  '/uploads/icons/a.png',
+  'https://cdn.example.com/qr-logo.png',
+  `/uploads/branding/${'a'.repeat(240)}.png`,
+  `/uploads/branding/${'a'.repeat(230)}.png`,
+] as const;
+
+/**
+ * The backend's half of the QR contract, in the shape reiwa builds from its
+ * renderer. Imported LIVE: these are the constants the DTO (`QrStyleDto`,
+ * `QrLogoDto`) and the reader (`readQrStyle`) actually use, so a rename
+ * fails this spec's compilation rather than a parse.
+ */
+function liveQrStyleContract(): Record<string, unknown> {
+  const pattern = (regex: RegExp): { readonly source: string; readonly flags: string } => ({
+    source: regex.source,
+    flags: regex.flags,
+  });
+  return {
+    moduleShapes: [...QR_MODULE_SHAPES],
+    eyeShapes: [...QR_EYE_SHAPES],
+    logoSizes: [...QR_LOGO_SIZES],
+    logoPlates: [...QR_LOGO_PLATES],
+    plain: QR_STYLE_PLAIN,
+    maxDarkLuminance: QR_MAX_DARK_LUMINANCE,
+    darkHexPattern: pattern(QR_DARK_HEX_PATTERN),
+    logoSrcPattern: pattern(QR_LOGO_SRC_PATTERN),
+    logoSrcMaxLength: QR_LOGO_SRC_MAX_LENGTH,
+    logoSvgMaxBytes: QR_LOGO_SVG_MAX_BYTES,
+    darkVerdicts: Object.fromEntries(QR_DARK_PROBES.map((probe) => [probe, isUsableQrDark(probe)])),
+    logoSrcVerdicts: Object.fromEntries(QR_LOGO_SRC_PROBES.map((probe) => [probe, isQrLogoSrc(probe)])),
+  };
+}
+
 // ── The specs ───────────────────────────────────────────────────────────────
 
 describe('reiwa parity digest', () => {
@@ -976,6 +1072,57 @@ describe('reiwa parity digest', () => {
           'rezeis-admin/web/src/components/reactbits/*.tsx — every component card-effects.manifest.json lists',
           'rezeis-admin/web/src/components/reactbits/card-effects.manifest.json — the list itself',
         ], 'run web/scripts/sync-card-effects.mjs here so reiwa gets the same components and manifest'),
+      );
+    });
+  });
+
+  describe('QR renderer kit surface', () => {
+    it('states the digest literal twice, over something', () => {
+      assert.equal(QR_KIT_DIGEST, 'ac4f884e0db33c0653d85dc7bcf94d5a250877aa2379585d9e8fd59e377e1be4');
+      assertCanonicaliserPinned();
+      assertNotEmptyDigest(QR_KIT_DIGEST, 'QR kit');
+    });
+
+    it('computes the digest from the LIVE kit copy', () => {
+      const computed = digestOf({ files: hashFiles(QR_KIT_DIR, QR_KIT_FILES) });
+      assert.equal(
+        computed,
+        QR_KIT_DIGEST,
+        driftMessage(computed, 'QR_KIT_DIGEST', 'QR_KIT_DIGEST', 'test/web/qr-style-round-trip.test.ts', [
+          'rezeis-admin/web/src/lib/qr/kit/ — qr-style.ts, qr-options.ts, qr-logo.ts, qr-logo-source.ts',
+        ], "make the change in reiwa's web/src/lib/ (the source) and run web/scripts/sync-landing-kit.mjs here — the kit is never edited by hand"),
+      );
+    });
+  });
+
+  describe('QR style contract surface', () => {
+    it('states the digest literal twice, over something', () => {
+      assert.equal(
+        QR_STYLE_CONTRACT_DIGEST,
+        '495b9e91905fb94f2d9eb83e5731583ba5781531637b253fda33873407af03e7',
+      );
+      assertCanonicaliserPinned();
+
+      // NON-VACUITY: the probes must split both ways, or a rule that answered
+      // the same for everything would hash to a stable, meaningless value.
+      const contract = liveQrStyleContract();
+      const dark = Object.values(contract.darkVerdicts as Record<string, boolean>);
+      const src = Object.values(contract.logoSrcVerdicts as Record<string, boolean>);
+      assert.ok(dark.includes(true) && dark.includes(false), 'the colour probes no longer split');
+      assert.ok(src.includes(true) && src.includes(false), 'the logo address probes no longer split');
+      assertNotEmptyDigest(QR_STYLE_CONTRACT_DIGEST, 'QR style contract');
+    });
+
+    it('computes the digest from the LIVE backend rules', () => {
+      const computed = digestOf(liveQrStyleContract());
+      assert.equal(
+        computed,
+        QR_STYLE_CONTRACT_DIGEST,
+        driftMessage(computed, 'QR_STYLE_CONTRACT_DIGEST', 'QR_STYLE_CONTRACT_DIGEST', 'test/web/qr-style-round-trip.test.ts', [
+          'rezeis-admin/src/modules/settings/interfaces/branding-settings.interface.ts — QR_MODULE_SHAPES, QR_EYE_SHAPES, QR_LOGO_SIZES, QR_LOGO_PLATES, QR_STYLE_PLAIN',
+          'rezeis-admin/src/modules/settings/utils/branding-qr-style.util.ts — the colour floor, the logo address rule, QR_LOGO_SVG_MAX_BYTES',
+          'the probe lists QR_DARK_PROBES / QR_LOGO_SRC_PROBES (identical in both specs)',
+        ], "make reiwa's renderer (web/src/lib/qr-style.ts) say the same — and re-sync the kit, since the panel previews with a copy of it"),
       );
     });
   });
