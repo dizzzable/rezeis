@@ -4309,6 +4309,7 @@ export const ru = {
         resolved: 'Решено',
         dismissed: 'Отклонено',
         falsePositiveRate: 'Ложные',
+        actions: 'Действия',
       },
       resolvedHint:
         'Решено оператором, в скобках — закрытые самим запуском детектора. Вердиктом считается только счёт оператора, поэтому в долю входит только он.',
@@ -5035,11 +5036,41 @@ export const ru = {
     full: 'Полный',
     assetsOnly: 'Только файлы',
     refresh: 'Обновить',
+    deliverAgain: 'Отправить в Telegram ещё раз',
+    progress: {
+      title: 'Ход задачи',
+      dismiss: 'Скрыть',
+      unavailable: 'Эта задача больше недоступна — после завершения её данные могли быть удалены.',
+      percent: '{{percent}} %',
+      completed: 'Завершено',
+      failedReason: 'Причина сбоя',
+      stages: {
+        dumping: 'Создание дампа базы',
+        uploading: 'Загрузка файла',
+        restoring: 'Восстановление базы',
+        migrating: 'Применение миграций',
+        'restoring-assets': 'Восстановление файлов',
+        'checking-asset-references': 'Проверка ссылок на файлы',
+        'recovering-custom-emoji-assets': 'Восстановление пользовательских эмодзи',
+        completed: 'Завершено',
+      },
+      states: {
+        waiting: 'Ожидает очереди',
+        active: 'Выполняется',
+        delayed: 'Отложена',
+        completed: 'Завершена',
+        failed: 'Сбой',
+      },
+    },
     stats: {
       total: 'Всего бэкапов',
       ready: 'Готово',
       processing: 'В обработке',
       failed: 'Ошибки',
+      lastSuccessful: 'Последний успешный бэкап',
+      noSuccessful: 'Пока нет',
+      disk: 'Бэкапы на диске',
+      freeOf: 'свободно {{free}} из {{total}}',
     },
     table: {
       title: 'Записи бэкапов',
@@ -6442,6 +6473,11 @@ export const ru = {
     delete: 'Удалить',
   },
   botFlow: {
+    mainMenu: {
+      emojiSlotsTitle: 'Иконки строк подписки',
+      emojiSlotsHint:
+        'Иконка, которая открывает каждую строку подписки, и точка в строке трафика берутся из слотов эмодзи. Символ и его премиум-эмодзи меняются на странице «Эмодзи-паки», вкладка «Слоты эмодзи».',
+    },
     title: 'Навигация бота',
     subtitle: 'Визуальный редактор экранов и кнопок Telegram-бота',
     systemBackEdge: '◀️ В меню',

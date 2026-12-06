@@ -4187,6 +4187,7 @@ export const en = {
         resolved: 'Resolved',
         dismissed: 'Dismissed',
         falsePositiveRate: 'False positives',
+        actions: 'Actions',
       },
       resolvedHint:
         'Resolved by an operator, and in brackets the ones the detector run closed on its own. Only the operator’s count is a verdict, so only it is used in the rate.',
@@ -4905,11 +4906,41 @@ export const en = {
     full: 'Full',
     assetsOnly: 'Files only',
     refresh: 'Refresh',
+    deliverAgain: 'Send to Telegram again',
+    progress: {
+      title: 'Job progress',
+      dismiss: 'Hide',
+      unavailable: 'This job is no longer available — it may have been cleaned up after finishing.',
+      percent: '{{percent}} %',
+      completed: 'Completed',
+      failedReason: 'Failure reason',
+      stages: {
+        dumping: 'Dumping the database',
+        uploading: 'Uploading the file',
+        restoring: 'Restoring the database',
+        migrating: 'Applying migrations',
+        'restoring-assets': 'Restoring files',
+        'checking-asset-references': 'Checking file references',
+        'recovering-custom-emoji-assets': 'Recovering custom emoji',
+        completed: 'Completed',
+      },
+      states: {
+        waiting: 'Waiting in the queue',
+        active: 'Running',
+        delayed: 'Delayed',
+        completed: 'Completed',
+        failed: 'Failed',
+      },
+    },
     stats: {
       total: 'Total backups',
       ready: 'Ready',
       processing: 'Processing',
       failed: 'Failed',
+      lastSuccessful: 'Last successful backup',
+      noSuccessful: 'None yet',
+      disk: 'Backups on disk',
+      freeOf: '{{free}} free of {{total}}',
     },
     table: {
       title: 'Backup Records',
@@ -6298,6 +6329,11 @@ export const en = {
     delete: 'Delete',
   },
   botFlow: {
+    mainMenu: {
+      emojiSlotsTitle: 'Icons of the subscription lines',
+      emojiSlotsHint:
+        'The icon that opens each subscription line and the dot in a traffic line come from emoji slots. The glyph and its premium emoji are changed on the «Emoji packs» page, «Emoji slots» tab.',
+    },
     title: 'Bot Navigation',
     subtitle: 'Visual editor for Telegram bot screens and buttons',
     systemBackEdge: '◀️ To menu',
