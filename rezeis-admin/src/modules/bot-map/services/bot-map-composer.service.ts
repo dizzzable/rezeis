@@ -289,15 +289,23 @@ function toGraphScreenNode(
       screen.mediaType === BotFlowMediaType.PHOTO || screen.mediaType === BotFlowMediaType.ANIMATION
         ? screen.mediaUrl
         : null,
-    mediaKind: graphScreenMediaKind(screen.mediaType),
+    mediaKind: graphScreenMediaKind(screen.mediaType, screen.mediaUrl),
     mediaUrl: screen.mediaUrl,
   };
 }
 
-function graphScreenMediaKind(type: BotFlowMediaType | null): GraphScreenMapNode['mediaKind'] {
+/**
+ * The kind reiwa sends a screen's media as — its own rule: a PHOTO whose URL is
+ * a `.gif` goes out with sendAnimation (the map's graph editor used to save
+ * banner-library GIFs as PHOTO).
+ */
+function graphScreenMediaKind(
+  type: BotFlowMediaType | null,
+  url: string | null,
+): GraphScreenMapNode['mediaKind'] {
   switch (type) {
     case BotFlowMediaType.PHOTO:
-      return 'photo';
+      return url !== null && /\.gif$/i.test(url.trim().split(/[?#]/, 1)[0] ?? '') ? 'animation' : 'photo';
     case BotFlowMediaType.VIDEO:
       return 'video';
     case BotFlowMediaType.ANIMATION:

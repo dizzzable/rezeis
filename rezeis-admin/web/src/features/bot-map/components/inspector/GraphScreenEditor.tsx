@@ -17,6 +17,8 @@ import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
 import { SystemButtonCard } from '@/features/bot-flow/components/SystemButtonCard'
 import { SystemScreenTexts } from '@/features/bot-flow/components/SystemScreenTexts'
+import { MediaKindBadge } from '@/features/bot-flow/components/MediaKindBadge'
+import { bannerMediaType } from '@/features/bot-flow/media-kind'
 
 import { BOT_MAP_QUERY_KEY, patchGraphScreen } from '../../bot-map-api'
 import { systemButtonsOfNode } from '../../utils/built-in-nodes'
@@ -105,18 +107,41 @@ export function GraphScreenEditor({ node }: GraphScreenEditorProps) {
         disabled={mutation.isPending}
       />
 
-      {/* Per-screen banner. Writes the screen's own photo media (mediaType=PHOTO
-          + mediaUrl), which reiwa renders regardless of the global "one banner
-          for all screens" toggle. Clearing removes the media so the screen
-          falls back to no banner (or the global one when that toggle is on). */}
+      {/* Per-screen banner. Writes the screen's own media (mediaType=PHOTO, or
+          ANIMATION for a library GIF so the bot sends it moving, + mediaUrl),
+          which reiwa renders regardless of the global "one banner for all
+          screens" toggle. Clearing removes the media so the screen falls back
+          to no banner (or the global one when that toggle is on). */}
       <div className="space-y-1.5 rounded-lg border p-3">
-        <Label className="text-xs font-medium">{t('botMapPage.graphScreen.banner')}</Label>
+        <div className="flex items-center gap-2">
+          <Label className="text-xs font-medium">{t('botMapPage.graphScreen.banner')}</Label>
+          {node.mediaKind ? <MediaKindBadge kind={node.mediaKind} /> : null}
+        </div>
+        {/* A video is not a picture the banner field can show: preview it here
+            so the screen does not read as one with no media. */}
+        {node.mediaKind === 'video' && node.mediaUrl ? (
+          <div className="space-y-1">
+            <video
+              src={node.mediaUrl}
+              className="h-24 w-full rounded-md border object-cover"
+              muted
+              playsInline
+              aria-label={t('botMapPage.graphScreen.videoPreview', { defaultValue: 'Видео экрана' })}
+            />
+            <p className="text-[10px] leading-snug text-muted-foreground">
+              {t('botMapPage.graphScreen.videoNote', {
+                defaultValue:
+                  'На экране видео: бот отправит его роликом. Картинка ниже заменит видео; само видео меняется на вкладке «Схема».',
+              })}
+            </p>
+          </div>
+        ) : null}
         <BannerField
           value={node.bannerUrl}
           onChange={(url) =>
             save(
               url
-                ? { mediaType: 'PHOTO', mediaUrl: url, mediaFileId: null }
+                ? { mediaType: bannerMediaType(url), mediaUrl: url, mediaFileId: null }
                 : { mediaType: null, mediaUrl: null, mediaFileId: null },
             )
           }

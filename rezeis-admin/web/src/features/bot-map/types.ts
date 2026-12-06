@@ -40,8 +40,15 @@ export interface GraphScreenMapNode extends BotMapBaseNode {
   readonly textRu: string
   readonly textEn: string
   readonly buttonCount: number
-  /** Per-screen banner URL (photo media only); `null` when no photo banner. */
+  /** Per-screen banner URL (a photo or a GIF); `null` when none or a video. */
   readonly bannerUrl: string | null
+  /**
+   * What the bot shows on the screen (`null` = text only). Optional only so the
+   * many node fixtures need not spell it out; the server always sends it.
+   */
+  readonly mediaKind?: 'photo' | 'video' | 'animation' | 'document' | null
+  /** The screen's media URL of any kind (`null` = none). */
+  readonly mediaUrl?: string | null
 }
 
 export interface ReplyKeyboardMapNode extends BotMapBaseNode {

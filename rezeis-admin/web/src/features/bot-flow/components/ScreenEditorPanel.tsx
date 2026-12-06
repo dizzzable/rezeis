@@ -25,10 +25,12 @@ import { MiniAppScreenField } from '@/features/bot-map/components/MiniAppScreenF
 import { insertAtCaret } from '@/features/bot-map/utils/insert-at-caret'
 import { EmojiFieldOverlay } from '@/features/custom-emoji/emoji-field-overlay'
 import { CustomEmojiPicker } from './CustomEmojiPicker'
+import { MediaKindBadge } from './MediaKindBadge'
 import { SystemButtonCard } from './SystemButtonCard'
 import { SystemScreenTexts } from './SystemScreenTexts'
 import { buttonTargetProblem, type ButtonTargetProblem } from './reply-keyboard-utils'
 import { PendingEditsContext, usePendingDrafts } from '../pending-edits'
+import { screenMediaKind } from '../media-kind'
 import { computeSystemButtons } from '../utils'
 import type { BotFlowButton, BotFlowButtonAction, BotFlowButtonStyle, BotFlowParseMode, BotFlowScreen } from '../types'
 
@@ -371,6 +373,11 @@ export function ScreenEditorPanel({ screen, flowName }: ScreenEditorPanelProps) 
             ) : (
               <img src={screen.mediaUrl} alt="" className="w-full h-24 object-cover" />
             )}
+            {(() => {
+              // What the bot will send: photo, video or GIF.
+              const kind = screenMediaKind(screen.mediaType, screen.mediaUrl)
+              return kind === null ? null : <MediaKindBadge kind={kind} className="absolute bottom-1 left-1" />
+            })()}
             <Button
               variant="destructive"
               size="sm"

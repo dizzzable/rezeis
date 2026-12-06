@@ -265,6 +265,7 @@ describe('BotMapComposerService.compose', () => {
         screen('video', BotFlowMediaType.VIDEO, '/uploads/bot-flow/v.mp4'),
         screen('gif', BotFlowMediaType.ANIMATION, '/uploads/bot-flow/g.gif'),
         screen('doc', BotFlowMediaType.DOCUMENT, '/uploads/bot-flow/d.pdf'),
+        screen('libgif', BotFlowMediaType.PHOTO, '/uploads/bot-banners/b.gif'),
       ],
     } as never;
     const out = composer.compose({ flow, replyButtons: REPLY_BUTTONS, templates: [] });
@@ -277,7 +278,7 @@ describe('BotMapComposerService.compose', () => {
       }>).map((n) => [n.id, n]),
     );
     assert.deepStrictEqual(
-      ['none', 'photo', 'video', 'gif', 'doc'].map((id) => {
+      ['none', 'photo', 'video', 'gif', 'doc', 'libgif'].map((id) => {
         const n = byId.get(id);
         return [id, n?.mediaKind, n?.mediaUrl, n?.bannerUrl];
       }),
@@ -289,6 +290,8 @@ describe('BotMapComposerService.compose', () => {
         // A GIF is: the field takes GIFs from the banner library.
         ['gif', 'animation', '/uploads/bot-flow/g.gif', '/uploads/bot-flow/g.gif'],
         ['doc', 'document', '/uploads/bot-flow/d.pdf', null],
+        // A library GIF the map saved as PHOTO: the bot sends it as a GIF.
+        ['libgif', 'animation', '/uploads/bot-banners/b.gif', '/uploads/bot-banners/b.gif'],
       ],
     );
   });

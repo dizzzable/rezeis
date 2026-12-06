@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { MessageSquare } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { BotScreenNodeData, BotFlowButton } from '../types'
+import { screenMediaKind } from '../media-kind'
+import { MediaKindBadge } from './MediaKindBadge'
 import { useEmojiRegistry } from '../../custom-emoji/use-emoji-registry'
 
 function BotScreenNodeComponent({ data, id, selected }: NodeProps) {
@@ -73,12 +75,16 @@ function BotScreenNodeComponent({ data, id, selected }: NodeProps) {
       {/* Banner preview */}
       {nodeData.mediaUrl && (
         <div className="px-3 pb-2">
-          <div className="h-16 rounded-md bg-muted/50 overflow-hidden">
+          <div className="relative h-16 rounded-md bg-muted/50 overflow-hidden">
             {nodeData.mediaType === 'VIDEO' ? (
               <video src={nodeData.mediaUrl} className="h-full w-full object-cover" muted playsInline />
             ) : (
               <img src={nodeData.mediaUrl} alt="" className="h-full w-full object-cover" />
             )}
+            {(() => {
+              const kind = screenMediaKind(nodeData.mediaType, nodeData.mediaUrl)
+              return kind === null ? null : <MediaKindBadge kind={kind} className="absolute bottom-1 left-1" />
+            })()}
           </div>
         </div>
       )}
