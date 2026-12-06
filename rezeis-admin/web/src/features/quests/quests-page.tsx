@@ -62,6 +62,7 @@ import {
   uploadQuestIcon,
   type Quest,
   type QuestIconKind,
+  type QuestRepeat,
   type QuestRewardType,
   type QuestType,
 } from './quests-api'
@@ -89,6 +90,7 @@ const QUEST_TYPES: QuestType[] = [
 ]
 const PARTNER_METHODS = ['manual_code', 'postback', 'timed_visit'] as const
 const REWARD_TYPES: QuestRewardType[] = ['POINTS', 'DAYS', 'PROMOCODE', 'DISCOUNT', 'TRAFFIC']
+const QUEST_REPEATS: QuestRepeat[] = ['ONCE', 'REPEATABLE']
 const SUB_BUCKETS = ['ACTIVE', 'EXPIRED', 'TRIAL', 'LIMITED', 'NONE'] as const
 const PLATFORM_OPTS = ['telegram', 'miniapp', 'web'] as const
 const CONTACT_OPTS = ['hasTelegram', 'hasEmail', 'hasWebPush'] as const
@@ -984,6 +986,45 @@ function QuestForm({ quest, onClose }: { quest: Quest | null; onClose: () => voi
             className="max-w-[160px]"
           />
         </div>
+      </div>
+
+      {/* Repeat: one completion per user, or a new cycle after the pause. */}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label>
+            <LabelWithHint
+              label={t('questsAdminPage.form.repeat', { defaultValue: 'Повторяемость' })}
+              hint={t('questsAdminPage.help.repeat')}
+            />
+          </Label>
+          <Select value={draft.repeat} onValueChange={(v) => set('repeat', v as QuestRepeat)}>
+            <SelectTrigger aria-label={t('questsAdminPage.form.repeat', { defaultValue: 'Повторяемость' })}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {QUEST_REPEATS.map((rp) => (
+                <SelectItem key={rp} value={rp}>
+                  {t(`questsAdminPage.repeat.${rp}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        {draft.repeat === 'REPEATABLE' && (
+          <div className="space-y-1.5">
+            <Label htmlFor="quest-cooldown-hours">
+              {t('questsAdminPage.form.cooldownHours', { defaultValue: 'Пауза между выполнениями (часы)' })}
+            </Label>
+            <Input
+              id="quest-cooldown-hours"
+              type="number"
+              min={1}
+              value={draft.cooldownHours}
+              onChange={(e) => set('cooldownHours', e.target.value)}
+              className="max-w-[200px]"
+            />
+          </div>
+        )}
       </div>
 
       {/* Window */}
