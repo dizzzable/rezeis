@@ -79,6 +79,13 @@ jobs:
       - run: npm run typecheck
       - run: npm run typecheck:test
       - run: npm test
+      # Coverage is a separate step on purpose: `npm test` above stays the
+      # behaviour authority and its failures read as test failures; this step
+      # adds the coverage gate and fails when coverage drops under the
+      # thresholds declared in vite.config.ts (`test.coverage.thresholds`, v8
+      # provider). It reruns the suite with instrumentation, so it costs a
+      # second pass of the job's longest step.
+      - run: npm run test:coverage
       - run: npm run lint
       - run: npm run build
       # Assert facts about the EMITTED graph in `dist/`, which only exists

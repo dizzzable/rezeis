@@ -20,6 +20,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
     "doctor": "react-doctor",
     "sync:kits": "node scripts/sync-landing-kit.mjs",
     "sync:kits:check": "node scripts/sync-landing-kit.mjs --check"
