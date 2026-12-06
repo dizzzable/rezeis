@@ -487,6 +487,9 @@ export default function AiSupportPage() {
               </div>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">{t('aiSupport.learnHint')}</p>
+            <p className="mt-2 rounded-lg border border-dashed p-2 text-xs text-muted-foreground">
+              {t('aiSupport.instrUsageHint', { defaultValue: 'Где используются сейчас. Ассистент в тикетах получает все включённые инструкции по порядку этого списка вместе с системным промптом — до 12 000 символов, что не поместилось, отрезается с конца. Песочница ниже подбирает фрагменты инструкций и FAQ под вопрос. Кабинет и бот инструкции не показывают: клиент видит их только в пересказе ассистента. Выключенные (черновики) не используются нигде.' })}
+            </p>
             <p className="text-xs text-muted-foreground">
               {t('aiSupport.importHint', {
                 defaultValue:

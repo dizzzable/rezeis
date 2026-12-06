@@ -153,6 +153,18 @@ describe('AiSupportPage instruction order', () => {
     )
   })
 
+  it('says where the instructions are really used, and does not promise the cabinet reads the key', async () => {
+    renderWithProviders(<AiSupportPage />)
+
+    await screen.findByText('Happ')
+    expect(screen.getByText(i18n.t('aiSupport.instrUsageHint'))).toBeInTheDocument()
+    for (const lng of ['ru', 'en'] as const) {
+      const apiCard = i18n.getFixedT(lng)('aiSupport.apiCardDesc')
+      expect(apiCard).not.toMatch(/reiwa (fetches|забирает)/i)
+      expect(i18n.getFixedT(lng)('aiSupport.instrUsageHint')).toMatch(/12[\s,.]?000/)
+    }
+  })
+
   it('keeps the orderIndex of an instruction being edited', async () => {
     const user = userEvent.setup()
     vi.mocked(api.get).mockImplementation(async (url: string) => {
