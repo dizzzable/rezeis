@@ -799,7 +799,8 @@ async function bootstrapCabinetToken(stack: Stack): Promise<string> {
     await http('DELETE', `${api}/admin/api-tokens/${old.id}`, undefined, auth);
   }
   const created = expect(
-    await http('POST', `${api}/admin/api-tokens`, { name: CABINET_TOKEN_NAME }, auth),
+    // @RequireStepUp(): the first admin has no 2FA, so the proof is their password.
+    await http('POST', `${api}/admin/api-tokens`, { name: CABINET_TOKEN_NAME, confirmPassword: BOOTSTRAP_PASSWORD }, auth),
     201,
     'POST /admin/api-tokens',
   );

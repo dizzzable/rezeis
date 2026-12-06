@@ -258,7 +258,9 @@ async function scenarioApiToken(ctx: ScenarioContext): Promise<string> {
   assert(leaking.length === 0, `GET /admin/api-tokens exposes ${leaking.length} token value(s)`);
   const created = await ctx.admin.post<{ id: string; token: string }>(
     '/admin/api-tokens',
-    { name: 'reiwa-e2e' },
+    // Issuing a token is behind @RequireStepUp(): the admin has no 2FA here, so the
+    // proof is their current password, sent in the body as `confirmPassword`.
+    { name: 'reiwa-e2e', confirmPassword: BOOTSTRAP_PASSWORD },
     { headers: auth },
   );
   expectStatus(created, 201, 'POST /admin/api-tokens');
@@ -1350,7 +1352,7 @@ async function directToken(ctx: ScenarioContext): Promise<string> {
   if (ctx.directToken !== null) return ctx.directToken;
   const created = await ctx.admin.post<{ token: string }>(
     '/admin/api-tokens',
-    { name: 'e2e-direct' },
+    { name: 'e2e-direct', confirmPassword: BOOTSTRAP_PASSWORD },
     { headers: { Authorization: `Bearer ${ctx.bearerToken}` } },
   );
   expectStatus(created, 201, 'POST /admin/api-tokens (e2e-direct)');
