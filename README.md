@@ -547,13 +547,12 @@ rezeis/
 |-----------|:---:|-----------|
 | `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD` | ✅ | PostgreSQL connection settings; production compose requires a generated `DATABASE_PASSWORD` |
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_NAME`, `REDIS_PASSWORD` | ✅ | Redis connection settings; production compose requires a generated `REDIS_PASSWORD` |
-| `JWT_SECRET` | ✅ | Secret для JWT токенов |
-| `REZEIS_CRYPT_KEY` | ✅ | AES-256 ключ для шифрования TOTP / OAuth secrets |
+| `REZEIS_CRYPT_KEY` | ✅ | Мастер-ключ (не короче 32 символов): AES-256 шифрование TOTP / OAuth secrets; из него же через SHA-256 выводится секрет подписи JWT администратора (`src/common/config/auth.config.ts`), отдельной переменной `JWT_SECRET` нет |
 | `REMNAWAVE_HOST` | — | Хост панели Remnawave |
 | `REMNAWAVE_PORT` | — | Порт панели Remnawave |
 | `REMNAWAVE_TOKEN` | — | API токен Remnawave |
 | `REMNAWAVE_WEBHOOK_SECRET` | — | HMAC ключ для webhook |
-| `RUID_PROCESS_ROLE` | — | `api` (default), `worker`, `all` |
+| `RUID_PROCESS_ROLE` | — | `all` (default), `api`, `worker` |
 | `RUID_SKIP_MIGRATIONS` | — | `true` чтобы пропустить `migrate deploy` при старте |
 
 Полный список — в `rezeis-admin/.env.example`. `DATABASE_URL` и `REDIS_URL` остаются только для legacy/manual запусков, где конкретный компонент явно ожидает URL.
@@ -591,16 +590,31 @@ Swagger UI доступен по адресу `/api/docs`, когда опера
 ## 🧪 Quality Gates
 
 ```bash
-# Backend
-npx tsc --noEmit -p tsconfig.json    # TypeScript (0 errors policy)
-npx eslint . --quiet                  # ESLint (0 warnings policy)
-node --test test/**/*.spec.ts         # Unit tests + property-based
+# Backend (rezeis-admin) — тот же порядок, что в CI
+npm run prisma:generate
+npm run typecheck                     # tsc по tsconfig.json
+npm run typecheck:test                # tsc по tsconfig.test.json (вся папка test/)
+npm run lint                          # eslint . && tsc --noEmit
+npm run build
+npm run smoke:boot
+npm test                              # все test/**/*.spec.ts через ts-node (transpile-only)
 
-# Frontend
+# Одна спека — только с загрузчиком ts-node:
+node --require ts-node/register/transpile-only --test test/x.spec.ts
+
+# Frontend (rezeis-admin/web)
 cd web
-npm run build                         # tsc + vite build
-npx eslint . --quiet                  # ESLint (0 warnings policy)
+npm run typecheck                     # tsconfig.app.json
+npm run typecheck:test                # tsconfig.test.json
+npm test                              # vitest run
+npm run lint
+npm run build                         # tsc -b && vite build
+npm run check:build-graph             # проверка собранного dist/
 ```
+
+Спеки `test/*-postgres*.spec.ts` без `TEST_DATABASE_URL` пропускаются; в CI их
+гоняет отдельная работа «PostgreSQL concurrency» на живом PostgreSQL 17 (список
+спек — в `.github/workflows/ci.yml`).
 
 ---
 
@@ -647,4 +661,4 @@ npx eslint . --quiet                  # ESLint (0 warnings policy)
 3. Commit по [Conventional Commits](https://www.conventionalcommits.org/): `feat(scope): description`
 4. Push и откройте Pull Request с описанием изменений
 
-Перед PR: `tsc --noEmit`, `eslint . --quiet`, `npm test` и `npm run build` для frontend должны проходить без ошибок.
+Перед PR должны проходить проверки из раздела «Quality Gates» выше (бэкенд и frontend).
