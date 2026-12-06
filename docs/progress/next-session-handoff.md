@@ -31,8 +31,9 @@ Observed on 2026-12-06: backend `npm run typecheck` passes; focused ESLint on
 the changed backend files passes; `test/blocked-identity.service.spec.ts`,
 `test/remote-blocklist.client.spec.ts`, `test/blocklist-sync.service.spec.ts`,
 `test/migration-lock-timeout-reset.spec.ts`, `test/prisma-schema-drift.spec.ts`,
-`test/controller-auth-metadata.spec.ts`, `test/admin-route-permission-gates.spec.ts`
-and `test/settings-row-write-invariant.spec.ts` pass together (82 tests); web
+`test/controller-auth-metadata.spec.ts`, `test/admin-route-permission-gates.spec.ts`,
+`test/settings-row-write-invariant.spec.ts` and `test/blocked-identities.controller.spec.ts`
+pass together (85 tests); web
 `tsc -p tsconfig.app.json --noEmit` passes, focused ESLint passes, `npm run build`
 passes, and the blocklist page spec passes (7 tests).
 
@@ -41,9 +42,23 @@ The migration ends with `RESET lock_timeout;` and is listed in
 specs hold every bounded migration to both, and `ADD COLUMN IF NOT EXISTS` on a
 one-row table makes the replay a no-op.
 
-Known failure unrelated to this slice: `test/promocode-rewards.service.spec.ts`
-asserts a fixed `expiresAt` and fails on its own (expected 2026-12-11, actual
-2026-12-16) — a date-bound assertion, not a regression from this work.
+The `test/promocode-rewards.service.spec.ts` failure this slice inherited is
+gone: upstream fixed the date-bound fixture (`fec9406e`), and the spec passes
+on the rebased branch.
+
+Verified live on 2026-12-06 against a copy of the production database
+restored locally: the migration applied on real data and replayed as a no-op
+(`SHOW lock_timeout` in the same session reads 0 afterwards); the preview
+reported the upstream's 15 492 entries; the applied run wrote 13 728
+`remote` rows, left the 1 796 `manual` rows untouched, skipped the 1 764
+values this panel already refuses under its own source, and re-ran as
+`added: 0, unchanged: 13728`. The guards refused, without a write, an empty
+list and a list that shrank below half. A telegram id that the sync wrote
+is refused at the bot bootstrap with `USER_BLOCKED`; a clean id is not.
+
+One defect was found this way and fixed: a URL the outbound policy refuses
+answered 500 instead of 400, hiding the policy's own sentence behind an
+empty body.
 
 ## Current Remnawave Status
 

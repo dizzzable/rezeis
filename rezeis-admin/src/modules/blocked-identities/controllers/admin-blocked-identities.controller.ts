@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -35,6 +36,7 @@ import {
 import { BlockedIdentityService } from '../services/blocked-identity.service';
 import {
   BlocklistSyncService,
+  BlocklistSyncSettingsError,
   type BlocklistSyncResult,
 } from '../services/blocklist-sync.service';
 
@@ -240,17 +242,30 @@ export class AdminBlockedIdentitiesController {
     @CurrentAdmin() admin: CurrentAdminInterface,
     @Req() req: Request,
   ): Promise<{ readonly enabled: boolean; readonly url: string }> {
-    const settings = await this.blocklistSyncService.updateSettings({
-      ...(dto.enabled === undefined ? {} : { enabled: dto.enabled }),
-      ...(dto.url === undefined ? {} : { url: dto.url }),
-    });
-    await this.audit(
-      admin,
-      req,
-      { enabled: settings.enabled, url: settings.url },
-      'blocked_identity.sync_settings',
-    );
-    return settings;
+    try {
+      const settings = await this.blocklistSyncService.updateSettings({
+        ...(dto.enabled === undefined ? {} : { enabled: dto.enabled }),
+        ...(dto.url === undefined ? {} : { url: dto.url }),
+      });
+      await this.audit(
+        admin,
+        req,
+        { enabled: settings.enabled, url: settings.url },
+        'blocked_identity.sync_settings',
+      );
+      return settings;
+    } catch (error) {
+      // A URL the outbound policy refuses is the OPERATOR'S INPUT being wrong,
+      // not the panel breaking: it must read as 400 with the policy's own
+      // sentence, because the sentence says which URL was refused and why.
+      // Left as a plain Error it became a 500 with no body, which tells the
+      // operator nothing and sends them to the logs for an answer the panel
+      // already had.
+      if (error instanceof BlocklistSyncSettingsError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
   }
 
   private async audit(
