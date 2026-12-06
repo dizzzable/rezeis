@@ -28,6 +28,7 @@ import { AdminPaymentTransactionsController } from './controllers/admin-payment-
 import { AdminPaymentWebhooksController } from './controllers/admin-payment-webhooks.controller';
 import { InternalPaymentWebhooksController } from './controllers/internal-payment-webhooks.controller';
 import { InternalPaymentsController } from './controllers/internal-payments.controller';
+import { InternalAddOnsPartnerBalanceController } from './controllers/internal-addons-partner-balance.controller';
 import { InternalAddOnsPurchaseController } from './controllers/internal-addons-purchase.controller';
 import { PublicPaymentWebhooksController } from './controllers/public-payment-webhooks.controller';
 import { PaymentReconciliationProcessor } from './processors/payment-reconciliation.processor';
@@ -120,6 +121,7 @@ import { YookassaPaymentVerificationService } from './services/yookassa-payment-
     InternalPaymentWebhooksController,
     InternalPaymentsController,
     InternalAddOnsPurchaseController,
+    InternalAddOnsPartnerBalanceController,
   ],
   providers: [
     AdminAutopayService,

@@ -153,6 +153,7 @@ import {
   type PaidResetAnnouncement,
   type PaidResetOutcome,
   paymentStillPaidSql,
+  readAddOnNotApplied,
 } from '../utils/add-on-not-applied.util';
 import { PROFILE_SYNC_MAX_ATTEMPTS } from '../../profile-sync/profile-sync.constants';
 import { planChangeTrafficResetParts } from '../../profile-sync/traffic-reset-parts.util';
@@ -324,7 +325,15 @@ export class PaymentSubscriptionMutationService {
 
   public async applyCompletedTransaction(
     transaction: Transaction,
+    options: ApplyCompletedTransactionOptions = {},
   ): Promise<{ readonly syncJobs: readonly ProfileSyncJob[] }> {
+    // A settlement rides only the add-on capture, whose one transaction it
+    // joins. Every other branch opens transactions of its own that it cannot
+    // join, so a settlement handed to one of them is refused before anything
+    // is read: the money would move apart from what it pays for.
+    if (options.settleInTransaction !== undefined && !isAddOnTransaction(transaction)) {
+      throw new ConflictException('A settlement in the fulfilment transaction is supported for add-ons only');
+    }
     // ONE snapshot of the stage switches for the whole fulfilment, read here,
     // before any transaction opens, and handed down to every branch (review
     // R2b-07): see `enterTermModelInTransaction`.
@@ -377,7 +386,7 @@ export class PaymentSubscriptionMutationService {
     // with purchaseDiscount = 0 (they never benefit from it), so they must
     // NOT consume the user's one-time purchase discount.
     if (isAddOnTransaction(transaction)) {
-      const addOnResult = await this.applyAddOnTopUp(transaction, flags);
+      const addOnResult = await this.applyAddOnTopUp(transaction, flags, options.settleInTransaction);
       return { syncJobs: [addOnResult.syncJob] };
     }
 
@@ -1781,6 +1790,8 @@ export class PaymentSubscriptionMutationService {
      * before the transaction, only by a direct caller.
      */
     passedFlags?: AddOnRolloutFlags,
+    /** See {@link ApplyCompletedTransactionOptions.settleInTransaction}. */
+    settleInTransaction?: AddOnSettlement,
   ): Promise<{ readonly subscription: Subscription; readonly syncJob: ProfileSyncJob }> {
     const marker = readAddOnMarker(transaction);
     if (marker === null) {
@@ -1798,7 +1809,7 @@ export class PaymentSubscriptionMutationService {
     // capture could not deliver as quoted (see `AddOnQuoteNote`).
     let quoteNote: AddOnQuoteNote | null = null;
 
-    const result = await this.prismaService.$transaction(async (tx) => {
+    const result = await this.prismaService.$transaction((tx) => captureSettled(tx, transaction.id, settleInTransaction, async () => {
       const subscription = await tx.subscription.findUnique({
         where: { id: marker.targetSubscriptionId },
       });
@@ -2068,7 +2079,7 @@ export class PaymentSubscriptionMutationService {
       }
 
       return { subscription: updatedSubscription, syncJob };
-    });
+    }));
 
     // ── The reset happens HERE, after the transaction has committed ──────
     //
@@ -4998,6 +5009,53 @@ type AddOnNotAppliedReason =
   | 'SECOND_PART_RESET_DIFFERS';
 
 /** Something about an add-on's capture the operator must hear about. */
+/**
+ * Money taken inside the capture's own transaction — the partner balance
+ * (`PartnerBalancePaymentService.payAddOn`). It runs first, before anything is
+ * read, and whatever it throws rolls the whole capture back.
+ */
+export type AddOnSettlement = (tx: Prisma.TransactionClient) => Promise<void>;
+
+export interface ApplyCompletedTransactionOptions {
+  /**
+   * Debit-and-deliver as ONE database transaction: the settlement, the
+   * entitlement (or the raised limit), the sync job and `fulfilledAt` commit
+   * together or not at all. Add-on payments only.
+   */
+  readonly settleInTransaction?: AddOnSettlement;
+}
+
+/**
+ * The add-on capture's transaction body, with a settlement around it when one
+ * is given.
+ *
+ * Before: the settlement — a refusal there (not enough balance, a draft no
+ * longer pending) leaves nothing written. After: a capture that recorded the
+ * purchase as NOT APPLIED (`addOnNotAppliedStamp`: the subscription lapsed or
+ * went unlimited, the part is gone, the quote cannot be bound) is refused too.
+ * For a gateway payment that stamp is right — the money already arrived and an
+ * operator refunds it — but money taken here has not left yet, so the honest
+ * answer is to take none of it: the throw rolls the debit back with the rest.
+ */
+async function captureSettled<T>(
+  tx: Prisma.TransactionClient,
+  transactionId: string,
+  settle: AddOnSettlement | undefined,
+  capture: () => Promise<T>,
+): Promise<T> {
+  if (settle === undefined) return capture();
+  await settle(tx);
+  const captured = await capture();
+  const row = await tx.transaction.findUnique({ where: { id: transactionId }, select: { gatewayData: true } });
+  if (readAddOnNotApplied(row?.gatewayData ?? null) !== null) {
+    throw new ConflictException({
+      code: 'ADDON_NOT_DELIVERABLE',
+      message: 'The add-on cannot be delivered to this subscription now; nothing was charged',
+    });
+  }
+  return captured;
+}
+
 type AddOnQuoteNote =
   | {
       readonly kind: 'NOT_APPLIED';

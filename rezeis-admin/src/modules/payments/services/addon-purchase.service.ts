@@ -92,6 +92,25 @@ export interface AddOnCheckoutInput {
   readonly audience: CabinetView;
 }
 
+/** What a sale asks for, whatever pays for it: the checkout input without the gateway and its return URLs. */
+export type AddOnSaleRequest = Omit<AddOnCheckoutInput, 'gatewayType' | 'successUrl' | 'failUrl'>;
+
+/** What the sale is paid with: the method on the draft and the currency its price is read in. */
+interface AddOnSaleTerms {
+  readonly gatewayType: PaymentGatewayType;
+  readonly currency: Currency;
+}
+
+/** A sale every guard has passed: its price, its marker, its idempotency identity. */
+export interface ComposedAddOnSale {
+  readonly addOn: Prisma.AddOnGetPayload<{ include: { prices: true } }>;
+  readonly snapshot: ReturnType<PricingService['buildSnapshot']>;
+  readonly currency: Currency;
+  readonly planSnapshot: Record<string, unknown>;
+  readonly checkoutFingerprint: string;
+  readonly idempotencyKey: string | null;
+}
+
 /**
  * AddOnPurchaseService
  * ────────────────────
@@ -191,6 +210,263 @@ export class AddOnPurchaseService {
       throw new BadRequestException('PAYMENT_GATEWAY_CHANNEL_UNSUPPORTED');
     }
 
+    const { addOn, snapshot, currency, planSnapshot, checkoutFingerprint, idempotencyKey } =
+      await this.composeSale(input, userId, channel, {
+        gatewayType: gateway.type,
+        currency: gateway.currency,
+      });
+
+    // Same key + same composition → the existing draft; same key + different
+    // composition → IDEMPOTENCY_KEY_CONFLICT (`composeSale`).
+    if (idempotencyKey !== null) {
+      const existing = await this.findByIdempotencyKey(userId, idempotencyKey);
+      if (existing !== null) {
+        return this.replayOrConflict(existing, checkoutFingerprint);
+      }
+    }
+
+    const transaction = await this.createDraftTransaction(
+      {
+        userId,
+        // Left null so the reconciliation guard runs fulfillment; the
+        // target subscription id lives in planSnapshot and is stamped
+        // onto the transaction at fulfillment time.
+        subscriptionId: null,
+        status: TransactionStatus.PENDING,
+        purchaseType: PurchaseType.ADDITIONAL,
+        channel,
+        gatewayType: gateway.type,
+        currency,
+        amount: snapshot.price,
+        planSnapshot: planSnapshot as Prisma.InputJsonValue,
+        deviceTypes: [],
+        idempotencyKey,
+        checkoutFingerprint: idempotencyKey !== null ? checkoutFingerprint : null,
+      },
+      userId,
+      idempotencyKey,
+      checkoutFingerprint,
+    );
+    // A concurrent request with the same key won the race — replay its draft.
+    if ('replay' in transaction) {
+      return transaction.replay;
+    }
+
+    // ── Free add-on (zero amount): apply immediately, skip the provider ───
+    // A 0-price add-on (e.g. an operator-granted extra) has no real payment.
+    // Mark the draft COMPLETED and run the standard add-on fulfillment so the
+    // subscription limit is raised right away, then return a completed result
+    // with no checkout URL.
+    if (Number(snapshot.price) <= 0) {
+      const claim = await this.prismaService.transaction.updateMany({
+        where: { id: transaction.id, status: TransactionStatus.PENDING, fulfilledAt: null },
+        data: { status: TransactionStatus.COMPLETED },
+      });
+      if (claim.count !== 1) {
+        const current = await this.prismaService.transaction.findUnique({ where: { id: transaction.id } });
+        // Only a row we actually read can be replayed as completed. A vanished
+        // draft (swept / rolled back) is not a fulfilled purchase, so absence
+        // must refuse exactly like a live race instead of reporting success —
+        // same shape the plan and renewal zero-value paths use.
+        if (current !== null && current.fulfilledAt !== null) {
+          return { paymentId: current.paymentId, transactionStatus: current.status, gatewayType: current.gatewayType, purchaseType: current.purchaseType, amount: current.amount.toString(), currency: current.currency, checkoutUrl: null, providerMode: 'NONE', createdAt: current.createdAt.toISOString() };
+        }
+        throw new ConflictException('Zero-value add-on checkout is already being fulfilled');
+      }
+      const completedTransaction = await this.prismaService.transaction.findUniqueOrThrow({ where: { id: transaction.id } });
+      // No post-fulfilment hooks: a free add-on moves no money, so partner
+      // commission and МойНалог income do not apply, and a 0-value AdConversion
+      // would consume this user's unique conversion slot.
+      const { syncJobs } =
+        await this.paymentSubscriptionMutationService.applyCompletedTransaction(
+          completedTransaction,
+        );
+      for (const syncJob of syncJobs) {
+        await this.profileSyncQueueService.enqueue(syncJob.id);
+      }
+      const finalTransaction = await this.prismaService.transaction.findUnique({
+        where: { id: transaction.id },
+      });
+      const tx = finalTransaction ?? completedTransaction;
+      return {
+        paymentId: tx.paymentId,
+        transactionStatus: tx.status,
+        gatewayType: tx.gatewayType,
+        purchaseType: tx.purchaseType,
+        amount: tx.amount.toString(),
+        currency: tx.currency,
+        checkoutUrl: null,
+        providerMode: 'NONE',
+        createdAt: tx.createdAt.toISOString(),
+      };
+    }
+
+    // ── Provider checkout ─────────────────────────────────────────────────
+    // The draft's `paymentId` is already the stable merchant reference (passed
+    // to every adapter as order_id / tracking_id / metadata / Idempotence-Key),
+    // so the provider call is idempotent and a late webhook can always find
+    // this draft. If the provider create fails non-deterministically (timeout /
+    // 5xx / network — surfaced as ServiceUnavailableException by the execution
+    // layer) we CANNOT know whether the provider created the payment: stamp the
+    // draft as `PROVIDER_OUTCOME_UNKNOWN` (kept, not deleted) so a keyed retry
+    // replays the same draft (no second checkout) and the webhook reconciler /
+    // recovery sweeper resolve the money. Deterministic config errors
+    // (BadRequest) mean the draft is unusable and propagate unchanged.
+    //
+    // The payer's line — «Доп. опция: +50 ГБ», in their language — is read
+    // before the call and never throws (`readPayerLocale`), so it cannot land
+    // in that catch.
+    const payerText = describeAddOn({
+      name: addOn.name,
+      locale: await readPayerLocale(this.prismaService, userId),
+    });
+    let providerCheckout;
+    try {
+      providerCheckout = await this.paymentProviderExecutionService.createCheckout({
+        gateway,
+        transaction,
+        description: payerText.description,
+        title: payerText.title,
+        successUrl: input.successUrl ?? null,
+        failUrl: input.failUrl ?? null,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ServiceUnavailableException) {
+        await this.prismaService.transaction
+          .update({
+            where: { id: transaction.id },
+            data: {
+              gatewayData: {
+                providerOutcome: 'UNKNOWN',
+                reason: 'PROVIDER_CREATE_UNAVAILABLE',
+              } as Prisma.InputJsonValue,
+            },
+          })
+          .catch(() => undefined);
+        throw new ServiceUnavailableException({
+          code: 'PROVIDER_OUTCOME_UNKNOWN',
+          message: 'Payment provider outcome is unknown; awaiting reconciliation',
+        });
+      }
+      throw error;
+    }
+
+    const updatedTransaction = await this.prismaService.transaction.update({
+      where: { id: transaction.id },
+      data: {
+        gatewayId: providerCheckout.gatewayId,
+        gatewayData: providerCheckout.gatewayData as Prisma.InputJsonValue,
+        // Persist the payment link so an idempotent replay returns the same
+        // checkout instead of creating a second invoice.
+        checkoutUrl: providerCheckout.checkoutUrl,
+      },
+    });
+
+    announceCheckoutCreated(this.systemEvents, {
+      transaction: updatedTransaction,
+      checkoutUrl: providerCheckout.checkoutUrl,
+    });
+
+    return {
+      paymentId: updatedTransaction.paymentId,
+      transactionStatus: updatedTransaction.status,
+      gatewayType: updatedTransaction.gatewayType,
+      purchaseType: updatedTransaction.purchaseType,
+      amount: updatedTransaction.amount.toString(),
+      currency: updatedTransaction.currency,
+      checkoutUrl: providerCheckout.checkoutUrl,
+      providerMode: providerCheckout.providerMode,
+      createdAt: updatedTransaction.createdAt.toISOString(),
+    };
+  }
+
+  /**
+   * An add-on sale paid from the partner balance
+   * (`PartnerBalancePaymentService.payAddOn`), composed by exactly the guards
+   * the gateway checkout runs and priced in the balance's currency. No gateway
+   * row is read: `PARTNER_BALANCE` is the panel's own synthetic method, as on
+   * the subscription path. The caller has already run the access-mode gate,
+   * the blocked-buyer check and the partner's own gates.
+   */
+  public composePartnerBalanceSale(
+    input: AddOnSaleRequest,
+    userId: string,
+    currency: Currency,
+  ): Promise<ComposedAddOnSale> {
+    return this.composeSale(input, userId, input.channel ?? PurchaseChannel.WEB, {
+      gatewayType: PaymentGatewayType.PARTNER_BALANCE,
+      currency,
+    });
+  }
+
+  /**
+   * The PENDING draft of a partner-balance add-on sale, or the payment an
+   * earlier request with the same key already made.
+   *
+   * A key is REQUIRED here, unlike the gateway checkout's legacy keyless form:
+   * the balance is spent synchronously, so a second press without a key would
+   * be a second purchase. With one, two presses resolve to one draft — the
+   * unique (user, key) index lets one request create it, and the other replays
+   * it (`createDraftTransaction`) — so only one of them can ever debit.
+   */
+  public async draftPartnerBalanceSale(
+    userId: string,
+    channel: PurchaseChannel,
+    sale: ComposedAddOnSale,
+  ): Promise<
+    | { readonly kind: 'DRAFT'; readonly transaction: Transaction }
+    | { readonly kind: 'EXISTING'; readonly existing: InternalPaymentCheckoutInterface }
+  > {
+    if (sale.idempotencyKey === null) {
+      throw new BadRequestException({
+        code: 'IDEMPOTENCY_KEY_REQUIRED',
+        message: 'A partner-balance add-on purchase needs an idempotency key',
+      });
+    }
+    const existing = await this.findByIdempotencyKey(userId, sale.idempotencyKey);
+    if (existing !== null) {
+      return { kind: 'EXISTING', existing: this.replayOrConflict(existing, sale.checkoutFingerprint) };
+    }
+    const transaction = await this.createDraftTransaction(
+      {
+        userId,
+        // As on the gateway checkout: the target lives in the marker and is
+        // stamped onto the row by the fulfilment that delivers it.
+        subscriptionId: null,
+        status: TransactionStatus.PENDING,
+        purchaseType: PurchaseType.ADDITIONAL,
+        channel,
+        gatewayType: PaymentGatewayType.PARTNER_BALANCE,
+        currency: sale.currency,
+        amount: sale.snapshot.price,
+        planSnapshot: sale.planSnapshot as Prisma.InputJsonValue,
+        deviceTypes: [],
+        idempotencyKey: sale.idempotencyKey,
+        checkoutFingerprint: sale.checkoutFingerprint,
+      },
+      userId,
+      sale.idempotencyKey,
+      sale.checkoutFingerprint,
+    );
+    if ('replay' in transaction) return { kind: 'EXISTING', existing: transaction.replay };
+    return { kind: 'DRAFT', transaction };
+  }
+
+  /**
+   * Everything an add-on sale is checked against and priced by, for the
+   * payment it will be made with — no write but the term alignment the window
+   * read needs. The gateway checkout and the partner-balance purchase
+   * (`PartnerBalancePaymentService.payAddOn`) both come through here, so the
+   * two cannot drift into selling different things: the same subscription and
+   * add-on guards, the same target-part refusals, the same quote on the
+   * marker, and an idempotency fingerprint that names the part.
+   */
+  private async composeSale(
+    input: AddOnSaleRequest,
+    userId: string,
+    channel: PurchaseChannel,
+    terms: AddOnSaleTerms,
+  ): Promise<ComposedAddOnSale> {
     // ── Subscription validation ───────────────────────────────────────────
     const subscription = await this.prismaService.subscription.findUnique({
       where: { id: input.subscriptionId },
@@ -498,7 +774,7 @@ export class AddOnPurchaseService {
     }
     const targetPart = targetPartResolution.kind === 'PART' ? targetPartResolution.part : null;
     // ── Pricing (per gateway currency) ────────────────────────────────────
-    const currency = gateway.currency;
+    const currency = terms.currency;
     const priceRow = addOn.prices.find((p) => p.currency === currency);
     if (priceRow === undefined) {
       throw new BadRequestException('Add-on has no price for the selected payment method');
@@ -538,7 +814,7 @@ export class AddOnPurchaseService {
       type: addOn.type,
       value: addOn.value,
       lifetime: addOn.lifetime,
-      gatewayType: gateway.type,
+      gatewayType: terms.gatewayType,
       channel,
       currency,
       amount: snapshot.price,
@@ -550,14 +826,8 @@ export class AddOnPurchaseService {
       typeof input.idempotencyKey === 'string' && input.idempotencyKey.length > 0
         ? input.idempotencyKey
         : null;
-    if (idempotencyKey !== null) {
-      const existing = await this.findByIdempotencyKey(userId, idempotencyKey);
-      if (existing !== null) {
-        return this.replayOrConflict(existing, checkoutFingerprint);
-      }
-    }
 
-    // ── Draft transaction ─────────────────────────────────────────────────
+    // ── The draft's marker ────────────────────────────────────────────────
     const planSnapshot: Record<string, unknown> = {
       snapshotSource: 'ADDON_PURCHASE',
       addOnId: addOn.id,
@@ -566,7 +836,7 @@ export class AddOnPurchaseService {
       name: addOn.name,
       targetSubscriptionId: subscription.id,
       purchaseType: PurchaseType.ADDITIONAL,
-      gatewayType: gateway.type,
+      gatewayType: terms.gatewayType,
       amount: snapshot.price,
       currency,
       // ── v2 entitlement-ledger marker (additive) ─────────────────────────
@@ -590,159 +860,7 @@ export class AddOnPurchaseService {
       ...(targetPart === null ? {} : { targetPart }),
     };
 
-    const transaction = await this.createDraftTransaction(
-      {
-        userId,
-        // Left null so the reconciliation guard runs fulfillment; the
-        // target subscription id lives in planSnapshot and is stamped
-        // onto the transaction at fulfillment time.
-        subscriptionId: null,
-        status: TransactionStatus.PENDING,
-        purchaseType: PurchaseType.ADDITIONAL,
-        channel,
-        gatewayType: gateway.type,
-        currency,
-        amount: snapshot.price,
-        planSnapshot: planSnapshot as Prisma.InputJsonValue,
-        deviceTypes: [],
-        idempotencyKey,
-        checkoutFingerprint: idempotencyKey !== null ? checkoutFingerprint : null,
-      },
-      userId,
-      idempotencyKey,
-      checkoutFingerprint,
-    );
-    // A concurrent request with the same key won the race — replay its draft.
-    if ('replay' in transaction) {
-      return transaction.replay;
-    }
-
-    // ── Free add-on (zero amount): apply immediately, skip the provider ───
-    // A 0-price add-on (e.g. an operator-granted extra) has no real payment.
-    // Mark the draft COMPLETED and run the standard add-on fulfillment so the
-    // subscription limit is raised right away, then return a completed result
-    // with no checkout URL.
-    if (Number(snapshot.price) <= 0) {
-      const claim = await this.prismaService.transaction.updateMany({
-        where: { id: transaction.id, status: TransactionStatus.PENDING, fulfilledAt: null },
-        data: { status: TransactionStatus.COMPLETED },
-      });
-      if (claim.count !== 1) {
-        const current = await this.prismaService.transaction.findUnique({ where: { id: transaction.id } });
-        // Only a row we actually read can be replayed as completed. A vanished
-        // draft (swept / rolled back) is not a fulfilled purchase, so absence
-        // must refuse exactly like a live race instead of reporting success —
-        // same shape the plan and renewal zero-value paths use.
-        if (current !== null && current.fulfilledAt !== null) {
-          return { paymentId: current.paymentId, transactionStatus: current.status, gatewayType: current.gatewayType, purchaseType: current.purchaseType, amount: current.amount.toString(), currency: current.currency, checkoutUrl: null, providerMode: 'NONE', createdAt: current.createdAt.toISOString() };
-        }
-        throw new ConflictException('Zero-value add-on checkout is already being fulfilled');
-      }
-      const completedTransaction = await this.prismaService.transaction.findUniqueOrThrow({ where: { id: transaction.id } });
-      // No post-fulfilment hooks: a free add-on moves no money, so partner
-      // commission and МойНалог income do not apply, and a 0-value AdConversion
-      // would consume this user's unique conversion slot.
-      const { syncJobs } =
-        await this.paymentSubscriptionMutationService.applyCompletedTransaction(
-          completedTransaction,
-        );
-      for (const syncJob of syncJobs) {
-        await this.profileSyncQueueService.enqueue(syncJob.id);
-      }
-      const finalTransaction = await this.prismaService.transaction.findUnique({
-        where: { id: transaction.id },
-      });
-      const tx = finalTransaction ?? completedTransaction;
-      return {
-        paymentId: tx.paymentId,
-        transactionStatus: tx.status,
-        gatewayType: tx.gatewayType,
-        purchaseType: tx.purchaseType,
-        amount: tx.amount.toString(),
-        currency: tx.currency,
-        checkoutUrl: null,
-        providerMode: 'NONE',
-        createdAt: tx.createdAt.toISOString(),
-      };
-    }
-
-    // ── Provider checkout ─────────────────────────────────────────────────
-    // The draft's `paymentId` is already the stable merchant reference (passed
-    // to every adapter as order_id / tracking_id / metadata / Idempotence-Key),
-    // so the provider call is idempotent and a late webhook can always find
-    // this draft. If the provider create fails non-deterministically (timeout /
-    // 5xx / network — surfaced as ServiceUnavailableException by the execution
-    // layer) we CANNOT know whether the provider created the payment: stamp the
-    // draft as `PROVIDER_OUTCOME_UNKNOWN` (kept, not deleted) so a keyed retry
-    // replays the same draft (no second checkout) and the webhook reconciler /
-    // recovery sweeper resolve the money. Deterministic config errors
-    // (BadRequest) mean the draft is unusable and propagate unchanged.
-    //
-    // The payer's line — «Доп. опция: +50 ГБ», in their language — is read
-    // before the call and never throws (`readPayerLocale`), so it cannot land
-    // in that catch.
-    const payerText = describeAddOn({
-      name: addOn.name,
-      locale: await readPayerLocale(this.prismaService, userId),
-    });
-    let providerCheckout;
-    try {
-      providerCheckout = await this.paymentProviderExecutionService.createCheckout({
-        gateway,
-        transaction,
-        description: payerText.description,
-        title: payerText.title,
-        successUrl: input.successUrl ?? null,
-        failUrl: input.failUrl ?? null,
-      });
-    } catch (error: unknown) {
-      if (error instanceof ServiceUnavailableException) {
-        await this.prismaService.transaction
-          .update({
-            where: { id: transaction.id },
-            data: {
-              gatewayData: {
-                providerOutcome: 'UNKNOWN',
-                reason: 'PROVIDER_CREATE_UNAVAILABLE',
-              } as Prisma.InputJsonValue,
-            },
-          })
-          .catch(() => undefined);
-        throw new ServiceUnavailableException({
-          code: 'PROVIDER_OUTCOME_UNKNOWN',
-          message: 'Payment provider outcome is unknown; awaiting reconciliation',
-        });
-      }
-      throw error;
-    }
-
-    const updatedTransaction = await this.prismaService.transaction.update({
-      where: { id: transaction.id },
-      data: {
-        gatewayId: providerCheckout.gatewayId,
-        gatewayData: providerCheckout.gatewayData as Prisma.InputJsonValue,
-        // Persist the payment link so an idempotent replay returns the same
-        // checkout instead of creating a second invoice.
-        checkoutUrl: providerCheckout.checkoutUrl,
-      },
-    });
-
-    announceCheckoutCreated(this.systemEvents, {
-      transaction: updatedTransaction,
-      checkoutUrl: providerCheckout.checkoutUrl,
-    });
-
-    return {
-      paymentId: updatedTransaction.paymentId,
-      transactionStatus: updatedTransaction.status,
-      gatewayType: updatedTransaction.gatewayType,
-      purchaseType: updatedTransaction.purchaseType,
-      amount: updatedTransaction.amount.toString(),
-      currency: updatedTransaction.currency,
-      checkoutUrl: providerCheckout.checkoutUrl,
-      providerMode: providerCheckout.providerMode,
-      createdAt: updatedTransaction.createdAt.toISOString(),
-    };
+    return { addOn, snapshot, currency, planSnapshot, checkoutFingerprint, idempotencyKey };
   }
 
   /**

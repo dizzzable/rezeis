@@ -476,6 +476,7 @@ describe('every write of a partner balance in src/ is classified', () => {
   const CUSTOMER_DEBITS: Readonly<Record<string, string>> = {
     'modules/partners/services/partners.service.ts#createWithdrawalRequest#decrement': 'a withdrawal request',
     'modules/payments/services/partner-balance-payment.service.ts#pay#decrement': 'a subscription paid with the balance',
+    'modules/payments/services/partner-balance-payment.service.ts#payAddOn#decrement': 'an add-on paid with the balance',
   };
   /**
    * System-initiated: a commission clawed back when the payment it was earned

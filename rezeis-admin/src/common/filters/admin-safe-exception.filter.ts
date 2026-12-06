@@ -119,6 +119,13 @@ export const SAFE_PRODUCT_CODES: ReadonlySet<string> = new Set<string>([
   'AUTOPAY_NOT_AVAILABLE_FOR_PURCHASE',
   'PARTNER_BALANCE_DISABLED',
   'PARTNER_BALANCE_NOT_AVAILABLE',
+  // An add-on paid from the partner balance (`PartnerBalancePaymentService.payAddOn`):
+  // the balance does not cover it, the same press is still being paid, or the
+  // add-on could not be delivered and nothing was taken. The cabinet words each
+  // in the subscriber's language; fixed labels that carry no amount.
+  'INSUFFICIENT_PARTNER_BALANCE',
+  'PARTNER_BALANCE_PAYMENT_IN_PROGRESS',
+  'ADDON_NOT_DELIVERABLE',
   'USER_DELETE_PROTECTED_HISTORY',
   // Its nearest neighbour, and here for the same reason: both are deletions
   // refused on the STATE OF THE DATA rather than on the request, both are 409,
