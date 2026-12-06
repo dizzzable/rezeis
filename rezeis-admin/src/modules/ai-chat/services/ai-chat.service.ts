@@ -8,7 +8,15 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import { PlanCatalogService } from '../../plans/services/plan-catalog.service';
 import { FaqService } from '../../faq/services/faq.service';
 import { AiConfigService } from '../../ai-config/services/ai-config.service';
+import { AiInstructionService } from '../../ai-config/services/ai-instruction.service';
 import { describeFaqForModel, describeTariffsForModel } from './ai-public-tools';
+import {
+  KNOWLEDGE_CONTEXT_CHARS,
+  renderKnowledgeForPrompt,
+  searchKnowledgeChunks,
+  type KnowledgeDocument,
+  type KnowledgeHit,
+} from './knowledge-search';
 
 // ── Exported types / constants ──────────────────────────────────────────────
 
@@ -74,6 +82,29 @@ export interface ConversationRecord {
   /** Last time a turn was appended. Drives idle eviction — see below. */
   readonly updatedAt: Date;
 }
+
+/** What `POST ai-chat/message` answers. */
+export interface AiChatReply {
+  readonly reply: string;
+  readonly conversationId: string;
+  /**
+   * The knowledge chunks this answer was given, best first — what the panel's
+   * «Песочница» shows under the reply. Filled even when the assistant is off:
+   * the search costs nothing, and «this is what it would read» is exactly what
+   * an operator checking the knowledge base wants to see.
+   */
+  readonly knowledge: readonly KnowledgeHit[];
+}
+
+/** What `POST ai-chat/search` answers. */
+export interface KnowledgeSearchResult {
+  /** The chunks as the model would read them, or a «nothing found» line. */
+  readonly result: string;
+  readonly chunks: readonly KnowledgeHit[];
+}
+
+/** The `result` of a search that matched nothing. */
+export const KNOWLEDGE_NOTHING_FOUND = 'По этому запросу в инструкциях и FAQ ничего не найдено.';
 
 export interface MessageRecord {
   readonly id: string;
@@ -198,15 +229,18 @@ export class AiChatService {
    * registered in `src/app.module.ts`, and `POST ai-chat/message` spends the
    * operator's own OpenAI key for any admin holding `settings:edit`.
    *
-   * What is true is that no UI calls it: nothing under `rezeis-admin/web`
-   * references `ai-chat`, and the cabinet's AI chat is a SEPARATE
-   * implementation in `reiwa` (`src/api/routes/ai-chat.ts`, with its own
-   * Redis-backed `ConversationMemory`) that never touches these Maps. So the
-   * only party who can lose anything here is an admin driving the routes
-   * directly, and what they lose to a restart or a second replica is a thread,
-   * not money already spent or customer data. See the eviction ceilings above
-   * for what keeps it bounded meanwhile. Ship a UI, or run more than one API
-   * replica, and this has to become a real store.
+   * What is true is that the only UI is the operator's test bench: the
+   * «Песочница» card on «AI-Support» (`web/src/features/settings/
+   * ai-sandbox-card.tsx`). The cabinet has no AI chat at all — the one it had
+   * (`reiwa` `src/api/routes/ai-chat.ts`, with its own Redis-backed
+   * `ConversationMemory`) is retired and never touched these Maps. So the
+   * only party who can lose anything here is an operator trying questions,
+   * and what they lose to a restart or a second replica is a test thread —
+   * the card starts a new one on the 404 — not money already spent or
+   * customer data. See the eviction ceilings above for what keeps it bounded
+   * meanwhile. A chat that customers use, or more than one API replica, and
+   * this has to become a real store (a table: a schema change, not done in
+   * the change that added the bench).
    */
   private readonly conversations = new Map<string, ConversationRecord>();
   private readonly messages = new Map<string, MessageRecord[]>();
@@ -216,6 +250,7 @@ export class AiChatService {
     private readonly planCatalogService: PlanCatalogService,
     private readonly faqService: FaqService,
     private readonly aiConfigService: AiConfigService,
+    private readonly aiInstructionService: AiInstructionService,
   ) {}
 
   /**
@@ -258,7 +293,7 @@ export class AiChatService {
     ownerAdminId: string,
     message: string,
     conversationId?: string,
-  ): Promise<{ reply: string; conversationId: string }> {
+  ): Promise<AiChatReply> {
     // Authorise before anything else — before the provider call that spends
     // the operator's money, and before the "AI is off" early return below.
     // Ordered this way so "you may not write here" is the answer whatever the
@@ -269,6 +304,11 @@ export class AiChatService {
         ? null
         : this.requireOwnConversation(ownerAdminId, conversationId);
 
+    // The question's own words pick the knowledge, not the whole thread: a
+    // follow-up like «а на Android?» is answered with the thread in context
+    // and whatever the new words find.
+    const knowledge = searchKnowledgeChunks(message, await this.loadKnowledgeDocuments());
+
     const runtime = await this.resolveClient();
     if (!runtime) {
       return {
@@ -276,6 +316,7 @@ export class AiChatService {
           '🤖 AI-чат временно недоступен. Пожалуйста, обратитесь в поддержку ' +
           'через тикеты или напишите в Telegram. (настройте AI-Support в панели)',
         conversationId: existing?.id ?? 'none',
+        knowledge,
       };
     }
 
@@ -286,7 +327,7 @@ export class AiChatService {
     const history = this.readHistory(convoId);
     const recentMessages = history.slice(-this.contextWindow * 2);
 
-    const systemPrompt = this.buildSystemPrompt(runtime.systemPrompt);
+    const systemPrompt = this.buildSystemPrompt(runtime.systemPrompt, knowledge);
 
     // Use OpenAI SDK native types so we can pass tool messages
     const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
@@ -367,7 +408,7 @@ export class AiChatService {
       this.saveMessage(convoId, 'user', message);
       this.saveMessage(convoId, 'assistant', reply);
 
-      return { reply, conversationId: convoId };
+      return { reply, conversationId: convoId, knowledge };
     } catch (error) {
       this.logger.error(
         `OpenAI API call failed: ${(error as Error).message}`,
@@ -377,6 +418,7 @@ export class AiChatService {
         reply:
           '😔 Произошла ошибка при обращении к AI. Пожалуйста, повторите попытку позже.',
         conversationId: convoId,
+        knowledge,
       };
     }
   }
@@ -436,13 +478,58 @@ export class AiChatService {
   }
 
   /**
-   * Searches the knowledge base for relevant context.
-   * Currently returns a placeholder; will be backed by vector search
-   * or full-text search over the knowledge/ markdown files.
+   * Searches the knowledge base: the active AI instructions and the active FAQ,
+   * ranked by {@link searchKnowledgeChunks}.
+   *
+   * It used to answer a fixed «will be available after the knowledge base is
+   * updated» for every query, from a live route. The stored entries are the
+   * knowledge base — the `knowledge/` Markdown files reach it through the
+   * instruction seeder and «Импортировать недостающие», and from there on the
+   * operator's edits are what is true — so the search reads the rows, not
+   * the files.
    */
-  public async searchKnowledge(query: string): Promise<string> {
-    // Placeholder: return a static pointer to the knowledge directory.
-    return `По вашему запросу "${query}" информация будет доступна после обновления базы знаний.`;
+  public async searchKnowledge(query: string): Promise<KnowledgeSearchResult> {
+    const chunks = searchKnowledgeChunks(query, await this.loadKnowledgeDocuments());
+    return {
+      result: chunks.length > 0 ? renderKnowledgeForPrompt(chunks) : KNOWLEDGE_NOTHING_FOUND,
+      chunks,
+    };
+  }
+
+  /**
+   * Every entry the search may quote: ACTIVE instructions (a draft from
+   * «Обучить на тикетах» or an import is not knowledge until an operator turns
+   * it on) and the active FAQ in every language.
+   *
+   * A source that fails to load is left out with a warning rather than failing
+   * the answer — the ticket assistant treats unreadable instructions the same
+   * way.
+   */
+  private async loadKnowledgeDocuments(): Promise<KnowledgeDocument[]> {
+    const [instructions, faq] = await Promise.all([
+      this.aiInstructionService.getPublicInstructions().catch((err: unknown) => {
+        this.logger.warn(`AI instructions unreadable, searching without them: ${(err as Error).message}`);
+        return [];
+      }),
+      this.faqService.getPublicFaq(null).catch((err: unknown) => {
+        this.logger.warn(`FAQ unreadable, searching without it: ${(err as Error).message}`);
+        return [];
+      }),
+    ]);
+    return [
+      ...instructions.map((row): KnowledgeDocument => ({
+        source: 'instruction',
+        id: row.id,
+        title: row.title,
+        content: row.content,
+      })),
+      ...faq.map((item): KnowledgeDocument => ({
+        source: 'faq',
+        id: item.id,
+        title: item.question,
+        content: item.answer,
+      })),
+    ];
   }
 
   // ── Tool execution helpers ────────────────────────────────────────────────
@@ -477,9 +564,11 @@ export class AiChatService {
 
   /**
    * Builds the system prompt for the AI support persona.
-   * Operator `systemPrompt` from panel is appended as lower-priority context.
+   * Operator `systemPrompt` from panel is appended as lower-priority context,
+   * then the knowledge chunks the question found, under the same
+   * {@link KNOWLEDGE_CONTEXT_CHARS} ceiling the persona has always had.
    */
-  private buildSystemPrompt(operatorPersona?: string): string {
+  private buildSystemPrompt(operatorPersona: string, knowledge: readonly KnowledgeHit[]): string {
     const base = [
       'Ты — дружелюбный и компетентный ассистент технической поддержки.',
       'Ты отвечаешь вежливо и понятно (по умолчанию на русском).',
@@ -500,9 +589,18 @@ export class AiChatService {
       '',
       'Ты можешь запрашивать актуальные тарифы и FAQ из панели управления, когда это необходимо.',
     ].join('\n');
-    const extra = (operatorPersona ?? '').trim();
-    if (!extra) return base;
-    return `${base}\n\n--- Контекст оператора (справочно) ---\n${extra.slice(0, 8_000)}\n---`;
+    const parts = [base];
+    const extra = operatorPersona.trim();
+    if (extra) {
+      parts.push(`--- Контекст оператора (справочно) ---\n${extra.slice(0, KNOWLEDGE_CONTEXT_CHARS)}\n---`);
+    }
+    if (knowledge.length > 0) {
+      parts.push(
+        '--- Справка из инструкций и FAQ (найдено по вопросу; справочно, опирайся на неё в ответе) ---\n' +
+          `${renderKnowledgeForPrompt(knowledge)}\n---`,
+      );
+    }
+    return parts.join('\n\n');
   }
 
   /**
