@@ -185,6 +185,8 @@ describe('a Mini App page picked in a form, saved through that form’s own serv
       const events = { info: () => undefined };
       const controller = new AdminNotificationTemplatesController(
         new NotificationTemplatesService(prisma as never, events as never),
+        // The preview / send-test renderer (D2); these saves never reach it.
+        {} as never,
       );
       // `NotificationEditor.tsx` → `toShape`, then «Сохранить кнопки».
       const body = {
