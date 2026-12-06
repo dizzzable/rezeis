@@ -17,6 +17,7 @@ import type {
   DashboardTimelineStatus,
 } from './dashboard-api'
 import { activeLocale } from '@/lib/utils'
+import { auditActionLabel } from '@/features/audit/audit-action-label'
 
 const OPERATIONS_FILTER_OPTIONS: ReadonlyArray<DashboardOperationsTimelineSource> = [
   'BROADCAST',
@@ -244,19 +245,3 @@ function composeTimelineCopy(
   }
 }
 
-/**
- * The operator-facing name of an admin action, by its dotted audit code.
- *
- * Dots are i18next's own key separator, so the table is keyed by the code with
- * dots replaced by underscores — the same flattening `DashboardActivityFeed`
- * uses for Remnawave event types. A code with no entry keeps showing the code:
- * it is an English identifier, but it is the true one, and inventing Russian
- * for an action nobody has named would be worse than leaving it readable.
- */
-function auditActionLabel(
-  t: ReturnType<typeof useTranslation>['t'],
-  action: string,
-): string {
-  const flatKey = action.replace(/\./g, '_')
-  return String(t(`dashboardPage.timelines.auditActions.${flatKey}`, { defaultValue: action }))
-}

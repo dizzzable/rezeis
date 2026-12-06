@@ -40,6 +40,11 @@ import {
   BROADCAST_NO_TELEGRAM_REASON,
   TELEGRAM_CAPTION_LIMIT,
 } from '../broadcast.constants';
+import {
+  BROADCAST_AUDIT_ACTIONS,
+  BROADCAST_AUDIT_TARGET_TYPE,
+  type BroadcastAuditAction,
+} from '../utils/broadcast-audit.util';
 import { captionOverflowOf } from '../utils/broadcast-caption.util';
 import { PROMOCODE_INCLUDE_ACTIVATIONS_COUNT } from '../../promocodes/utils/promocode-mappers.util';
 import {
@@ -517,7 +522,10 @@ export class BroadcastService {
       await this.assertExists(broadcastId);
       throw new BadRequestException('Only a running broadcast that is not paused can be paused');
     }
-    await this.audit(actor, requestMetadata, 'broadcast.paused', { broadcastId });
+    await this.recordAdminAction(actor, requestMetadata, BROADCAST_AUDIT_ACTIONS.PAUSED, broadcastId, {
+      statusBefore: BroadcastStatus.PROCESSING,
+      statusAfter: BroadcastStatus.PROCESSING,
+    });
     return pausedAt;
   }
 
@@ -535,7 +543,10 @@ export class BroadcastService {
       await this.assertExists(broadcastId);
       throw new BadRequestException('Only a paused broadcast can be resumed');
     }
-    await this.audit(actor, requestMetadata, 'broadcast.resumed', { broadcastId });
+    await this.recordAdminAction(actor, requestMetadata, BROADCAST_AUDIT_ACTIONS.RESUMED, broadcastId, {
+      statusBefore: BroadcastStatus.PROCESSING,
+      statusAfter: BroadcastStatus.PROCESSING,
+    });
   }
 
   /**
@@ -608,11 +619,19 @@ export class BroadcastService {
     if (found === null) throw new NotFoundException('Broadcast not found');
   }
 
-  /** One admin audit row, shaped like every other admin action's. */
-  private async audit(
+  /**
+   * One admin audit row about one broadcast, shaped like every other admin
+   * action's. Public because most broadcast mutations are composed in the
+   * controller (status write + queue work), and the row is written there once
+   * the whole mutation has succeeded — a refused request leaves no trace.
+   * `broadcastId` stays in the payload next to the target for the rows written
+   * before the target fields existed (pause/resume).
+   */
+  public async recordAdminAction(
     actor: CurrentAdminInterface,
     requestMetadata: RequestMetadataInterface,
-    action: string,
+    action: BroadcastAuditAction,
+    broadcastId: string,
     metadata: Record<string, unknown>,
   ): Promise<void> {
     await this.prismaService.adminAuditLog.create({
@@ -620,7 +639,13 @@ export class BroadcastService {
         action,
         ipAddress: requestMetadata.remoteAddress,
         userAgent: requestMetadata.userAgent,
-        metadata: { requestId: requestMetadata.requestId, ...metadata } as Prisma.InputJsonObject,
+        metadata: {
+          requestId: requestMetadata.requestId,
+          targetType: BROADCAST_AUDIT_TARGET_TYPE,
+          targetId: broadcastId,
+          broadcastId,
+          ...metadata,
+        } as Prisma.InputJsonObject,
         adminUser: { connect: { id: actor.id } },
       },
     });

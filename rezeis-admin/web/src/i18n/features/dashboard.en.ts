@@ -465,6 +465,19 @@ export const en = {
         settings_customIcons_update: 'Custom icons changed',
         settings_remnawaveCleanupSettings_update: 'Remnawave cleanup settings changed',
         settings_addOnSwitches_update: 'Add-on accounting switches changed',
+        // Broadcasts: one row per broadcast action (`BROADCAST_AUDIT_ACTIONS`).
+        broadcast_created: 'Broadcast created',
+        broadcast_draft_updated: 'Broadcast draft changed',
+        broadcast_sent: 'Broadcast sent',
+        broadcast_scheduled: 'Broadcast scheduled',
+        broadcast_test_sent: 'Broadcast test sent',
+        broadcast_canceled: 'Broadcast cancelled',
+        broadcast_paused: 'Broadcast paused',
+        broadcast_resumed: 'Broadcast resumed',
+        broadcast_edited: 'Sent broadcast corrected',
+        broadcast_recalled: 'Broadcast recalled from recipients',
+        broadcast_retried: 'Failed broadcast deliveries retried',
+        broadcast_deleted: 'Broadcast deleted',
       },
       entries: {
         import: {

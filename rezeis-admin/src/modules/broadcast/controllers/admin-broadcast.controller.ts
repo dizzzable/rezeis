@@ -47,12 +47,23 @@ import {
   BroadcastMediaUploadService,
   UploadedMediaInterface,
 } from '../services/broadcast-media-upload.service';
+import {
+  BROADCAST_AUDIT_ACTIONS,
+  changedBroadcastFields,
+  changedSentBroadcastFields,
+} from '../utils/broadcast-audit.util';
 
 @ApiTags('admin/broadcast')
 @ApiBearerAuth('JWT')
 @UseGuards(AdminJwtAuthGuard, RbacGuard)
 @RequirePermission('broadcasts', 'view')
 @Controller('admin/broadcast')
+// ── THE AUDIT TRAIL ────────────────────────────────────────────────────────
+// Every handler that changes a broadcast writes ONE admin-audit row
+// (`BROADCAST_AUDIT_ACTIONS`) after the whole mutation has succeeded: actor =
+// the calling admin, target = the broadcast, and a few numbers and statuses —
+// never the message text. `uploadMedia` writes none: it stores a file in the
+// Telegram stash and changes no broadcast until a draft save references it.
 export class AdminBroadcastController {
   public constructor(
     private readonly broadcastService: BroadcastService,
@@ -100,21 +111,53 @@ export class AdminBroadcastController {
   @Post('drafts')
   @RequirePermission('broadcasts', 'create')
   @ApiOperation({ summary: 'Create a new broadcast draft' })
-  public createDraft(
+  public async createDraft(
     @Body() dto: CreateBroadcastDraftDto,
     @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() req: Request,
   ): Promise<BroadcastInterface> {
-    return this.broadcastService.createDraft({ dto, currentAdmin });
+    const created = await this.broadcastService.createDraft({ dto, currentAdmin });
+    await this.broadcastService.recordAdminAction(
+      currentAdmin,
+      extractRequestMetadata(req),
+      BROADCAST_AUDIT_ACTIONS.CREATED,
+      created.id,
+      {
+        audience: created.audience,
+        audienceFiltered: created.audienceFilter !== null,
+        statusAfter: created.status,
+      },
+    );
+    return created;
   }
 
   @Patch('drafts/:broadcastId')
   @RequirePermission('broadcasts', 'edit')
   @ApiOperation({ summary: 'Update a broadcast draft' })
-  public updateDraft(
+  public async updateDraft(
     @Param('broadcastId') broadcastId: string,
     @Body() dto: UpdateBroadcastDraftDto,
+    @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() req: Request,
   ): Promise<BroadcastInterface> {
-    return this.broadcastService.updateDraft({ broadcastId, dto });
+    // Read first, so the trail can name what really moved — the request names
+    // the whole form (`changedBroadcastFields`).
+    const before = await this.broadcastService.getBroadcast(broadcastId);
+    const updated = await this.broadcastService.updateDraft({ broadcastId, dto });
+    const changedFields = changedBroadcastFields(before, updated);
+    // A save that moved nothing writes nothing. The panel re-saves the whole
+    // form before every audience count and every test send, and a row per
+    // click would bury the edits that did happen.
+    if (changedFields.length > 0) {
+      await this.broadcastService.recordAdminAction(
+        currentAdmin,
+        extractRequestMetadata(req),
+        BROADCAST_AUDIT_ACTIONS.DRAFT_UPDATED,
+        broadcastId,
+        { changedFields, status: updated.status },
+      );
+    }
+    return updated;
   }
 
   @Get(':broadcastId/audience-preview')
@@ -134,6 +177,7 @@ export class AdminBroadcastController {
     @Param('broadcastId') broadcastId: string,
     @Body() dto: SendBroadcastDto,
     @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() req: Request,
   ): Promise<{ jobId: string; message: string; scheduledFor?: string }> {
     const broadcast = await this.broadcastService.getBroadcast(broadcastId);
     // A SCHEDULED broadcast is re-sendable: that is how an operator moves the
@@ -157,6 +201,22 @@ export class AdminBroadcastController {
       { broadcastId, adminId: currentAdmin.id },
       { delayMs },
     );
+    // No audience size here: recipients are staged by the start job, so at
+    // this point there is no count that is not a guess. The broadcast row’s
+    // `totalCount` and the completion event carry the real one.
+    const recordSend = (): Promise<void> =>
+      this.broadcastService.recordAdminAction(
+        currentAdmin,
+        extractRequestMetadata(req),
+        scheduledFor ? BROADCAST_AUDIT_ACTIONS.SCHEDULED : BROADCAST_AUDIT_ACTIONS.SENT,
+        broadcastId,
+        {
+          statusBefore: broadcast.status,
+          scheduledFor: scheduledFor?.toISOString() ?? null,
+          audience: broadcast.audience,
+          audienceFiltered: broadcast.audienceFilter !== null,
+        },
+      );
 
     // THE RECORD OF INTENT, written in the same request that enqueues the job.
     // A schedule that exists only as a delayed job in Redis cannot be shown,
@@ -193,9 +253,11 @@ export class AdminBroadcastController {
         );
       }
       // Under way already, which is exactly what was asked for.
+      await recordSend();
       return { jobId, message: 'Broadcast delivery enqueued' };
     }
 
+    await recordSend();
     const result: { jobId: string; message: string; scheduledFor?: string } = {
       jobId,
       message: scheduledFor ? 'Broadcast scheduled' : 'Broadcast delivery enqueued',
@@ -218,6 +280,7 @@ export class AdminBroadcastController {
     @Param('broadcastId') broadcastId: string,
     @Body() dto: SendTestBroadcastDto,
     @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() req: Request,
   ): Promise<{ ok: true; draftRemoved: boolean; message: string; addressed: boolean }> {
     const broadcast = await this.broadcastService.getBroadcast(broadcastId);
     // Same widening as cancel and updateDraft: a pending send is still a send
@@ -277,6 +340,15 @@ export class AdminBroadcastController {
         // Non-fatal: the preview already reached the developer.
       }
     }
+    // ONE row, the preview’s: the shell cleanup above is part of it
+    // (`draftRemoved`), not a separate «broadcast deleted».
+    await this.broadcastService.recordAdminAction(
+      currentAdmin,
+      extractRequestMetadata(req),
+      BROADCAST_AUDIT_ACTIONS.TEST_SENT,
+      broadcastId,
+      { status: broadcast.status, addressed, draftRemoved },
+    );
     // SAID OUT LOUD, because the panel has to know. It forgot the draft id
     // unconditionally after a test send, so a run-only caller — who leaves the
     // shell behind by design — got a second row on the next save, and could
@@ -296,7 +368,8 @@ export class AdminBroadcastController {
   @ApiOperation({ summary: 'Cancel a broadcast in progress (removes pending jobs, marks messages CANCELED)' })
   public async cancelBroadcast(
     @Param('broadcastId') broadcastId: string,
-    @CurrentAdmin() _currentAdmin: CurrentAdminInterface,
+    @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() req: Request,
   ): Promise<{ canceledMessages: number; message: string }> {
     const broadcast = await this.broadcastService.getBroadcast(broadcastId);
     // SCHEDULED belongs here, and its absence was a regression: a pending send
@@ -325,6 +398,18 @@ export class AdminBroadcastController {
     // window: a worker arriving in it now reads CANCELED and stands down.
     await this.broadcastService.updateStatus(broadcastId, 'CANCELED');
     const canceledMessages = await this.broadcastQueueService.cancelBroadcast(broadcastId);
+    await this.broadcastService.recordAdminAction(
+      currentAdmin,
+      extractRequestMetadata(req),
+      BROADCAST_AUDIT_ACTIONS.CANCELED,
+      broadcastId,
+      {
+        statusBefore: broadcast.status,
+        statusAfter: 'CANCELED',
+        audienceSize: broadcast.totalCount,
+        canceledMessages,
+      },
+    );
 
     return { canceledMessages, message: 'Broadcast canceled' };
   }
@@ -398,7 +483,8 @@ export class AdminBroadcastController {
   public async editBroadcast(
     @Param('broadcastId') broadcastId: string,
     @Body() dto: EditBroadcastDto,
-    @CurrentAdmin() _currentAdmin: CurrentAdminInterface,
+    @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() req: Request,
   ): Promise<{
     batches: number;
     totalMessages: number;
@@ -466,6 +552,22 @@ export class AdminBroadcastController {
       dto.text,
       'HTML',
     );
+    // Which fields moved, by name — the corrected text itself stays out of the
+    // trail, as the original does.
+    await this.broadcastService.recordAdminAction(
+      currentAdmin,
+      extractRequestMetadata(req),
+      BROADCAST_AUDIT_ACTIONS.EDITED,
+      broadcastId,
+      {
+        status: broadcast.status,
+        changedFields: changedSentBroadcastFields(broadcast.payload, dto),
+        audienceSize: broadcast.totalCount,
+        telegramMessages: sentMessages.length,
+        editBatches: batches,
+        channel,
+      },
+    );
     return {
       batches,
       totalMessages: sentMessages.length,
@@ -486,9 +588,20 @@ export class AdminBroadcastController {
   @ApiOperation({ summary: 'Delete a broadcast and all of its message rows' })
   public async deleteBroadcast(
     @Param('broadcastId') broadcastId: string,
-    @CurrentAdmin() _currentAdmin: CurrentAdminInterface,
+    @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() req: Request,
   ): Promise<{ deleted: true }> {
+    // Read before it is gone: the trail is the only place its status and size
+    // survive the delete.
+    const broadcast = await this.broadcastService.getBroadcast(broadcastId);
     await this.broadcastService.deleteBroadcast(broadcastId);
+    await this.broadcastService.recordAdminAction(
+      currentAdmin,
+      extractRequestMetadata(req),
+      BROADCAST_AUDIT_ACTIONS.DELETED,
+      broadcastId,
+      { statusBefore: broadcast.status, audienceSize: broadcast.totalCount },
+    );
     return { deleted: true };
   }
 
@@ -499,7 +612,8 @@ export class AdminBroadcastController {
   @ApiOperation({ summary: 'Delete already-sent messages from Telegram (within 48h window)' })
   public async deleteBroadcastMessages(
     @Param('broadcastId') broadcastId: string,
-    @CurrentAdmin() _currentAdmin: CurrentAdminInterface,
+    @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() req: Request,
   ): Promise<{
     batches: number;
     totalMessages: number;
@@ -545,6 +659,20 @@ export class AdminBroadcastController {
     // not the thing the subscriber sees. Removed synchronously: it is one
     // indexed DELETE, and the operator's answer can count it.
     const feedRowsRemoved = await this.broadcastService.deleteBroadcastFeedRows(broadcastId);
+    await this.broadcastService.recordAdminAction(
+      currentAdmin,
+      extractRequestMetadata(req),
+      BROADCAST_AUDIT_ACTIONS.RECALLED,
+      broadcastId,
+      {
+        status: broadcast.status,
+        audienceSize: broadcast.totalCount,
+        telegramMessages: sentMessages.length,
+        recallBatches: batches,
+        feedRowsRemoved,
+        channel,
+      },
+    );
     return {
       batches,
       totalMessages: sentMessages.length,
@@ -570,7 +698,8 @@ export class AdminBroadcastController {
   @ApiOperation({ summary: 'Retry all failed messages for a broadcast' })
   public async retryFailed(
     @Param('broadcastId') broadcastId: string,
-    @CurrentAdmin() _currentAdmin: CurrentAdminInterface,
+    @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() req: Request,
   ): Promise<{ batches: number; totalMessages: number; message: string }> {
     const broadcast = await this.broadcastService.getBroadcast(broadcastId);
     if (broadcast.status !== 'COMPLETED' && broadcast.status !== 'FAILED') {
@@ -588,6 +717,20 @@ export class AdminBroadcastController {
       throw new BadRequestException('This broadcast is already running — wait for it to finish');
     }
 
+    const recordRetry = (retryBatches: number, partial: boolean): Promise<void> =>
+      this.broadcastService.recordAdminAction(
+        currentAdmin,
+        extractRequestMetadata(req),
+        BROADCAST_AUDIT_ACTIONS.RETRIED,
+        broadcastId,
+        {
+          statusBefore: previous,
+          statusAfter: 'PROCESSING',
+          failedMessages: failedMessages.length,
+          retryBatches,
+          ...(partial ? { partial: true } : {}),
+        },
+      );
     let batches: number;
     try {
       // ALL of them to PENDING first — see `markForRetry`. Left to the batches,
@@ -607,6 +750,11 @@ export class AdminBroadcastController {
       // the broadcast stays PROCESSING and its own finaliser settles it, which
       // is the truthful state.
       const enqueued = err instanceof PartialEnqueueError ? err.batchesEnqueued : 0;
+      if (enqueued > 0) {
+        // Part of the retry IS running and the request still fails: the row
+        // says so, or the trail would show no retry behind live deliveries.
+        await recordRetry(enqueued, true);
+      }
       if (enqueued === 0) {
         // The message ids too: `markForRetry` has already put them back to
         // PENDING, and a PENDING row under a settled broadcast is reachable by
@@ -616,6 +764,7 @@ export class AdminBroadcastController {
       throw err;
     }
 
+    await recordRetry(batches, false);
     return { batches, totalMessages: failedMessages.length, message: 'Retry enqueued' };
   }
 

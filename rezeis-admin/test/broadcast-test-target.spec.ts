@@ -34,6 +34,9 @@ const admin = {
   mustChangePassword: false,
 };
 
+/** What `extractRequestMetadata` reads off a request; the audit row is written from it. */
+const REQ = { headers: {}, socket: {} } as never;
+
 describe('POST :broadcastId/test — an explicit Telegram recipient', () => {
   function buildController() {
     const testCalls: Array<{ readonly telegramId?: string } | undefined> = [];
@@ -44,6 +47,8 @@ describe('POST :broadcastId/test — an explicit Telegram recipient', () => {
           status: BroadcastStatus.DRAFT,
         }),
         deleteBroadcast: async () => undefined,
+        // The preview writes its one audit row (`broadcast.test_sent`).
+        recordAdminAction: async () => undefined,
       } as never,
       {} as never,
       {} as never,
@@ -60,7 +65,7 @@ describe('POST :broadcastId/test — an explicit Telegram recipient', () => {
 
   it('passes the address through and reports the send as addressed', async () => {
     const { controller, testCalls } = buildController();
-    const result = await controller.sendTestBroadcast('draft-1', { telegramId: ' 123456789 ' }, admin);
+    const result = await controller.sendTestBroadcast('draft-1', { telegramId: ' 123456789 ' }, admin, REQ);
     assert.deepEqual(testCalls, [{ telegramId: '123456789' }]);
     assert.equal(result.addressed, true);
     assert.equal(result.message, 'Test preview sent to the given Telegram account');
@@ -69,7 +74,7 @@ describe('POST :broadcastId/test — an explicit Telegram recipient', () => {
 
   it('keeps the developer default when no address is given', async () => {
     const { controller, testCalls } = buildController();
-    const result = await controller.sendTestBroadcast('draft-1', {}, admin);
+    const result = await controller.sendTestBroadcast('draft-1', {}, admin, REQ);
     assert.deepEqual(testCalls, [{}]);
     assert.equal(result.addressed, false);
     assert.equal(result.message, 'Test preview sent to developer');

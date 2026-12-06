@@ -9,9 +9,7 @@ import { GUARDS_METADATA, MODULE_METADATA, PATH_METADATA } from '@nestjs/common/
 import { AiConfigModule } from '../src/modules/ai-config/ai-config.module';
 import { AdminAiConfigController } from '../src/modules/ai-config/controllers/admin-ai-config.controller';
 import { AdminAiInstructionController } from '../src/modules/ai-config/controllers/admin-ai-instruction.controller';
-import { InternalAiConfigController } from '../src/modules/ai-config/controllers/internal-ai-config.controller';
 import { AdminJwtAuthGuard } from '../src/modules/auth/guards/admin-jwt-auth.guard';
-import { InternalAdminAuthGuard } from '../src/modules/auth/guards/internal-admin-auth.guard';
 import { RbacGuard } from '../src/modules/rbac/guards/rbac.guard';
 import { isValidPermission } from '../src/modules/rbac/rbac.resources';
 import {
@@ -19,16 +17,17 @@ import {
   assertEveryRouteGuarded,
   assertRoute,
   assertRouteHandlers,
-  assertRouteUngated,
   routeLabel,
   type RouteHandler,
   type RoutePermission,
 } from './helpers/controller-routes';
 
 /**
- * The route contract for the three `ai-config` controllers.
+ * The route contract for the `ai-config` controllers. There were three; the
+ * third, `internal/ai-config`, is deleted and pinned as gone in
+ * `internal-ai-config-route-removed.spec.ts`.
  *
- * These three had no spec of any kind, and not because nobody got round to it.
+ * These controllers had no spec of any kind, and not because nobody got round to it.
  * Every file in `src/modules/ai-config/**` imported its neighbours WITH a `.js`
  * suffix — `from '../services/ai-config.service.js'`. `tsc` resolves that (it
  * substitutes the `.ts` extension) and the emitted `dist/` runs, because there
@@ -50,7 +49,6 @@ const SETTINGS_EDIT: RoutePermission = { resource: 'settings', action: 'edit' };
 
 const ADMIN_CONFIG_BASE = 'admin/ai-config';
 const ADMIN_INSTRUCTION_BASE = 'admin/ai-instructions';
-const INTERNAL_BASE = 'internal/ai-config';
 
 /** One row of a controller's route table, as this spec states it. */
 interface RouteContract {
@@ -69,7 +67,7 @@ interface RouteContract {
 // that reads in review like tightening.
 
 describe('AiConfigModule wiring', () => {
-  it('registers all three AI controllers', () => {
+  it('registers both admin AI controllers, and no internal one', () => {
     // Loading this module at all is the regression guard for the `.js`
     // suffixes described above. What it asserts beyond that is cheap and worth
     // having: the per-controller tests below read metadata off imported
@@ -79,7 +77,6 @@ describe('AiConfigModule wiring', () => {
     assert.deepStrictEqual(controllers, [
       AdminAiConfigController,
       AdminAiInstructionController,
-      InternalAiConfigController,
     ]);
   });
 });
@@ -223,45 +220,6 @@ describe('AdminAiInstructionController', () => {
     // this controller can create, rewrite and delete them. An ungated route
     // here is an unauthenticated-in-practice edit of what the bot says.
     assertEveryRouteGuarded(AdminAiInstructionController, []);
-  });
-});
-
-describe('InternalAiConfigController', () => {
-  it('serves the internal reads behind the internal guard, with no RBAC gate', () => {
-    assert.equal(Reflect.getMetadata(PATH_METADATA, InternalAiConfigController), INTERNAL_BASE);
-    // `InternalAdminAuthGuard` ALONE — deliberately. This surface is the
-    // trusted BFF, not an admin session, and `GET internal/ai-config/settings`
-    // returns `AiConfigService.getSettings()`: the settings with the provider
-    // API key DECRYPTED, the value the admin controller is careful to mask
-    // before it can reach a browser. So the guard list is pinned from both
-    // ends. Adding `RbacGuard` here would put a caller with no admin identity
-    // through a permission check, and the pair below pins the other end: with
-    // `RbacGuard` absent, a `@RequirePermission` added to one of these handlers
-    // would be INERT — nothing reads the metadata — while reading, to the next
-    // person, as protection over the one route in this module that hands out a
-    // live secret.
-    assert.deepStrictEqual(Reflect.getMetadata(GUARDS_METADATA, InternalAiConfigController), [
-      InternalAdminAuthGuard,
-    ]);
-    assertRouteHandlers(InternalAiConfigController, ['getPublicInstructions', 'getSettings']);
-
-    const routes: readonly RouteContract[] = [
-      {
-        handler: InternalAiConfigController.prototype.getSettings,
-        method: RequestMethod.GET,
-        path: 'settings',
-      },
-      {
-        handler: InternalAiConfigController.prototype.getPublicInstructions,
-        method: RequestMethod.GET,
-        path: 'instructions',
-      },
-    ];
-    for (const route of routes) {
-      const label = routeLabel(INTERNAL_BASE, route.method, route.path);
-      assertRoute(route.handler, { method: route.method, path: route.path }, label);
-      assertRouteUngated(InternalAiConfigController, route.handler, label);
-    }
   });
 });
 
