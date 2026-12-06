@@ -161,6 +161,8 @@ describe('AiSupportPage instruction order', () => {
     for (const lng of ['ru', 'en'] as const) {
       const apiCard = i18n.getFixedT(lng)('aiSupport.apiCardDesc')
       expect(apiCard).not.toMatch(/reiwa (fetches|забирает)/i)
+      // The internal `ai-config` channel is deleted: the key has no way out.
+      expect(apiCard).toMatch(/never leaves the panel|не покидает панель/)
       expect(i18n.getFixedT(lng)('aiSupport.instrUsageHint')).toMatch(/12[\s,.]?000/)
     }
   })

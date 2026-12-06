@@ -205,7 +205,7 @@ export const en = {
     pageSubtitle: 'The AI assistant answers in support tickets. The provider key lives only here (not in reiwa .env).',
     apiCardTitle: 'API settings',
     apiCardDesc:
-      'OpenAI-compatible provider. The API key is encrypted at rest (AES-256-GCM via REZEIS_CRYPT_KEY) and used only by the panel — the ticket assistant and the sandbox. The cabinet and the bot do not read it, and the cabinet .env does not need it.',
+      'OpenAI-compatible provider. The API key is encrypted at rest (AES-256-GCM via REZEIS_CRYPT_KEY) and used only by the panel — the ticket assistant and the sandbox. The key never leaves the panel: no route hands it to the cabinet or the bot, and the cabinet .env does not need it.',
     baseUrlLabel: 'Base URL',
     apiKeyLabel: 'API Key (encrypted on save)',
     modelLabel: 'Model',

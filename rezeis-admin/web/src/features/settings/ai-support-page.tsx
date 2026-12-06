@@ -335,7 +335,12 @@ export default function AiSupportPage() {
         <Card>
           <CardHeader>
             <CardTitle>{t('aiSupport.apiCardTitle')}</CardTitle>
-            <CardDescription>{t('aiSupport.apiCardDesc')}</CardDescription>
+            <CardDescription>
+              {t('aiSupport.apiCardDesc', {
+                defaultValue:
+                  'OpenAI-совместимый провайдер. API-ключ шифруется в БД (AES-256-GCM, REZEIS_CRYPT_KEY) и используется только панелью — ассистентом в тикетах и песочницей. Ключ не покидает панель: ни один маршрут не отдаёт его кабинету или боту, в .env кабинета он не нужен.',
+              })}
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             {settingsLoading ? (
