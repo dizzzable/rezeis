@@ -7,12 +7,15 @@ import {
   Param,
   Patch,
   Post,
+  Query,
+  Req,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Request } from 'express';
 
 import { CurrentAdmin } from '../../auth/decorators/current-admin.decorator';
 import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
@@ -20,9 +23,11 @@ import { RequirePermission } from '../../rbac/decorators/require-permission.deco
 import { RbacGuard } from '../../rbac/guards/rbac.guard';
 import { RbacService } from '../../rbac/services/rbac.service';
 import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.interface';
+import { extractRequestMetadata } from '../../auth/utils/request-metadata.util';
 import {
   CreateBroadcastDraftDto,
   EditBroadcastDto,
+  ListBroadcastRecipientsQueryDto,
   SendBroadcastDto,
   SendTestBroadcastDto,
   UpdateBroadcastDraftDto,
@@ -30,6 +35,7 @@ import {
 import {
   BroadcastAudiencePreviewInterface,
   BroadcastInterface,
+  BroadcastRecipientPageInterface,
 } from '../interfaces/broadcast.interface';
 import { BroadcastService } from '../services/broadcast.service';
 import { BroadcastDeliveryService } from '../services/broadcast-delivery.service';
@@ -321,6 +327,67 @@ export class AdminBroadcastController {
     const canceledMessages = await this.broadcastQueueService.cancelBroadcast(broadcastId);
 
     return { canceledMessages, message: 'Broadcast canceled' };
+  }
+
+  // ── PAUSE / RESUME (D4) ─────────────────────────────────────────────────
+  //
+  // Pause carries cancel's permission (it stops a send), resume carries
+  // send's (it starts one again). A paused broadcast stays PROCESSING, so
+  // cancel keeps working on it unchanged.
+
+  @Post(':broadcastId/pause')
+  @RequirePermission('broadcasts', 'edit')
+  @ApiOperation({ summary: 'Pause a running broadcast: no new batches; the batch in flight finishes' })
+  public async pauseBroadcast(
+    @Param('broadcastId') broadcastId: string,
+    @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() req: Request,
+  ): Promise<{ pausedAt: string; droppedBatches: number; message: string }> {
+    // The transition first: only the request that wins it touches the queue.
+    const pausedAt = await this.broadcastService.pauseBroadcast(
+      broadcastId,
+      currentAdmin,
+      extractRequestMetadata(req),
+    );
+    // Waiting batches go; their recipients stay PENDING for the resume. A
+    // start job still queued goes too, or it would batch them again.
+    await this.broadcastQueueService.dropPendingStart(broadcastId);
+    const droppedBatches = await this.broadcastQueueService.dropPendingBatches(broadcastId);
+    return { pausedAt: pausedAt.toISOString(), droppedBatches, message: 'Broadcast paused' };
+  }
+
+  @Post(':broadcastId/resume')
+  @RequirePermission('broadcasts', 'run')
+  @ApiOperation({ summary: 'Resume a paused broadcast from the recipients still pending' })
+  public async resumeBroadcast(
+    @Param('broadcastId') broadcastId: string,
+    @CurrentAdmin() currentAdmin: CurrentAdminInterface,
+    @Req() req: Request,
+  ): Promise<{ jobId: string; message: string }> {
+    await this.broadcastService.resumeBroadcast(broadcastId, currentAdmin, extractRequestMetadata(req));
+    // The start job resumes a PROCESSING broadcast from its PENDING rows
+    // (`stageRecipients`) and drops any superseded batch before re-batching,
+    // which is exactly "continue where it stopped".
+    const jobId = await this.broadcastQueueService.enqueueStart({
+      broadcastId,
+      adminId: currentAdmin.id,
+    });
+    return { jobId, message: 'Broadcast resumed' };
+  }
+
+  // ── RECIPIENTS (D4) ─────────────────────────────────────────────────────
+
+  @Get(':broadcastId/recipients')
+  @ApiOperation({ summary: 'One page of recipients with status and the recorded reason' })
+  public async listRecipients(
+    @Param('broadcastId') broadcastId: string,
+    @Query() query: ListBroadcastRecipientsQueryDto,
+  ): Promise<BroadcastRecipientPageInterface> {
+    return this.broadcastService.listRecipients(broadcastId, {
+      ...(query.status !== undefined ? { status: query.status } : {}),
+      page: query.page ?? 1,
+      limit: query.limit ?? 50,
+    });
   }
 
   // ── EDIT (already-sent messages) ────────────────────────────────────────

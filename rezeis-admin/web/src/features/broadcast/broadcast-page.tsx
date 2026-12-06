@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
-import { Plus, Megaphone, Send, XCircle, Trash2, Loader2, RefreshCw, RotateCcw, Upload, FileImage, FileVideo, X, Pencil, Clock, FlaskConical, Users, Undo2 } from 'lucide-react'
+import { Plus, Megaphone, Send, XCircle, Trash2, Loader2, RefreshCw, RotateCcw, Upload, FileImage, FileVideo, X, Pencil, Clock, FlaskConical, Users, Undo2, Pause, Play, ListChecks } from 'lucide-react'
 import { useForm, type FieldErrors, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { toast } from 'sonner'
@@ -46,6 +46,7 @@ import {
   type BroadcastFormValidationMessages,
   type MediaCopy,
 } from './broadcast-form-schema'
+import { BroadcastRecipientsDialog } from './broadcast-recipients-dialog'
 import {
   CONNECT_BUCKETS,
   CONNECT_HELP_BROADCAST_COPY,
@@ -430,6 +431,8 @@ interface BroadcastRow {
   /** Due time of a scheduled send; `null` for an immediate one. */
   readonly scheduledAt: string | null
   readonly createdAt: string
+  /** Set while a PROCESSING broadcast is paused (D4). Absent on an older API. */
+  readonly pausedAt?: string | null
 }
 
 export default function BroadcastPage() {
@@ -466,6 +469,11 @@ export default function BroadcastPage() {
   // when a broadcast has gone out wrong and there is no time to find out that
   // the button was never going to work.
   const canDeleteBroadcasts = useHasPermission('broadcasts', 'delete')
+  // Pause carries cancel's permission, resume carries send's (D4) — the same
+  // as the server.
+  const canPauseBroadcasts = useHasPermission('broadcasts', 'edit')
+  const canResumeBroadcasts = useHasPermission('broadcasts', 'run')
+  const [recipientsId, setRecipientsId] = useState<string | null>(null)
 
   const { data, isLoading, refetch } = useQuery<ReadonlyArray<BroadcastRow>>({
     queryKey: adminQueryKeys.broadcast.all,
@@ -483,6 +491,36 @@ export default function BroadcastPage() {
     },
     onError: (err) =>
       toast.error(getErrorMessage(err, t('broadcastPage.toast.cancelFailed'))),
+  })
+
+  // ── PAUSE / RESUME (D4) ────────────────────────────────────────────────
+  //
+  // Pause stops the worker taking new batches; the batch already in flight
+  // finishes, which is why the toast says so. Resume continues from the
+  // recipients still pending. Cancel keeps working on a paused broadcast.
+  const pauseMutation = useMutation({
+    mutationFn: (id: string) => api.post(`/admin/broadcast/${id}/pause`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: adminQueryKeys.broadcast.all })
+      toast.success(
+        t('broadcastPage.toast.paused', {
+          defaultValue: 'Рассылка на паузе. Партия, которая уже отправляется, будет доставлена до конца.',
+        }),
+      )
+    },
+    onError: (err) =>
+      toast.error(getErrorMessage(err, t('broadcastPage.toast.pauseFailed', { defaultValue: 'Не удалось поставить на паузу' }))),
+  })
+  const resumeMutation = useMutation({
+    mutationFn: (id: string) => api.post(`/admin/broadcast/${id}/resume`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: adminQueryKeys.broadcast.all })
+      toast.success(
+        t('broadcastPage.toast.resumed', { defaultValue: 'Отправка продолжена с тех, кому ещё не отправлено' }),
+      )
+    },
+    onError: (err) =>
+      toast.error(getErrorMessage(err, t('broadcastPage.toast.resumeFailed', { defaultValue: 'Не удалось продолжить отправку' }))),
   })
 
   /**
@@ -628,7 +666,13 @@ export default function BroadcastPage() {
                     <TableCell className="font-mono text-xs">{b.id}</TableCell>
                     <TableCell><Badge variant="outline">{String(t(`broadcastPage.audiences.${b.audience}`, b.audience))}</Badge></TableCell>
                     <TableCell>
-                      <Badge variant={STATUS_VARIANT[b.status] ?? 'secondary'}>{String(t(`broadcastPage.statuses.${b.status}`, b.status))}</Badge>
+                      {b.status === 'PROCESSING' && b.pausedAt ? (
+                        <Badge variant="outline" data-testid="broadcast-paused-badge">
+                          {t('broadcastPage.pausedBadge', { defaultValue: 'На паузе' })}
+                        </Badge>
+                      ) : (
+                        <Badge variant={STATUS_VARIANT[b.status] ?? 'secondary'}>{String(t(`broadcastPage.statuses.${b.status}`, b.status))}</Badge>
+                      )}
                     </TableCell>
                     <TableCell className="tabular-nums text-sm">
                       {/*
@@ -715,6 +759,32 @@ export default function BroadcastPage() {
                             title={t('broadcastPage.editDraft')}
                             onClick={() => setEditDraftId(b.id)}>
                             <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                        {canPauseBroadcasts && b.status === 'PROCESSING' && !b.pausedAt && (
+                          <Button size="icon" variant="ghost" className="h-7 w-7 text-muted-foreground"
+                            aria-label={t('broadcastPage.pauseBroadcast', { defaultValue: 'Поставить на паузу' })}
+                            title={t('broadcastPage.pauseBroadcast', { defaultValue: 'Поставить на паузу' })}
+                            disabled={pauseMutation.isPending}
+                            onClick={() => pauseMutation.mutate(b.id)}>
+                            <Pause className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                        {canResumeBroadcasts && b.status === 'PROCESSING' && !!b.pausedAt && (
+                          <Button size="icon" variant="ghost" className="h-7 w-7 text-muted-foreground"
+                            aria-label={t('broadcastPage.resumeBroadcast', { defaultValue: 'Продолжить отправку' })}
+                            title={t('broadcastPage.resumeBroadcast', { defaultValue: 'Продолжить отправку' })}
+                            disabled={resumeMutation.isPending}
+                            onClick={() => resumeMutation.mutate(b.id)}>
+                            <Play className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                        {!['DRAFT', 'SCHEDULED'].includes(b.status) && (
+                          <Button size="icon" variant="ghost" className="h-7 w-7 text-muted-foreground"
+                            aria-label={t('broadcastPage.showRecipients', { defaultValue: 'Получатели' })}
+                            title={t('broadcastPage.showRecipients', { defaultValue: 'Получатели' })}
+                            onClick={() => setRecipientsId(b.id)}>
+                            <ListChecks className="h-3.5 w-3.5" />
                           </Button>
                         )}
                         {['PROCESSING', 'SCHEDULED'].includes(b.status) && (
@@ -841,6 +911,8 @@ export default function BroadcastPage() {
           )}
         </CardContent>
       </Card>
+
+      <BroadcastRecipientsDialog broadcastId={recipientsId} onClose={() => setRecipientsId(null)} />
 
       {/* Create Dialog */}
       <Dialog open={createOpen} onOpenChange={(open) => (open ? setShowCreate(true) : closeCreate())}>

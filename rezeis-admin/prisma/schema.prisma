@@ -3017,6 +3017,9 @@ model Broadcast {
   channelChatId    String?           @map("channel_chat_id")
   channelMessageId BigInt?           @map("channel_message_id") @db.BigInt
   startedAt        DateTime?         @map("started_at") @db.Timestamptz(3)
+  /// Set while an operator has paused a PROCESSING broadcast (D4): the worker
+  /// takes no new batch, the reconciler leaves it alone, resume clears it.
+  pausedAt         DateTime?         @map("paused_at") @db.Timestamptz(3)
   completedAt      DateTime?         @map("completed_at") @db.Timestamptz(3)
   createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)

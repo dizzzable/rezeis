@@ -50,7 +50,10 @@ describe('AdminBroadcastController', () => {
       'editBroadcast',
       'getBroadcast',
       'listDrafts',
+      'listRecipients',
+      'pauseBroadcast',
       'previewAudience',
+      'resumeBroadcast',
       'retryFailed',
       'sendBroadcast',
       'sendTestBroadcast',
@@ -97,6 +100,22 @@ describe('AdminBroadcastController', () => {
       AdminBroadcastController.prototype.cancelBroadcast,
       { method: RequestMethod.POST, path: ':broadcastId/cancel' },
       'POST admin/broadcast/:broadcastId/cancel (cancel in-flight delivery)',
+    );
+    // D4: pause / resume of a running broadcast and its recipients view.
+    assertRoute(
+      AdminBroadcastController.prototype.pauseBroadcast,
+      { method: RequestMethod.POST, path: ':broadcastId/pause' },
+      'POST admin/broadcast/:broadcastId/pause (stop taking new batches)',
+    );
+    assertRoute(
+      AdminBroadcastController.prototype.resumeBroadcast,
+      { method: RequestMethod.POST, path: ':broadcastId/resume' },
+      'POST admin/broadcast/:broadcastId/resume (continue from pending)',
+    );
+    assertRoute(
+      AdminBroadcastController.prototype.listRecipients,
+      { method: RequestMethod.GET, path: ':broadcastId/recipients' },
+      'GET admin/broadcast/:broadcastId/recipients (who got it and why not)',
     );
     assertRoute(
       AdminBroadcastController.prototype.editBroadcast,

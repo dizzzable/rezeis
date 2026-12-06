@@ -110,6 +110,8 @@ describe('BroadcastService', () => {
       {
         id: 'broadcast-1',
         status: BroadcastStatus.PROCESSING,
+        // D4: not paused.
+        pausedAt: null,
         audience: BroadcastAudience.ACTIVE_SUBSCRIBERS,
         audiencePlanId: 'plan-1',
         audienceFilter: null,

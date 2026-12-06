@@ -32,6 +32,7 @@ import type {
   ConnectSignalState,
 } from '../../connect-signal/services/connect-signal-health.service';
 import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.interface';
+import type { RequestMetadataInterface } from '../../auth/interfaces/request-metadata.interface';
 import { normalizeCode } from '../../promocodes/utils/code-normalizer.util';
 import {
   BROADCAST_BLOCKED_REASON,
@@ -52,6 +53,7 @@ import {
   BroadcastConnectRefusal,
   BroadcastInterface,
   BroadcastPayloadInterface,
+  BroadcastRecipientPageInterface,
 } from '../interfaces/broadcast.interface';
 import {
   BroadcastPromoStatus,
@@ -482,7 +484,145 @@ export class BroadcastService {
   public async updateStatus(broadcastId: string, status: BroadcastStatus): Promise<void> {
     await this.prismaService.broadcast.update({
       where: { id: broadcastId },
-      data: { status },
+      // Leaving PROCESSING ends a pause too (D4): a cancelled broadcast that
+      // was paused must not read as "paused" for ever.
+      data: { status, ...(status !== BroadcastStatus.PROCESSING ? { pausedAt: null } : {}) },
+    });
+  }
+
+  // ── PAUSE / RESUME (D4) ───────────────────────────────────────────────────
+  //
+  // Both transitions are ONE conditional UPDATE: the row moves only from the
+  // state the button was drawn for, so two operators pressing at once, or a
+  // pause racing the finaliser, change it at most once — the loser is told so
+  // instead of being answered with a success that did nothing. The queue side
+  // (dropping the waiting batches, enqueueing the resume) is the caller's,
+  // after the transition is won.
+
+  /**
+   * Pause a running broadcast: `pausedAt` set, only from PROCESSING and not
+   * already paused. Answers the moment it was paused.
+   */
+  public async pauseBroadcast(
+    broadcastId: string,
+    actor: CurrentAdminInterface,
+    requestMetadata: RequestMetadataInterface,
+  ): Promise<Date> {
+    const pausedAt = new Date();
+    const { count } = await this.prismaService.broadcast.updateMany({
+      where: { id: broadcastId, status: BroadcastStatus.PROCESSING, pausedAt: null },
+      data: { pausedAt },
+    });
+    if (count === 0) {
+      await this.assertExists(broadcastId);
+      throw new BadRequestException('Only a running broadcast that is not paused can be paused');
+    }
+    await this.audit(actor, requestMetadata, 'broadcast.paused', { broadcastId });
+    return pausedAt;
+  }
+
+  /** Resume a paused broadcast: `pausedAt` cleared, only from a pause of a PROCESSING one. */
+  public async resumeBroadcast(
+    broadcastId: string,
+    actor: CurrentAdminInterface,
+    requestMetadata: RequestMetadataInterface,
+  ): Promise<void> {
+    const { count } = await this.prismaService.broadcast.updateMany({
+      where: { id: broadcastId, status: BroadcastStatus.PROCESSING, pausedAt: { not: null } },
+      data: { pausedAt: null },
+    });
+    if (count === 0) {
+      await this.assertExists(broadcastId);
+      throw new BadRequestException('Only a paused broadcast can be resumed');
+    }
+    await this.audit(actor, requestMetadata, 'broadcast.resumed', { broadcastId });
+  }
+
+  /**
+   * One page of a broadcast's recipients with their outcome and the reason
+   * recorded for it (D4). `errorMessage` is what the delivery path wrote —
+   * the only place "who did not get it and why" existed, and no screen read it.
+   */
+  public async listRecipients(
+    broadcastId: string,
+    query: { readonly status?: BroadcastMessageStatus; readonly page: number; readonly limit: number },
+  ): Promise<BroadcastRecipientPageInterface> {
+    await this.assertExists(broadcastId);
+    const where: Prisma.BroadcastMessageWhereInput = {
+      broadcastId,
+      ...(query.status !== undefined ? { status: query.status } : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.prismaService.broadcastMessage.findMany({
+        where,
+        select: {
+          id: true,
+          userId: true,
+          status: true,
+          errorMessage: true,
+          sentAt: true,
+          telegramMessageId: true,
+        },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
+      this.prismaService.broadcastMessage.count({ where }),
+    ]);
+    // `BroadcastMessage` carries a user id and no relation, so the names come
+    // in one lookup for the page rather than one per row.
+    const users =
+      rows.length === 0
+        ? []
+        : await this.prismaService.user.findMany({
+            where: { id: { in: [...new Set(rows.map((row) => row.userId))] } },
+            select: { id: true, name: true, username: true, telegramId: true },
+          });
+    const byId = new Map(users.map((user) => [user.id, user]));
+    return {
+      items: rows.map((row) => {
+        const user = byId.get(row.userId);
+        return {
+          id: row.id,
+          userId: row.userId,
+          name: user?.name ? user.name : null,
+          username: user?.username ?? null,
+          telegramId: user?.telegramId != null ? user.telegramId.toString() : null,
+          status: row.status,
+          errorMessage: row.errorMessage,
+          sentAt: row.sentAt?.toISOString() ?? null,
+          inTelegram: row.telegramMessageId !== null,
+        };
+      }),
+      total,
+      page: query.page,
+      limit: query.limit,
+    };
+  }
+
+  private async assertExists(broadcastId: string): Promise<void> {
+    const found = await this.prismaService.broadcast.findUnique({
+      where: { id: broadcastId },
+      select: { id: true },
+    });
+    if (found === null) throw new NotFoundException('Broadcast not found');
+  }
+
+  /** One admin audit row, shaped like every other admin action's. */
+  private async audit(
+    actor: CurrentAdminInterface,
+    requestMetadata: RequestMetadataInterface,
+    action: string,
+    metadata: Record<string, unknown>,
+  ): Promise<void> {
+    await this.prismaService.adminAuditLog.create({
+      data: {
+        action,
+        ipAddress: requestMetadata.remoteAddress,
+        userAgent: requestMetadata.userAgent,
+        metadata: { requestId: requestMetadata.requestId, ...metadata } as Prisma.InputJsonObject,
+        adminUser: { connect: { id: actor.id } },
+      },
     });
   }
 
@@ -1094,6 +1234,8 @@ function mapBroadcast(
   return {
     id: record.id,
     status: record.status,
+    // Absent on a row read before the column existed (hand-built in tests).
+    pausedAt: record.pausedAt?.toISOString() ?? null,
     audience: record.audience,
     audiencePlanId: record.audiencePlanId,
     audienceFilter: normalizeAudienceFilter(record.audienceFilter),

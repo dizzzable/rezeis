@@ -617,10 +617,18 @@ export class BroadcastDeliveryService {
         audiencePlanId: true,
         payload: true,
         promoCode: true,
+        pausedAt: true,
       },
     });
     if (broadcast === null) {
       this.logger.warn(`Broadcast ${broadcastId} not found`);
+      return [];
+    }
+    // A start job that fires while the broadcast is paused (D4) — a revival,
+    // or a resume pressed and paused again before the job ran — stages and
+    // batches nothing. The resume enqueues a start job of its own.
+    if (broadcast.status === BroadcastStatus.PROCESSING && broadcast.pausedAt != null) {
+      this.logger.log(`Broadcast ${broadcastId} is paused — start job stands down`);
       return [];
     }
     if (broadcast.status !== BroadcastStatus.DRAFT && broadcast.status !== BroadcastStatus.SCHEDULED) {
@@ -1027,9 +1035,22 @@ export class BroadcastDeliveryService {
 
     const broadcast = await this.prismaService.broadcast.findUnique({
       where: { id: broadcastId },
-      select: { id: true, status: true, payload: true, promoCode: true },
+      select: { id: true, status: true, payload: true, promoCode: true, pausedAt: true },
     });
     if (!broadcast) return { sent: 0, failed: 0, unresolved: 0, emailAttempted: 0, emailSent: 0 };
+
+    // ── PAUSED: TAKE NOTHING NEW (D4) ─────────────────────────────────────
+    //
+    // Pausing drops the waiting batch jobs, but a job can be promoted to
+    // active between that scan and the remove. It lands here and stands down
+    // without touching a row: its recipients stay PENDING, and the resume's
+    // start job hands every PENDING recipient to fresh batches. A batch that
+    // was already past this line when the pause landed finishes — the operator
+    // was told so.
+    if (broadcast.pausedAt != null && broadcast.status === BroadcastStatus.PROCESSING) {
+      this.logger.log(`Broadcast ${broadcastId} is paused — batch of ${messageIds.length} left for the resume`);
+      return { sent: 0, failed: 0, unresolved: 0, emailAttempted: 0, emailSent: 0 };
+    }
 
     // If broadcast was canceled mid-flight, skip remaining
     if (broadcast.status === BroadcastStatus.CANCELED) {

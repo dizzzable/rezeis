@@ -247,6 +247,26 @@ export class SendTestBroadcastDto {
   public telegramId?: string;
 }
 
+/** «Получатели» (D4): one page, optionally one status. */
+export class ListBroadcastRecipientsQueryDto {
+  @IsOptional()
+  @IsIn(['PENDING', 'SENT', 'FAILED', 'CANCELED'])
+  public status?: 'PENDING' | 'SENT' | 'FAILED' | 'CANCELED';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  public page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  public limit?: number;
+}
+
 export class EditBroadcastDto {
   @IsString()
   @MaxLength(4096)
