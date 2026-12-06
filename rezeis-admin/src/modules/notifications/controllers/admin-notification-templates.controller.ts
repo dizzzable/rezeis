@@ -18,9 +18,16 @@ import { RequirePermission } from '../../rbac/decorators/require-permission.deco
 import { RbacGuard } from '../../rbac/guards/rbac.guard';
 import {
   CreateNotificationTemplateDto,
+  PreviewNotificationTemplateDto,
+  SendNotificationTemplateTestDto,
   UpdateNotificationTemplateDto,
 } from '../dto/notification-template.dto';
 import { NotificationTemplatesService } from '../services/notification-templates.service';
+import {
+  type TemplatePreviewDraft,
+  type TemplatePreviewResult,
+  UserNotificationsService,
+} from '../services/user-notifications.service';
 
 /**
  * AdminNotificationTemplatesController
@@ -39,6 +46,7 @@ import { NotificationTemplatesService } from '../services/notification-templates
 export class AdminNotificationTemplatesController {
   public constructor(
     private readonly notificationTemplatesService: NotificationTemplatesService,
+    private readonly userNotifications: UserNotificationsService,
   ) {}
 
   @Get()
@@ -69,6 +77,33 @@ export class AdminNotificationTemplatesController {
   @ApiOperation({ summary: 'Insert any default templates that are not present yet' })
   public seed(): Promise<{ readonly created: number; readonly skipped: number }> {
     return this.notificationTemplatesService.seedDefaults({ emitEvent: true });
+  }
+
+  // ── PREVIEW / «ОТПРАВИТЬ СЕБЕ» (D2) ────────────────────────────────────
+
+  @Post(':id/preview')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Render a template with sample values (the editor text may be unsaved)' })
+  public preview(
+    @Param('id') id: string,
+    @Body() body: PreviewNotificationTemplateDto,
+  ): Promise<TemplatePreviewResult> {
+    return this.userNotifications.previewTemplate(id, body.locale ?? 'ru', draftOf(body));
+  }
+
+  @Post(':id/send-test')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('notifications', 'edit')
+  @ApiOperation({ summary: 'Send the sample-rendered template to a Telegram id (or the bot developer)' })
+  public sendTest(
+    @Param('id') id: string,
+    @Body() body: SendNotificationTemplateTestDto,
+  ): Promise<{ readonly ok: boolean; readonly reason?: string; readonly addressed: boolean }> {
+    return this.userNotifications.sendTemplateTest(id, {
+      ...(body.telegramId !== undefined ? { telegramId: body.telegramId } : {}),
+      locale: body.locale ?? 'ru',
+      draft: draftOf(body),
+    });
   }
 
   @Post(':id/restore-default')
@@ -105,4 +140,14 @@ export class AdminNotificationTemplatesController {
   public async delete(@Param('id') id: string): Promise<void> {
     await this.notificationTemplatesService.delete(id);
   }
+}
+
+/** The editor's unsaved text, only the keys it sent. */
+function draftOf(body: PreviewNotificationTemplateDto): TemplatePreviewDraft {
+  return {
+    ...(body.title !== undefined ? { title: body.title } : {}),
+    ...(body.body !== undefined ? { body: body.body } : {}),
+    ...(body.titleEn !== undefined ? { titleEn: body.titleEn } : {}),
+    ...(body.bodyEn !== undefined ? { bodyEn: body.bodyEn } : {}),
+  };
 }

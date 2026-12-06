@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigType } from '@nestjs/config';
 import { ModuleRef } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
@@ -37,6 +37,8 @@ import {
   resolveTemplateLocale,
   type NotificationLocale,
 } from '../utils/notification-template-locale.util';
+import { buildTemplateSamplePayload, sampleUserName } from '../utils/notification-template-sample.util';
+import { isRelayDelivered } from '../reiwa-relay.policy';
 import { readPlatformBranding } from '../../settings/utils/platform-branding.util';
 import {
   buildAddOnFacts,
@@ -1945,6 +1947,85 @@ export class UserNotificationsService {
     }
   }
 
+  // ── TEMPLATE PREVIEW AND «ОТПРАВИТЬ СЕБЕ» (D2) ────────────────────────────
+  // Types: `TemplatePreviewDraft`, `TemplatePreviewResult` at the end of the file.
+
+  /**
+   * One template rendered with sample values, through the renderer delivery
+   * uses — the Telegram HTML, the plain copy the cabinet feed shows, and the
+   * buttons as the bot would draw them. `draft` lets the editor preview text
+   * it has not saved yet; absent fields fall back to the stored template.
+   */
+  public async previewTemplate(
+    templateId: string,
+    locale: NotificationLocale,
+    draft: TemplatePreviewDraft = {},
+  ): Promise<TemplatePreviewResult> {
+    const stored = await this.prismaService.notificationTemplate.findUnique({ where: { id: templateId } });
+    if (stored === null) throw new NotFoundException('Template not found');
+    const template = {
+      title: draft.title ?? stored.title,
+      body: draft.body ?? stored.body,
+      titleEn: draft.titleEn !== undefined ? draft.titleEn : stored.titleEn,
+      bodyEn: draft.bodyEn !== undefined ? draft.bodyEn : stored.bodyEn,
+    };
+    const payload = buildTemplateSamplePayload(
+      [template.title, template.body, template.titleEn, template.bodyEn],
+      locale,
+    );
+    const rendered = await this.renderFromTemplate(template, payload, sampleUserName(locale), locale);
+    return {
+      type: stored.type,
+      locale,
+      title: rendered.title,
+      body: rendered.body,
+      html: rendered.html,
+      buttons: resolveTemplateButtons({ buttons: stored.buttons ?? null }, locale),
+    };
+  }
+
+  /**
+   * «Отправить себе»: the preview, delivered as a real Telegram message.
+   *
+   * The broadcast test send's two routes, unchanged: an explicit Telegram id
+   * goes through `notifyUser` to that chat, and no id goes to the bot
+   * developer through `reiwa.dev.notify`. The panel keeps no Telegram id for
+   * an admin, so "yourself" is the id the operator gives. `ok` is what the
+   * relay proved, exactly like the broadcast test: a confirmed message id for
+   * a chat, `isRelayDelivered` for the developer relay.
+   */
+  public async sendTemplateTest(
+    templateId: string,
+    input: { readonly telegramId?: string; readonly locale: NotificationLocale; readonly draft?: TemplatePreviewDraft },
+  ): Promise<{ readonly ok: boolean; readonly reason?: string; readonly addressed: boolean }> {
+    const preview = await this.previewTemplate(templateId, input.locale, input.draft ?? {});
+    const telegramId = input.telegramId?.trim() ?? '';
+    if (!this.botNotifier.isEnabled) return { ok: false, reason: 'relay-disabled', addressed: telegramId.length > 0 };
+    if (telegramId.length > 0) {
+      const outcome = await this.botNotifier.notifyUser({
+        // A fresh id per press: the bot deduplicates by event id, and a second
+        // test of an edited template must not be swallowed as a repeat.
+        eventId: `template-test:${templateId}:${telegramId}:${Date.now()}`,
+        telegramId,
+        text: preview.html,
+        parseMode: 'HTML',
+        ...(preview.buttons.length > 0 ? { buttons: preview.buttons } : {}),
+      });
+      return outcome.status === 'confirmed'
+        ? { ok: true, addressed: true }
+        : { ok: false, reason: `relay-${outcome.status}`, addressed: true };
+    }
+    const outcome = await this.botNotifier.deliverRelayEvent('reiwa.dev.notify', {
+      text: preview.html,
+      parseMode: 'HTML',
+      preview: true,
+      ...(preview.buttons.length > 0 ? { buttons: preview.buttons } : {}),
+    });
+    return isRelayDelivered('reiwa.dev.notify', outcome)
+      ? { ok: true, addressed: false }
+      : { ok: false, reason: `relay-${outcome.status}`, addressed: false };
+  }
+
   private async renderFromTemplate(
     template: {
       readonly title: string;
@@ -2643,4 +2724,24 @@ function resolveNotificationPushUrl(type: string, payload?: unknown): string {
  */
 function cabinetLocalizesItself(type: string): boolean {
   return type.toLowerCase().includes('expir');
+}
+
+/** Unsaved editor text a preview may use instead of the stored template (D2). */
+export interface TemplatePreviewDraft {
+  readonly title?: string;
+  readonly body?: string;
+  readonly titleEn?: string | null;
+  readonly bodyEn?: string | null;
+}
+
+/** A template rendered with sample values (D2). */
+export interface TemplatePreviewResult {
+  readonly type: string;
+  readonly locale: NotificationLocale;
+  /** Plain title and body — what the cabinet feed and web-push show. */
+  readonly title: string;
+  readonly body: string;
+  /** The Telegram HTML message. */
+  readonly html: string;
+  readonly buttons: readonly NotifyButton[];
 }

@@ -142,3 +142,46 @@ export class UpdateNotificationTemplateDto {
   @IsBoolean()
   public readonly isActive?: boolean;
 }
+
+/**
+ * Preview of a template with sample values (D2). The text fields are the
+ * editor's unsaved copy; absent ones fall back to the stored template.
+ */
+export class PreviewNotificationTemplateDto {
+  @IsOptional()
+  @IsIn(['ru', 'en'])
+  public readonly locale?: 'ru' | 'en';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  public readonly title?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(8_000)
+  public readonly body?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  public readonly titleEn?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(8_000)
+  public readonly bodyEn?: string | null;
+}
+
+/**
+ * «Отправить себе» (D2): the preview as a Telegram message. `telegramId` is
+ * the operator's own chat — the panel keeps no Telegram id for an admin —
+ * and without it the message goes to the bot developer, as the broadcast
+ * test does.
+ */
+export class SendNotificationTemplateTestDto extends PreviewNotificationTemplateDto {
+  @IsOptional()
+  @IsString()
+  @Matches(/^-?\d{1,20}$/, { message: 'telegramId must be a numeric Telegram id' })
+  public readonly telegramId?: string;
+}

@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   Bell,
   Edit2,
+  Eye,
   FileText,
   Filter,
   Hash,
@@ -70,6 +71,7 @@ import { ConnectHelpCard } from './connect-help-card'
 import { WinbackCleanupWarning } from './winback-cleanup-warning'
 import { isUserNotificationOn } from '@/lib/winback-cleanup'
 import { NOTIFICATION_TEMPLATES_ANCHOR } from './connect-help-view'
+import { TemplatePreviewDialog, type TemplatePreviewDraft } from './template-preview-dialog'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -440,6 +442,10 @@ function UserNotificationsTab() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [editTemplate, setEditTemplate] = useState<NotificationTemplate | null>(null)
+  // D2: the preview dialog — of a stored template from the list, or of the
+  // edit dialog's unsaved text (`previewDraft`).
+  const [previewTarget, setPreviewTarget] = useState<NotificationTemplate | null>(null)
+  const [previewDraft, setPreviewDraft] = useState<TemplatePreviewDraft | undefined>(undefined)
   const [editTitle, setEditTitle] = useState('')
   const [editBody, setEditBody] = useState('')
   // The same two fields in English and the active flag. The panel replaces the
@@ -659,6 +665,17 @@ function UserNotificationsTab() {
                     <Button
                       variant="ghost"
                       size="sm"
+                      onClick={() => {
+                        setPreviewDraft(undefined)
+                        setPreviewTarget(tpl)
+                      }}
+                    >
+                      <Eye className="h-3.5 w-3.5 mr-1" />{' '}
+                      {t('notificationsPage.templates.previewButton', { defaultValue: 'Предпросмотр' })}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       disabled={restoreDefaultMutation.isPending}
                       onClick={() => {
                         if (!window.confirm(t('notificationsPage.templates.restoreConfirm'))) return
@@ -685,6 +702,15 @@ function UserNotificationsTab() {
           )}
         </CardContent>
       </Card>
+
+      <TemplatePreviewDialog
+        template={previewTarget}
+        draft={previewDraft}
+        onClose={() => {
+          setPreviewTarget(null)
+          setPreviewDraft(undefined)
+        }}
+      />
 
       {/* Edit template dialog */}
       <Dialog open={!!editTemplate} onOpenChange={(v) => !v && setEditTemplate(null)}>
@@ -791,6 +817,19 @@ function UserNotificationsTab() {
             </p>
           </div>
           <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                if (!editTemplate) return
+                // The text being edited, saved or not: what the operator is
+                // about to save is what they want to see.
+                setPreviewDraft({ title: editTitle, body: editBody, titleEn: editTitleEn, bodyEn: editBodyEn })
+                setPreviewTarget(editTemplate)
+              }}
+            >
+              <Eye className="h-4 w-4 mr-2" />
+              {t('notificationsPage.templates.previewButton', { defaultValue: 'Предпросмотр' })}
+            </Button>
             <Button variant="outline" onClick={() => setEditTemplate(null)}>{t('notificationsPage.templates.cancel')}</Button>
             <Button
               onClick={() => editTemplate && updateTemplateMutation.mutate({
