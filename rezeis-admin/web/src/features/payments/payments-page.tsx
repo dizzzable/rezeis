@@ -30,6 +30,7 @@ import { DelayGrantBadge } from './delay-grant'
 import { WithheldBadge } from './withheld-conversion'
 import {
   GATEWAY_LABELS,
+  OPERATOR_GRANT_GATEWAY,
   PARTNER_BALANCE_GATEWAY,
   formatPaymentAmount,
   gatewayLabel,
@@ -100,7 +101,11 @@ const SEARCH_DEBOUNCE_MS = 350
  * eighteen: a WATA, AuraPay, RollyPay, SeverPay, Lava.top or partner-balance
  * payment could not be filtered to at all.
  */
-const GATEWAY_FILTER_VALUES: readonly string[] = [...Object.keys(GATEWAY_LABELS), PARTNER_BALANCE_GATEWAY]
+const GATEWAY_FILTER_VALUES: readonly string[] = [
+  ...Object.keys(GATEWAY_LABELS),
+  PARTNER_BALANCE_GATEWAY,
+  OPERATOR_GRANT_GATEWAY,
+]
 
 /** Characters an id keeps in a table cell; the rest is behind its reveal. */
 const ID_CELL_LENGTH = 14

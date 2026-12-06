@@ -1201,6 +1201,15 @@ export class UpdateBrandingSettingsDto {
   @IsBrandingImageUrl()
   public adminPwaIconUrl?: string | null;
 
+  /** The panel's own logo; `null` or empty returns the built-in Rezeis mark. */
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @ValidateIf((_, value: unknown) => typeof value === 'string' && value.length > 0)
+  @IsString()
+  @MaxLength(524288)
+  @IsBrandingImageUrl()
+  public adminLogoUrl?: string | null;
+
   /**
    * The admin panel's own name. `null` or an empty string clears it, which
    * returns the panel to its built-in name — hence no `@MinLength`, unlike

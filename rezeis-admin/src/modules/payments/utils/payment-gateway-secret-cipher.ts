@@ -112,6 +112,8 @@ export const GATEWAY_SECRET_SETTING_KEYS: Readonly<
   // exhaustive over the enum and a newly added gateway fails the build until
   // someone has decided which of its fields are secret.
   [PaymentGatewayType.PARTNER_BALANCE]: [],
+  // An operator's grant: no gateway row, no settings, nothing secret.
+  [PaymentGatewayType.OPERATOR_GRANT]: [],
 } as const;
 
 export function isSecretSettingKey(gatewayType: PaymentGatewayType, key: string): boolean {

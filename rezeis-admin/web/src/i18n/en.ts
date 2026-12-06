@@ -1847,7 +1847,7 @@ export const en = {
         'Plan used when granting/extending the trial. Lists active plans (Trial availability first).',
       audience: 'Who the quest is shown to. E.g. "Link email" — only users without a linked email.',
       repeat:
-        'Once — completed a single time. Repeatable — can be completed again after a cooldown.',
+        'Once — completed a single time. Repeatable — can be completed again once the cooldown after the reward was claimed is over; each completion is rewarded once. Repeats only invitations (friends are counted again from the start of each round), channel subscriptions and partner tasks; linking Telegram or email and installing the app happen once and stay single.',
       maxCompletions:
         'Maximum successful completions across all users (activity budget). Empty — no limit.',
       icon: 'The quest icon in the cabinet. Pick a preset or upload your own SVG (e.g. an advertiser logo).',
@@ -4625,6 +4625,7 @@ export const en = {
     },
     gateways: {
       PARTNER_BALANCE: 'Partner balance',
+      OPERATOR_GRANT: 'Operator grant',
     },
     webhooks: {
       gateway: 'Gateway',
@@ -6823,6 +6824,7 @@ export const en = {
         show: 'Show',
         hide: 'Hide',
       },
+      openPayment: 'Open payment',
     },
     loginAttempts: {
       title: 'Sign-in attempts',
@@ -6894,7 +6896,7 @@ export const en = {
     panelNameHint: 'Shown in the header and the browser tab title.',
     logoUrl: 'Logo URL',
     logoUrlPlaceholder: 'https://example.com/logo.png',
-    logoUrlHint: 'Image URL displayed in the sidebar. Leave empty for the default icon.',
+    logoUrlHint: 'Image URL displayed in the panel sidebar. Leave empty for the Rezeis mark. The cabinet logo is set separately.',
     pwaIcon: {
       title: 'App icon (PWA)',
       hint: 'Icon shown when installing the admin panel to the home screen (Android/iOS). Separate from the Reiwa cabinet icon.',

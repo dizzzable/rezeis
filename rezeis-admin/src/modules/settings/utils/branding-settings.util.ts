@@ -138,6 +138,21 @@ function readAdminPanelName(record: Record<string, unknown>): string | null {
   return inherited === DEFAULT_BRANDING.brandName ? null : inherited;
 }
 
+/**
+ * The branding the CABINET receives: everything but the panel's own logo.
+ *
+ * `adminLogoUrl` belongs to the panel's brand, not the cabinet's, so it is
+ * left out of every internal payload rather than sent and ignored — a cabinet
+ * that never sees the field cannot start using it, and changing the panel's
+ * logo does not move the public-config version the cabinet caches by.
+ */
+export type CabinetBrandingInterface = Omit<BrandingSettingsInterface, 'adminLogoUrl'>;
+
+export function toCabinetBranding(branding: BrandingSettingsInterface): CabinetBrandingInterface {
+  const { adminLogoUrl: _panelOnly, ...cabinet } = branding;
+  return cabinet;
+}
+
 export function readBrandingSettings(value: unknown): BrandingSettingsInterface {
   const record = readRecord(value);
   return {
@@ -152,6 +167,7 @@ export function readBrandingSettings(value: unknown): BrandingSettingsInterface 
     pwaIconUrl: readNullableImageUrl(record, 'pwaIconUrl'),
     brandLogo: readBrandLogo(record),
     adminPwaIconUrl: readNullableImageUrl(record, 'adminPwaIconUrl'),
+    adminLogoUrl: readNullableImageUrl(record, 'adminLogoUrl'),
     adminPanelName: readAdminPanelName(record),
     primary: readHex(record, 'primary', DEFAULT_BRANDING.primary),
     primaryFg: readHex(record, 'primaryFg', DEFAULT_BRANDING.primaryFg),

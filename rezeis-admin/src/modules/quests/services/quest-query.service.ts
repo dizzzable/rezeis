@@ -13,6 +13,7 @@ import {
   withinWindow,
 } from './quest-progress.service';
 import { resolveQuestPartnerConfig } from '../utils/quest-partner-config.util';
+import { isRepeatableQuest, readCurrentCycle } from './quest-cycle';
 
 interface CabinetUser {
   readonly points: number;
@@ -72,8 +73,13 @@ export class QuestQueryService {
       if (!withinWindow(quest)) continue;
       if (budgetExhausted(quest)) continue;
 
-      let completion = byQuest.get(quest.id) ?? null;
-      // Already rewarded — hide.
+      // A one-shot quest's one row is the batch read above. A repeatable one
+      // shows its CURRENT cycle (`quest-cycle.ts`) — which, once the cooldown
+      // after the last claim is over, has no row yet and is offered afresh.
+      let completion: Pick<QuestCompletion, 'status' | 'progress'> | null = isRepeatableQuest(quest)
+        ? (await readCurrentCycle(this.prismaService, quest, userId)).completion
+        : (byQuest.get(quest.id) ?? null);
+      // Already rewarded — hide (a repeatable one until its cooldown is over).
       if (completion?.status === QuestCompletionStatus.CLAIMED) continue;
 
       if (completion === null) {

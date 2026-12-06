@@ -12,6 +12,7 @@ import {
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { buildUserReferenceWhere } from '../../internal-user/utils/user-reference.util';
+import { readCurrentCycle } from './quest-cycle';
 import { QuestProgressService, withinWindow } from './quest-progress.service';
 import { resolveQuestChannelConfig } from '../utils/quest-channel-config.util';
 
@@ -94,12 +95,10 @@ export class QuestChannelService {
     readonly questId: string;
   }): Promise<{ readonly state: QuestChannelState }> {
     const { quest, userId } = await this.resolveEligible(input);
-    const existing = await this.prismaService.questCompletion.findUnique({
-      where: {
-        questId_userId_periodKey: { questId: quest.id, userId, periodKey: '' },
-      },
-      select: { id: true, status: true },
-    });
+    // The current cycle (`quest-cycle.ts`): a repeatable channel quest is
+    // verified afresh once the cooldown after the last claim is over.
+    const cycle = await readCurrentCycle(this.prismaService, quest, userId);
+    const existing = cycle.completion;
 
     if (existing?.status === QuestCompletionStatus.CLAIMED) {
       return { state: 'CLAIMED' };
@@ -112,6 +111,7 @@ export class QuestChannelService {
           data: {
             questId: quest.id,
             userId,
+            periodKey: cycle.periodKey,
             status: QuestCompletionStatus.COMPLETED,
             progress: 1,
             verifiedAt: now,
@@ -152,12 +152,7 @@ export class QuestChannelService {
     readonly isMember: boolean;
   }): Promise<{ readonly state: QuestChannelState }> {
     const { quest, userId } = await this.resolveEligible(input);
-    const existing = await this.prismaService.questCompletion.findUnique({
-      where: {
-        questId_userId_periodKey: { questId: quest.id, userId, periodKey: '' },
-      },
-      select: { id: true, status: true, verifiedAt: true },
-    });
+    const existing = (await readCurrentCycle(this.prismaService, quest, userId)).completion;
 
     if (existing === null) return { state: 'IN_PROGRESS' };
     if (existing.status === QuestCompletionStatus.CLAIMED) return { state: 'CLAIMED' };

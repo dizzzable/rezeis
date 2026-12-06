@@ -29,7 +29,7 @@ describe('useAdminBranding', () => {
         branding: {
           brandName: 'Winger VPN',
           adminPanelName: 'Node Access',
-          logoUrl: LOGO,
+          adminLogoUrl: LOGO,
           adminPwaIconUrl: '/uploads/branding/icon.webp',
         },
       },
@@ -51,7 +51,7 @@ describe('useAdminBranding', () => {
   it('is Rezeis until the panel is given a name of its own, whatever the cabinet is called', async () => {
     for (const cabinetBrand of ['Reiwa', 'Winger VPN']) {
       vi.mocked(api.get).mockResolvedValue({
-        data: { branding: { brandName: cabinetBrand, adminPanelName: null, logoUrl: LOGO } },
+        data: { branding: { brandName: cabinetBrand, adminPanelName: null, adminLogoUrl: LOGO } },
       })
 
       const view = renderWithProviders(<Probe />, { withRouter: false })
@@ -63,9 +63,31 @@ describe('useAdminBranding', () => {
     }
   })
 
+  /**
+   * `branding.logoUrl` is the cabinet's logo. The panel used to show it — and
+   * its «Кастомизация» tab wrote it — so the two brands shared one picture.
+   */
+  it('shows the Rezeis mark, not the cabinet logo, until the panel has a logo of its own', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: {
+        branding: {
+          adminPanelName: 'Node Access',
+          logoUrl: '/uploads/branding/cabinet.webp',
+          adminLogoUrl: null,
+        },
+      },
+    })
+
+    renderWithProviders(<Probe />, { withRouter: false })
+
+    const output = await screen.findByText(/Node Access/)
+    expect(output).toHaveTextContent('"logoUrl":null')
+    expect(output).not.toHaveTextContent('cabinet.webp')
+  })
+
   it('treats a blank panel name as no name', async () => {
     vi.mocked(api.get).mockResolvedValue({
-      data: { branding: { brandName: 'Winger VPN', adminPanelName: '   ', logoUrl: LOGO } },
+      data: { branding: { brandName: 'Winger VPN', adminPanelName: '   ', adminLogoUrl: LOGO } },
     })
 
     renderWithProviders(<Probe />, { withRouter: false })

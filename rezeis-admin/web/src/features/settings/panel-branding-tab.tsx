@@ -6,7 +6,9 @@
  *   - Panel display name (header / browser tab) — `adminPanelName`, the
  *     panel's own field. It used to write `brandName`, the cabinet's display
  *     name, so renaming the panel renamed the cabinet, its emails and pushes.
- *   - Panel logo URL (sidebar)
+ *   - Panel logo URL (sidebar) — `adminLogoUrl`, the panel's own field. It
+ *     used to write `logoUrl`, the cabinet's logo, so changing the panel's
+ *     logo changed the cabinet's entry screen, emails and pushes.
  *   - Remnawave profile naming template (since admin operates the profiles)
  */
 
@@ -48,7 +50,7 @@ import {
 
 interface BrandingSettings {
   readonly adminPanelName?: string | null
-  readonly logoUrl?: string | null
+  readonly adminLogoUrl?: string | null
   readonly adminPwaIconUrl?: string | null
   readonly profileNaming?: {
     readonly prefix?: string
@@ -137,7 +139,7 @@ function PanelBrandingForm({ branding }: PanelBrandingFormProps) {
 
   const schema = z.object({
     adminPanelName: z.string().trim(),
-    logoUrl: z.string().trim(),
+    adminLogoUrl: z.string().trim(),
     adminPwaIconUrl: z.string().trim(),
     namingPrefix: z.string().trim().regex(NAMING_PREFIX, t('panelBrandingTab.naming.errors.prefix')),
     namingSeparator: z.string().regex(NAMING_SEPARATOR, t('panelBrandingTab.naming.errors.separator')),
@@ -170,7 +172,7 @@ function PanelBrandingForm({ branding }: PanelBrandingFormProps) {
     shouldFocusError: false,
     defaultValues: {
       adminPanelName: branding.adminPanelName ?? '',
-      logoUrl: branding.logoUrl ?? '',
+      adminLogoUrl: branding.adminLogoUrl ?? '',
       adminPwaIconUrl: branding.adminPwaIconUrl ?? '',
       namingPrefix: branding.profileNaming?.prefix ?? 'rz',
       namingSeparator: branding.profileNaming?.separator ?? '_',
@@ -247,7 +249,9 @@ function PanelBrandingForm({ branding }: PanelBrandingFormProps) {
       api.patch('/admin/settings/branding', {
         // Empty means "the panel's built-in name"; the server stores that as null.
         adminPanelName: values.adminPanelName === '' ? null : values.adminPanelName,
-        logoUrl: values.logoUrl,
+        // The panel's own logo; `logoUrl` is the cabinet's and is never sent
+        // from here. Empty means "the Rezeis mark"; the server stores null.
+        adminLogoUrl: values.adminLogoUrl === '' ? null : values.adminLogoUrl,
         adminPwaIconUrl: values.adminPwaIconUrl.trim() === '' ? null : values.adminPwaIconUrl.trim(),
         profileNaming: {
           prefix: values.namingPrefix,
@@ -332,7 +336,7 @@ function PanelBrandingForm({ branding }: PanelBrandingFormProps) {
               />
               <FormField
                 control={form.control}
-                name="logoUrl"
+                name="adminLogoUrl"
                 render={({ field }) => (
                   <FormItem className="space-y-1.5">
                     <FormLabel>{t('panelBrandingTab.logoUrl')}</FormLabel>

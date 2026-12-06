@@ -3,7 +3,7 @@
  * kept out of the component file so a test reads the rule on its own. The
  * server checks all of it again (`providerRefundRecordRefusal`).
  */
-import { importedFrom, PARTNER_BALANCE_GATEWAY } from './payment-records'
+import { importedFrom, OPERATOR_GRANT_GATEWAY, PARTNER_BALANCE_GATEWAY } from './payment-records'
 
 /** A payment as either page knows it. */
 export interface ProviderRefundPayment {
@@ -36,6 +36,8 @@ export function isProviderRefundCandidate(payment: ProviderRefundPayment): boole
   if (payment.status !== 'COMPLETED') return false
   if (payment.gatewayType === null || payment.gatewayType === PANEL_REFUNDED_GATEWAY) return false
   if (payment.gatewayType === PARTNER_BALANCE_GATEWAY) return false
+  // An operator's grant: no provider, nothing paid.
+  if (payment.gatewayType === OPERATOR_GRANT_GATEWAY) return false
   if (payment.conversionWithheld) return false
   const amount = Number(payment.amount)
   if (!Number.isFinite(amount) || amount <= 0) return false

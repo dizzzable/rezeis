@@ -103,6 +103,11 @@ enum PaymentGatewayType {
   /// accrued partner balance. Never routed to an external provider — the
   /// transaction is completed synchronously after debiting the balance.
   PARTNER_BALANCE
+  /// Not a payment method: an operator granted an add-on from the user card
+  /// («Выдать доп. услугу»). The row is the source the entitlement ledger
+  /// requires — amount 0, completed at once, never routed to a provider and
+  /// never revenue. Created by 20261207020000.
+  OPERATOR_GRANT
 }
 
 enum SubscriptionStatus {

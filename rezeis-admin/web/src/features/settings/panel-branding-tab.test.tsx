@@ -32,7 +32,8 @@ function serve(profileNaming: StoredNaming) {
       branding: {
         brandName: 'Winger VPN',
         adminPanelName: null,
-        logoUrl: '',
+        logoUrl: '/uploads/branding/cabinet.webp',
+        adminLogoUrl: null,
         adminPwaIconUrl: null,
         profileNaming,
       },
@@ -150,6 +151,41 @@ describe('PanelBrandingTab — Remnawave profile naming', () => {
     const body = patch.mock.calls[0]?.[1] as Record<string, unknown>
     expect(body.adminPanelName).toBe('Ops room')
     expect(body).not.toHaveProperty('brandName')
+  })
+
+  // ── The panel's logo is the panel's ───────────────────────────────────────
+  //
+  // This input used to write `logoUrl` — the cabinet's logo — so changing the
+  // panel's logo changed the cabinet's entry screen, emails and pushes.
+
+  it('saves the panel logo into its own field and never sends the cabinet logo', async () => {
+    const user = userEvent.setup()
+    const patch = serve(VALID)
+    renderWithProviders(<PanelBrandingTab />)
+
+    const logo = await screen.findByLabelText('Logo URL')
+    // The cabinet has a logo; the panel has none yet, so the field is empty
+    // rather than pre-filled with the cabinet's.
+    expect(logo).toHaveValue('')
+    await user.type(logo, 'https://ops.example/mark.png')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+    const body = patch.mock.calls[0]?.[1] as Record<string, unknown>
+    expect(body.adminLogoUrl).toBe('https://ops.example/mark.png')
+    expect(body).not.toHaveProperty('logoUrl')
+  })
+
+  it('sends null for an emptied panel logo, which returns the panel to the Rezeis mark', async () => {
+    const user = userEvent.setup()
+    const patch = serve(VALID)
+    renderWithProviders(<PanelBrandingTab />)
+
+    await screen.findByLabelText('Logo URL')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+    expect((patch.mock.calls[0]?.[1] as Record<string, unknown>).adminLogoUrl).toBeNull()
   })
 
   it('sends null for an emptied panel name, which returns the panel to its built-in one', async () => {

@@ -280,7 +280,7 @@ export interface ProviderReportRows {
  * referral paid. `moneyReceivedSql` leaves it out of every sum; this is the
  * same fact for the row that says so.
  */
-const NOT_REVENUE: ReadonlySet<string> = new Set(['PARTNER_BALANCE']);
+const NOT_REVENUE: ReadonlySet<string> = new Set(['PARTNER_BALANCE', 'OPERATOR_GRANT']);
 
 interface Tally {
   checkouts: number;

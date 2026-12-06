@@ -14,6 +14,7 @@ import {
   QuestPartnerConfig,
   resolveQuestPartnerConfig,
 } from '../utils/quest-partner-config.util';
+import { readCurrentCycle } from './quest-cycle';
 import { QuestProgressService, withinWindow } from './quest-progress.service';
 import { SettingsService } from '../../settings/services/settings.service';
 
@@ -50,7 +51,7 @@ export class QuestPartnerService {
     if (!constantTimeEquals(input.code.trim(), config.code)) {
       throw new BadRequestException('Partner code is incorrect');
     }
-    return this.completeOnce(quest.id, userId);
+    return this.completeOnce(quest, userId);
   }
 
   /** postback: called AFTER the controller verified signature + nonce. */
@@ -62,7 +63,7 @@ export class QuestPartnerService {
     if (config.method !== 'postback') {
       throw new BadRequestException('Quest is not a postback partner quest');
     }
-    return this.completeOnce(quest.id, userId);
+    return this.completeOnce(quest, userId);
   }
 
   /** timed_visit: complete only once the server-side minimum dwell has elapsed. */
@@ -80,7 +81,7 @@ export class QuestPartnerService {
     if (!Number.isFinite(input.startedAtMs) || elapsed < dwellMs) {
       throw new BadRequestException('Minimum visit dwell time has not elapsed yet');
     }
-    return this.completeOnce(quest.id, userId);
+    return this.completeOnce(quest, userId);
   }
 
   /**
@@ -133,13 +134,14 @@ export class QuestPartnerService {
 
   /** Idempotent COMPLETED upsert, shared by all three verification methods. */
   private async completeOnce(
-    questId: string,
+    quest: Quest,
     userId: string,
   ): Promise<{ readonly state: QuestPartnerState }> {
-    const existing = await this.prismaService.questCompletion.findUnique({
-      where: { questId_userId_periodKey: { questId, userId, periodKey: '' } },
-      select: { id: true, status: true },
-    });
+    const questId = quest.id;
+    // The current cycle (`quest-cycle.ts`): a repeatable partner task is done
+    // afresh once the cooldown after the last claim is over.
+    const cycle = await readCurrentCycle(this.prismaService, quest, userId);
+    const existing = cycle.completion;
 
     if (existing?.status === QuestCompletionStatus.CLAIMED) {
       return { state: 'CLAIMED' };
@@ -152,6 +154,7 @@ export class QuestPartnerService {
           data: {
             questId,
             userId,
+            periodKey: cycle.periodKey,
             status: QuestCompletionStatus.COMPLETED,
             progress: 1,
             verifiedAt: now,

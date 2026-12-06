@@ -49,7 +49,7 @@ import { parseTelegramId } from '../../../common/utils/postgres-bigint.util';
 import { withAutopayGraceKept } from '../../autopay-grace/autopay-grace.util';
 import { CurrentAdmin } from '../../auth/decorators/current-admin.decorator';
 import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
-import { RequirePermission } from '../../rbac/decorators/require-permission.decorator';
+import { RequireAllPermissions, RequirePermission } from '../../rbac/decorators/require-permission.decorator';
 import { RbacGuard } from '../../rbac/guards/rbac.guard';
 import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.interface';
 import { extractRequestMetadata } from '../../auth/utils/request-metadata.util';
@@ -69,6 +69,10 @@ import {
 } from '../../remnawave/services/panel-user-address';
 import { removeDeviceFromSecondPanelProfile } from '../../remnawave/services/second-panel-profile';
 import { RemnawaveApiService } from '../../remnawave/services/remnawave-api.service';
+import {
+  ROTATABLE_SUBSCRIPTION_SELECT,
+  rotateSubscriptionLinks,
+} from '../../remnawave/services/subscription-link-rotation';
 import {
   isStalePanelIdentity,
   staleDeviceDeleteRefusalBody,
@@ -1411,6 +1415,71 @@ export class AdminUserSubscriptionsController {
     await this.auditLog(admin, req, 'user.subscription.traffic_reset', { subscriptionId });
     // `secondPartReset` only on a subscription whose second profile is linked.
     return { reset: true, ...(secondPartReset === null ? {} : { secondPartReset }) };
+  }
+
+  /**
+   * «Перевыпустить ссылку» in the user card (completeness Remnawave C1): the
+   * operator rotates the subscription's link — the old one stops working at
+   * once, in every app it was added to, and there is no undo.
+   *
+   * NOT `POST /admin/remnawave/users/:panelId/revoke`, though the button was
+   * first meant to call it: that route rotates ONE panel profile and stores
+   * nothing, so the row kept the dead link (the cabinet and the bot would go on
+   * handing it out) and on a subscription of two parts the merged link
+   * `/sub/m/<token>` the customer actually holds kept answering. This route is
+   * the subscription's rotation — the one the cabinet's «Сбросить ссылку» runs
+   * (`rotateSubscriptionLinks`): the first link rotated and stored with a new
+   * merged token in one write, the second profile's link rotated after it. The
+   * cabinet's device wipe is NOT part of it: the operator asked for a new
+   * link, and the devices are theirs to remove one by one below.
+   *
+   * Both permissions, because it is both: a mutation of the subscription
+   * (`subscriptions:edit`, as every action of this card) and the most
+   * destructive verb on the Remnawave profile (`remnawave:edit`, as the
+   * profile-level revoke) — an operator who cannot do the second elsewhere
+   * cannot do it from here. A deleted subscription is refused.
+   */
+  @Post('subscriptions/:subscriptionId/reissue-link')
+  @HttpCode(HttpStatus.OK)
+  @RequireAllPermissions(['subscriptions', 'edit'], ['remnawave', 'edit'])
+  public async reissueLink(
+    @Param('subscriptionId') subscriptionId: string,
+    @CurrentAdmin() admin: CurrentAdminInterface,
+    @Req() req: Request,
+  ): Promise<{
+    readonly reissued: true;
+    readonly secondPartLinkRotated?: boolean;
+    readonly secondPartNote?: string;
+  }> {
+    const subscription = await this.prismaService.subscription.findUnique({
+      where: { id: subscriptionId },
+      select: { ...ROTATABLE_SUBSCRIPTION_SELECT, status: true },
+    });
+    if (subscription === null || subscription.status === SubscriptionStatus.DELETED) {
+      throw new NotFoundException('Subscription not found');
+    }
+    const { secondPartLink } = await rotateSubscriptionLinks(
+      {
+        prisma: this.prismaService,
+        remnawave: this.remnawaveApiService,
+        events: this.systemEvents,
+        logger: this.logger,
+      },
+      subscription,
+      'operator',
+    );
+    // AFTER the rotation, like every audited action in this file. The new URL
+    // is a bearer link and goes neither into the audit row nor the answer: the
+    // card re-reads the subscription.
+    await this.auditLog(admin, req, 'user.subscription.link_reissued', {
+      subscriptionId,
+      ...(secondPartLink === null ? {} : { secondPartLinkRotated: secondPartLink.rotated }),
+    });
+    return {
+      reissued: true,
+      ...(secondPartLink === null ? {} : { secondPartLinkRotated: secondPartLink.rotated }),
+      ...(secondPartLink?.rotated === false ? { secondPartNote: secondPartLink.note } : {}),
+    };
   }
 
   @Post('subscriptions/:subscriptionId/sync')
