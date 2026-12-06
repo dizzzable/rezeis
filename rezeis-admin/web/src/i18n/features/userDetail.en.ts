@@ -7,6 +7,19 @@
 
 export const en = {
   userDetailPanel: {
+    reissueLink: {
+      rowLabel: 'Subscription link',
+      button: 'Reissue link',
+      title: 'Reissue the subscription link?',
+      explain: 'The old link stops working at once in every app it was added to. The subscriber will have to add the new link again from the cabinet or the bot. This cannot be undone.',
+      twoParts: 'The subscription has two parts: the links of both profiles and the shared link the subscriber sees are reissued.',
+      devicesKept: 'Devices are not removed: you can remove them one by one in the device list.',
+      cancel: 'Cancel',
+      confirm: 'Reissue',
+      done: 'Link reissued',
+      secondPartNotRotated: 'The link was reissued, but the second part’s link could not be reset',
+      failed: 'Could not reissue the link',
+    },
     addOnGrant: {
       rowLabel: 'Add-on',
       button: 'Grant an add-on',
