@@ -6937,6 +6937,7 @@ export const ru = {
         show: 'Показать',
         hide: 'Скрыть',
       },
+      openPayment: 'Открыть платёж',
     },
     loginAttempts: {
       title: 'Попытки входа',

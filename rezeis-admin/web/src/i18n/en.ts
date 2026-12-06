@@ -6791,6 +6791,7 @@ export const en = {
         show: 'Show',
         hide: 'Hide',
       },
+      openPayment: 'Open payment',
     },
     loginAttempts: {
       title: 'Sign-in attempts',

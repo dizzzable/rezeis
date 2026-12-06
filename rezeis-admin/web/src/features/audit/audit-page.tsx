@@ -1,4 +1,5 @@
 import { Suspense, useState } from 'react';
+import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ClipboardList, AlertCircle, ChevronDown, Filter, ScrollText, X, Activity, Bell, Download, LogIn } from 'lucide-react';
@@ -37,6 +38,8 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import { lazyWithChunkRecovery as lazy } from '@/lib/lazy-chunk'
+import { paymentHref } from '@/features/payments/payments-filters'
+import { paymentReferenceOf } from './audit-payment-reference'
 
 interface AuditEvent {
   id: string;
@@ -135,12 +138,37 @@ function kindVariant(kind: string): 'default' | 'destructive' | 'warning' | 'suc
   return 'secondary';
 }
 
+/**
+ * «Открыть платёж»: an event about a payment links to that payment's card
+ * (completeness payments B5) — the operator reading «refund recorded» or
+ * «add-on granted» no longer copies an id out of the JSON into a search box.
+ * Shown to whoever may open the Payments page.
+ */
+function PaymentLink({ payload }: { payload: Record<string, unknown> | null }) {
+  const { t } = useTranslation()
+  const reference = paymentReferenceOf(payload)
+  if (reference === null) return null
+  return (
+    <PermissionGate resource="payments" action="view">
+      <Link
+        to={paymentHref(reference)}
+        className="mb-1 inline-block text-xs text-primary underline-offset-2 hover:underline"
+        data-testid="audit-payment-link"
+      >
+        {t('auditPage.events.openPayment', { defaultValue: 'Открыть платёж' })}
+      </Link>
+    </PermissionGate>
+  )
+}
+
 function PayloadViewer({ payload }: { payload: Record<string, unknown> | null }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false);
   if (!payload || Object.keys(payload).length === 0) return <span className="text-muted-foreground text-xs">—</span>;
 
   return (
+    <>
+    <PaymentLink payload={payload} />
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger asChild>
         <Button variant="ghost" size="sm" className="h-6 px-2 text-xs gap-1">
@@ -160,6 +188,7 @@ function PayloadViewer({ payload }: { payload: Record<string, unknown> | null })
         </pre>
       </CollapsibleContent>
     </Collapsible>
+    </>
   );
 }
 
