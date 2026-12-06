@@ -161,6 +161,16 @@ const BRANDING_DELIVERY_DIGEST =
   'b295e016cae1708e237b314a991e4ab96cc811c12039eca14db463ea21e6b373';
 
 /**
+ * SHA-256 of the canonical form of the icon-effect CSS this panel previews
+ * with (`web/src/features/branding/icon-effects-preview.css`) — a COPY of the
+ * marked block in reiwa's `web/src/index.css`, which reiwa hashes itself.
+ *
+ * Identical to `ICON_EFFECT_CSS_DIGEST` in `reiwa/test/web/icon-effect-css-parity.test.ts`.
+ */
+const ICON_EFFECT_CSS_DIGEST =
+  '00aa2d9f4d1e86466edc1ca3877784aaff808b5fa3c74d5896bdeacc124d060a';
+
+/**
  * The message printed when a digest moves. It has to carry a REMEDY: two hex
  * strings with no remedy is a puzzle. It names the new value, this file's own
  * constant, and — the entire point — the constant in reiwa that has to change
@@ -638,6 +648,63 @@ function liveBrandingDelivery(): {
   };
 }
 
+// ── Surface 5: the icon-effect CSS ──────────────────────────────────────────
+
+const ICON_EFFECT_CSS_PATH = join(
+  __dirname,
+  '..',
+  'web',
+  'src',
+  'features',
+  'branding',
+  'icon-effects-preview.css',
+);
+
+const ICON_EFFECTS_BEGIN = '/* icon-effects:begin';
+const ICON_EFFECTS_END = '/* icon-effects:end */';
+
+/**
+ * The one thing the panel's copy may add: every reduced-motion rule is scoped
+ * so the operator's motion switch can lift them all at once. It is taken off
+ * before hashing — reiwa's rules carry no such scope and must never grow one.
+ */
+const PANEL_MOTION_SCOPE = ':root:not([data-force-icon-motion]) ';
+
+/**
+ * The canonical form reiwa's `icon-effect-css-parity.test.ts` hashes from its
+ * `index.css`: the marked block (LF, trimmed) and the reduced-motion
+ * `.icon-effect-*` lines, sorted — the same extraction, line for line.
+ */
+function liveIconEffectCss(): { readonly rules: string; readonly reducedMotion: readonly string[] } {
+  const css = readFileSync(ICON_EFFECT_CSS_PATH, 'utf8');
+  const from = css.indexOf(ICON_EFFECTS_BEGIN);
+  const to = css.indexOf(ICON_EFFECTS_END);
+  assert.ok(from !== -1 && to !== -1, `the icon-effects markers are gone from ${ICON_EFFECT_CSS_PATH}`);
+  const rules = css
+    .slice(css.indexOf('\n', from) + 1, to)
+    .replace(/\r\n/g, '\n')
+    .trim();
+
+  const at = css.indexOf('@media (prefers-reduced-motion: reduce) {');
+  assert.ok(at !== -1, `no reduced-motion block in ${ICON_EFFECT_CSS_PATH}`);
+  const scoped = css
+    .slice(at, css.indexOf('\n}', at))
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.includes('.icon-effect-'));
+  for (const rule of scoped) {
+    assert.ok(
+      rule.startsWith(PANEL_MOTION_SCOPE),
+      `this reduced-motion rule ignores the panel's motion switch: ${rule}`,
+    );
+  }
+  const reducedMotion = scoped
+    .map((rule) => rule.slice(PANEL_MOTION_SCOPE.length))
+    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  return { rules, reducedMotion };
+}
+
 // ── The specs ───────────────────────────────────────────────────────────────
 
 describe('reiwa parity digest', () => {
@@ -792,6 +859,36 @@ describe('reiwa parity digest', () => {
         driftMessage(computed, 'BRANDING_DELIVERY_DIGEST', 'BRANDING_DELIVERY_DIGEST', 'test/web/branding-delivery-panel-parity.test.ts', [
           'rezeis-admin/web/src/features/branding/branding-delivery-fields.ts — BRANDING_DELIVERY_FIELD_LABELS, BRANDING_DELIVERY_REASONS, OUT_OF_RANGE, TOO_MANY',
         ], 'regenerate PANEL_BRANDING_DELIVERY in reiwa/test/support/panel-parity-manifest.ts — and if the cabinet added the field or reason, this side is the one missing its words'),
+      );
+    });
+  });
+
+  describe('icon effect CSS surface', () => {
+    it('states the digest literal twice, over something', () => {
+      assert.equal(
+        ICON_EFFECT_CSS_DIGEST,
+        '00aa2d9f4d1e86466edc1ca3877784aaff808b5fa3c74d5896bdeacc124d060a',
+      );
+
+      assertCanonicaliserPinned();
+
+      const css = liveIconEffectCss();
+      assert.ok(css.rules.length > 500, 'the marked icon-effect block read back (nearly) empty');
+      for (const effect of ['pulse', 'shake', 'glow', 'glint', 'iridescent']) {
+        assert.ok(css.rules.includes(`.icon-effect-${effect}`), `the copy has no rule for .icon-effect-${effect}`);
+      }
+      assert.ok(css.reducedMotion.length > 0, 'no reduced-motion icon rules read back');
+      assertNotEmptyDigest(ICON_EFFECT_CSS_DIGEST, 'icon effect CSS');
+    });
+
+    it("computes the digest from the panel's LIVE copy", () => {
+      const computed = digestOf(liveIconEffectCss());
+      assert.equal(
+        computed,
+        ICON_EFFECT_CSS_DIGEST,
+        driftMessage(computed, 'ICON_EFFECT_CSS_DIGEST', 'ICON_EFFECT_CSS_DIGEST', 'test/web/icon-effect-css-parity.test.ts', [
+          'rezeis-admin/web/src/features/branding/icon-effects-preview.css — the marked block and its reduced-motion rules',
+        ], "make the change in reiwa's web/src/index.css (the source of this copy) and copy the marked block back here unchanged — an edit made here alone is a preview that lies"),
       );
     });
   });
