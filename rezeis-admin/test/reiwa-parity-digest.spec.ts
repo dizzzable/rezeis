@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, it } from 'node:test';
 
 import ts from 'typescript';
@@ -217,6 +218,17 @@ const QR_KIT_DIGEST =
  */
 const QR_STYLE_CONTRACT_DIGEST =
   '495b9e91905fb94f2d9eb83e5731583ba5781531637b253fda33873407af03e7';
+
+/**
+ * SHA-256 of the canonical servers-globe surface: the vendored catalog
+ * (`web/src/components/reactbits/originkit/globe-preferences.ts`, copied from
+ * reiwa by `web/scripts/sync-originkit.mjs`) and the LF hashes of the files
+ * that draw the planets.
+ *
+ * Identical to `SERVERS_GLOBE_DIGEST` in `reiwa/test/web/servers-globe-round-trip.test.ts`.
+ */
+const SERVERS_GLOBE_DIGEST =
+  'afb13cf5761532f0e3d8852305da129cdd148c5578d9d8b7876581d95382d54e';
 
 /**
  * The message printed when a digest moves. It has to carry a REMEDY: two hex
@@ -857,6 +869,51 @@ function liveQrStyleContract(): Record<string, unknown> {
   };
 }
 
+// ── Surface 8: the servers globe ────────────────────────────────────────────
+
+const ORIGINKIT_DIR = join(__dirname, '..', 'web', 'src', 'components', 'reactbits', 'originkit');
+
+/**
+ * Node's own `import()`, out of TypeScript's reach: a written `import()` is
+ * compiled to `require` here, and a type import of the SPA file would pull the
+ * SPA's program into this one. The same device `mini-app-page-picker-saves`
+ * uses; Node strips the file's types itself.
+ */
+const importNative = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<unknown>;
+
+/** What this spec reads of the vendored `globe-preferences.ts`, typed here. */
+interface GlobePreferencesModule {
+  readonly GLOBE_CATALOG: Readonly<Record<string, unknown>>;
+  readonly GLOBE_VARIANTS: readonly string[];
+  readonly DEFAULT_GLOBE_VARIANT: string;
+  readonly GLOBE_COMPONENT_FILE: Readonly<Record<string, string>>;
+  readonly GLOBE_SUPPORT_FILES: readonly string[];
+}
+
+/**
+ * The canonical globe surface reiwa's `servers-globe-round-trip.test.ts`
+ * hashes: the catalog the panel's control offers (read from the panel's own
+ * vendored copy, which is what that control imports), and the LF hashes of
+ * the files that draw each planet.
+ */
+async function liveServersGlobe(): Promise<Record<string, unknown>> {
+  const globe = (await importNative(
+    pathToFileURL(join(ORIGINKIT_DIR, 'globe-preferences.ts')).href,
+  )) as GlobePreferencesModule;
+  const names = [...Object.values(globe.GLOBE_COMPONENT_FILE), ...globe.GLOBE_SUPPORT_FILES].sort(
+    (left, right) => (left < right ? -1 : left > right ? 1 : 0),
+  );
+  return {
+    variants: [...globe.GLOBE_VARIANTS],
+    defaultVariant: globe.DEFAULT_GLOBE_VARIANT,
+    catalog: globe.GLOBE_CATALOG,
+    componentFiles: globe.GLOBE_COMPONENT_FILE,
+    files: hashFiles(ORIGINKIT_DIR, names),
+  };
+}
+
 // ── The specs ───────────────────────────────────────────────────────────────
 
 describe('reiwa parity digest', () => {
@@ -1123,6 +1180,33 @@ describe('reiwa parity digest', () => {
           'rezeis-admin/src/modules/settings/utils/branding-qr-style.util.ts — the colour floor, the logo address rule, QR_LOGO_SVG_MAX_BYTES',
           'the probe lists QR_DARK_PROBES / QR_LOGO_SRC_PROBES (identical in both specs)',
         ], "make reiwa's renderer (web/src/lib/qr-style.ts) say the same — and re-sync the kit, since the panel previews with a copy of it"),
+      );
+    });
+  });
+
+  describe('servers globe surface', () => {
+    it('states the digest literal twice, over something', async () => {
+      assert.equal(
+        SERVERS_GLOBE_DIGEST,
+        'afb13cf5761532f0e3d8852305da129cdd148c5578d9d8b7876581d95382d54e',
+      );
+      assertCanonicaliserPinned();
+
+      const surface = await liveServersGlobe();
+      assert.ok((surface.variants as string[]).length > 2, 'the globe catalog offers fewer than three planets');
+      assert.ok(canonicalise(surface).length > 2000, 'the canonical globe surface came out empty');
+      assertNotEmptyDigest(SERVERS_GLOBE_DIGEST, 'servers globe');
+    });
+
+    it('computes the digest from the LIVE vendored globe', async () => {
+      const computed = digestOf(await liveServersGlobe());
+      assert.equal(
+        computed,
+        SERVERS_GLOBE_DIGEST,
+        driftMessage(computed, 'SERVERS_GLOBE_DIGEST', 'SERVERS_GLOBE_DIGEST', 'test/web/servers-globe-round-trip.test.ts', [
+          'rezeis-admin/web/src/components/reactbits/originkit/globe-preferences.ts — the catalog the control offers',
+          'rezeis-admin/web/src/components/reactbits/originkit/ — Globe.tsx, GlobeMesh.tsx, DitherGlobe.tsx, globe-land-110m.ts',
+        ], "make the change in reiwa's originkit/ (the source) and run web/scripts/sync-originkit.mjs here — the copy is never edited by hand"),
       );
     });
   });
