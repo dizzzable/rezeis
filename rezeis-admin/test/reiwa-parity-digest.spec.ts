@@ -33,9 +33,10 @@ import {
 /**
  * THE PANEL'S HALF OF THE CROSS-REPO PARITY DIGEST.
  *
- * reiwa (the subscriber cabinet) mirrors three surfaces of this panel:
- * the `/uploads` header policy, the card effect catalog, and the branding
- * vocabularies. Its guards used to read THIS repository's source text out of
+ * reiwa (the subscriber cabinet) mirrors several surfaces of this panel —
+ * the `/uploads` header policy, the card effect catalog, the branding
+ * vocabularies, and the later ones listed with their literals below. Its
+ * guards used to read THIS repository's source text out of
  * a sibling checkout and skip when it was absent — which, in either
  * repository's CI, is always. So nothing anywhere enforced the parity except
  * a developer machine that happened to hold both trees: a one-sided edit to
@@ -44,7 +45,7 @@ import {
  * The answer is a digest written down in BOTH repositories. reiwa states each
  * literal in the spec that guards the surface and computes it from
  * `test/support/panel-parity-manifest.ts`, its committed copy of the panel's
- * half. THIS file states the SAME three literals and computes them from the
+ * half. THIS file states the SAME literals and computes them from the
  * panel's LIVE sources — so a change to the panel without a new literal now
  * fails THIS repository's own test run, and the failure message names the
  * reiwa constant that has to move in the same change.
@@ -55,6 +56,11 @@ import {
  * the same surface. What this buys is that the divergence cannot happen by
  * ACCIDENT — it takes an edit to a constant whose failure message asked for
  * the other repository by name.
+ *
+ * Some surfaces are COPIES rather than two lists that must agree: code or CSS
+ * a sync script puts into both trees byte-for-byte. For those reiwa keeps no
+ * manifest — it hashes its own files the way the sync scripts do (LF form)
+ * and this file hashes the panel's copy, and both land on the same literal.
  *
  * The digests are over MEANING, not bytes: object key order is normalised
  * away (a record is not a list), while every string, number, boolean, key
@@ -146,6 +152,15 @@ const BRANDING_VOCABULARY_DIGEST =
   '4dcb943aa3aa0af9f2739826c5de13befe16240556051278890c2baa1699fdaf';
 
 /**
+ * SHA-256 of the canonical form of what the branding page can word out of the
+ * cabinet's delivery report (`web/src/features/branding/branding-delivery-fields.ts`).
+ *
+ * Identical to `BRANDING_DELIVERY_DIGEST` in `reiwa/test/web/branding-delivery-panel-parity.test.ts`.
+ */
+const BRANDING_DELIVERY_DIGEST =
+  'b295e016cae1708e237b314a991e4ab96cc811c12039eca14db463ea21e6b373';
+
+/**
  * The message printed when a digest moves. It has to carry a REMEDY: two hex
  * strings with no remedy is a puzzle. It names the new value, this file's own
  * constant, and — the entire point — the constant in reiwa that has to change
@@ -157,6 +172,10 @@ function driftMessage(
   reiwaConstant: string,
   reiwaFile: string,
   panelSources: readonly string[],
+  // What reiwa has to do besides writing the literal. The default is the
+  // manifest surfaces'; a synced copy names its sync script instead, because a
+  // copy mirrored by hand is how copies drift.
+  remedy = 'mirror the content change itself in reiwa/test/support/panel-parity-manifest.ts',
 ): string {
   return [
     'the committed digest no longer matches the panel content it is over.',
@@ -173,7 +192,7 @@ function driftMessage(
     '     in rezeis-admin/test/reiwa-parity-digest.spec.ts;',
     `  3. set ${reiwaConstant} to the SAME value`,
     `     in reiwa's ${reiwaFile},`,
-    '     and mirror the content change itself in reiwa/test/support/panel-parity-manifest.ts.',
+    `     and ${remedy}.`,
     '',
     'Step 3 is not optional and nothing else enforces it: neither repository\'s',
     'CI can read the other. Skip it and the two halves of this policy drift',
@@ -556,6 +575,69 @@ function liveDtoFacts(): {
   return { borderRadius: { declarations, validators }, isInVocabularies };
 }
 
+// ── Surface 4: the branding delivery notice ─────────────────────────────────
+
+const DELIVERY_FIELDS_PATH = join(
+  __dirname,
+  '..',
+  'web',
+  'src',
+  'features',
+  'branding',
+  'branding-delivery-fields.ts',
+);
+
+/** `const NAME = /…/flags` → its source and flags, read with the compiler's parser. */
+function readRegexConst(path: string, name: string): { readonly source: string; readonly flags: string } {
+  const source = ts.createSourceFile(
+    path,
+    readFileSync(path, 'utf8'),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (!ts.isIdentifier(declaration.name) || declaration.name.text !== name) continue;
+      assert.ok(declaration.initializer !== undefined, `no \`${name}\` initializer in ${path}`);
+      const initializer = unwrap(declaration.initializer);
+      assert.ok(
+        initializer.kind === ts.SyntaxKind.RegularExpressionLiteral,
+        `\`${name}\` in ${path} is no longer a regular expression literal`,
+      );
+      const text = (initializer as ts.RegularExpressionLiteral).text;
+      const close = text.lastIndexOf('/');
+      // Through `RegExp` rather than sliced, so `source` is spelled exactly as
+      // reiwa's manifest spells it (`RegExp.prototype.source`).
+      const regex = new RegExp(text.slice(1, close), text.slice(close + 1));
+      return { source: regex.source, flags: regex.flags };
+    }
+  }
+  assert.fail(`no \`${name}\` declaration in ${path}`);
+}
+
+/**
+ * What the branding page has words for, in the shape of reiwa's
+ * `PANEL_BRANDING_DELIVERY`: the labelled guard keys and the plain reasons,
+ * both SORTED (they are lookup tables — no operator sees their order), and the
+ * two patterns that read a reason carrying its own bounds, sorted by source.
+ */
+function liveBrandingDelivery(): {
+  readonly fields: readonly string[];
+  readonly reasons: readonly string[];
+  readonly boundedReasonPatterns: readonly { readonly source: string; readonly flags: string }[];
+} {
+  const codepoint = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
+  return {
+    fields: [...readObjectKeysConst(DELIVERY_FIELDS_PATH, 'BRANDING_DELIVERY_FIELD_LABELS')].sort(codepoint),
+    reasons: [...readStringArrayConst(DELIVERY_FIELDS_PATH, 'BRANDING_DELIVERY_REASONS')].sort(codepoint),
+    boundedReasonPatterns: ['OUT_OF_RANGE', 'TOO_MANY']
+      .map((name) => readRegexConst(DELIVERY_FIELDS_PATH, name))
+      .sort((left, right) => codepoint(left.source, right.source)),
+  };
+}
+
 // ── The specs ───────────────────────────────────────────────────────────────
 
 describe('reiwa parity digest', () => {
@@ -680,6 +762,36 @@ describe('reiwa parity digest', () => {
           'rezeis-admin/src/modules/settings/dto/update-branding-settings.dto.ts',
           'rezeis-admin/web/src/features/branding/branding-form-schema.ts',
         ]),
+      );
+    });
+  });
+
+  describe('branding delivery surface', () => {
+    it('states the digest literal twice, over something', () => {
+      assert.equal(
+        BRANDING_DELIVERY_DIGEST,
+        'b295e016cae1708e237b314a991e4ab96cc811c12039eca14db463ea21e6b373',
+      );
+
+      assertCanonicaliserPinned();
+
+      // NON-VACUITY: the page labels some forty guard keys and words some
+      // thirty reasons; a reader that lost either hashes to something stable.
+      const delivery = liveBrandingDelivery();
+      assert.ok(delivery.fields.length > 40, `read only ${delivery.fields.length} labelled fields`);
+      assert.ok(delivery.reasons.length > 25, `read only ${delivery.reasons.length} reasons`);
+      assert.equal(delivery.boundedReasonPatterns.length, 2);
+      assertNotEmptyDigest(BRANDING_DELIVERY_DIGEST, 'branding delivery');
+    });
+
+    it('computes the digest from the LIVE delivery vocabulary', () => {
+      const computed = digestOf(liveBrandingDelivery());
+      assert.equal(
+        computed,
+        BRANDING_DELIVERY_DIGEST,
+        driftMessage(computed, 'BRANDING_DELIVERY_DIGEST', 'BRANDING_DELIVERY_DIGEST', 'test/web/branding-delivery-panel-parity.test.ts', [
+          'rezeis-admin/web/src/features/branding/branding-delivery-fields.ts — BRANDING_DELIVERY_FIELD_LABELS, BRANDING_DELIVERY_REASONS, OUT_OF_RANGE, TOO_MANY',
+        ], 'regenerate PANEL_BRANDING_DELIVERY in reiwa/test/support/panel-parity-manifest.ts — and if the cabinet added the field or reason, this side is the one missing its words'),
       );
     });
   });
