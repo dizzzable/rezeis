@@ -234,7 +234,9 @@ export const en = {
     },
     edit: {
       title: 'Edit broadcast',
-      description: 'Change the text of an already-sent broadcast. The cabinet feed is updated and Telegram messages are edited (when within the 48h window).',
+      description: 'Change the text of an already-sent broadcast. The text is updated in the cabinet feed and in Telegram messages (while they are within the 48h window).',
+      onlyText:
+        'Only the text changes. The title, the photo or video and the buttons stay as they went out: the cabinet feed and Telegram keep the old title and media. Letters already sent do not change.',
       hint: 'HTML markup is supported, same as when creating.',
       save: 'Save changes',
       saved: 'Broadcast updated',

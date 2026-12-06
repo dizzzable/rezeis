@@ -388,6 +388,20 @@ describe('editing a sent broadcast says what it will cost', () => {
     await waitFor(() => expect(screen.getByLabelText(/Message text|Текст/i)).toBeTruthy())
     expect(screen.queryByText(/Telegram drops the keyboard/)).toBeNull()
   })
+
+  it('says that only the text changes — title, media and buttons stay (B12)', async () => {
+    const user = userEvent.setup()
+    stubDetail(null)
+    await loadFeatureBundle('broadcast')
+
+    renderWithProviders(<BroadcastPage />)
+    await user.click(await screen.findByLabelText('Edit broadcast'))
+
+    const note = await screen.findByTestId('broadcast-edit-only-text')
+    expect(note).toHaveTextContent('Only the text changes')
+    expect(note).toHaveTextContent(/title, the photo or video and the buttons stay/)
+    expect(note).toHaveTextContent(/Letters already sent do not change/)
+  })
 })
 
 describe('the screen offers only what this operator may actually do', () => {

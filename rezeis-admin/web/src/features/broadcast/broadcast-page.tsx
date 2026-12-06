@@ -2351,6 +2351,15 @@ function EditBroadcastForm({ broadcastId, onClose }: { broadcastId: string; onCl
           </EmojiFieldOverlay>
         )}
         <p className="text-xs text-muted-foreground">{t('broadcastPage.edit.hint')}</p>
+        {/* B12: the dialog promised an edit of "the broadcast", and the server
+            rewrites one key — the text (`EditBroadcastDto` = text + parse
+            mode; the feed row gets `jsonb_set(..., '{text}')`). Said here,
+            before the operator expects a new title or picture to appear. */}
+        <p className="text-xs text-amber-600 dark:text-amber-500" data-testid="broadcast-edit-only-text">
+          {t('broadcastPage.edit.onlyText', {
+            defaultValue: 'Меняется только текст. Заголовок, фото или видео и кнопки останутся такими, какими ушли: в ленте кабинета и в Telegram — прежний заголовок и прежнее медиа. Уже отправленные письма не изменятся.',
+          })}
+        </p>
         {/*
           A LOSS THE PANEL CANNOT PREVENT, SO IT SAYS SO.
 
