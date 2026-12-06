@@ -6311,6 +6311,12 @@ export const en = {
       textRuPlaceholder: 'Message text in Russian…',
       textEnPlaceholder: 'Message text in English…',
       mediaHint: 'Click to upload a screen banner (image, GIF or video)',
+      mediaKind: {
+        photo: 'Photo',
+        video: 'Video',
+        animation: 'GIF',
+        document: 'Document: the bot shows text',
+      },
       reservedNameWarning:
         'The bot finds the help / rules / invite screens by the button word: renaming changes which screen it opens, and buttons with the old word answer “Menu updated”.',
       placeholders: {

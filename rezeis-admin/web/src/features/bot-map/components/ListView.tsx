@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 
+import { MediaKindBadge } from '@/features/bot-flow/components/MediaKindBadge'
 import { systemScreenById } from '@/features/bot-flow/system-screens'
 
 import type { BotMapEdge, BotMapNode, BotMapPayload } from '../types'
@@ -155,8 +156,9 @@ function NodeSubtitle({ node }: { node: BotMapNode }) {
   switch (node.kind) {
     case 'graph-screen':
       return (
-        <p className="font-mono text-[10px] text-muted-foreground">
+        <p className="flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
           {node.shortId}
+          {node.mediaKind ? <MediaKindBadge kind={node.mediaKind} className="font-sans" /> : null}
         </p>
       )
     case 'notification':

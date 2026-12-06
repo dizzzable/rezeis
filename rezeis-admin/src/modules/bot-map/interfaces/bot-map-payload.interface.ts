@@ -37,11 +37,20 @@ export interface GraphScreenMapNode extends BotMapBaseNode {
   readonly textEn: string;
   readonly buttonCount: number;
   /**
-   * Per-screen banner URL (only when the screen's media is a PHOTO). `null`
-   * when the screen has no photo banner. Drives the canvas inspector's banner
-   * field; reiwa renders it via `screen.mediaType==='photo'` + `mediaUrl`.
+   * Per-screen banner URL — the screen's media when it is a picture the banner
+   * field can hold: a PHOTO or a GIF (ANIMATION). `null` otherwise (no media,
+   * or a video). Drives the canvas inspector's banner field.
    */
   readonly bannerUrl: string | null;
+  /**
+   * What the bot shows on this screen (`null` = text only): reiwa sends
+   * `photo` with sendPhoto, `video` with sendVideo and `animation` (GIF) with
+   * sendAnimation; `document` is shown as text. Lets the map tell a video
+   * screen from one with no media.
+   */
+  readonly mediaKind: 'photo' | 'video' | 'animation' | 'document' | null;
+  /** The screen's media URL, of whatever kind (`null` = none). */
+  readonly mediaUrl: string | null;
 }
 
 export interface ReplyKeyboardMapNode extends BotMapBaseNode {

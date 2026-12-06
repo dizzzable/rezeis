@@ -282,11 +282,39 @@ function toGraphScreenNode(
     textRu: screen.textRu,
     textEn: screen.textEn,
     buttonCount: screen.buttons.length,
-    // Only a PHOTO counts as a per-screen banner (reiwa's `resolveScreenBannerRef`
-    // renders `mediaType==='photo'` + `mediaUrl`). Video/document/animation media
-    // isn't a banner, so it's not surfaced to the banner field.
-    bannerUrl: screen.mediaType === BotFlowMediaType.PHOTO ? screen.mediaUrl : null,
+    // The banner field holds pictures: a PHOTO or a GIF (ANIMATION — reiwa sends
+    // it with sendAnimation). A video is not a picture the field can show or
+    // pick; the map reads it from `mediaKind` instead.
+    bannerUrl:
+      screen.mediaType === BotFlowMediaType.PHOTO || screen.mediaType === BotFlowMediaType.ANIMATION
+        ? screen.mediaUrl
+        : null,
+    mediaKind: graphScreenMediaKind(screen.mediaType, screen.mediaUrl),
+    mediaUrl: screen.mediaUrl,
   };
+}
+
+/**
+ * The kind reiwa sends a screen's media as — its own rule: a PHOTO whose URL is
+ * a `.gif` goes out with sendAnimation (the map's graph editor used to save
+ * banner-library GIFs as PHOTO).
+ */
+function graphScreenMediaKind(
+  type: BotFlowMediaType | null,
+  url: string | null,
+): GraphScreenMapNode['mediaKind'] {
+  switch (type) {
+    case BotFlowMediaType.PHOTO:
+      return url !== null && /\.gif$/i.test(url.trim().split(/[?#]/, 1)[0] ?? '') ? 'animation' : 'photo';
+    case BotFlowMediaType.VIDEO:
+      return 'video';
+    case BotFlowMediaType.ANIMATION:
+      return 'animation';
+    case BotFlowMediaType.DOCUMENT:
+      return 'document';
+    default:
+      return null;
+  }
 }
 
 function toReplyKeyboardNode(buttons: ReadonlyArray<BotButton>): ReplyKeyboardMapNode {

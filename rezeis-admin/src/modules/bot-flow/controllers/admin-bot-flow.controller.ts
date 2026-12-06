@@ -314,9 +314,12 @@ export class AdminBotFlowController {
   @UseInterceptors(FileInterceptor('file', {
     limits: { fileSize: 20 * 1024 * 1024 }, // 20MB
     fileFilter: (_req, file, cb) => {
-      // The set a screen banner may be: images (PHOTO) and video (VIDEO), with
-      // GIF detected as ANIMATION from the bytes. `detectMedia` owns the exact
-      // set; the bot renders each of them (`screen-banner.ts`, cabinet side).
+      // The set a screen banner may be: images (PHOTO: png / jpeg / webp) and
+      // video (VIDEO: mp4 / webm / avi), with GIF detected as ANIMATION from
+      // the bytes. `detectScreenMedia` owns the exact set. The bot (reiwa
+      // `screen-banner.ts`) sends PHOTO with sendPhoto, VIDEO with sendVideo
+      // and ANIMATION with sendAnimation; DOCUMENT is in the enum, but nothing
+      // here stores it and the bot shows such a screen as text.
       const allowed = /^(image|video)\//;
       cb(null, allowed.test(file.mimetype));
     },

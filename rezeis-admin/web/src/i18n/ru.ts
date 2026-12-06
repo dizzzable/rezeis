@@ -6455,6 +6455,12 @@ export const ru = {
       textRuPlaceholder: 'Текст сообщения на русском…',
       textEnPlaceholder: 'Message text in English…',
       mediaHint: 'Нажмите, чтобы загрузить баннер экрана (изображение, GIF или видео)',
+      mediaKind: {
+        photo: 'Фото',
+        video: 'Видео',
+        animation: 'GIF',
+        document: 'Документ: бот покажет текст',
+      },
       reservedNameWarning:
         'Имя help / rules / invite бот находит по нажатию кнопки: переименование меняет то, какой экран он откроет, а кнопки со старым словом покажут «Меню обновилось».',
       placeholders: {
