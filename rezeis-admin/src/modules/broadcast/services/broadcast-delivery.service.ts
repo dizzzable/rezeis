@@ -26,6 +26,7 @@ import {
   TELEGRAM_CAPTION_LIMIT,
   BROADCAST_CHANNEL_EVENT_PREFIX,
   BROADCAST_BLOCKED_REASON,
+  BROADCAST_NO_TELEGRAM_REASON,
 } from '../broadcast.constants';
 import { buildPromoButton } from '../utils/broadcast-promo.util';
 import { buildMenuInlineKeyboard, readMenuButton, recipientPostButtons } from '../utils/broadcast-menu-button.util';
@@ -1559,13 +1560,18 @@ export class BroadcastDeliveryService {
         // Marking it failed is noisier and true: the finaliser now reports a
         // partial delivery as a warning, which is exactly the news that a media
         // broadcast reaches Telegram users only.
+        //
+        // A recipient with NO Telegram account is a terminal skip, not a
+        // failure a retry could fix (B10): `BROADCAST_NO_TELEGRAM_REASON` keeps
+        // it out of "retry failed" and counts it apart. A missing bot token is
+        // still a retryable failure — configuring the token fixes it.
         if (hasMedia) {
           await this.markFailed(
             message.id,
             mediaError ??
               (telegramAddressable
                 ? 'BOT_TOKEN not configured for media delivery'
-                : 'no Telegram account: media cannot be delivered'),
+                : BROADCAST_NO_TELEGRAM_REASON),
           );
           failed++;
           continue;

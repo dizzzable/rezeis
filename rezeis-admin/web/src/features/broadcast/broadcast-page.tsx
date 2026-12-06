@@ -290,12 +290,17 @@ function stillStandingOf(row: {
  * broadcast until they unblock it, and the relay deduplicates the retry by the
  * same event id, so pressing the button never moved the number. Counting them
  * together made "retry failed" look broken on every mature audience.
+ *
+ * Nor is a recipient skipped for having no Telegram account when the media
+ * could reach them nowhere else (B10, `noTelegramCount`): there is no chat to
+ * retry into.
  */
 function realFailuresOf(row: {
   readonly failedCount: number
   readonly blockedCount?: number
+  readonly noTelegramCount?: number
 }): number {
-  return Math.max(0, row.failedCount - (row.blockedCount ?? 0))
+  return Math.max(0, row.failedCount - (row.blockedCount ?? 0) - (row.noTelegramCount ?? 0))
 }
 
 function pendingOf(row: {
@@ -412,6 +417,8 @@ interface BroadcastRow {
   readonly channelPost?: 'none' | 'addressable' | 'unaddressable'
   /** Recipients who have blocked the bot. Absent on an older API. */
   readonly blockedCount?: number
+  /** Skipped: no Telegram account for a Telegram-only media post (B10). Absent on an older API. */
+  readonly noTelegramCount?: number
   /** Delivered so far, counted live. Absent on an older API. */
   readonly deliveredCount?: number
   /** Addresses the email leg was called for. Absent on an older API. */
@@ -647,6 +654,14 @@ export default function BroadcastPage() {
                       {(b.blockedCount ?? 0) > 0 && (
                         <span className="text-muted-foreground ml-1">
                           ({t('broadcastPage.blockedCount', { count: b.blockedCount ?? 0 })})
+                        </span>
+                      )}
+                      {(b.noTelegramCount ?? 0) > 0 && (
+                        <span className="text-muted-foreground ml-1" data-testid="broadcast-no-telegram">
+                          ({t('broadcastPage.noTelegramCount', {
+                            count: b.noTelegramCount ?? 0,
+                            defaultValue: '{{count}} без Telegram — пропущены',
+                          })})
                         </span>
                       )}
                       {/*
@@ -1654,7 +1669,7 @@ function CreateBroadcastForm({
         <p className="text-xs text-muted-foreground">
           {t('broadcastPage.channels.mediaReachHint', {
             defaultValue:
-              'Загруженное фото, GIF или видео и прямая ссылка на файл попадут и в ленту кабинета, и в письмо (картинкой или ссылкой «Смотреть»). Медиа, указанное как Telegram file_id, уходит только в Telegram. Кнопка промокода есть везде, «Главное меню» — только в Telegram.',
+              'Загруженное фото, GIF или видео и прямая ссылка на файл попадут и в ленту кабинета, и в письмо (картинкой или ссылкой «Смотреть»). Медиа, указанное как Telegram file_id, уходит только в Telegram: получатели без Telegram тогда пропускаются и в повтор не попадают. Кнопка промокода есть везде, «Главное меню» — только в Telegram.',
           })}
         </p>
       </div>

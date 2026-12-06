@@ -234,6 +234,37 @@ describe('BroadcastPage create form validation', () => {
     expect(screen.queryByText(/still delivering/)).not.toBeInTheDocument()
   })
 
+  it('counts recipients skipped for no Telegram apart and keeps them out of the retry (B10)', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      if (path === '/admin/broadcast/drafts') {
+        return {
+          data: [
+            {
+              id: 'broadcast-1',
+              audience: 'ALL',
+              status: 'COMPLETED',
+              successCount: 4,
+              totalCount: 9,
+              failedCount: 5,
+              blockedCount: 1,
+              noTelegramCount: 3,
+              createdAt: '2026-06-04T10:00:00.000Z',
+            },
+          ],
+        }
+      }
+      return { data: {} }
+    })
+    await loadFeatureBundle('broadcast')
+
+    renderWithProviders(<BroadcastPage />)
+
+    expect(await screen.findByText('(1 failed)')).toBeInTheDocument()
+    expect(screen.getByText('(3 without Telegram — skipped)')).toBeInTheDocument()
+    // 5 failed − 1 blocked − 3 without Telegram: one recipient a retry can still reach.
+    expect(screen.getByRole('button', { name: 'Retry for 1 undelivered' })).toBeInTheDocument()
+  })
+
   it('confirms before deleting a completed broadcast draft', async () => {
     const user = userEvent.setup()
     vi.spyOn(api, 'get').mockImplementation(async (path: string) => {

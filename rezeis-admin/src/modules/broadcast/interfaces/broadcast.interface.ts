@@ -82,6 +82,12 @@ export interface BroadcastInterface {
    */
   readonly blockedCount: number;
   /**
+   * Recipients skipped for having no Telegram account when the media could
+   * reach them nowhere else (B10). Like `blockedCount`: part of
+   * `failedCount`, terminal, and left out of "retry failed".
+   */
+  readonly noTelegramCount: number;
+  /**
    * Recipients already delivered to, counted live.
    *
    * `successCount` is written once, by the finaliser. Until then the panel had

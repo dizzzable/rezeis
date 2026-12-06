@@ -78,6 +78,13 @@ describe('BroadcastService', () => {
           // bulk of "N ошибок" beside a button that never moved the number. The
           // reason string is the whole predicate — it must be the one the
           // delivery path writes and the one `getFailedMessageIds` excludes.
+          // «Нет Telegram» (B10): its own reason list, the other terminal kind.
+          if (args.where.status === 'FAILED' && typeof args.where.errorMessage === 'object') {
+            assert.deepStrictEqual(args.where.errorMessage, {
+              in: ['skipped_no_telegram', 'no Telegram account: media cannot be delivered'],
+            });
+            return [{ broadcastId: 'broadcast-1', _count: { _all: 1 } }];
+          }
           if (args.where.status === 'FAILED') {
             assert.equal(args.where.errorMessage, 'telegram_blocked_by_user');
             return [{ broadcastId: 'broadcast-1', _count: { _all: 2 } }];
@@ -139,6 +146,7 @@ describe('BroadcastService', () => {
         // COUNTED with the recall's own predicate, not `success - canceled`.
         recallableCount: 4,
         blockedCount: 2,
+        noTelegramCount: 1,
         // Counted live, so mid-flight the panel shows real progress instead of
         // the finaliser's zero.
         // 7 SENT plus the 1 since recalled: "reached" counted the same way

@@ -33,7 +33,12 @@ import type {
 } from '../../connect-signal/services/connect-signal-health.service';
 import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.interface';
 import { normalizeCode } from '../../promocodes/utils/code-normalizer.util';
-import { BROADCAST_BLOCKED_REASON, TELEGRAM_CAPTION_LIMIT } from '../broadcast.constants';
+import {
+  BROADCAST_BLOCKED_REASON,
+  BROADCAST_NO_TELEGRAM_LEGACY_REASON,
+  BROADCAST_NO_TELEGRAM_REASON,
+  TELEGRAM_CAPTION_LIMIT,
+} from '../broadcast.constants';
 import { captionOverflowOf } from '../utils/broadcast-caption.util';
 import { PROMOCODE_INCLUDE_ACTIVATIONS_COUNT } from '../../promocodes/utils/promocode-mappers.util';
 import {
@@ -167,6 +172,7 @@ export class BroadcastService {
         recallable: number;
         delivered: number;
         blocked: number;
+        noTelegram: number;
       }
     >
   > {
@@ -178,18 +184,19 @@ export class BroadcastService {
         recallable: number;
         delivered: number;
         blocked: number;
+        noTelegram: number;
       }
     >();
     if (broadcastIds.length === 0) return counts;
     const entryFor = (broadcastId: string) => {
       const existing = counts.get(broadcastId);
       if (existing !== undefined) return existing;
-      const created = { pending: 0, canceled: 0, recallable: 0, delivered: 0, blocked: 0 };
+      const created = { pending: 0, canceled: 0, recallable: 0, delivered: 0, blocked: 0, noTelegram: 0 };
       counts.set(broadcastId, created);
       return created;
     };
 
-    const [states, recallable, recalled, blocked] = await Promise.all([
+    const [states, recallable, recalled, blocked, noTelegram] = await Promise.all([
       this.prismaService.broadcastMessage.groupBy({
         by: ['broadcastId', 'status'],
         where: {
@@ -242,6 +249,17 @@ export class BroadcastService {
         },
         _count: { _all: true },
       }),
+      // «Пропущены: нет Telegram» (B10): the other reason a retry leaves out.
+      // Rows written before B10 carry the old free-text reason and count too.
+      this.prismaService.broadcastMessage.groupBy({
+        by: ['broadcastId'],
+        where: {
+          broadcastId: { in: [...broadcastIds] },
+          status: 'FAILED',
+          errorMessage: { in: [BROADCAST_NO_TELEGRAM_REASON, BROADCAST_NO_TELEGRAM_LEGACY_REASON] },
+        },
+        _count: { _all: true },
+      }),
     ]);
 
     for (const row of states) {
@@ -258,6 +276,9 @@ export class BroadcastService {
     }
     for (const row of blocked) {
       entryFor(row.broadcastId).blocked = row._count._all;
+    }
+    for (const row of noTelegram) {
+      entryFor(row.broadcastId).noTelegram = row._count._all;
     }
     return counts;
   }
@@ -1067,6 +1088,7 @@ function mapBroadcast(
     readonly recallable: number;
     readonly delivered: number;
     readonly blocked: number;
+    readonly noTelegram: number;
   },
 ): BroadcastInterface {
   return {
@@ -1094,6 +1116,7 @@ function mapBroadcast(
     canceledCount: counts?.canceled ?? 0,
     recallableCount: counts?.recallable ?? 0,
     blockedCount: counts?.blocked ?? 0,
+    noTelegramCount: counts?.noTelegram ?? 0,
     // ── THREE STATES, NOT TWO ─────────────────────────────────────────────
     //
     // A boolean could not say "there is a public copy and we cannot address

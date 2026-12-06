@@ -91,6 +91,32 @@ export const BROADCAST_CHANNEL_EVENT_PREFIX = 'broadcast-channel:';
 export const BROADCAST_BLOCKED_REASON = 'telegram_blocked_by_user';
 
 /**
+ * «Пропущен: нет Telegram» (completeness B10). A media broadcast whose media
+ * has no address outside Telegram (a bare `file_id`) reaches a recipient
+ * with no Telegram account nowhere, and no retry can change that: the person
+ * has no chat to send it to. These rows were FAILED with a free-text reason,
+ * so "retry failed" offered them for ever and its count never moved.
+ *
+ * Recorded under this reason, they are counted apart like a blocked bot and
+ * left out of what a retry picks up.
+ */
+export const BROADCAST_NO_TELEGRAM_REASON = 'skipped_no_telegram';
+
+/** The reason rows written before B10 carry for the same case. */
+export const BROADCAST_NO_TELEGRAM_LEGACY_REASON = 'no Telegram account: media cannot be delivered';
+
+/**
+ * FAILED rows a retry can never fix — the one list the retry query and the
+ * counters share, so the button's count and the numbers beside it add up to
+ * `failedCount`.
+ */
+export const BROADCAST_TERMINAL_FAILURE_REASONS: readonly string[] = [
+  BROADCAST_BLOCKED_REASON,
+  BROADCAST_NO_TELEGRAM_REASON,
+  BROADCAST_NO_TELEGRAM_LEGACY_REASON,
+];
+
+/**
  * Label for the auto-appended promo "activate" button on promo-tagged
  * broadcasts. Russian by default — consistent with the built-in notification
  * button labels (broadcasts are operator-authored single-language).

@@ -59,6 +59,10 @@ export const ru = {
     blockedCount_few: '{{count}} заблокировали бота',
     blockedCount_many: '{{count}} заблокировали бота',
     blockedCount_other: '{{count}} заблокировали бота',
+    noTelegramCount_one: '{{count}} без Telegram — пропущен',
+    noTelegramCount_few: '{{count}} без Telegram — пропущены',
+    noTelegramCount_many: '{{count}} без Telegram — пропущены',
+    noTelegramCount_other: '{{count}} без Telegram — пропущены',
     pendingCount_one: 'ещё {{count}} в доставке',
     pendingCount_few: 'ещё {{count}} в доставке',
     pendingCount_many: 'ещё {{count}} в доставке',
@@ -176,7 +180,7 @@ export const ru = {
       telegramChannelPlaceholder: 'напр. -1001234567890 или @my_channel',
       telegramChannelHint: 'Бот должен быть добавлен в канал/группу. Публикуется один раз, отдельно от рассылки по пользователям.',
       mediaReachHint:
-        'Загруженное фото, GIF или видео и прямая ссылка на файл попадут и в ленту кабинета, и в письмо (картинкой или ссылкой «Смотреть»). Медиа, указанное как Telegram file_id, уходит только в Telegram. Кнопка промокода есть везде, «Главное меню» — только в Telegram.',
+        'Загруженное фото, GIF или видео и прямая ссылка на файл попадут и в ленту кабинета, и в письмо (картинкой или ссылкой «Смотреть»). Медиа, указанное как Telegram file_id, уходит только в Telegram: получатели без Telegram тогда пропускаются и в повтор не попадают. Кнопка промокода есть везде, «Главное меню» — только в Telegram.',
     },
     statuses: {
       DRAFT: 'Черновик',

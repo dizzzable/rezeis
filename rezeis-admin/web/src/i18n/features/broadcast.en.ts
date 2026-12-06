@@ -45,6 +45,8 @@ export const en = {
     canceledCount_other: '{{count}} cancelled',
     blockedCount_one: '{{count}} blocked the bot',
     blockedCount_other: '{{count}} blocked the bot',
+    noTelegramCount_one: '{{count}} without Telegram — skipped',
+    noTelegramCount_other: '{{count}} without Telegram — skipped',
     pendingCount_one: '{{count}} still delivering',
     pendingCount_other: '{{count}} still delivering',
     failedCount_one: '{{count}} failed',
@@ -157,7 +159,7 @@ export const en = {
       telegramChannelPlaceholder: 'e.g. -1001234567890 or @my_channel',
       telegramChannelHint: 'The bot must already be a member of the channel/group. Posted once, separate from the per-user broadcast.',
       mediaReachHint:
-        'An uploaded photo, GIF or video, or a direct link to the file, reaches the cabinet feed and the email too (as a picture or a «Watch» link). Media given as a Telegram file_id goes to Telegram only. The promo button is everywhere; «Main menu» is Telegram only.',
+        'An uploaded photo, GIF or video, or a direct link to the file, reaches the cabinet feed and the email too (as a picture or a «Watch» link). Media given as a Telegram file_id goes to Telegram only: recipients without Telegram are then skipped and not retried. The promo button is everywhere; «Main menu» is Telegram only.',
     },
     statuses: {
       DRAFT: 'Draft',
