@@ -49,7 +49,11 @@ describe(
     let target: DatabaseTarget;
 
     before(async () => {
-      target = parseDatabaseUrl(TEST_DATABASE_URL ?? '');
+      // The service dumps and restores the database it is configured with, so it
+      // must be configured with the SCRATCH one: pointed at the job's own
+      // database it dumped (and `--clean`-restored over) every table the other
+      // specs use, and the scratch probe row was never in the archive.
+      target = { ...parseDatabaseUrl(TEST_DATABASE_URL ?? ''), name: SCRATCH_DATABASE };
       // `runDump` signs the archive with `REZEIS_CRYPT_KEY` and `runRestore`
       // verifies that signature before piping a byte to psql. Without a key the
       // archive is foreign and the restore is refused — which is the correct
