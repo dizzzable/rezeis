@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   GATEWAY_LABELS,
+  OPERATOR_GRANT_GATEWAY,
   PARTNER_BALANCE_GATEWAY,
   describeDelivery,
   formatPaymentAmount,
@@ -48,7 +49,7 @@ describe('gateway names', () => {
       .filter((line) => /^[A-Z_]+$/.test(line))
 
     expect(declared.length).toBeGreaterThan(10)
-    const named = [...Object.keys(GATEWAY_LABELS), PARTNER_BALANCE_GATEWAY].sort()
+    const named = [...Object.keys(GATEWAY_LABELS), PARTNER_BALANCE_GATEWAY, OPERATOR_GRANT_GATEWAY].sort()
     expect(named).toEqual([...declared].sort())
   })
 
@@ -57,6 +58,7 @@ describe('gateway names', () => {
     expect(gatewayLabel('TELEGRAM_STARS', t)).toBe('Telegram Stars')
     expect(gatewayLabel('LAVA', t)).toBe('Lava.top')
     expect(gatewayLabel('PARTNER_BALANCE', t)).toBe('t:paymentsPage.gateways.PARTNER_BALANCE')
+    expect(gatewayLabel('OPERATOR_GRANT', t)).toBe('t:paymentsPage.gateways.OPERATOR_GRANT')
   })
 })
 

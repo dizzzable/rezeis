@@ -202,6 +202,8 @@ export function providerRefundRecordRefusal(
 ): string | null {
   if (transaction.gatewayType === PaymentGatewayType.YOOKASSA) return 'PAYMENT_REFUND_RECORD_USE_REFUND';
   if (transaction.gatewayType === PaymentGatewayType.PARTNER_BALANCE) return 'PAYMENT_REFUND_RECORD_NO_PROVIDER';
+  // An operator's grant («Выдать доп. услугу»): no provider, nothing paid.
+  if (transaction.gatewayType === PaymentGatewayType.OPERATOR_GRANT) return 'PAYMENT_REFUND_RECORD_NO_PROVIDER';
   if (importedPaymentSource(transaction) !== null) return 'PAYMENT_REFUND_RECORD_IMPORTED';
   if (transaction.status !== TransactionStatus.COMPLETED) return 'PAYMENT_REFUND_NOT_COMPLETED';
   if (transaction.fulfilledAt === null) return 'PAYMENT_REFUND_NOT_FULFILLED';

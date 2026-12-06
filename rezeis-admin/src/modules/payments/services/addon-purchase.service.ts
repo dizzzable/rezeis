@@ -92,6 +92,53 @@ export interface AddOnCheckoutInput {
   readonly audience: CabinetView;
 }
 
+/** What an operator's «Выдать доп. услугу» asks for (`grantByOperator`). */
+export interface OperatorAddOnGrantInput {
+  readonly subscriptionId: string;
+  readonly addOnId: string;
+  /** As at the cabinet's checkout: required when both parts could take it. */
+  readonly targetPart?: AddOnTargetPart;
+  /**
+   * Required — a grant is never keyless. The panel makes one per dialog and
+   * sends it again on a retry, so a double click or a lost answer grants once.
+   */
+  readonly idempotencyKey: string;
+  /** The operator granting it: on the marker and on the entitlement's events. */
+  readonly adminId: string;
+  /**
+   * What the subscriber's cabinet can show (`ReiwaPeerRegistry.view('web')`):
+   * a «до сброса» add-on is granted only where its end can be shown, exactly
+   * as it is sold only there.
+   */
+  readonly audience: CabinetView;
+}
+
+export interface OperatorAddOnGrantResult extends InternalPaymentCheckoutInterface {
+  /** The same key was granted before: nothing new was created. */
+  readonly replayed: boolean;
+  /** The fulfilment has run (limits raised, Remnawave sync queued). */
+  readonly fulfilled: boolean;
+  readonly subscriptionId: string;
+  readonly addOnId: string;
+  readonly targetPart: AddOnTargetPart | null;
+}
+
+/**
+ * The prefix an operator grant's idempotency key is stored under. A grant and
+ * the subscriber's own cabinet share `@@unique([userId, idempotencyKey])`, so
+ * the operator's keys live in a namespace of their own and can never replay —
+ * or conflict with — a checkout the customer started.
+ */
+export const OPERATOR_GRANT_KEY_PREFIX = 'operator-grant:';
+
+/** The operator's key: what the panel sends (a UUID), bounded and printable. */
+const OPERATOR_GRANT_KEY = /^[A-Za-z0-9_-]{8,128}$/;
+
+/** The ledger contract a grant's marker is written in (lifetime + line key). */
+const OPERATOR_GRANT_CONTRACT_VERSION = 2;
+
+type GrantRow = { readonly id: string; readonly checkoutFingerprint: string | null };
+
 /**
  * AddOnPurchaseService
  * ────────────────────
@@ -191,6 +238,470 @@ export class AddOnPurchaseService {
       throw new BadRequestException('PAYMENT_GATEWAY_CHANNEL_UNSUPPORTED');
     }
 
+    // ── The sale itself: subscription, add-on, lifetime, part ────────────
+    // Shared with the operator's grant (`grantByOperator`), so the two can
+    // never disagree about what this subscription can take.
+    const { subscription, addOn, lifetimeGrant, targetPart } = await this.resolveSale({
+      userId,
+      subscriptionId: input.subscriptionId,
+      addOnId: input.addOnId,
+      targetPart: input.targetPart,
+      audience: input.audience,
+    });
+    // ── Pricing (per gateway currency) ────────────────────────────────────
+    const currency = gateway.currency;
+    const priceRow = addOn.prices.find((p) => p.currency === currency);
+    if (priceRow === undefined) {
+      throw new BadRequestException('Add-on has no price for the selected payment method');
+    }
+    // Add-ons are sold at face value — no plan discounts apply. We still
+    // run the amount through the pricing service to honour per-currency
+    // rounding / minimum rules.
+    const snapshot = this.pricingService.buildSnapshot({
+      amount: priceRow.price.toString(),
+      currency: currency as Currency,
+      purchaseDiscount: 0,
+      personalDiscount: 0,
+    });
+
+    // ── Optimistic catalog-revision guard ────────────────────────────────
+    // If the client pinned the revision it saw, reject a stale composition
+    // rather than silently selling the repriced/changed add-on.
+    if (input.expectedAddOnRevision !== undefined && input.expectedAddOnRevision !== addOn.revision) {
+      throw new ConflictException({
+        code: 'ADDON_REVISION_CONFLICT',
+        message: 'Add-on changed since it was shown; refresh and try again',
+      });
+    }
+
+    // ── Request-level idempotency ────────────────────────────────────────
+    // A logical checkout attempt is identified by its canonical composition.
+    // Same key + same composition → return the existing draft; same key +
+    // different composition → IDEMPOTENCY_KEY_CONFLICT. Keyless (legacy)
+    // requests skip this and always create a fresh draft.
+    const checkoutFingerprint = buildAddOnCheckoutFingerprint({
+      contractVersion: input.contractVersion ?? 1,
+      userId,
+      subscriptionId: subscription.id,
+      termId: null,
+      addOnId: addOn.id,
+      addOnRevision: addOn.revision,
+      type: addOn.type,
+      value: addOn.value,
+      lifetime: addOn.lifetime,
+      gatewayType: gateway.type,
+      channel,
+      currency,
+      amount: snapshot.price,
+      // Named only on two parts, so a one-part checkout hashes as it always
+      // did; the same key asked again for the OTHER part is a conflict.
+      ...(targetPart === null ? {} : { targetPart }),
+    });
+    const idempotencyKey =
+      typeof input.idempotencyKey === 'string' && input.idempotencyKey.length > 0
+        ? input.idempotencyKey
+        : null;
+    if (idempotencyKey !== null) {
+      const existing = await this.findByIdempotencyKey(userId, idempotencyKey);
+      if (existing !== null) {
+        return this.replayOrConflict(existing, checkoutFingerprint);
+      }
+    }
+
+    // ── Draft transaction ─────────────────────────────────────────────────
+    const planSnapshot = addOnPurchaseMarker({
+      addOn,
+      subscriptionId: subscription.id,
+      gatewayType: gateway.type,
+      amount: snapshot.price,
+      currency,
+      contractVersion: input.contractVersion ?? 1,
+      lifetimeGrant,
+      targetPart,
+    });
+
+    const transaction = await this.createDraftTransaction(
+      {
+        userId,
+        // Left null so the reconciliation guard runs fulfillment; the
+        // target subscription id lives in planSnapshot and is stamped
+        // onto the transaction at fulfillment time.
+        subscriptionId: null,
+        status: TransactionStatus.PENDING,
+        purchaseType: PurchaseType.ADDITIONAL,
+        channel,
+        gatewayType: gateway.type,
+        currency,
+        amount: snapshot.price,
+        planSnapshot: planSnapshot as Prisma.InputJsonValue,
+        deviceTypes: [],
+        idempotencyKey,
+        checkoutFingerprint: idempotencyKey !== null ? checkoutFingerprint : null,
+      },
+      userId,
+      idempotencyKey,
+      checkoutFingerprint,
+    );
+    // A concurrent request with the same key won the race — replay its draft.
+    if ('replay' in transaction) {
+      return transaction.replay;
+    }
+
+    // ── Free add-on (zero amount): apply immediately, skip the provider ───
+    // A 0-price add-on (e.g. an operator-granted extra) has no real payment.
+    // Mark the draft COMPLETED and run the standard add-on fulfillment so the
+    // subscription limit is raised right away, then return a completed result
+    // with no checkout URL.
+    if (Number(snapshot.price) <= 0) {
+      const claim = await this.prismaService.transaction.updateMany({
+        where: { id: transaction.id, status: TransactionStatus.PENDING, fulfilledAt: null },
+        data: { status: TransactionStatus.COMPLETED },
+      });
+      if (claim.count !== 1) {
+        const current = await this.prismaService.transaction.findUnique({ where: { id: transaction.id } });
+        // Only a row we actually read can be replayed as completed. A vanished
+        // draft (swept / rolled back) is not a fulfilled purchase, so absence
+        // must refuse exactly like a live race instead of reporting success —
+        // same shape the plan and renewal zero-value paths use.
+        if (current !== null && current.fulfilledAt !== null) {
+          return { paymentId: current.paymentId, transactionStatus: current.status, gatewayType: current.gatewayType, purchaseType: current.purchaseType, amount: current.amount.toString(), currency: current.currency, checkoutUrl: null, providerMode: 'NONE', createdAt: current.createdAt.toISOString() };
+        }
+        throw new ConflictException('Zero-value add-on checkout is already being fulfilled');
+      }
+      const completedTransaction = await this.prismaService.transaction.findUniqueOrThrow({ where: { id: transaction.id } });
+      // No post-fulfilment hooks: a free add-on moves no money, so partner
+      // commission and МойНалог income do not apply, and a 0-value AdConversion
+      // would consume this user's unique conversion slot.
+      const { syncJobs } =
+        await this.paymentSubscriptionMutationService.applyCompletedTransaction(
+          completedTransaction,
+        );
+      for (const syncJob of syncJobs) {
+        await this.profileSyncQueueService.enqueue(syncJob.id);
+      }
+      const finalTransaction = await this.prismaService.transaction.findUnique({
+        where: { id: transaction.id },
+      });
+      const tx = finalTransaction ?? completedTransaction;
+      return {
+        paymentId: tx.paymentId,
+        transactionStatus: tx.status,
+        gatewayType: tx.gatewayType,
+        purchaseType: tx.purchaseType,
+        amount: tx.amount.toString(),
+        currency: tx.currency,
+        checkoutUrl: null,
+        providerMode: 'NONE',
+        createdAt: tx.createdAt.toISOString(),
+      };
+    }
+
+    // ── Provider checkout ─────────────────────────────────────────────────
+    // The draft's `paymentId` is already the stable merchant reference (passed
+    // to every adapter as order_id / tracking_id / metadata / Idempotence-Key),
+    // so the provider call is idempotent and a late webhook can always find
+    // this draft. If the provider create fails non-deterministically (timeout /
+    // 5xx / network — surfaced as ServiceUnavailableException by the execution
+    // layer) we CANNOT know whether the provider created the payment: stamp the
+    // draft as `PROVIDER_OUTCOME_UNKNOWN` (kept, not deleted) so a keyed retry
+    // replays the same draft (no second checkout) and the webhook reconciler /
+    // recovery sweeper resolve the money. Deterministic config errors
+    // (BadRequest) mean the draft is unusable and propagate unchanged.
+    //
+    // The payer's line — «Доп. опция: +50 ГБ», in their language — is read
+    // before the call and never throws (`readPayerLocale`), so it cannot land
+    // in that catch.
+    const payerText = describeAddOn({
+      name: addOn.name,
+      locale: await readPayerLocale(this.prismaService, userId),
+    });
+    let providerCheckout;
+    try {
+      providerCheckout = await this.paymentProviderExecutionService.createCheckout({
+        gateway,
+        transaction,
+        description: payerText.description,
+        title: payerText.title,
+        successUrl: input.successUrl ?? null,
+        failUrl: input.failUrl ?? null,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ServiceUnavailableException) {
+        await this.prismaService.transaction
+          .update({
+            where: { id: transaction.id },
+            data: {
+              gatewayData: {
+                providerOutcome: 'UNKNOWN',
+                reason: 'PROVIDER_CREATE_UNAVAILABLE',
+              } as Prisma.InputJsonValue,
+            },
+          })
+          .catch(() => undefined);
+        throw new ServiceUnavailableException({
+          code: 'PROVIDER_OUTCOME_UNKNOWN',
+          message: 'Payment provider outcome is unknown; awaiting reconciliation',
+        });
+      }
+      throw error;
+    }
+
+    const updatedTransaction = await this.prismaService.transaction.update({
+      where: { id: transaction.id },
+      data: {
+        gatewayId: providerCheckout.gatewayId,
+        gatewayData: providerCheckout.gatewayData as Prisma.InputJsonValue,
+        // Persist the payment link so an idempotent replay returns the same
+        // checkout instead of creating a second invoice.
+        checkoutUrl: providerCheckout.checkoutUrl,
+      },
+    });
+
+    announceCheckoutCreated(this.systemEvents, {
+      transaction: updatedTransaction,
+      checkoutUrl: providerCheckout.checkoutUrl,
+    });
+
+    return {
+      paymentId: updatedTransaction.paymentId,
+      transactionStatus: updatedTransaction.status,
+      gatewayType: updatedTransaction.gatewayType,
+      purchaseType: updatedTransaction.purchaseType,
+      amount: updatedTransaction.amount.toString(),
+      currency: updatedTransaction.currency,
+      checkoutUrl: providerCheckout.checkoutUrl,
+      providerMode: providerCheckout.providerMode,
+      createdAt: updatedTransaction.createdAt.toISOString(),
+    };
+  }
+
+  /**
+   * «Выдать доп. услугу» — the operator gives a subscriber an add-on for free.
+   *
+   * THE SAME PATH AS A PURCHASE, AT PRICE 0. Every guard of the checkout that
+   * is about the SUBSCRIPTION runs unchanged (`resolveSale`: active, the plan,
+   * the resource it can extend, the lifetime, the audience, the part of two),
+   * and the transaction it writes carries the purchase's own marker, so
+   * `PaymentSubscriptionMutationService.applyCompletedTransaction` fulfils it
+   * exactly as it fulfils a paid one — entitlement, projection, limit columns,
+   * Remnawave sync. A part the cabinet would refuse to guess is refused here
+   * with the cabinet's codes (`ADDON_TARGET_PART_REQUIRED`, …).
+   *
+   * What is different, and why:
+   *   • no gateway and no price row — `gatewayType: OPERATOR_GRANT`, amount 0,
+   *     the platform's default currency; the row is COMPLETED at once and is
+   *     never routed to a provider;
+   *   • the access mode is not asked: «Покупки закрыты» stops CUSTOMERS
+   *     buying, and an operator granting is not a sale. A blocked subscriber
+   *     is still refused (`USER_BLOCKED`) — fail closed, unblock first;
+   *   • no post-payment hooks: no money moved, so no partner commission,
+   *     cashback, МойНалог or ad conversion — as for a free add-on;
+   *   • the marker says who granted it (`operatorGrant.adminId`), and the
+   *     entitlement's activation event is the ADMIN's, not the SYSTEM's.
+   *
+   * Idempotent on the operator's key: the same key and the same grant replays
+   * (`replayed: true`), the same key for a different grant is
+   * `IDEMPOTENCY_KEY_CONFLICT`.
+   */
+  public async grantByOperator(input: OperatorAddOnGrantInput): Promise<OperatorAddOnGrantResult> {
+    const key = typeof input.idempotencyKey === 'string' ? input.idempotencyKey.trim() : '';
+    if (!OPERATOR_GRANT_KEY.test(key)) {
+      throw new BadRequestException({
+        code: 'OPERATOR_GRANT_KEY_REQUIRED',
+        message: 'An idempotency key of 8 to 128 letters, digits, "-" or "_" is required',
+      });
+    }
+    const owner = await this.prismaService.subscription.findUnique({
+      where: { id: input.subscriptionId },
+      select: { userId: true },
+    });
+    if (owner === null) {
+      throw new NotFoundException('Subscription not found');
+    }
+    const userId = owner.userId;
+    await assertPurchaserNotBlocked(this.prismaService, { userId });
+
+    const { subscription, addOn, lifetimeGrant, targetPart } = await this.resolveSale({
+      userId,
+      subscriptionId: input.subscriptionId,
+      addOnId: input.addOnId,
+      targetPart: input.targetPart,
+      audience: input.audience,
+    });
+
+    const { defaultCurrency: currency } = await this.settingsService.getInternalPlatformPolicy();
+    const amount = this.pricingService.buildSnapshot({
+      amount: '0',
+      currency,
+      purchaseDiscount: 0,
+      personalDiscount: 0,
+    }).price;
+    const channel = PurchaseChannel.WEB;
+    const checkoutFingerprint = buildAddOnCheckoutFingerprint({
+      contractVersion: OPERATOR_GRANT_CONTRACT_VERSION,
+      userId,
+      subscriptionId: subscription.id,
+      termId: null,
+      addOnId: addOn.id,
+      addOnRevision: addOn.revision,
+      type: addOn.type,
+      value: addOn.value,
+      lifetime: addOn.lifetime,
+      gatewayType: PaymentGatewayType.OPERATOR_GRANT,
+      channel,
+      currency,
+      amount,
+      ...(targetPart === null ? {} : { targetPart }),
+    });
+    const idempotencyKey = `${OPERATOR_GRANT_KEY_PREFIX}${key}`;
+    const grant = { subscriptionId: subscription.id, addOnId: addOn.id, targetPart };
+
+    const existing = await this.findGrantByKey(userId, idempotencyKey);
+    if (existing !== null) {
+      return this.completeOperatorGrant(existing, checkoutFingerprint, true, grant);
+    }
+
+    const planSnapshot = {
+      ...addOnPurchaseMarker({
+        addOn,
+        subscriptionId: subscription.id,
+        gatewayType: PaymentGatewayType.OPERATOR_GRANT,
+        amount,
+        currency,
+        contractVersion: OPERATOR_GRANT_CONTRACT_VERSION,
+        lifetimeGrant,
+        targetPart,
+      }),
+      // Who gave it. Read by the fulfilment (`readAddOnMarker`), which records
+      // the entitlement's activation as this operator's.
+      operatorGrant: { adminId: input.adminId },
+    };
+    let created: GrantRow;
+    try {
+      created = await this.prismaService.transaction.create({
+        data: {
+          userId,
+          // Stamped by the fulfilment, as for a purchase.
+          subscriptionId: null,
+          // Completed at once: nothing is owed by anyone. `fulfilledAt` stays
+          // null until the claim below — the add-on recovery sweep finds the
+          // row if this process dies between the two.
+          status: TransactionStatus.COMPLETED,
+          purchaseType: PurchaseType.ADDITIONAL,
+          channel,
+          gatewayType: PaymentGatewayType.OPERATOR_GRANT,
+          currency,
+          amount,
+          planSnapshot: planSnapshot as Prisma.InputJsonValue,
+          deviceTypes: [],
+          idempotencyKey,
+          checkoutFingerprint,
+        },
+        select: { id: true, checkoutFingerprint: true },
+      });
+    } catch (error: unknown) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const winner = await this.findGrantByKey(userId, idempotencyKey);
+        if (winner !== null) {
+          return this.completeOperatorGrant(winner, checkoutFingerprint, true, grant);
+        }
+      }
+      throw error;
+    }
+    return this.completeOperatorGrant(created, checkoutFingerprint, false, grant);
+  }
+
+  private findGrantByKey(userId: string, idempotencyKey: string): Promise<GrantRow | null> {
+    return this.prismaService.transaction.findFirst({
+      where: { userId, idempotencyKey },
+      select: { id: true, checkoutFingerprint: true },
+    });
+  }
+
+  /**
+   * Fulfils a grant's row once, under the claim the add-on recovery sweep
+   * uses: `fulfilledAt` null → now, conditionally, so a replay racing the
+   * first request (or the sweep) never applies it twice. A fulfilment that
+   * throws before it commits releases the claim and marks the grant FAILED —
+   * nothing was given, the sweep must not give it later behind the operator's
+   * back, and the operator is told to try again.
+   */
+  private async completeOperatorGrant(
+    row: GrantRow,
+    checkoutFingerprint: string,
+    replayed: boolean,
+    grant: Pick<OperatorAddOnGrantResult, 'subscriptionId' | 'addOnId' | 'targetPart'>,
+  ): Promise<OperatorAddOnGrantResult> {
+    if (row.checkoutFingerprint !== checkoutFingerprint) {
+      throw new ConflictException({
+        code: 'IDEMPOTENCY_KEY_CONFLICT',
+        message: 'Idempotency key was already used for a different grant',
+      });
+    }
+    const claim = await this.prismaService.transaction.updateMany({
+      where: { id: row.id, status: TransactionStatus.COMPLETED, fulfilledAt: null },
+      data: { fulfilledAt: new Date() },
+    });
+    if (claim.count === 1) {
+      const claimed = await this.prismaService.transaction.findUniqueOrThrow({ where: { id: row.id } });
+      let syncJobs: readonly { readonly id: string }[];
+      try {
+        ({ syncJobs } = await this.paymentSubscriptionMutationService.applyCompletedTransaction(claimed));
+      } catch (error: unknown) {
+        await this.prismaService.transaction
+          .updateMany({
+            where: { id: row.id, status: TransactionStatus.COMPLETED },
+            data: { status: TransactionStatus.FAILED, fulfilledAt: null },
+          })
+          .catch(() => undefined);
+        throw error;
+      }
+      // Committed. A dropped enqueue self-heals: the profile-sync sweep
+      // re-enqueues every PENDING job.
+      for (const syncJob of syncJobs) {
+        await this.profileSyncQueueService.enqueue(syncJob.id).catch(() => undefined);
+      }
+    }
+    const current = await this.prismaService.transaction.findUniqueOrThrow({ where: { id: row.id } });
+    if (current.status === TransactionStatus.FAILED) {
+      throw new ConflictException({
+        code: 'OPERATOR_GRANT_FAILED',
+        message: 'This grant was not applied; open the dialog again to grant anew',
+      });
+    }
+    return {
+      paymentId: current.paymentId,
+      transactionStatus: current.status,
+      gatewayType: current.gatewayType,
+      purchaseType: current.purchaseType,
+      amount: current.amount.toString(),
+      currency: current.currency,
+      checkoutUrl: null,
+      providerMode: 'NONE',
+      createdAt: current.createdAt.toISOString(),
+      replayed,
+      fulfilled: current.fulfilledAt !== null,
+      ...grant,
+    };
+  }
+
+  /**
+   * Everything a sale of this add-on onto this subscription must satisfy, and
+   * what it resolves to: the subscription (owned by `userId`, active), the
+   * add-on (active, applicable to the plan), the resource it can extend, the
+   * lifetime it is delivered for, the audience that has to show it, and on a
+   * subscription of two parts the part it is for. A paid checkout and an
+   * operator's grant both go through it, so neither can deliver what the
+   * other would refuse. Refuses before any transaction exists.
+   */
+  private async resolveSale(input: {
+    readonly userId: string;
+    readonly subscriptionId: string;
+    readonly addOnId: string;
+    readonly targetPart?: AddOnTargetPart;
+    readonly audience: CabinetView;
+  }) {
+    const userId = input.userId;
     // ── Subscription validation ───────────────────────────────────────────
     const subscription = await this.prismaService.subscription.findUnique({
       where: { id: input.subscriptionId },
@@ -497,252 +1008,7 @@ export class AddOnPurchaseService {
       });
     }
     const targetPart = targetPartResolution.kind === 'PART' ? targetPartResolution.part : null;
-    // ── Pricing (per gateway currency) ────────────────────────────────────
-    const currency = gateway.currency;
-    const priceRow = addOn.prices.find((p) => p.currency === currency);
-    if (priceRow === undefined) {
-      throw new BadRequestException('Add-on has no price for the selected payment method');
-    }
-    // Add-ons are sold at face value — no plan discounts apply. We still
-    // run the amount through the pricing service to honour per-currency
-    // rounding / minimum rules.
-    const snapshot = this.pricingService.buildSnapshot({
-      amount: priceRow.price.toString(),
-      currency: currency as Currency,
-      purchaseDiscount: 0,
-      personalDiscount: 0,
-    });
-
-    // ── Optimistic catalog-revision guard ────────────────────────────────
-    // If the client pinned the revision it saw, reject a stale composition
-    // rather than silently selling the repriced/changed add-on.
-    if (input.expectedAddOnRevision !== undefined && input.expectedAddOnRevision !== addOn.revision) {
-      throw new ConflictException({
-        code: 'ADDON_REVISION_CONFLICT',
-        message: 'Add-on changed since it was shown; refresh and try again',
-      });
-    }
-
-    // ── Request-level idempotency ────────────────────────────────────────
-    // A logical checkout attempt is identified by its canonical composition.
-    // Same key + same composition → return the existing draft; same key +
-    // different composition → IDEMPOTENCY_KEY_CONFLICT. Keyless (legacy)
-    // requests skip this and always create a fresh draft.
-    const checkoutFingerprint = buildAddOnCheckoutFingerprint({
-      contractVersion: input.contractVersion ?? 1,
-      userId,
-      subscriptionId: subscription.id,
-      termId: null,
-      addOnId: addOn.id,
-      addOnRevision: addOn.revision,
-      type: addOn.type,
-      value: addOn.value,
-      lifetime: addOn.lifetime,
-      gatewayType: gateway.type,
-      channel,
-      currency,
-      amount: snapshot.price,
-      // Named only on two parts, so a one-part checkout hashes as it always
-      // did; the same key asked again for the OTHER part is a conflict.
-      ...(targetPart === null ? {} : { targetPart }),
-    });
-    const idempotencyKey =
-      typeof input.idempotencyKey === 'string' && input.idempotencyKey.length > 0
-        ? input.idempotencyKey
-        : null;
-    if (idempotencyKey !== null) {
-      const existing = await this.findByIdempotencyKey(userId, idempotencyKey);
-      if (existing !== null) {
-        return this.replayOrConflict(existing, checkoutFingerprint);
-      }
-    }
-
-    // ── Draft transaction ─────────────────────────────────────────────────
-    const planSnapshot: Record<string, unknown> = {
-      snapshotSource: 'ADDON_PURCHASE',
-      addOnId: addOn.id,
-      addOnType: addOn.type,
-      addOnValue: addOn.value,
-      name: addOn.name,
-      targetSubscriptionId: subscription.id,
-      purchaseType: PurchaseType.ADDITIONAL,
-      gatewayType: gateway.type,
-      amount: snapshot.price,
-      currency,
-      // ── v2 entitlement-ledger marker (additive) ─────────────────────────
-      // Consumed by the flag-gated ledger fulfillment (T-005c). The legacy
-      // marker parser ignores these fields, so this is safe on the old path.
-      contractVersion: input.contractVersion ?? 1,
-      addOnRevision: addOn.revision,
-      // THE QUOTE: the lifetime sold (not the catalogue row's), its end, and
-      // for «до сброса» the reset window it ends with (`add-on-quote.ts`). The
-      // capture binds to these, whatever the switches say by then.
-      ...(lifetimeGrant === null
-        ? { lifetime: AddOnLifetime.UNTIL_SUBSCRIPTION_END }
-        : addOnQuoteMarkerFields(lifetimeGrant)),
-      // One add-on line per transaction → a stable per-line dedup key backing
-      // the unique (sourceTransactionId, sourceLineKey) entitlement constraint.
-      // The second part's line carries the part (`addOnSourceLineKey`).
-      sourceLineKey: addOnSourceLineKey(addOn.id, targetPart),
-      // The part of a subscription of two parts the purchase is for; absent on
-      // a subscription of one part and on a device add-on. The fulfilment
-      // raises — or resets — that part and no other.
-      ...(targetPart === null ? {} : { targetPart }),
-    };
-
-    const transaction = await this.createDraftTransaction(
-      {
-        userId,
-        // Left null so the reconciliation guard runs fulfillment; the
-        // target subscription id lives in planSnapshot and is stamped
-        // onto the transaction at fulfillment time.
-        subscriptionId: null,
-        status: TransactionStatus.PENDING,
-        purchaseType: PurchaseType.ADDITIONAL,
-        channel,
-        gatewayType: gateway.type,
-        currency,
-        amount: snapshot.price,
-        planSnapshot: planSnapshot as Prisma.InputJsonValue,
-        deviceTypes: [],
-        idempotencyKey,
-        checkoutFingerprint: idempotencyKey !== null ? checkoutFingerprint : null,
-      },
-      userId,
-      idempotencyKey,
-      checkoutFingerprint,
-    );
-    // A concurrent request with the same key won the race — replay its draft.
-    if ('replay' in transaction) {
-      return transaction.replay;
-    }
-
-    // ── Free add-on (zero amount): apply immediately, skip the provider ───
-    // A 0-price add-on (e.g. an operator-granted extra) has no real payment.
-    // Mark the draft COMPLETED and run the standard add-on fulfillment so the
-    // subscription limit is raised right away, then return a completed result
-    // with no checkout URL.
-    if (Number(snapshot.price) <= 0) {
-      const claim = await this.prismaService.transaction.updateMany({
-        where: { id: transaction.id, status: TransactionStatus.PENDING, fulfilledAt: null },
-        data: { status: TransactionStatus.COMPLETED },
-      });
-      if (claim.count !== 1) {
-        const current = await this.prismaService.transaction.findUnique({ where: { id: transaction.id } });
-        // Only a row we actually read can be replayed as completed. A vanished
-        // draft (swept / rolled back) is not a fulfilled purchase, so absence
-        // must refuse exactly like a live race instead of reporting success —
-        // same shape the plan and renewal zero-value paths use.
-        if (current !== null && current.fulfilledAt !== null) {
-          return { paymentId: current.paymentId, transactionStatus: current.status, gatewayType: current.gatewayType, purchaseType: current.purchaseType, amount: current.amount.toString(), currency: current.currency, checkoutUrl: null, providerMode: 'NONE', createdAt: current.createdAt.toISOString() };
-        }
-        throw new ConflictException('Zero-value add-on checkout is already being fulfilled');
-      }
-      const completedTransaction = await this.prismaService.transaction.findUniqueOrThrow({ where: { id: transaction.id } });
-      // No post-fulfilment hooks: a free add-on moves no money, so partner
-      // commission and МойНалог income do not apply, and a 0-value AdConversion
-      // would consume this user's unique conversion slot.
-      const { syncJobs } =
-        await this.paymentSubscriptionMutationService.applyCompletedTransaction(
-          completedTransaction,
-        );
-      for (const syncJob of syncJobs) {
-        await this.profileSyncQueueService.enqueue(syncJob.id);
-      }
-      const finalTransaction = await this.prismaService.transaction.findUnique({
-        where: { id: transaction.id },
-      });
-      const tx = finalTransaction ?? completedTransaction;
-      return {
-        paymentId: tx.paymentId,
-        transactionStatus: tx.status,
-        gatewayType: tx.gatewayType,
-        purchaseType: tx.purchaseType,
-        amount: tx.amount.toString(),
-        currency: tx.currency,
-        checkoutUrl: null,
-        providerMode: 'NONE',
-        createdAt: tx.createdAt.toISOString(),
-      };
-    }
-
-    // ── Provider checkout ─────────────────────────────────────────────────
-    // The draft's `paymentId` is already the stable merchant reference (passed
-    // to every adapter as order_id / tracking_id / metadata / Idempotence-Key),
-    // so the provider call is idempotent and a late webhook can always find
-    // this draft. If the provider create fails non-deterministically (timeout /
-    // 5xx / network — surfaced as ServiceUnavailableException by the execution
-    // layer) we CANNOT know whether the provider created the payment: stamp the
-    // draft as `PROVIDER_OUTCOME_UNKNOWN` (kept, not deleted) so a keyed retry
-    // replays the same draft (no second checkout) and the webhook reconciler /
-    // recovery sweeper resolve the money. Deterministic config errors
-    // (BadRequest) mean the draft is unusable and propagate unchanged.
-    //
-    // The payer's line — «Доп. опция: +50 ГБ», in their language — is read
-    // before the call and never throws (`readPayerLocale`), so it cannot land
-    // in that catch.
-    const payerText = describeAddOn({
-      name: addOn.name,
-      locale: await readPayerLocale(this.prismaService, userId),
-    });
-    let providerCheckout;
-    try {
-      providerCheckout = await this.paymentProviderExecutionService.createCheckout({
-        gateway,
-        transaction,
-        description: payerText.description,
-        title: payerText.title,
-        successUrl: input.successUrl ?? null,
-        failUrl: input.failUrl ?? null,
-      });
-    } catch (error: unknown) {
-      if (error instanceof ServiceUnavailableException) {
-        await this.prismaService.transaction
-          .update({
-            where: { id: transaction.id },
-            data: {
-              gatewayData: {
-                providerOutcome: 'UNKNOWN',
-                reason: 'PROVIDER_CREATE_UNAVAILABLE',
-              } as Prisma.InputJsonValue,
-            },
-          })
-          .catch(() => undefined);
-        throw new ServiceUnavailableException({
-          code: 'PROVIDER_OUTCOME_UNKNOWN',
-          message: 'Payment provider outcome is unknown; awaiting reconciliation',
-        });
-      }
-      throw error;
-    }
-
-    const updatedTransaction = await this.prismaService.transaction.update({
-      where: { id: transaction.id },
-      data: {
-        gatewayId: providerCheckout.gatewayId,
-        gatewayData: providerCheckout.gatewayData as Prisma.InputJsonValue,
-        // Persist the payment link so an idempotent replay returns the same
-        // checkout instead of creating a second invoice.
-        checkoutUrl: providerCheckout.checkoutUrl,
-      },
-    });
-
-    announceCheckoutCreated(this.systemEvents, {
-      transaction: updatedTransaction,
-      checkoutUrl: providerCheckout.checkoutUrl,
-    });
-
-    return {
-      paymentId: updatedTransaction.paymentId,
-      transactionStatus: updatedTransaction.status,
-      gatewayType: updatedTransaction.gatewayType,
-      purchaseType: updatedTransaction.purchaseType,
-      amount: updatedTransaction.amount.toString(),
-      currency: updatedTransaction.currency,
-      checkoutUrl: providerCheckout.checkoutUrl,
-      providerMode: providerCheckout.providerMode,
-      createdAt: updatedTransaction.createdAt.toISOString(),
-    };
+    return { subscription, addOn, lifetimeGrant, targetPart };
   }
 
   /**
@@ -816,6 +1082,64 @@ export class AddOnPurchaseService {
       createdAt: existing.createdAt.toISOString(),
     };
   }
+}
+
+type AddOnLifetimeGrant = NonNullable<ReturnType<typeof resolveAddOnLifetimeGrant>>;
+
+/**
+ * The add-on marker on `Transaction.planSnapshot` — what the fulfilment
+ * (`PaymentSubscriptionMutationService.applyAddOnTopUp`) reads to raise, or
+ * reset, the target subscription. One builder for the paid checkout and the
+ * operator's grant, so a grant is fulfilled by exactly the path a purchase is.
+ */
+function addOnPurchaseMarker(input: {
+  readonly addOn: {
+    readonly id: string;
+    readonly type: AddOnType;
+    readonly value: number;
+    readonly name: string;
+    readonly revision: number;
+  };
+  readonly subscriptionId: string;
+  readonly gatewayType: PaymentGatewayType;
+  readonly amount: string;
+  readonly currency: Currency;
+  readonly contractVersion: number;
+  readonly lifetimeGrant: AddOnLifetimeGrant | null;
+  readonly targetPart: AddOnTargetPart | null;
+}): Record<string, unknown> {
+  const { addOn, lifetimeGrant, targetPart } = input;
+  return {
+    snapshotSource: 'ADDON_PURCHASE',
+    addOnId: addOn.id,
+    addOnType: addOn.type,
+    addOnValue: addOn.value,
+    name: addOn.name,
+    targetSubscriptionId: input.subscriptionId,
+    purchaseType: PurchaseType.ADDITIONAL,
+    gatewayType: input.gatewayType,
+    amount: input.amount,
+    currency: input.currency,
+    // ── v2 entitlement-ledger marker (additive) ─────────────────────────
+    // Consumed by the flag-gated ledger fulfillment (T-005c). The legacy
+    // marker parser ignores these fields, so this is safe on the old path.
+    contractVersion: input.contractVersion,
+    addOnRevision: addOn.revision,
+    // THE QUOTE: the lifetime sold (not the catalogue row's), its end, and
+    // for «до сброса» the reset window it ends with (`add-on-quote.ts`). The
+    // capture binds to these, whatever the switches say by then.
+    ...(lifetimeGrant === null
+      ? { lifetime: AddOnLifetime.UNTIL_SUBSCRIPTION_END }
+      : addOnQuoteMarkerFields(lifetimeGrant)),
+    // One add-on line per transaction → a stable per-line dedup key backing
+    // the unique (sourceTransactionId, sourceLineKey) entitlement constraint.
+    // The second part's line carries the part (`addOnSourceLineKey`).
+    sourceLineKey: addOnSourceLineKey(addOn.id, targetPart),
+    // The part of a subscription of two parts the purchase is for; absent on
+    // a subscription of one part and on a device add-on. The fulfilment
+    // raises — or resets — that part and no other.
+    ...(targetPart === null ? {} : { targetPart }),
+  };
 }
 
 interface ExistingDraft {

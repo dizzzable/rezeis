@@ -22,6 +22,7 @@ import {
   ChevronDown,
   Copy,
   Flag,
+  Gift,
   Globe,
   Hash,
   Infinity as InfinityIcon,
@@ -106,6 +107,7 @@ import {
 import { PermissionGate, useHasPermission } from '@/features/rbac'
 import { usersApi, type AccountMergePreview, type AccountMergeChoices, type UserOperation } from './users-api'
 import { SubscriptionQuotePanel } from './subscription-quote-panel'
+import { SubscriptionAddOnGrant } from './subscription-add-on-grant'
 import { TrialClaimsSection } from './trial-claims-section'
 import { PendingDiscountsSection } from './pending-discounts-section'
 import { PointsLedgerSheet } from './points-ledger-sheet'
@@ -3406,6 +3408,22 @@ function SubscriptionCard({
                 </span>
                 <Button size="sm" variant="outline" className="h-6 px-2 text-[10px]" onClick={onResetTraffic}>{t('userDetailPanel.subscriptions.resetBtn')}</Button>
               </div>
+              {/*
+                «Выдать доп. услугу»: an add-on for free, through the purchase's
+                own fulfilment (`subscription-add-on-grant.tsx`). Only on a
+                subscription that can take one — the server answers the offer.
+              */}
+              {sub.status === 'ACTIVE' || sub.status === 'LIMITED' ? (
+                <PermissionGate resource="subscriptions" action="edit">
+                <div className="flex items-center justify-between gap-2" data-testid="add-on-grant-row">
+                  <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <Gift className="h-3 w-3 text-muted-foreground/60" />
+                    {t('userDetailPanel.addOnGrant.rowLabel', { defaultValue: 'Доп. услуга' })}
+                  </span>
+                  <SubscriptionAddOnGrant subscriptionId={sub.id} />
+                </div>
+                </PermissionGate>
+              ) : null}
               {/*
                 «ВТОРАЯ ЧАСТЬ», under the traffic controls, for a subscription
                 of two parts only. Its own save: `secondTrafficLimit` is the

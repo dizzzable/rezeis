@@ -7,6 +7,34 @@
 
 export const en = {
   userDetailPanel: {
+    addOnGrant: {
+      rowLabel: 'Add-on',
+      button: 'Grant an add-on',
+      title: 'Grant an add-on',
+      description: 'Free of charge, the same way a purchase is applied: the limits go up, the Remnawave profile is updated, and the payment history gets an «Operator grant» entry of 0.',
+      addOnLabel: 'Add-on',
+      addOnPlaceholder: 'Choose an add-on',
+      partLabel: 'Which part of the subscription',
+      partPlaceholder: 'Choose a part',
+      primaryPart: 'First part',
+      secondaryPart: 'Second part',
+      untilReset: 'Lasts until the next traffic reset.',
+      empty: 'No add-on can be granted to this subscription right now.',
+      offerFailed: 'Could not load the add-ons',
+      cancel: 'Cancel',
+      submit: 'Grant',
+      granted: 'Add-on granted',
+      alreadyGranted: 'This add-on was already granted',
+      errors: {
+        partRequired: 'Both parts of the subscription can take this add-on — choose which one it is for.',
+        partUnavailable: 'This add-on cannot be granted to the chosen part of the subscription.',
+        lifetimeUnavailable: 'This add-on cannot be granted for its period on this subscription.',
+        blocked: 'The user is blocked: unblock them first.',
+        failed: 'The add-on was not granted. Try again.',
+        conflict: 'This grant was already made with other settings. Open the dialog again.',
+        generic: 'Could not grant the add-on',
+      },
+    },
     sharedAddresses: {
       title: 'Address shared with blocked accounts',
       line: '{{blocked}} blocked account(s) here too; {{hits}} sighting(s) for this customer',

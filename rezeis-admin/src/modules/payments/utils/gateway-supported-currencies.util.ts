@@ -57,6 +57,9 @@ export const GATEWAY_SUPPORTED_CURRENCIES: Readonly<
   // PaymentGateway row. Prices in the partner's balance currency directly, so
   // it carries no fixed currency list.
   PARTNER_BALANCE: [],
+  // An operator's grant of an add-on — not a payment method, never a
+  // PaymentGateway row, nothing is priced in it.
+  OPERATOR_GRANT: [],
 };
 
 /**

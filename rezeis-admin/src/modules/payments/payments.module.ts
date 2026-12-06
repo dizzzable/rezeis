@@ -23,6 +23,7 @@ import { AdminPaymentAutopayController } from './controllers/admin-payment-autop
 import { AdminPaymentAutopayRegistryController } from './controllers/admin-payment-autopay-registry.controller';
 import { AdminPaymentGatewaysController } from './controllers/admin-payment-gateways.controller';
 import { AdminMoyNalogReceiptsController } from './controllers/admin-moy-nalog-receipts.controller';
+import { AdminAddOnGrantsController } from './controllers/admin-add-on-grants.controller';
 import { AdminPaymentReconciliationController } from './controllers/admin-payment-reconciliation.controller';
 import { AdminPaymentTransactionsController } from './controllers/admin-payment-transactions.controller';
 import { AdminPaymentWebhooksController } from './controllers/admin-payment-webhooks.controller';
@@ -109,6 +110,7 @@ import { YookassaPaymentVerificationService } from './services/yookassa-payment-
     }),
   ],
   controllers: [
+    AdminAddOnGrantsController,
     AdminPaymentAutopayController,
     AdminPaymentAutopayRegistryController,
     AdminPaymentGatewaysController,

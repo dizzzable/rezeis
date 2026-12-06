@@ -3099,8 +3099,16 @@ export class PaymentSubscriptionMutationService {
       command: 'ACTIVATE',
       commandKey: `activate:${created.entitlementId}`,
       correlationId,
-      actorType: AddOnEntitlementActorType.SYSTEM,
-      reason: 'DIRECT_PURCHASE_ACTIVATION',
+      // An operator's grant («Выдать доп. услугу») is activated in the
+      // operator's name: the entitlement's history says who gave it, where a
+      // purchase's says the system delivered what was paid for.
+      ...(marker.operatorGrant === undefined
+        ? { actorType: AddOnEntitlementActorType.SYSTEM, reason: 'DIRECT_PURCHASE_ACTIVATION' }
+        : {
+            actorType: AddOnEntitlementActorType.ADMIN,
+            actorId: marker.operatorGrant.adminId,
+            reason: 'OPERATOR_GRANT_ACTIVATION',
+          }),
     });
 
     const projection = await this.effectiveProjectionService.recomputeInTransaction(tx, {
@@ -4888,6 +4896,12 @@ interface AddOnMarker {
    * which is the first part, the subscription's own columns.
    */
   readonly targetPart?: AddOnTargetPart;
+  /**
+   * Present on an operator's grant (`AddOnPurchaseService.grantByOperator`):
+   * who granted it. Fulfilled exactly as a purchase; only the entitlement's
+   * activation is recorded as that operator's.
+   */
+  readonly operatorGrant?: { readonly adminId: string };
 }
 
 export function isAddOnTransaction(transaction: Transaction): boolean {
@@ -4932,6 +4946,7 @@ function readAddOnMarker(transaction: Transaction): AddOnMarker | null {
   const name = snapshot['name'];
   const quote = readAddOnQuote(snapshot);
   const targetPart = readAddOnTargetPart(snapshot['targetPart']);
+  const operatorGrant = readOperatorGrant(snapshot['operatorGrant']);
   return {
     addOnId,
     addOnType: addOnTypeRaw,
@@ -4943,7 +4958,15 @@ function readAddOnMarker(transaction: Transaction): AddOnMarker | null {
     sourceLineKey: typeof sourceLineKey === 'string' && sourceLineKey.length > 0 ? sourceLineKey : undefined,
     ...(quote === null ? {} : { quote }),
     ...(targetPart === null ? {} : { targetPart }),
+    ...(operatorGrant === null ? {} : { operatorGrant }),
   };
+}
+
+/** The grant's `operatorGrant: { adminId }`, or `null` on a purchase. */
+function readOperatorGrant(value: unknown): { readonly adminId: string } | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const adminId = (value as Record<string, unknown>)['adminId'];
+  return typeof adminId === 'string' && adminId.length > 0 ? { adminId } : null;
 }
 
 /**

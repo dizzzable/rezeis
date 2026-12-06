@@ -219,9 +219,16 @@ export const GATEWAY_LABELS: Readonly<Record<string, string>> = {
 /** The wallet method, the one gateway whose name is a phrase. */
 export const PARTNER_BALANCE_GATEWAY = 'PARTNER_BALANCE'
 
+/**
+ * Not a payment system at all: an operator's grant of an add-on from the user
+ * card («Выдать доп. услугу»), amount 0. Named by a phrase, like the wallet.
+ */
+export const OPERATOR_GRANT_GATEWAY = 'OPERATOR_GRANT'
+
 /** A payment system by name: the brand as the Gateways page writes it, our wallet translated. */
 export function gatewayLabel(type: string, t: (key: string) => string): string {
   if (type === PARTNER_BALANCE_GATEWAY) return t('paymentsPage.gateways.PARTNER_BALANCE')
+  if (type === OPERATOR_GRANT_GATEWAY) return t('paymentsPage.gateways.OPERATOR_GRANT')
   return GATEWAY_LABELS[type] ?? type
 }
 

@@ -185,6 +185,7 @@ export const ru = {
       LAVA: 'Lava.top',
       CRYPTOPAY: 'CryptoPay',
       PARTNER_BALANCE: 'Баланс партнёра',
+      OPERATOR_GRANT: 'Выдано оператором',
     },
     revenue: {
       empty: 'За период нет оплаченных платежей.',

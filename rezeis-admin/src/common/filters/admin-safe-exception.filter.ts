@@ -442,6 +442,11 @@ export const SAFE_PRODUCT_CODES: ReadonlySet<string> = new Set<string>([
   // its listing; two fixed labels that carry no data.
   'ADDON_TARGET_PART_REQUIRED',
   'ADDON_TARGET_PART_UNAVAILABLE',
+  // «Выдать доп. услугу» in the user card (`AddOnPurchaseService.grantByOperator`): the request carried no
+  // usable idempotency key, or an earlier attempt under the same key failed and was not applied. The SPA
+  // says each in the operator's language; two fixed labels that carry no data.
+  'OPERATOR_GRANT_KEY_REQUIRED',
+  'OPERATOR_GRANT_FAILED',
   // The add-on purchase page of Reiwa 0.9.7.54 says the provider did not answer (503); a fixed label, no provider text.
   'PROVIDER_OUTCOME_UNKNOWN',
   // Reiwa ends the session of a blocked customer on it (stale-user-session.ts, since 0.9.7.19); only about the calling account.

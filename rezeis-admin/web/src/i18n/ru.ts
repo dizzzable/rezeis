@@ -4726,6 +4726,7 @@ export const ru = {
     },
     gateways: {
       PARTNER_BALANCE: 'Баланс партнёра',
+      OPERATOR_GRANT: 'Выдано оператором',
     },
     webhooks: {
       gateway: 'Шлюз',

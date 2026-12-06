@@ -169,6 +169,7 @@ export const en = {
       LAVA: 'Lava.top',
       CRYPTOPAY: 'CryptoPay',
       PARTNER_BALANCE: 'Partner balance',
+      OPERATOR_GRANT: 'Operator grant',
     },
     revenue: {
       empty: 'No completed payments in the period.',

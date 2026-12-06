@@ -4598,6 +4598,7 @@ export const en = {
     },
     gateways: {
       PARTNER_BALANCE: 'Partner balance',
+      OPERATOR_GRANT: 'Operator grant',
     },
     webhooks: {
       gateway: 'Gateway',
