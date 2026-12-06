@@ -21,12 +21,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AnimatedOutlet } from './animated-outlet'
 
-afterEach(cleanup)
-
 const mounts: string[] = []
+// Registered BEFORE the cleanup so it runs AFTER it (afterEach hooks run in
+// reverse): unmounting flushes the last passive effects, and a mount recorded by
+// the previous test must not land in the next one's list.
 afterEach(() => {
   mounts.length = 0
 })
+afterEach(cleanup)
 
 /** A page that says where it believes it is, and counts its own mounts. */
 function Page({ name }: { name: string }): ReactNode {
@@ -78,7 +80,9 @@ describe('AnimatedOutlet', () => {
     expect(await screen.findByTestId('page-b')).toHaveTextContent('b sees /b')
     expect(screen.queryByTestId('page-a')).toBeNull()
     // Each page mounted once: the leaving one was not remounted on the way out.
-    expect(mounts).toEqual(['a', 'b'])
+    // A mount is recorded by a passive effect, which may run a tick after the
+    // page is on screen (slower under coverage instrumentation): wait for it.
+    await waitFor(() => expect(mounts).toEqual(['a', 'b']))
   })
 
   it('keeps the page mounted through a query string or a hash', async () => {
@@ -89,6 +93,7 @@ describe('AnimatedOutlet', () => {
 
     // The same page, seeing the new query at once — no exit, no second mount.
     expect(screen.getByTestId('page-a')).toHaveTextContent('a sees /a?filter=x#list')
+    await act(async () => {})
     expect(mounts).toEqual(['a'])
   })
 
