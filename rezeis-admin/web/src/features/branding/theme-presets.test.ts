@@ -580,7 +580,8 @@ describe('WEB Reiwa theme catalog', () => {
     // Building the full painted model for all 104 presets is ~3.5s of real
     // arithmetic — the cross-position blends this guard restores are exactly the
     // ones the resolver stopped computing because they are expensive.
-  }, 30_000)
+    // Compute-bound: ~40 s under v8 coverage on a 2-4 core CI runner.
+  }, 120_000)
 
   it('carries source semantics and exact angular geometry into Reiwa', () => {
     for (const [index, preset] of CONCEPT_THEME_PRESETS.entries()) {
