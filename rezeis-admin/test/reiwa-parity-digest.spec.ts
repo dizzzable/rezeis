@@ -44,6 +44,7 @@ import {
   isQrLogoSrc,
   isUsableQrDark,
 } from '../src/modules/settings/utils/branding-qr-style.util';
+import { iconDecorSaves } from './helpers/reiwa-parity-saves';
 
 /**
  * THE PANEL'S HALF OF THE CROSS-REPO PARITY DIGEST.
@@ -229,6 +230,19 @@ const QR_STYLE_CONTRACT_DIGEST =
  */
 const SERVERS_GLOBE_DIGEST =
   'afb13cf5761532f0e3d8852305da129cdd148c5578d9d8b7876581d95382d54e';
+
+/**
+ * SHA-256 of what this panel's API makes of a fixed list of `iconDecor`
+ * saves (`iconDecorSaves()` in `test/helpers/reiwa-parity-saves.ts`): refused,
+ * or the exact value the cabinet is sent.
+ *
+ * Identical to `ICON_DECOR_SAVES_DIGEST` in `reiwa/test/web/icon-decor-round-trip.test.ts`,
+ * computed there from its committed copy, `PANEL_ICON_DECOR_SAVES`, whose every
+ * accepted value it pushes through the cabinet's snapshot guard and theme
+ * resolver.
+ */
+const ICON_DECOR_SAVES_DIGEST =
+  'b9f8ab8879c4b0bdee0ff123ecf474aa2174be1f6428f83fd123c912e6cbba54';
 
 /**
  * The message printed when a digest moves. It has to carry a REMEDY: two hex
@@ -1207,6 +1221,40 @@ describe('reiwa parity digest', () => {
           'rezeis-admin/web/src/components/reactbits/originkit/globe-preferences.ts — the catalog the control offers',
           'rezeis-admin/web/src/components/reactbits/originkit/ — Globe.tsx, GlobeMesh.tsx, DitherGlobe.tsx, globe-land-110m.ts',
         ], "make the change in reiwa's originkit/ (the source) and run web/scripts/sync-originkit.mjs here — the copy is never edited by hand"),
+      );
+    });
+  });
+
+  describe('icon decor saves surface', () => {
+    it('states the digest literal twice, over something', () => {
+      assert.equal(
+        ICON_DECOR_SAVES_DIGEST,
+        'b9f8ab8879c4b0bdee0ff123ecf474aa2174be1f6428f83fd123c912e6cbba54',
+      );
+      assertCanonicaliserPinned();
+
+      // NON-VACUITY: the probes must split both ways — an API that refused
+      // everything (or took everything) would hash to a stable answer too —
+      // and the operator's reported edit must be one that is taken.
+      const saves = iconDecorSaves();
+      const outcomes = Object.values(saves);
+      assert.ok(outcomes.length > 20, `only ${outcomes.length} iconDecor probes`);
+      assert.ok(outcomes.some((outcome) => outcome.accepted), 'the API refused every iconDecor probe');
+      assert.ok(outcomes.some((outcome) => !outcome.accepted), 'the API took every iconDecor probe');
+      assert.equal(saves['the reported case']?.accepted, true);
+      assertNotEmptyDigest(ICON_DECOR_SAVES_DIGEST, 'icon decor saves');
+    });
+
+    it('computes the digest from the LIVE DTO, persistence and cabinet projection', () => {
+      const computed = digestOf(iconDecorSaves());
+      assert.equal(
+        computed,
+        ICON_DECOR_SAVES_DIGEST,
+        driftMessage(computed, 'ICON_DECOR_SAVES_DIGEST', 'ICON_DECOR_SAVES_DIGEST', 'test/web/icon-decor-round-trip.test.ts', [
+          'rezeis-admin/src/modules/settings/dto/update-branding-settings.dto.ts — IsIconDecorMap',
+          'rezeis-admin/src/modules/settings/utils/branding-settings.util.ts — readIconDecorMap, mergeBrandingSettings, toCabinetBranding',
+          'rezeis-admin/test/helpers/reiwa-parity-saves.ts — the probes',
+        ], "regenerate PANEL_ICON_DECOR_SAVES in reiwa/test/support/panel-parity-manifest.ts from iconDecorSaves() and run reiwa's icon-decor round trip — it is what says whether the cabinet still takes every value this API now sends"),
       );
     });
   });
