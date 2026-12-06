@@ -171,6 +171,18 @@ const ICON_EFFECT_CSS_DIGEST =
   '00aa2d9f4d1e86466edc1ca3877784aaff808b5fa3c74d5896bdeacc124d060a';
 
 /**
+ * SHA-256 of the canonical form of the card-effect components this panel is
+ * the SOURCE of (`web/src/components/reactbits/`, copied into reiwa by
+ * `web/scripts/sync-card-effects.mjs`): each file the manifest lists, hashed
+ * from disk in LF form, plus the excluded names.
+ *
+ * Identical to `CARD_EFFECT_COMPONENTS_DIGEST` in `reiwa/web/test/card-effect-components-freeze.test.ts`,
+ * which hashes reiwa's copies the same way.
+ */
+const CARD_EFFECT_COMPONENTS_DIGEST =
+  'd2ea6b8d59f24301844f5f3a9e143d2a03d0e44e557cc4cbfba743907f88602a';
+
+/**
  * The message printed when a digest moves. It has to carry a REMEDY: two hex
  * strings with no remedy is a puzzle. It names the new value, this file's own
  * constant, and — the entire point — the constant in reiwa that has to change
@@ -705,6 +717,50 @@ function liveIconEffectCss(): { readonly rules: string; readonly reducedMotion: 
   return { rules, reducedMotion };
 }
 
+// ── Copy surfaces: files that exist byte-for-byte in both trees ─────────────
+
+/**
+ * SHA-256 of a source file's canonical LF form — the hash every sync script
+ * in the pair writes into its manifest (`core.autocrlf=true` makes the same
+ * committed bytes CRLF on disk). Identical to reiwa's `lfSha256`.
+ */
+function lfSha256(text: string): string {
+  return createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
+}
+
+/** `{ name: lfSha256(content) }` for each listed file in `dir`, read from disk. */
+function hashFiles(dir: string, names: readonly string[]): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (const name of names) files[name] = lfSha256(readFileSync(join(dir, name), 'utf8'));
+  return files;
+}
+
+// ── Surface 6: the card-effect components ───────────────────────────────────
+
+const REACTBITS_DIR = join(__dirname, '..', 'web', 'src', 'components', 'reactbits');
+
+/**
+ * The canonical form reiwa's freeze test hashes from its copies. The NAMES
+ * come from this tree's `card-effects.manifest.json` (the sync script writes
+ * the same file into both trees), the HASHES from the files themselves — so a
+ * component edited here without a re-sync moves this digest even though the
+ * manifest did not change.
+ */
+function liveCardEffectComponents(): {
+  readonly files: Readonly<Record<string, string>>;
+  readonly excluded: readonly string[];
+} {
+  const manifest = JSON.parse(readFileSync(join(REACTBITS_DIR, 'card-effects.manifest.json'), 'utf8')) as {
+    readonly files: Readonly<Record<string, string>>;
+    readonly excluded: Readonly<Record<string, string>>;
+  };
+  const codepoint = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
+  return {
+    files: hashFiles(REACTBITS_DIR, Object.keys(manifest.files).sort(codepoint)),
+    excluded: Object.keys(manifest.excluded).sort(codepoint),
+  };
+}
+
 // ── The specs ───────────────────────────────────────────────────────────────
 
 describe('reiwa parity digest', () => {
@@ -889,6 +945,37 @@ describe('reiwa parity digest', () => {
         driftMessage(computed, 'ICON_EFFECT_CSS_DIGEST', 'ICON_EFFECT_CSS_DIGEST', 'test/web/icon-effect-css-parity.test.ts', [
           'rezeis-admin/web/src/features/branding/icon-effects-preview.css — the marked block and its reduced-motion rules',
         ], "make the change in reiwa's web/src/index.css (the source of this copy) and copy the marked block back here unchanged — an edit made here alone is a preview that lies"),
+      );
+    });
+  });
+
+  describe('card effect components surface', () => {
+    it('states the digest literal twice, over something', () => {
+      assert.equal(
+        CARD_EFFECT_COMPONENTS_DIGEST,
+        'd2ea6b8d59f24301844f5f3a9e143d2a03d0e44e557cc4cbfba743907f88602a',
+      );
+
+      assertCanonicaliserPinned();
+
+      const components = liveCardEffectComponents();
+      assert.ok(
+        Object.keys(components.files).length >= 30,
+        `the card-effect manifest lists only ${Object.keys(components.files).length} components`,
+      );
+      assert.deepEqual(components.excluded, ['Aurora.tsx', 'paper.tsx']);
+      assertNotEmptyDigest(CARD_EFFECT_COMPONENTS_DIGEST, 'card effect components');
+    });
+
+    it('computes the digest from the LIVE components', () => {
+      const computed = digestOf(liveCardEffectComponents());
+      assert.equal(
+        computed,
+        CARD_EFFECT_COMPONENTS_DIGEST,
+        driftMessage(computed, 'CARD_EFFECT_COMPONENTS_DIGEST', 'CARD_EFFECT_COMPONENTS_DIGEST', 'web/test/card-effect-components-freeze.test.ts', [
+          'rezeis-admin/web/src/components/reactbits/*.tsx — every component card-effects.manifest.json lists',
+          'rezeis-admin/web/src/components/reactbits/card-effects.manifest.json — the list itself',
+        ], 'run web/scripts/sync-card-effects.mjs here so reiwa gets the same components and manifest'),
       );
     });
   });
