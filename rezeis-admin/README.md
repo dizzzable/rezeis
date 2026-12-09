@@ -146,6 +146,31 @@ operator-facing areas are:
   passkeys, OAuth/external auth, IP allow/block lists, webhook controls, and
   audit logs.
 
+## Remote blocklist sync
+
+The identity blocklist (`blocked_identities`) can be fed from an external
+list — Telegram IDs and e-mails that other installs blocked for sharing
+subscriptions, abusing trials or outright fraud. The upstream repository
+only PUBLISHES the entries; this panel owns what they mean.
+
+- **One direction, one owner.** The sync reads a remote list and writes THIS
+  panel's table. It never writes anything back upstream.
+- **Provenance is the contract.** Synced rows carry `source: 'remote'`. The
+  sync creates and removes only rows under that source: a row an operator
+  typed (`manual`) and a row a ban captured (`cascade`) are never removed by
+  a sync, and an upstream removal (an appeal that succeeded there) never
+  unblocks a person this panel banned.
+- **Refusals come first.** An empty list and a list that shrank by half are
+  both refused without a write, because a failed or truncated download looks
+  exactly like a list that changed. A preview computes the difference and
+  writes none of it.
+- **Where it runs.** Once a day in the worker (`RUID_PROCESS_ROLE=worker`),
+  and on demand from «Чёрный список» → the sync panel. The scheduled run is
+  OFF by default; the settings live in `settings.blacklist_sync_settings`.
+- **Where it is enforced.** The panel refuses a listed identity at bot
+  `/start`, web registration, OAuth sign-up, and Telegram-account claiming.
+  Reiwa needs no change for this — it receives `USER_BLOCKED` from the panel.
+
 ## WEB Reiwa branding contract
 
 `rezeis-admin` owns the user-facing branding configuration consumed by Reiwa.

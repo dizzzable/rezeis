@@ -1,6 +1,64 @@
 # Next Session Handoff — Rezeis Remediation
 
-Updated: 2026-08-20
+Updated: 2026-12-06
+
+## Completed slice — remote blocklist sync (2026-12-06)
+
+A new feature rather than a remediation slice, and it does not change the plan
+below.
+
+- `rezeis-admin/src/modules/blocked-identities/` now owns the sync: the client
+  that fetches and parses the upstream list (`remote-blocklist.client.ts`), the
+  reconciliation (`BlockedIdentityService.reconcileRemoteSet`), the service
+  that decides whether the list is believable (`blocklist-sync.service.ts`),
+  and the daily worker tick (`blocklist-sync.scheduler.ts`).
+- Synced rows carry `source: 'remote'`. The sync creates and removes ONLY
+  rows under that source: `manual` and `cascade` rows are never touched by a
+  sync, and an upstream removal (an appeal that succeeded there) never
+  unblocks a person this panel banned.
+- Guards: an empty list and a list that shrank by half are refused without a
+  write; `dryRun` computes the difference and writes none of it.
+- The list endpoint is paginated and filterable by source — the old
+  `take: 500` could not show a table the remote list fills with fifteen
+  thousand rows.
+- Settings live in `settings.blacklist_sync_settings` (new column, migration
+  `20261206190000_settings_blacklist_sync`). The scheduled run is OFF by
+  default; a manual run always runs.
+- Reiwa needs no change: the panel enforces the blocklist, and Reiwa already
+  maps `USER_BLOCKED` to a 403 on the Telegram bootstrap.
+
+Observed on 2026-12-06: backend `npm run typecheck` passes; focused ESLint on
+the changed backend files passes; `test/blocked-identity.service.spec.ts`,
+`test/remote-blocklist.client.spec.ts`, `test/blocklist-sync.service.spec.ts`,
+`test/migration-lock-timeout-reset.spec.ts`, `test/prisma-schema-drift.spec.ts`,
+`test/controller-auth-metadata.spec.ts`, `test/admin-route-permission-gates.spec.ts`,
+`test/settings-row-write-invariant.spec.ts` and `test/blocked-identities.controller.spec.ts`
+pass together (85 tests); web
+`tsc -p tsconfig.app.json --noEmit` passes, focused ESLint passes, `npm run build`
+passes, and the blocklist page spec passes (7 tests).
+
+The migration ends with `RESET lock_timeout;` and is listed in
+`is_auto_recoverable_migration` in `docker-entrypoint.sh` — the repository's own
+specs hold every bounded migration to both, and `ADD COLUMN IF NOT EXISTS` on a
+one-row table makes the replay a no-op.
+
+The `test/promocode-rewards.service.spec.ts` failure this slice inherited is
+gone: upstream fixed the date-bound fixture (`fec9406e`), and the spec passes
+on the rebased branch.
+
+Verified live on 2026-12-06 against a copy of the production database
+restored locally: the migration applied on real data and replayed as a no-op
+(`SHOW lock_timeout` in the same session reads 0 afterwards); the preview
+reported the upstream's 15 492 entries; the applied run wrote 13 728
+`remote` rows, left the 1 796 `manual` rows untouched, skipped the 1 764
+values this panel already refuses under its own source, and re-ran as
+`added: 0, unchanged: 13728`. The guards refused, without a write, an empty
+list and a list that shrank below half. A telegram id that the sync wrote
+is refused at the bot bootstrap with `USER_BLOCKED`; a clean id is not.
+
+One defect was found this way and fixed: a URL the outbound policy refuses
+answered 500 instead of 400, hiding the policy's own sentence behind an
+empty body.
 
 ## Current Remnawave Status
 

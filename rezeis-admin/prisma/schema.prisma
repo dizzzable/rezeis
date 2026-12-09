@@ -3289,6 +3289,12 @@ model Settings {
   /// `ADD_ON_SWITCH_DEFAULTS` (`add-on-rollout.config.ts`). An explicit `ADDON_*`
   /// line in `.env` still wins over what is stored here.
   addOnSettings             Json       @default("{}") @map("add_on_settings")
+  /// Remote blocklist sync. Shape `{ enabled?: boolean, url?: string }`.
+  /// Absent keys mean their default: the SCHEDULED sync is off, and the
+  /// source is the upstream list. Off by default is the only safe default
+  /// here — a fresh install must not start refusing strangers because a
+  /// column exists.
+  blacklistSyncSettings     Json       @default("{}") @map("blacklist_sync_settings")
   updatedAt                 DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("settings")

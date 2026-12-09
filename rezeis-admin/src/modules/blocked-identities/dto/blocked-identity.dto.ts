@@ -4,11 +4,16 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsDate,
   IsEnum,
+  IsIn,
+  IsInt,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
 } from 'class-validator';
 
 /**
@@ -50,6 +55,14 @@ export class AddBlockedIdentitiesDto {
   public readonly expiresAt?: Date;
 }
 
+/**
+ * The owners a row can have.
+ *
+ * A closed set, not a free string: the panel offers a filter over exactly
+ * these four, and a list that named a fifth would be a list nothing holds.
+ */
+export const BLOCKED_IDENTITY_SOURCES = ['manual', 'cascade', 'automation', 'remote'] as const;
+
 export class ListBlockedIdentitiesDto {
   @IsOptional()
   @IsEnum(BlockedIdentityKind)
@@ -59,4 +72,51 @@ export class ListBlockedIdentitiesDto {
   @IsString()
   @MaxLength(254)
   public readonly search?: string;
+
+  /** Restrict the list to one owner. */
+  @IsOptional()
+  @IsIn(BLOCKED_IDENTITY_SOURCES)
+  public readonly source?: (typeof BLOCKED_IDENTITY_SOURCES)[number];
+
+  /** One-based page number. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  public readonly page?: number;
+
+  /** How many rows a page holds. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  public readonly pageSize?: number;
+}
+
+/**
+ * Running the remote sync by hand.
+ *
+ * `dryRun` is the default the operator WANTS on the first press: fifteen
+ * thousand entries is a decision, and the preview answers "what would this
+ * do?" before it does it.
+ */
+export class SyncRemoteBlocklistDto {
+  @IsOptional()
+  @IsBoolean()
+  public readonly dryRun?: boolean;
+}
+
+/** The remote sync's own settings. */
+export class UpdateBlocklistSyncSettingsDto {
+  /** Whether the SCHEDULED sync runs. */
+  @IsOptional()
+  @IsBoolean()
+  public readonly enabled?: boolean;
+
+  /** Where the list is fetched from. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  public readonly url?: string;
 }
