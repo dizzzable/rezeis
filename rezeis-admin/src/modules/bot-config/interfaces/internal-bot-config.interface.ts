@@ -329,4 +329,15 @@ export interface InternalBotConfigInterface {
    * rows. Empty when none assigned. Additive — older reiwa ignores it.
    */
   readonly systemButtonIcons: Readonly<Record<string, string>>;
+  /**
+   * Operator-assigned COLOURS for the same buttons, keyed by the same stable
+   * id → one of `DEFAULT | PRIMARY | SUCCESS | DANGER`. Sourced from
+   * `bot.sysbtn_style.<key>` rows, the sibling of the icon slots.
+   *
+   * The map's card offered a caption and an icon and nothing else, so the
+   * colour of a code-generated button was whatever reiwa wrote into it — the
+   * one property an operator could not touch, while every button they create
+   * themselves has it. Empty when none assigned. Additive.
+   */
+  readonly systemButtonStyles: Readonly<Record<string, string>>;
 }

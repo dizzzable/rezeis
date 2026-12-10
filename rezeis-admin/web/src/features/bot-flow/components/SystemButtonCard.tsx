@@ -16,6 +16,7 @@ import { Lock } from 'lucide-react'
 
 import { SystemButtonIconPicker } from './SystemButtonIconPicker'
 import { TextKeyEditor } from './SystemScreenTexts'
+import { SystemButtonStylePicker } from './SystemButtonStylePicker'
 import { SystemButtonSwitch } from './SystemButtonSwitch'
 
 interface SystemButtonCardProps {
@@ -27,6 +28,14 @@ interface SystemButtonCardProps {
   readonly featureKey?: string
   /** What turning it off hides, in the operator's words. */
   readonly disableHint?: string
+  /**
+   * The system-button id its colour is stored under (`bot.sysbtn_style.<key>`).
+   * Given only where reiwa reads one — a picker on a button with no reader is a
+   * control that saves nothing.
+   */
+  readonly styleKey?: string
+  /** The colour the bot draws when the operator picks nothing. */
+  readonly styleDefaultHint?: string
 }
 
 export function SystemButtonCard({
@@ -36,6 +45,8 @@ export function SystemButtonCard({
   textKey,
   featureKey,
   disableHint,
+  styleKey,
+  styleDefaultHint,
 }: SystemButtonCardProps) {
   return (
     <div role="group" aria-label={label} className="space-y-2 rounded-md border bg-muted/20 p-3">
@@ -52,6 +63,9 @@ export function SystemButtonCard({
         <SystemButtonSwitch featureKey={featureKey} hint={disableHint ?? ''} />
       ) : null}
       {iconKey !== undefined ? <SystemButtonIconPicker storageKey={iconKey} /> : null}
+      {styleKey !== undefined ? (
+        <SystemButtonStylePicker storageKey={styleKey} defaultHint={styleDefaultHint ?? ''} />
+      ) : null}
       {textKey !== undefined ? <TextKeyEditor textKey={textKey} layout="buttonLabel" /> : null}
     </div>
   )

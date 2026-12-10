@@ -192,13 +192,19 @@ describe('the bot’s screens without a block', () => {
     }
   })
 
-  it('keeps the main menu’s trial button apart: two captions, and no icon slot the bot would read', () => {
+  it('keeps the main menu’s trial pair without an icon slot, and gives «Продлить» the one reiwa reads', () => {
     // The trial pair (free / paid) and «Продлить» for a customer who already
     // has a subscription — reiwa resolves one or the other, never both (D3).
+    //
+    // The trial pair still has NO icon slot: `resolveTrialButton` draws its
+    // icon from the caption's own leading emoji, so a picker here would save an
+    // id nobody reads. «Продлить» does have one — `resolveRenewButton` goes
+    // through `renderSystemButton`, which layers `bot.sysbtn_icon.renew` over
+    // the caption (10.12.2026: the button is editable like any other).
     expect(MAIN_MENU_SYSTEM_BUTTONS.map((b) => [b.textKey, b.iconKey ?? null])).toEqual([
       ['menu.btn_trial_free', null],
       ['menu.btn_trial_paid', null],
-      ['menu.btn_renew', null],
+      ['menu.btn_renew', 'renew'],
     ])
     expect(MAIN_MENU_TEXT_KEYS).toContain('menu.choose_action')
     // «Меню обновилось» is edited with the main menu's texts too: it shows over the menu.

@@ -180,6 +180,28 @@ describe('the switch of a system button', () => {
       ).toBeNull()
     }
   })
+
+  /**
+   * The colour. Every button an operator creates has one; the code-generated
+   * «Продлить» was the first that could not be changed at all, so its colour
+   * was whatever reiwa wrote into it.
+   */
+  it('lets the operator pick «Продлить»’s colour, and reads the saved one', async () => {
+    mockTextsApi({ 'menu.btn_renew': 'Продлить подписку', 'bot.sysbtn_style.renew': 'SUCCESS' })
+    renderWithProviders(<MainMenuSystemPanel />)
+
+    const card = renewCard()
+    const picker = within(card).getByRole('combobox', {
+      name: i18n.t('botFlow.systemButtons.colour'),
+    })
+    await vi.waitFor(() =>
+      expect(picker).toHaveTextContent(i18n.t('botConfigPage.buttons.styles.SUCCESS')),
+    )
+    // And the sentence says what the bot draws when nothing is picked.
+    const defaultHint = i18n.t('botFlow.systemButtons.styleDefaults.renew')
+    expect(defaultHint).not.toBe('botFlow.systemButtons.styleDefaults.renew')
+    expect(within(card).getByText(defaultHint)).toBeInTheDocument()
+  })
 })
 
 describe('the emoji slots of the subscription lines', () => {

@@ -194,6 +194,7 @@ export class InternalBotConfigService implements OnApplicationBootstrap {
         ? `${activeFlow.id}:${activeFlow.version}:${activeFlow.status}`
         : '',
       systemButtonIcons: readSystemButtonIcons(textMap),
+      systemButtonStyles: readSystemButtonStyles(textMap),
     };
   }
 
@@ -428,6 +429,8 @@ export class InternalBotConfigService implements OnApplicationBootstrap {
 const BANNER_URL_KEY = 'bot.banner_url';
 const BANNER_APPLY_ALL_KEY = 'bot.banner_apply_all';
 const SYSBTN_ICON_PREFIX = 'bot.sysbtn_icon.';
+/** The sibling of the icon slots: `bot.sysbtn_style.<key>` → `DEFAULT|PRIMARY|SUCCESS|DANGER`. */
+const SYSBTN_STYLE_PREFIX = 'bot.sysbtn_style.';
 const WELCOME_MESSAGE_KEY = 'bot.welcome_message';
 const SUBSCRIPTION_INFO_FORMAT_KEY = 'bot.subscription_info_format';
 // Operator-managed bot settings. All of these live as `visible: false`
@@ -809,6 +812,29 @@ function readSystemButtonIcons(
     if (id.length === 0) continue;
     const buttonKey = key.slice(SYSBTN_ICON_PREFIX.length);
     if (buttonKey.length > 0) out[buttonKey] = id;
+  }
+  return out;
+}
+
+/**
+ * Collect operator-assigned COLOURS for the same system buttons. Each
+ * `bot.sysbtn_style.<key>` row whose value is one of the four styles becomes a
+ * `<key> → STYLE` entry; anything else is skipped, so a hand-edited typo falls
+ * back to the bot's own colour rather than reaching Telegram as junk.
+ */
+function readSystemButtonStyles(
+  textMap: InternalBotTextMap,
+): Readonly<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(textMap)) {
+    if (!key.startsWith(SYSBTN_STYLE_PREFIX)) continue;
+    if (typeof value !== 'string') continue;
+    const style = value.trim().toUpperCase();
+    if (style !== 'DEFAULT' && style !== 'PRIMARY' && style !== 'SUCCESS' && style !== 'DANGER') {
+      continue;
+    }
+    const buttonKey = key.slice(SYSBTN_STYLE_PREFIX.length);
+    if (buttonKey.length > 0) out[buttonKey] = style;
   }
   return out;
 }

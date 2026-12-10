@@ -338,12 +338,19 @@ export const en = {
       },
       /** The switch of a system button: show it at all, or take it away. */
       showButton: 'Show this button',
+      /** The colour of a system button — the same field every own button has. */
+      colour: 'Button colour',
       // What disappears with a switched-off button — one line per button. A
       // button with a flag of its own is read by reiwa's
       // `features.renewButtonEnabled`.
       disableHints: {
         renew:
           'Turn it off and the bot stops adding «Renew» to the main screen. The cabinet, the notifications and the renewal page are not affected — a customer still gets there the usual way. On by default.',
+      },
+      // What the bot draws when the operator picks no colour: «Default» here
+      // means the colour the bot chose, not grey.
+      styleDefaults: {
+        renew: 'Left unset, the bot draws it primary (blue).',
       },
     },
     // Where the bot sends a tap on a main-menu button — the line under it on the canvas.

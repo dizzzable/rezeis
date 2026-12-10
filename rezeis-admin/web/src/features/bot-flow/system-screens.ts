@@ -70,10 +70,19 @@ export const MAIN_MENU_SYSTEM_BUTTONS: readonly SystemButtonPreview[] = [
     key: 'menu-renew',
     labelKey: 'botFlow.systemButtons.mainMenu.renew',
     isBack: false,
+    // `iconKey: 'renew'` — the same slot the operator's premium emoji goes to
+    // (`bot.sysbtn_icon.renew`), which `renderSystemButton` layers over the
+    // caption's own leading emoji.
+    iconKey: 'renew',
     textKey: 'menu.btn_renew',
     conditionKey: 'botFlow.systemButtons.conditions.renew',
     featureKey: FEATURE_RENEW_BUTTON_KEY,
     disableHintKey: 'botFlow.systemButtons.disableHints.renew',
+    // `renew` is also the system-button id reiwa stores the operator's icon
+    // and colour under (`bot.sysbtn_icon.renew`, `bot.sysbtn_style.renew`) —
+    // `RENEW_BUTTON_KEY` in `reiwa/src/bot/widgets/renew-button.ts`.
+    styleKey: 'renew',
+    styleDefaultHintKey: 'botFlow.systemButtons.styleDefaults.renew',
   },
 ]
 

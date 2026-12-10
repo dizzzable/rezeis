@@ -172,20 +172,36 @@ describe.skipIf(!hasSibling)('the map’s copy of the bot, against reiwa’s sou
     expect([...drawn].sort()).toEqual([...MAIN_MENU_EMOJI_SLOTS].sort())
   })
 
-  it('gives a system button a switch only where reiwa reads a flag for it', () => {
-    // A switch that writes a `bot.feature.*` row nobody reads is a control that
-    // saves nothing and looks like it did something. The census is of what
+  it('gives a system button only the controls reiwa reads', () => {
+    // A switch, an icon or a colour that writes a row nobody reads is a control
+    // that saves nothing and looks like it did something. The census is of what
     // reiwa's bot code actually consults, so a flag renamed or dropped there
-    // fails here rather than leaving a dead switch on the map.
+    // fails here rather than leaving a dead control on the map.
     const source = botSource()
     for (const button of [...MAIN_MENU_SYSTEM_BUTTONS, ...SYSTEM_SCREENS.flatMap((s) => s.buttons)]) {
-      if (button.featureKey === undefined) continue
-      const flag = button.featureKey.replace(/^bot\.feature\./, '')
-      const camel = flag.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase())
-      expect(
-        source.includes(camel),
-        `${button.key}: «${button.featureKey}» is written by the map but no reiwa code reads features.${camel}`,
-      ).toBe(true)
+      if (button.featureKey !== undefined) {
+        const flag = button.featureKey.replace(/^bot\.feature\./, '')
+        const camel = flag.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase())
+        expect(
+          source.includes(camel),
+          `${button.key}: «${button.featureKey}» is written by the map but no reiwa code reads features.${camel}`,
+        ).toBe(true)
+      }
+      if (button.styleKey !== undefined) {
+        // `bot.sysbtn_style.<key>` — reiwa reads the map by the same key.
+        expect(
+          source.includes('systemButtonStyles'),
+          `${button.key}: a colour picker writes bot.sysbtn_style.${button.styleKey}, but no reiwa code reads systemButtonStyles`,
+        ).toBe(true)
+      }
+      if (button.iconKey !== undefined) {
+        // `bot.sysbtn_icon.<key>` — the operator's icon reaches the button only
+        // where its resolver goes through `renderSystemButton`.
+        expect(
+          source.includes('renderSystemButton') || source.includes('resolveSystemButtonIcon'),
+          `${button.key}: an icon slot is offered, but no reiwa code reads it for this button`,
+        ).toBe(true)
+      }
     }
   })
 

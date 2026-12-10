@@ -102,4 +102,12 @@ export interface SystemButtonPreview {
   readonly featureKey?: string
   /** i18n key of the sentence saying what turning it off hides. */
   readonly disableHintKey?: string
+  /**
+   * The system-button id its COLOUR is stored under (`bot.sysbtn_style.<key>`),
+   * when reiwa reads one for it. The same id the icon slot uses, and the one
+   * `renderSystemButton` / `resolveSystemButtonStyle` match on.
+   */
+  readonly styleKey?: string
+  /** i18n key of the colour the bot draws when the operator picks nothing. */
+  readonly styleDefaultHintKey?: string
 }

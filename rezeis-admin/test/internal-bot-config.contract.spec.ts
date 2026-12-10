@@ -36,6 +36,7 @@ const EXPECTED_TOP_LEVEL_KEYS = [
   'screens',
   'screensVersion',
   'systemButtonIcons',
+  'systemButtonStyles',
   'translations',
   'visual',
 ] as const;
@@ -290,6 +291,10 @@ describe('internal bot-config contract (byte-parity)', () => {
     // Additive `systemButtonIcons` map (PW4): empty when no
     // `bot.sysbtn_icon.*` rows are configured.
     assert.deepStrictEqual(payload.systemButtonIcons, {});
+    // The colour sibling (10.12.2026): empty when no `bot.sysbtn_style.*` rows
+    // are configured, and then every system button keeps the colour reiwa
+    // draws into it.
+    assert.deepStrictEqual(payload.systemButtonStyles, {});
   });
 });
 
@@ -344,8 +349,26 @@ describe('operator-managed bot settings', () => {
     assert.equal(payload.features.referralsEnabled, true);
   });
 
-  it('passes the support handle through trimmed, and never as undefined', async () => {
-    // reiwa calls `.replace()` on this directly. An absent row has to arrive as
+  it('ships the operator’s system-button colours, and ignores a value Telegram would refuse', async () => {
+    // The colour sibling of the icon map: «Продлить» is the first system button
+    // with one, because it was the first one the map could not edit at all.
+    const { service } = buildService([
+      { key: 'bot.sysbtn_style.renew', value: 'SUCCESS', visible: false },
+      // A hand-edited row is not trusted: the switch only writes the four, and
+      // anything else must fall back to the bot’s own colour rather than reach
+      // Telegram as a style it rejects.
+      { key: 'bot.sysbtn_style.back', value: 'TURQUOISE', visible: false },
+      { key: 'bot.sysbtn_style.rules_open', value: 'danger', visible: false },
+    ]);
+    const payload = await service.getConfig();
+    assert.deepStrictEqual(payload.systemButtonStyles, {
+      renew: 'SUCCESS',
+      // Case folded, because the panel writes capitals and an operator may not.
+      rules_open: 'DANGER',
+    });
+  });
+
+  it('passes the support handle through trimmed, and never as undefined', async () => {    // reiwa calls `.replace()` on this directly. An absent row has to arrive as
     // an empty string, not as `undefined`, or `/start` throws for everyone.
     const absent = await buildService().service.getConfig();
     assert.equal(absent.visual.supportUsername, '');
