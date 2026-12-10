@@ -28,6 +28,8 @@ interface SystemButtonCardProps {
   readonly featureKey?: string
   /** What turning it off hides, in the operator's words. */
   readonly disableHint?: string
+  /** What an absent `bot.feature.*` row means for this button. */
+  readonly enabledByDefault?: boolean
   /**
    * The system-button id its colour is stored under (`bot.sysbtn_style.<key>`).
    * Given only where reiwa reads one — a picker on a button with no reader is a
@@ -45,6 +47,7 @@ export function SystemButtonCard({
   textKey,
   featureKey,
   disableHint,
+  enabledByDefault,
   styleKey,
   styleDefaultHint,
 }: SystemButtonCardProps) {
@@ -60,7 +63,11 @@ export function SystemButtonCard({
         </p>
       ) : null}
       {featureKey !== undefined ? (
-        <SystemButtonSwitch featureKey={featureKey} hint={disableHint ?? ''} />
+        <SystemButtonSwitch
+          featureKey={featureKey}
+          hint={disableHint ?? ''}
+          defaultEnabled={enabledByDefault ?? true}
+        />
       ) : null}
       {iconKey !== undefined ? <SystemButtonIconPicker storageKey={iconKey} /> : null}
       {styleKey !== undefined ? (

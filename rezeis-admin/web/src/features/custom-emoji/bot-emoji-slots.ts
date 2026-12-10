@@ -36,6 +36,10 @@ const SLOT_NAMES: ReadonlyMap<string, BotEmojiSlotName> = new Map(
       ['TRAFFIC_OK', 'Dot in a traffic line: under 80% used, or unlimited'],
       ['TRAFFIC_WARN', 'Dot in a traffic line: 80% used or more'],
       ['TRAFFIC_FULL', 'Dot in a traffic line: the limit is spent'],
+      // The «Продлить» button on the bot's main menu (`resolveRenewButton`,
+      // reiwa `bot/widgets/renew-button.ts`) — the glyph every other button of
+      // the bot takes from a slot.
+      ['RENEW', 'The «Renew subscription» button on the main menu'],
     ] as const
   ).map(([key, defaultName]) => [key, { nameKey: `${NAMES}.${key}`, defaultName }]),
 )

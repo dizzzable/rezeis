@@ -133,6 +133,10 @@ export interface InternalBotConfigFeaturesInterface {
    * `start.ts` added it whenever a subscription existed, and «Карта бота»
    * showed it behind a lock with only its caption editable. Every other
    * `bot.feature.*` row is a read flag here; this one joins them.
+   *
+   * OFF by default (owner's decision, 10.12.2026): before the button existed no
+   * customer saw it, and the bot's own «Кабинет» button already leads to the
+   * same /renew page. An operator turns it on deliberately.
    */
   readonly renewButtonEnabled: boolean;
 }

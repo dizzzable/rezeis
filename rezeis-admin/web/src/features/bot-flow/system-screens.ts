@@ -78,6 +78,9 @@ export const MAIN_MENU_SYSTEM_BUTTONS: readonly SystemButtonPreview[] = [
     conditionKey: 'botFlow.systemButtons.conditions.renew',
     featureKey: FEATURE_RENEW_BUTTON_KEY,
     disableHintKey: 'botFlow.systemButtons.disableHints.renew',
+    // OFF until an operator turns it on: no customer saw this button before it
+    // existed, and «Кабинет» already leads to /renew.
+    enabledByDefault: false,
     // `renew` is also the system-button id reiwa stores the operator's icon
     // and colour under (`bot.sysbtn_icon.renew`, `bot.sysbtn_style.renew`) —
     // `RENEW_BUTTON_KEY` in `reiwa/src/bot/widgets/renew-button.ts`.

@@ -1312,6 +1312,7 @@ export const en = {
         TRAFFIC_OK: 'Dot in a traffic line: under 80% used, or unlimited',
         TRAFFIC_WARN: 'Dot in a traffic line: 80% used or more',
         TRAFFIC_FULL: 'Dot in a traffic line: the limit is spent',
+        RENEW: 'The «Renew subscription» button on the main menu',
       },
     },
   },

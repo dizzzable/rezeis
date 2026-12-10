@@ -306,7 +306,7 @@ describe('internal bot-config contract (byte-parity)', () => {
  * opened the bot card, which is almost all of them.
  */
 describe('operator-managed bot settings', () => {
-  it('defaults the feature flags to ON when the rows are absent', async () => {
+  it('defaults the flags that shipped enabled to ON, and «Продлить» to OFF', async () => {
     // Reading a missing row as `false` would switch the invite screen and the
     // Mini App button off across every existing install on the update that
     // shipped these switches. The reader keeps the constant instead.
@@ -314,23 +314,27 @@ describe('operator-managed bot settings', () => {
     const payload = await service.getConfig();
     assert.equal(payload.features.referralsEnabled, true);
     assert.equal(payload.features.miniAppEnabled, true);
-    // The renewal button shipped before its switch: an install that never
-    // opened the bot card must keep seeing it, so absent means ON.
-    assert.equal(payload.features.renewButtonEnabled, true);
+    // «Продлить» is the opposite case, and deliberately so (owner's decision,
+    // 10.12.2026): no customer saw this button before it existed, and the
+    // cabinet's own button already leads to /renew. An upgrade must not put it
+    // on anybody's screen — an operator turns it on in «Карта бота».
+    assert.equal(payload.features.renewButtonEnabled, false);
   });
 
-  it('honours an explicit false, and only for the flags reiwa reads', async () => {
+  it('honours an explicit value, and only for the flags reiwa reads', async () => {
     const { service } = buildService([
       { key: 'bot.feature.referrals', value: 'false', visible: false },
       { key: 'bot.feature.mini_app', value: 'FALSE', visible: false },
-      { key: 'bot.feature.renew_button', value: 'False', visible: false },
+      // The reverse direction matters too: this one is OFF by default, so the
+      // switch's «on» has to survive.
+      { key: 'bot.feature.renew_button', value: ' TRUE ', visible: false },
     ]);
     const payload = await service.getConfig();
     assert.equal(payload.features.referralsEnabled, false);
     // Case-insensitive: the switch writes lowercase, but a row edited by hand
     // through the texts table can carry anything.
     assert.equal(payload.features.miniAppEnabled, false);
-    assert.equal(payload.features.renewButtonEnabled, false);
+    assert.equal(payload.features.renewButtonEnabled, true);
     // The four dead flags are gone from the payload entirely (06.12.2026).
     assert.deepEqual(Object.keys(payload.features).sort(), [
       'miniAppEnabled',

@@ -943,9 +943,11 @@ const RETIRED_DEFAULT_TEXTS: readonly RetiredDefaultText[] = [
 const DEFAULT_FEATURES: InternalBotConfigFeaturesInterface = {
   referralsEnabled: true,
   miniAppEnabled: true,
-  // ON, so the button keeps appearing for every install that never opens the
-  // bot card — the behaviour before it had a switch.
-  renewButtonEnabled: true,
+  // OFF, and this is the whole point of the switch (owner's decision,
+  // 10.12.2026): before the button existed, no customer saw it. Turning it on
+  // is an operator's deliberate choice, never an upgrade's side effect — the
+  // bot's own cabinet button already leads everybody to the same /renew page.
+  renewButtonEnabled: false,
 };
 
 interface DefaultEmojiSeed {
@@ -989,6 +991,13 @@ const DEFAULT_EMOJIS: readonly DefaultEmojiSeed[] = [
   // PROMO). Ships a TranslucentPack gift glyph so the button renders premium
   // out of the box; degrades to the 🆓 unicode when the owner lacks premium.
   { key: 'TRIAL', unicode: '🆓', tgEmojiId: '5276422526350681413' },
+
+  // The «Продлить» button's icon, resolved by `resolveRenewButton` the same way
+  // the trial button resolves TRIAL. No premium id is baked in: none of the
+  // shipped ones is this glyph, and a wrong id is a message Telegram refuses.
+  // The operator binds one in «Эмодзи-паки» → «Слоты эмодзи» (or picks a
+  // per-button icon on «Карта бота», which wins over this slot).
+  { key: 'RENEW', unicode: '🔁', tgEmojiId: null },
 ];
 
 interface DefaultTextSeed {

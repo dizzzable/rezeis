@@ -52,6 +52,7 @@ export function MainMenuSystemPanel() {
             disableHint={
               button.disableHintKey !== undefined ? t(button.disableHintKey) : undefined
             }
+            enabledByDefault={button.enabledByDefault}
             styleKey={button.styleKey}
             styleDefaultHint={
               button.styleDefaultHintKey !== undefined

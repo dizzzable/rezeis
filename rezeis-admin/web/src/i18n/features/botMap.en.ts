@@ -345,7 +345,7 @@ export const en = {
       // `features.renewButtonEnabled`.
       disableHints: {
         renew:
-          'Turn it off and the bot stops adding «Renew» to the main screen. The cabinet, the notifications and the renewal page are not affected — a customer still gets there the usual way. On by default.',
+          'Off by default: before this button existed a customer only had «Cabinet», and the cabinet already offers renewal. Turn it on and the bot starts adding «Renew» to the main screen for anyone with a subscription.',
       },
       // What the bot draws when the operator picks no colour: «Default» here
       // means the colour the bot chose, not grey.

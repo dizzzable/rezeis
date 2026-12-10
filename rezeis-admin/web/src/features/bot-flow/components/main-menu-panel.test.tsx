@@ -135,9 +135,10 @@ describe('the switch of a system button', () => {
     return screen.getByRole('group', { name: label })
   }
 
-  it('is on by default, and says what turning it off hides', async () => {
+  it('is off by default, and says what turning it on adds', async () => {
     // No `bot.feature.renew_button` row exists on an install that never opened
-    // the map — and the button shipped before its switch, so absent means ON.
+    // the map — and that install is from BEFORE the button existed, so absent
+    // means OFF: an upgrade must not put a new button on anybody's screen.
     mockTextsApi({ 'menu.btn_renew': 'Продлить подписку' })
     renderWithProviders(<MainMenuSystemPanel />)
 
@@ -145,23 +146,35 @@ describe('the switch of a system button', () => {
     const toggle = within(card).getByRole('switch', {
       name: i18n.t('botFlow.systemButtons.showButton'),
     })
-    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
     const hint = i18n.t('botFlow.systemButtons.disableHints.renew')
     expect(hint).not.toBe('botFlow.systemButtons.disableHints.renew')
     expect(within(card).getByText(hint)).toBeInTheDocument()
   })
 
-  it('reads the row the panel writes, so switching it off survives a reload', async () => {
+  it('reads the row the panel writes, so switching it on survives a reload', async () => {
+    mockTextsApi({ 'menu.btn_renew': 'Продлить подписку', 'bot.feature.renew_button': 'true' })
+    renderWithProviders(<MainMenuSystemPanel />)
+
+    const toggle = within(renewCard()).getByRole('switch', {
+      name: i18n.t('botFlow.systemButtons.showButton'),
+    })
+    // Awaited, not read once: until the texts arrive the switch is held — a
+    // value drawn from a still-loading cache would show the opposite of the
+    // saved state, and a press there would write it over the operator's own.
+    await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'))
+  })
+
+  it('reads an explicit «off» too, from the row an operator switched off', async () => {
     mockTextsApi({ 'menu.btn_renew': 'Продлить подписку', 'bot.feature.renew_button': 'false' })
     renderWithProviders(<MainMenuSystemPanel />)
 
     const toggle = within(renewCard()).getByRole('switch', {
       name: i18n.t('botFlow.systemButtons.showButton'),
     })
-    // Awaited, not read once: until the texts arrive the switch is held — an
-    // «on» drawn from a still-loading cache showed the opposite of the saved
-    // state, and a press there would have written «on» over the operator's own
-    // «off».
+    // The default is already «off», so this pins that a SAVED off is not
+    // mistaken for the absence of a row — both read off, but only one of them
+    // is a decision the operator made.
     await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
   })
 

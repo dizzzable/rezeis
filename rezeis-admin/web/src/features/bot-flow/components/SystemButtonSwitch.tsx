@@ -33,15 +33,22 @@ interface SystemButtonSwitchProps {
   /** What turning it off hides, in the operator's words. */
   readonly hint: string
   readonly disabled?: boolean
+  /**
+   * What an absent row means for THIS button. `true` suits a button that
+   * shipped before its switch; `false` a button that nobody saw before it
+   * existed («Продлить»).
+   */
+  readonly defaultEnabled?: boolean
 }
 
 /**
  * Whether a `bot.feature.*` row means ON.
  *
  * Same rule as the panel's `readFlag`: an absent row and anything that is not
- * `true`/`false` keep the button ON. Duplicated here rather than imported from
- * `bot-settings-section` because that module renders the whole bot card and a
- * picker inside a card of the map should not drag it in.
+ * `true`/`false` keep the BUTTON'S OWN default. That default is passed in —
+ * «Продлить» starts OFF (before it existed no customer saw it), and a switch
+ * drawn as ON over an absent row would both lie and write `true` on the next
+ * press.
  */
 function readFeatureFlag(raw: string | undefined, fallback: boolean): boolean {
   if (typeof raw !== 'string') return fallback
@@ -51,7 +58,12 @@ function readFeatureFlag(raw: string | undefined, fallback: boolean): boolean {
   return fallback
 }
 
-export function SystemButtonSwitch({ featureKey, hint, disabled = false }: SystemButtonSwitchProps) {
+export function SystemButtonSwitch({
+  featureKey,
+  hint,
+  disabled = false,
+  defaultEnabled = true,
+}: SystemButtonSwitchProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
 
@@ -60,9 +72,8 @@ export function SystemButtonSwitch({ featureKey, hint, disabled = false }: Syste
     queryFn: botConfigApi.listTexts,
   })
   const row = texts?.find((r) => r.key === featureKey) ?? null
-  // Default ON: the button shipped before its switch, so an install that never
-  // touched this row must keep seeing it.
-  const enabled = readFeatureFlag(row?.value, true)
+  // The button's own default, not a universal ON: see `readFeatureFlag`.
+  const enabled = readFeatureFlag(row?.value, defaultEnabled)
   const id = `bot-feature-${featureKey.replace(/[^a-z0-9]+/gi, '-')}`
 
   const mutation = useMutation({

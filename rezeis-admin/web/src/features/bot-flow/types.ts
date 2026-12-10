@@ -103,6 +103,12 @@ export interface SystemButtonPreview {
   /** i18n key of the sentence saying what turning it off hides. */
   readonly disableHintKey?: string
   /**
+   * What an ABSENT `featureKey` row means for this button. Absent → `true`,
+   * which suits a button that shipped before its switch. «Продлить» is `false`:
+   * no customer saw it before it existed, so an upgrade must not add it.
+   */
+  readonly enabledByDefault?: boolean
+  /**
    * The system-button id its COLOUR is stored under (`bot.sysbtn_style.<key>`),
    * when reiwa reads one for it. The same id the icon slot uses, and the one
    * `renderSystemButton` / `resolveSystemButtonStyle` match on.
