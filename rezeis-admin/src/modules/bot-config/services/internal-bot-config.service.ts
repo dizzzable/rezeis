@@ -147,6 +147,11 @@ export class InternalBotConfigService implements OnApplicationBootstrap {
       features: {
         referralsEnabled: readFlag(textMap, FEATURE_REFERRALS_KEY, DEFAULT_FEATURES.referralsEnabled),
         miniAppEnabled: readFlag(textMap, FEATURE_MINI_APP_KEY, DEFAULT_FEATURES.miniAppEnabled),
+        renewButtonEnabled: readFlag(
+          textMap,
+          FEATURE_RENEW_BUTTON_KEY,
+          DEFAULT_FEATURES.renewButtonEnabled,
+        ),
       },
       // The bot’s own Telegram profile. Stored here, applied by reiwa through
       // `setMyName` / `setMyDescription` / `setMyShortDescription` — the panel
@@ -433,6 +438,12 @@ const SUBSCRIPTION_INFO_FORMAT_KEY = 'bot.subscription_info_format';
 const SUPPORT_USERNAME_KEY = 'bot.support_username';
 const FEATURE_REFERRALS_KEY = 'bot.feature.referrals';
 const FEATURE_MINI_APP_KEY = 'bot.feature.mini_app';
+/**
+ * The «Продлить» button on the main menu. Its own row rather than folded into
+ * `mini_app`: the Mini App is also the door to /plans, /devices and the rest,
+ * so turning it off to hide one renewal button would take all of them too.
+ */
+const FEATURE_RENEW_BUTTON_KEY = 'bot.feature.renew_button';
 const PROFILE_NAME_KEY = 'bot.profile.name';
 const PROFILE_DESCRIPTION_KEY = 'bot.profile.description';
 const PROFILE_SHORT_DESCRIPTION_KEY = 'bot.profile.short_description';
@@ -906,6 +917,9 @@ const RETIRED_DEFAULT_TEXTS: readonly RetiredDefaultText[] = [
 const DEFAULT_FEATURES: InternalBotConfigFeaturesInterface = {
   referralsEnabled: true,
   miniAppEnabled: true,
+  // ON, so the button keeps appearing for every install that never opens the
+  // bot card — the behaviour before it had a switch.
+  renewButtonEnabled: true,
 };
 
 interface DefaultEmojiSeed {

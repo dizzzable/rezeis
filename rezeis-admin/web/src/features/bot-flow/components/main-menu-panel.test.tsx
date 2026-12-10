@@ -121,6 +121,67 @@ describe('the texts the bot writes around the greeting', () => {
   })
 })
 
+describe('the switch of a system button', () => {
+  /**
+   * «Продлить» shipped with no way to take it away: reiwa added it for every
+   * customer with a subscription and the map could only rename it (owner's
+   * rule, 10.12.2026 — every button is editable from the map). Its switch
+   * writes `bot.feature.renew_button`, which reiwa reads as
+   * `features.renewButtonEnabled`.
+   */
+  const renewCard = (): HTMLElement => {
+    const label = i18n.t('botFlow.systemButtons.mainMenu.renew')
+    expect(label).not.toBe('botFlow.systemButtons.mainMenu.renew')
+    return screen.getByRole('group', { name: label })
+  }
+
+  it('is on by default, and says what turning it off hides', async () => {
+    // No `bot.feature.renew_button` row exists on an install that never opened
+    // the map — and the button shipped before its switch, so absent means ON.
+    mockTextsApi({ 'menu.btn_renew': 'Продлить подписку' })
+    renderWithProviders(<MainMenuSystemPanel />)
+
+    const card = renewCard()
+    const toggle = within(card).getByRole('switch', {
+      name: i18n.t('botFlow.systemButtons.showButton'),
+    })
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    const hint = i18n.t('botFlow.systemButtons.disableHints.renew')
+    expect(hint).not.toBe('botFlow.systemButtons.disableHints.renew')
+    expect(within(card).getByText(hint)).toBeInTheDocument()
+  })
+
+  it('reads the row the panel writes, so switching it off survives a reload', async () => {
+    mockTextsApi({ 'menu.btn_renew': 'Продлить подписку', 'bot.feature.renew_button': 'false' })
+    renderWithProviders(<MainMenuSystemPanel />)
+
+    const toggle = within(renewCard()).getByRole('switch', {
+      name: i18n.t('botFlow.systemButtons.showButton'),
+    })
+    // Awaited, not read once: until the texts arrive the switch is held — an
+    // «on» drawn from a still-loading cache showed the opposite of the saved
+    // state, and a press there would have written «on» over the operator's own
+    // «off».
+    await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
+  })
+
+  it('is offered on «Продлить» alone — the trial button’s own rules decide it, and a switch would be a second «no trial»', async () => {
+    mockTextsApi({ 'menu.btn_trial_free': 'Free', 'menu.btn_trial_paid': 'Paid {{price}}' })
+    renderWithProviders(<MainMenuSystemPanel />)
+
+    for (const labelKey of [
+      'botFlow.systemButtons.mainMenu.trial',
+      'botFlow.systemButtons.mainMenu.trialPaid',
+    ]) {
+      const card = screen.getByRole('group', { name: i18n.t(labelKey) })
+      expect(
+        within(card).queryByRole('switch'),
+        `${labelKey} grew a switch reiwa reads no flag for`,
+      ).toBeNull()
+    }
+  })
+})
+
 describe('the emoji slots of the subscription lines', () => {
   function slotList(): HTMLElement {
     const title = i18n.t('botFlow.mainMenu.emojiSlotsTitle')

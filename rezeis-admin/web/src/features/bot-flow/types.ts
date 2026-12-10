@@ -93,4 +93,13 @@ export interface SystemButtonPreview {
   readonly textKey?: string
   /** i18n key saying when the bot shows the button; absent when it always does. */
   readonly conditionKey?: string
+  /**
+   * The `bot.feature.*` `BotText` row reiwa reads to decide whether this button
+   * exists at all. Present only where the bot really reads a flag for it — a
+   * switch on a button with no reader would be a control that saves nothing
+   * (owner's rule, 10.12.2026: every button is editable from «Карта бота»).
+   */
+  readonly featureKey?: string
+  /** i18n key of the sentence saying what turning it off hides. */
+  readonly disableHintKey?: string
 }

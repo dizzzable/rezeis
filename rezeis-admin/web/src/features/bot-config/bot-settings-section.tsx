@@ -56,6 +56,10 @@ import { api } from '@/lib/api'
 export const SUPPORT_USERNAME_KEY = 'bot.support_username'
 export const FEATURE_REFERRALS_KEY = 'bot.feature.referrals'
 export const FEATURE_MINI_APP_KEY = 'bot.feature.mini_app'
+// `bot.feature.renew_button` is NOT here: its switch lives on «Карта бота»,
+// beside the button it hides (`system-screens.ts` → `FEATURE_RENEW_BUTTON_KEY`),
+// and a second constant with no reader is how this card ended up offering
+// switches for things the bot never read.
 export const PROFILE_NAME_KEY = 'bot.profile.name'
 export const PROFILE_DESCRIPTION_KEY = 'bot.profile.description'
 export const PROFILE_SHORT_DESCRIPTION_KEY = 'bot.profile.short_description'

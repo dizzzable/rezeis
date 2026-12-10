@@ -172,6 +172,23 @@ describe.skipIf(!hasSibling)('the map’s copy of the bot, against reiwa’s sou
     expect([...drawn].sort()).toEqual([...MAIN_MENU_EMOJI_SLOTS].sort())
   })
 
+  it('gives a system button a switch only where reiwa reads a flag for it', () => {
+    // A switch that writes a `bot.feature.*` row nobody reads is a control that
+    // saves nothing and looks like it did something. The census is of what
+    // reiwa's bot code actually consults, so a flag renamed or dropped there
+    // fails here rather than leaving a dead switch on the map.
+    const source = botSource()
+    for (const button of [...MAIN_MENU_SYSTEM_BUTTONS, ...SYSTEM_SCREENS.flatMap((s) => s.buttons)]) {
+      if (button.featureKey === undefined) continue
+      const flag = button.featureKey.replace(/^bot\.feature\./, '')
+      const camel = flag.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase())
+      expect(
+        source.includes(camel),
+        `${button.key}: «${button.featureKey}» is written by the map but no reiwa code reads features.${camel}`,
+      ).toBe(true)
+    }
+  })
+
   it('routes every callback reiwa registers, and no word reiwa does not', () => {
     const source = botSource()
     const registered = new Set<string>([

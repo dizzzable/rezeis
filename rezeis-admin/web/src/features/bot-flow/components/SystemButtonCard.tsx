@@ -16,15 +16,27 @@ import { Lock } from 'lucide-react'
 
 import { SystemButtonIconPicker } from './SystemButtonIconPicker'
 import { TextKeyEditor } from './SystemScreenTexts'
+import { SystemButtonSwitch } from './SystemButtonSwitch'
 
 interface SystemButtonCardProps {
   readonly label: string
   readonly condition: string | null
   readonly iconKey?: string
   readonly textKey?: string
+  /** The `bot.feature.*` row reiwa reads, when the button can be turned off. */
+  readonly featureKey?: string
+  /** What turning it off hides, in the operator's words. */
+  readonly disableHint?: string
 }
 
-export function SystemButtonCard({ label, condition, iconKey, textKey }: SystemButtonCardProps) {
+export function SystemButtonCard({
+  label,
+  condition,
+  iconKey,
+  textKey,
+  featureKey,
+  disableHint,
+}: SystemButtonCardProps) {
   return (
     <div role="group" aria-label={label} className="space-y-2 rounded-md border bg-muted/20 p-3">
       <div className="flex items-center gap-2">
@@ -35,6 +47,9 @@ export function SystemButtonCard({ label, condition, iconKey, textKey }: SystemB
         <p data-condition className="text-[10px] leading-snug text-amber-700 dark:text-amber-400">
           {condition}
         </p>
+      ) : null}
+      {featureKey !== undefined ? (
+        <SystemButtonSwitch featureKey={featureKey} hint={disableHint ?? ''} />
       ) : null}
       {iconKey !== undefined ? <SystemButtonIconPicker storageKey={iconKey} /> : null}
       {textKey !== undefined ? <TextKeyEditor textKey={textKey} layout="buttonLabel" /> : null}

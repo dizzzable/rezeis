@@ -48,6 +48,10 @@ export function MainMenuSystemPanel() {
             condition={button.conditionKey !== undefined ? t(button.conditionKey) : null}
             iconKey={button.iconKey}
             textKey={button.textKey}
+            featureKey={button.featureKey}
+            disableHint={
+              button.disableHintKey !== undefined ? t(button.disableHintKey) : undefined
+            }
           />
         ))}
       </div>

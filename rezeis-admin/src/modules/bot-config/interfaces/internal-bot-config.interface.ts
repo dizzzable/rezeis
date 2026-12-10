@@ -113,7 +113,7 @@ export interface InternalBotConfigVisualInterface {
 /**
  * Feature switches shipped to reiwa.
  *
- * Both are read by reiwa and are operator-controlled (`bot.feature.*` rows).
+ * Every one is read by reiwa and is operator-controlled (`bot.feature.*` rows).
  * Two more were emitted from a constant for years with no reader anywhere in
  * reiwa; they were removed on 06.12.2026 rather than wired to a control with
  * nothing behind it (completeness `cabinet-bot` C2). Add a flag here only
@@ -124,6 +124,17 @@ export interface InternalBotConfigFeaturesInterface {
   readonly referralsEnabled: boolean;
   /** Read by `/start` and the menu. Operator-controlled. */
   readonly miniAppEnabled: boolean;
+  /**
+   * The «Продлить» button at the top of the main menu, for a customer who
+   * already has a subscription (`resolveRenewButton`, reiwa
+   * `bot/widgets/renew-button.ts`).
+   *
+   * It was the one button the bot built with no way to turn it off: reiwa's
+   * `start.ts` added it whenever a subscription existed, and «Карта бота»
+   * showed it behind a lock with only its caption editable. Every other
+   * `bot.feature.*` row is a read flag here; this one joins them.
+   */
+  readonly renewButtonEnabled: boolean;
 }
 
 /**

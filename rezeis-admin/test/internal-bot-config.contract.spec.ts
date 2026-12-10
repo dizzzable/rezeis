@@ -262,9 +262,13 @@ describe('internal bot-config contract (byte-parity)', () => {
     assert.deepStrictEqual(payload.customEmojis, {});
     // Only the flags reiwa reads are in the payload; the four constants nobody
     // read were removed on 06.12.2026 (completeness `cabinet-bot` C2).
+    // `renewButtonEnabled` joined them on 10.12.2026, when «Продлить» got the
+    // switch «Карта бота» was missing — it is read by `start.ts` through
+    // `resolveRenewButton`, which is what earns it a place here.
     assert.deepStrictEqual(Object.keys(payload.features).sort(), [
       'miniAppEnabled',
       'referralsEnabled',
+      'renewButtonEnabled',
     ]);
     // The visual block was NOT pinned by key before, which is how two dead
     // fields (`botDescription`, `channelUsername`) survived unread in it for as
@@ -305,20 +309,29 @@ describe('operator-managed bot settings', () => {
     const payload = await service.getConfig();
     assert.equal(payload.features.referralsEnabled, true);
     assert.equal(payload.features.miniAppEnabled, true);
+    // The renewal button shipped before its switch: an install that never
+    // opened the bot card must keep seeing it, so absent means ON.
+    assert.equal(payload.features.renewButtonEnabled, true);
   });
 
-  it('honours an explicit false, and only for the two flags reiwa reads', async () => {
+  it('honours an explicit false, and only for the flags reiwa reads', async () => {
     const { service } = buildService([
       { key: 'bot.feature.referrals', value: 'false', visible: false },
       { key: 'bot.feature.mini_app', value: 'FALSE', visible: false },
+      { key: 'bot.feature.renew_button', value: 'False', visible: false },
     ]);
     const payload = await service.getConfig();
     assert.equal(payload.features.referralsEnabled, false);
     // Case-insensitive: the switch writes lowercase, but a row edited by hand
     // through the texts table can carry anything.
     assert.equal(payload.features.miniAppEnabled, false);
+    assert.equal(payload.features.renewButtonEnabled, false);
     // The four dead flags are gone from the payload entirely (06.12.2026).
-    assert.deepEqual(Object.keys(payload.features).sort(), ['miniAppEnabled', 'referralsEnabled']);
+    assert.deepEqual(Object.keys(payload.features).sort(), [
+      'miniAppEnabled',
+      'referralsEnabled',
+      'renewButtonEnabled',
+    ]);
   });
 
   it('ignores a value that is neither true nor false', async () => {

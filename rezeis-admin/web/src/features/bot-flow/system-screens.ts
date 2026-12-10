@@ -23,6 +23,15 @@
 import type { SystemButtonPreview } from './types'
 
 /**
+ * The `bot.feature.*` row that turns the «Продлить» button off.
+ *
+ * The literal lives here and in `bot-settings-section.tsx`; both importers are
+ * the panel's own and the value is pinned by `system-screens.reiwa.parity.test`
+ * — a row renamed on one side and not the other is a button nobody can hide.
+ */
+export const FEATURE_RENEW_BUTTON_KEY = 'bot.feature.renew_button'
+
+/**
  * The trial button reiwa puts on top of the main menu for a customer with no
  * active subscription while a trial is on offer — `resolveTrialButton`
  * (`widgets/trial-button.ts`): «Попробовать бесплатно» from `menu.btn_trial_free`,
@@ -51,11 +60,20 @@ export const MAIN_MENU_SYSTEM_BUTTONS: readonly SystemButtonPreview[] = [
     // reiwa resolves it only when no trial button took the row
     // (`resolveRenewButton`, `src/bot/widgets/renew-button.ts`, completeness
     // `cabinet-bot` D3).
+    //
+    // It is the first system button with a switch of its own: reiwa read no
+    // flag for it, so it appeared for every customer with a subscription and
+    // the map could only rename it. The row is read by `start.ts` through
+    // `features.renewButtonEnabled`; the trial button above still has none,
+    // because eligibility, price and subscription state all decide it and an
+    // operator switch would only be a second way to say «no trial».
     key: 'menu-renew',
     labelKey: 'botFlow.systemButtons.mainMenu.renew',
     isBack: false,
     textKey: 'menu.btn_renew',
     conditionKey: 'botFlow.systemButtons.conditions.renew',
+    featureKey: FEATURE_RENEW_BUTTON_KEY,
+    disableHintKey: 'botFlow.systemButtons.disableHints.renew',
   },
 ]
 
