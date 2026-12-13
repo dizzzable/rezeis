@@ -5618,8 +5618,13 @@ export const en = {
     sections: {
       nav: {
         title: 'Cabinet navigation',
+        mode: 'Mobile navigation',
+        classic: 'Classic',
+        dynamic: 'Dynamic',
+        dynamicHint: 'Only the selected tab shows its name.',
+        collapse: 'Hide the label when scrolling down',
         description:
-          'Choose which sections appear in the cabinet bottom navigation and in what order. Hidden sections stay reachable from Settings.',
+          'Choose the sections and their order. Hidden sections stay accessible from Profile.',
         maxHint: 'Up to {{count}} sections can be shown in the navigation.',
         locked: 'always',
         moveUp: 'Move up',
@@ -5638,7 +5643,7 @@ export const en = {
           promo: 'Promo codes',
           support: 'Support',
           faq: 'Help',
-          settings: 'Settings',
+          settings: 'Profile',
         },
       },
       presets: {
@@ -6037,6 +6042,7 @@ export const en = {
       },
     },
     presets: {
+      reiwa: 'Reiwa · Default',
       emerald: 'Emerald',
       royal: 'Indigo',
       sunset: 'Sunset',

@@ -48,7 +48,7 @@ import {
   readStoredAddOnSwitches,
   type StoredAddOnSwitches,
 } from '../../add-on-entitlements/add-on-rollout.config';
-import { mergeBrandingSettings, readBrandingSettings } from '../utils/branding-settings.util';
+import { mergeBrandingSettings, readBrandingSettings, readStoredBranding } from '../utils/branding-settings.util';
 import { PlatformBrandingInterface } from '../interfaces/platform-branding.interface';
 import { mergePlatformBranding, readPlatformBranding } from '../utils/platform-branding.util';
 import { describePlatformTimezoneRefusal, resolvePlatformTimezone } from '../utils/platform-timezone.util';
@@ -498,7 +498,7 @@ export class SettingsService {
    */
   public async getBrandingSettings(): Promise<BrandingSettingsInterface> {
     const settings = await this.getSettingsRecord();
-    return readBrandingSettings(settings?.brandingSettings ?? null);
+    return readStoredBranding(settings?.brandingSettings);
   }
 
   /**
@@ -729,7 +729,7 @@ export class SettingsService {
       userNotifications: readJsonObject(settings.userNotifications),
       systemNotifications: maskSystemNotifications(settings.systemNotifications),
       platform,
-      branding: readBrandingSettings(settings.brandingSettings),
+      branding: readStoredBranding(settings.brandingSettings),
       platformBranding: readPlatformBranding(settings.platformPolicy),
       paymentOpsAlerts: readPaymentOpsAlertSettings(settings.systemNotifications),
       multiSubscriptionSettings: readJsonObject(settings.multiSubscriptionSettings),
@@ -2000,6 +2000,8 @@ export function extractUpdatedBrandingFields(dto: UpdateBrandingSettingsDto): re
     'planCardStyles',
     'navItems',
     'navGap',
+    'navMode',
+    'navCollapseOnScroll',
     'profileNaming',
   ];
   return fields.filter((field) => hasOwnField(dto, field)).map((f) => String(f));

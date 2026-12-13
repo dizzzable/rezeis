@@ -67,6 +67,8 @@ export const BRANDING_DELIVERY_FIELD_LABELS: Readonly<Record<string, BrandingDel
   'branding.planCardStyles': onPage('brandingPage.sections.planCards.title'),
   'branding.navItems': onPage('brandingPage.sections.nav.title'),
   'branding.navGap': onPage('brandingPage.sections.nav.gap.label'),
+  'branding.navMode': onPage('brandingPage.sections.nav.mode'),
+  'branding.navCollapseOnScroll': onPage('brandingPage.sections.nav.collapse'),
   locales: elsewhere('brandingPage.deliveryNotice.elsewhere.locales'),
   defaultLocale: elsewhere('brandingPage.deliveryNotice.elsewhere.locales'),
   defaultCurrency: elsewhere('brandingPage.deliveryNotice.elsewhere.defaultCurrency'),

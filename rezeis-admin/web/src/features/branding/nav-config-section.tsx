@@ -87,10 +87,16 @@ interface NavConfigSectionProps {
   readonly value: readonly NavItemDraft[]
   readonly onChange: (next: NavItemDraft[]) => void
   readonly gap: number
+  readonly mode: 'classic' | 'dynamic'
+  readonly onModeChange: (mode: 'classic' | 'dynamic') => void
+  readonly collapse: boolean
+  readonly onCollapseChange: (value: boolean) => void
   readonly onGapChange: (next: number) => void
 }
 
-export function NavConfigSection({ value, onChange, gap, onGapChange }: NavConfigSectionProps) {
+export function NavConfigSection({
+  value, onChange, gap, onGapChange, mode, onModeChange, collapse, onCollapseChange,
+}: NavConfigSectionProps) {
   const { t } = useTranslation()
   const items = useMemo(() => normalize(value), [value])
   const visibleCount = items.filter((i) => i.visible).length
@@ -123,6 +129,33 @@ export function NavConfigSection({ value, onChange, gap, onGapChange }: NavConfi
         </p>
       </CardHeader>
       <CardContent className="space-y-2">
+        <fieldset className="mb-4 space-y-3 rounded-lg border p-3">
+          <legend className="px-1 text-sm font-medium">
+            {t('brandingPage.sections.nav.mode', { defaultValue: 'Навигация на телефоне' })}
+          </legend>
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+            {(['classic', 'dynamic'] as const).map(option => (
+              <button key={option} type="button" aria-pressed={mode === option}
+                onClick={() => onModeChange(option)}
+                className="min-h-10 rounded-md px-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm sm:text-sm">
+                {option === 'classic'
+                  ? t('brandingPage.sections.nav.classic', { defaultValue: 'Классическая' })
+                  : t('brandingPage.sections.nav.dynamic', { defaultValue: 'Динамическая' })}
+              </button>
+            ))}
+          </div>
+          {mode === 'dynamic' && (
+            <>
+              <p className="text-xs text-muted-foreground">
+                {t('brandingPage.sections.nav.dynamicHint', { defaultValue: 'Название видно только у выбранного раздела.' })}
+              </p>
+              <label className="flex items-center justify-between gap-3 text-sm">
+                {t('brandingPage.sections.nav.collapse', { defaultValue: 'Скрывать название при прокрутке вниз' })}
+                <Switch checked={collapse} onCheckedChange={onCollapseChange} />
+              </label>
+            </>
+          )}
+        </fieldset>
         <p className="text-xs text-muted-foreground">
           {t('brandingPage.sections.nav.maxHint', { count: NAV_MAX_VISIBLE })}
         </p>

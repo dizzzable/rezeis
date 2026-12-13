@@ -9,6 +9,8 @@
 
 import { isDeepStrictEqual } from 'node:util';
 
+import { standardReiwa } from './reiwa-standard';
+
 import {
   AppBackgroundKind,
   APP_BACKGROUND_KINDS,
@@ -153,6 +155,10 @@ export function toCabinetBranding(branding: BrandingSettingsInterface): CabinetB
   return cabinet;
 }
 
+export function readStoredBranding(value: unknown): BrandingSettingsInterface {
+  return Object.keys(readRecord(value)).length === 0 ? standardReiwa() : readBrandingSettings(value);
+}
+
 export function readBrandingSettings(value: unknown): BrandingSettingsInterface {
   const record = readRecord(value);
   return {
@@ -207,6 +213,8 @@ export function readBrandingSettings(value: unknown): BrandingSettingsInterface 
     planCardStyles: readPlanCardStyles(record),
     navItems: readNavItems(record),
     navGap: readNavGap(record),
+    navMode: record['navMode'] === 'dynamic' ? 'dynamic' : 'classic',
+    navCollapseOnScroll: record['navCollapseOnScroll'] !== false,
     profileNaming: readProfileNaming(record),
   };
 }
@@ -227,7 +235,7 @@ export function mergeBrandingSettings(input: {
   readonly existing: unknown;
   readonly patch: Partial<Record<keyof BrandingSettingsInterface, unknown>>;
 }): Record<string, unknown> {
-  const current = readBrandingSettings(input.existing);
+  const current = readStoredBranding(input.existing);
   const merged: Record<string, unknown> = { ...current };
   for (const key of Object.keys(input.patch) as Array<keyof BrandingSettingsInterface>) {
     const value = input.patch[key];

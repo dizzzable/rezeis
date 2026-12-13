@@ -324,6 +324,8 @@ describe('SettingsController', () => {
         { id: 'settings', visible: true },
       ],
       navGap: 2,
+      navMode: 'classic',
+      navCollapseOnScroll: true,
       profileNaming: { prefix: 'rz', separator: '_', suffixBase: 'sub' },
     };
     const icons: CustomIconInterface[] = [{ id: 'icon-1', name: 'Rocket', url: '/uploads/icons/rocket.svg', color: '#ffffff' }];

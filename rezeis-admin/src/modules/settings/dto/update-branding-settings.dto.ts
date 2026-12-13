@@ -1470,6 +1470,14 @@ export class UpdateBrandingSettingsDto {
   public navGap?: number;
 
   @IsOptional()
+  @IsIn(['classic', 'dynamic'])
+  public navMode?: 'classic' | 'dynamic';
+
+  @IsOptional()
+  @IsBoolean()
+  public navCollapseOnScroll?: boolean;
+
+  @IsOptional()
   @ValidateNested()
   @Type(() => ProfileNamingDto)
   public profileNaming?: ProfileNamingDto;

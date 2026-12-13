@@ -219,7 +219,22 @@ describe('BrandingPreview subscription card', () => {
     ).toHaveTextContent(/реферал|referral/i)
     expect(
       container.querySelector('[data-preview-nav-tab="settings"]'),
-    ).toHaveTextContent(/настрой|settings/i)
+    ).toHaveTextContent(/профиль|profile/i)
+  })
+
+  it('keeps every destination but labels only the selected one in dynamic mode', () => {
+    const { container } = renderWithProviders(
+      <BrandingPreview values={{ navMode: 'dynamic', navItems: [
+        { id: 'support', visible: true },
+        { id: 'subscriptions', visible: true },
+        { id: 'settings', visible: true },
+      ] }} />,
+    )
+    const tabs = container.querySelectorAll('[data-preview-nav-tab]')
+    expect(tabs).toHaveLength(3)
+    expect(tabs[0]).toHaveTextContent(/поддержка|support/i)
+    expect(tabs[1]?.textContent).toBe('')
+    expect(tabs[2]?.textContent).toBe('')
   })
 
   it.each([

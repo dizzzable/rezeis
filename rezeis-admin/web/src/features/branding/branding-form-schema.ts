@@ -323,6 +323,8 @@ export interface BrandingFormDraft {
   readonly planCardStyles?: Record<string, PlanCardStyleDraft>
   readonly navItems?: readonly NavItemDraft[]
   readonly navGap?: number
+  readonly navMode?: 'classic' | 'dynamic'
+  readonly navCollapseOnScroll?: boolean
 }
 
 /**
@@ -646,6 +648,8 @@ export const DEFAULT_BRANDING_DRAFT: BrandingFormDraft = {
   planCardStyles: {},
   navItems: DEFAULT_NAV_ITEMS,
   navGap: 2,
+  navMode: 'classic',
+  navCollapseOnScroll: true,
 }
 
 export function createBrandingFormSchema(messages: BrandingFormValidationMessages) {
@@ -944,6 +948,8 @@ export function createBrandingFormSchema(messages: BrandingFormValidationMessage
         )
         .optional(),
       navGap: z.number().min(0).max(24).optional(),
+      navMode: z.enum(['classic', 'dynamic']).optional(),
+      navCollapseOnScroll: z.boolean().optional(),
     })
     .transform((values): BrandingFormData => ({
       ...values,
@@ -957,6 +963,8 @@ export function createBrandingFormSchema(messages: BrandingFormValidationMessage
       planCardStyles: values.planCardStyles ?? {},
       navItems: values.navItems ?? DEFAULT_NAV_ITEMS,
       navGap: values.navGap ?? 2,
+      navMode: values.navMode ?? 'classic',
+      navCollapseOnScroll: values.navCollapseOnScroll ?? true,
     }))
 }
 
@@ -1083,6 +1091,8 @@ export function createInitialBrandingDraft(input?: Partial<BrandingFormDraft> | 
       : {},
     navItems: Array.isArray(input?.navItems) ? input.navItems : DEFAULT_NAV_ITEMS,
     navGap: typeof input?.navGap === 'number' ? input.navGap : 2,
+    navMode: input?.navMode === 'dynamic' ? 'dynamic' : 'classic',
+    navCollapseOnScroll: input?.navCollapseOnScroll !== false,
   }
 }
 
@@ -1627,4 +1637,3 @@ function normalizeIconDecorDraft(input: unknown): Record<string, BrandingIconDec
   }
   return out
 }
-

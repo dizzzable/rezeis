@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { readBrandingSettings } from '../src/modules/settings/utils/branding-settings.util';
+import { mergeBrandingSettings, readBrandingSettings, readStoredBranding, toCabinetBranding } from '../src/modules/settings/utils/branding-settings.util';
 import {
   DEFAULT_BRANDING,
   NAV_DESTINATIONS,
@@ -194,6 +194,27 @@ describe('readBrandingSettings — navItems', () => {
     });
     assert.ok(!branding.navItems.some((i) => (i.id as string) === 'hack'));
     assert.ok(branding.navItems.some((i) => i.id === 'plans'));
+  });
+});
+
+describe('mobile navigation', () => {
+  it('starts a fresh cabinet with Reiwa but leaves existing themes classic', () => {
+    const fresh = toCabinetBranding(readStoredBranding({}));
+    assert.equal(fresh.navMode, 'dynamic');
+    assert.equal(fresh.themePresetId, 'reiwa');
+    assert.equal(fresh.themeModePolicy, 'user-selectable');
+    assert.equal(fresh.navCollapseOnScroll, true);
+    const existing = readStoredBranding({ primary: '#123456' });
+    assert.equal(existing.primary, '#123456');
+    assert.equal(existing.navMode, 'classic');
+  });
+
+  it('retains explicit settings on subsequent unrelated edits', () => {
+    const existing = mergeBrandingSettings({ existing: {}, patch: { navMode: 'classic', navCollapseOnScroll: false } });
+    const reloaded = readStoredBranding(mergeBrandingSettings({ existing, patch: { navGap: 8 } }));
+    assert.equal(reloaded.navMode, 'classic');
+    assert.equal(reloaded.navCollapseOnScroll, false);
+    assert.equal(reloaded.themePresetId, 'reiwa');
   });
 });
 

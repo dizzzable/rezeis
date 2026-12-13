@@ -91,7 +91,6 @@ import {
   CONCEPT_THEME_PRESETS,
   FONT_OPTIONS,
   LEGACY_THEME_PRESETS,
-  THEME_PRESETS,
   createConceptThemeModeVariants,
   createConceptThemePresetVisualPatch,
   createLegacyThemePresetVisualPatch,
@@ -101,6 +100,9 @@ import {
   type ThemePreset,
 } from "./theme-presets";
 import { CONCEPT_PRESETS, getConceptSourceMode } from "../../lib/theme/concept-presets";
+import { REIWA_PRESET, reiwaVariant } from "./reiwa-standard";
+
+const STANDARD_PRESETS = [REIWA_PRESET, ...LEGACY_THEME_PRESETS];
 
 // ── Schema ──────────────────────────────────────────────────────────────────
 
@@ -414,6 +416,22 @@ export default function WebReiwaPage() {
   };
 
   function applyPreset(preset: ThemePreset): void {
+    if (preset.id === REIWA_PRESET.id) {
+      const snapshot = (light: boolean) => ({
+        ...reiwaVariant(light),
+        subscriptionCardText: form.getValues('subscriptionCardText'),
+        cardEffectsByIndex: toThemeVariantCardSlots(form.getValues('cardEffectsByIndex') ?? []),
+      });
+      const dark = snapshot(false);
+      form.setValue('navMode', 'dynamic', { shouldDirty: true });
+      form.setValue('themeModePolicy', 'user-selectable', { shouldDirty: true });
+      form.setValue('themeDefaultMode', 'dark', { shouldDirty: true });
+      form.setValue('themeVariants', { dark, light: snapshot(true) }, { shouldDirty: true });
+      form.setValue('iconColorMode', 'theme', { shouldDirty: true });
+      form.setValue('subscriptionCardGlass.enabled', false, { shouldDirty: true });
+      applyConceptVisualPatch({ ...dark, themePresetId: preset.id, themePresetVersion: preset.version });
+      return;
+    }
     if (preset.kind === 'legacy') {
       applyLegacyPreset(preset);
       return;
@@ -959,8 +977,8 @@ export default function WebReiwaPage() {
     t(`brandingPage.presets.${preset.id}`);
   const filteredLegacyPresets = useMemo(() => {
     const needle = presetQuery.trim().toLocaleLowerCase();
-    if (!needle) return LEGACY_THEME_PRESETS;
-    return LEGACY_THEME_PRESETS.filter((preset) =>
+    if (!needle) return STANDARD_PRESETS;
+    return STANDARD_PRESETS.filter((preset) =>
       [preset.id, t(`brandingPage.presets.${preset.id}`)].some((value) =>
         value.toLocaleLowerCase().includes(needle),
       ),
@@ -1118,7 +1136,7 @@ export default function WebReiwaPage() {
                   <span className="text-sm text-muted-foreground">
                     {t('brandingPage.sections.presets.count', {
                       visible: visibleThemePresetCount,
-                      total: THEME_PRESETS.length,
+                      total: STANDARD_PRESETS.length + CONCEPT_THEME_PRESETS.length,
                     })}
                   </span>
                 </div>
@@ -1186,7 +1204,7 @@ export default function WebReiwaPage() {
                 <CardDescription>{t('brandingPage.sections.themeMode.description')}</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                {selectedConceptPreset ? (
+                {selectedConceptPreset || watchedValues.themePresetId === REIWA_PRESET.id ? (
                   watchedValues.themeVariants ? (
                     <>
                       <div className="grid gap-4 sm:grid-cols-2">
@@ -1254,7 +1272,7 @@ export default function WebReiwaPage() {
                       <p className="text-sm text-muted-foreground">
                         {t('brandingPage.sections.themeMode.prepareHint')}
                       </p>
-                      <Button type="button" variant="outline" onClick={() => applyConceptPreset(selectedConceptPreset)}>
+                      <Button type="button" variant="outline" onClick={() => applyPreset(selectedConceptPreset ?? REIWA_PRESET)}>
                         {t('brandingPage.sections.themeMode.prepareAction')}
                       </Button>
                     </div>
@@ -2361,6 +2379,10 @@ export default function WebReiwaPage() {
                     value={(field.value ?? []) as NavItemDraft[]}
                     onChange={(next) => field.onChange(next)}
                     gap={watchedValues.navGap ?? 2}
+                    mode={watchedValues.navMode ?? 'classic'}
+                    onModeChange={(next) => form.setValue('navMode', next, { shouldDirty: true })}
+                    collapse={watchedValues.navCollapseOnScroll !== false}
+                    onCollapseChange={(next) => form.setValue('navCollapseOnScroll', next, { shouldDirty: true })}
                     onGapChange={(next) => form.setValue('navGap', next, { shouldDirty: true })}
                   />
                 ) : (

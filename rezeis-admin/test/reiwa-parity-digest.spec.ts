@@ -166,7 +166,7 @@ const CARD_EFFECT_PARITY_DIGEST =
  * Identical to `BRANDING_VOCABULARY_DIGEST` in `reiwa/test/web/branding-vocabulary-panel-parity.test.ts`.
  */
 const BRANDING_VOCABULARY_DIGEST =
-  '4dcb943aa3aa0af9f2739826c5de13befe16240556051278890c2baa1699fdaf';
+  '1d8c8795ebf32b242a620b359275cbfa1505265b2b18a488852b6604cc273e5e';
 
 /**
  * SHA-256 of the canonical form of what the branding page can word out of the
@@ -175,7 +175,7 @@ const BRANDING_VOCABULARY_DIGEST =
  * Identical to `BRANDING_DELIVERY_DIGEST` in `reiwa/test/web/branding-delivery-panel-parity.test.ts`.
  */
 const BRANDING_DELIVERY_DIGEST =
-  'b295e016cae1708e237b314a991e4ab96cc811c12039eca14db463ea21e6b373';
+  '473fa2bd873b5bd78c9ce47ce4d8e22fddd48ed62e54a94d1db163b1073f500c';
 
 /**
  * SHA-256 of the canonical form of the icon-effect CSS this panel previews
@@ -1036,7 +1036,7 @@ describe('reiwa parity digest', () => {
     it('states the digest literal twice, over something', () => {
       assert.equal(
         BRANDING_VOCABULARY_DIGEST,
-        '4dcb943aa3aa0af9f2739826c5de13befe16240556051278890c2baa1699fdaf',
+        '1d8c8795ebf32b242a620b359275cbfa1505265b2b18a488852b6604cc273e5e',
       );
 
       assertCanonicaliserPinned();
@@ -1084,7 +1084,7 @@ describe('reiwa parity digest', () => {
     it('states the digest literal twice, over something', () => {
       assert.equal(
         BRANDING_DELIVERY_DIGEST,
-        'b295e016cae1708e237b314a991e4ab96cc811c12039eca14db463ea21e6b373',
+        '473fa2bd873b5bd78c9ce47ce4d8e22fddd48ed62e54a94d1db163b1073f500c',
       );
 
       assertCanonicaliserPinned();

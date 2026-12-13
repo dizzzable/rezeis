@@ -135,6 +135,7 @@ interface BrandingPreviewProps {
     appBackground?: BrandingAppBackgroundDraft
     navItems?: readonly NavItemDraft[]
     navGap?: number
+    navMode?: 'classic' | 'dynamic'
     iconDecor?: Record<string, { glyph?: string; effect?: string; color?: string }>
   }
   /** Active configurator tab — drives a context-aware preview view. */
@@ -1042,6 +1043,7 @@ export function BrandingPreview({ values, focus }: BrandingPreviewProps) {
     appBackground,
     navItems,
     navGap = 2,
+    navMode = 'classic',
   } = values
 
   const radius = cornerRadii
@@ -1456,7 +1458,7 @@ export function BrandingPreview({ values, focus }: BrandingPreviewProps) {
               <div
                 data-preview-nav-items
                 className="relative flex"
-                style={{ gap: `${navGap}px` }}
+                style={{ gap: `${navMode === 'dynamic' ? Math.min(navGap, 6) : navGap}px` }}
               >
                 {visibleNav.map((item, i) => {
                   const Icon = NAV_ICONS[item.id];
@@ -1465,7 +1467,9 @@ export function BrandingPreview({ values, focus }: BrandingPreviewProps) {
                     <div
                       key={item.id}
                       data-preview-nav-tab={item.id}
-                      className="relative z-10 flex min-h-[44px] w-[50px] flex-col items-center justify-center gap-1 px-1 py-1.5"
+                      className={`relative z-10 flex min-h-[44px] min-w-0 items-center justify-center gap-1 px-1 py-1.5 ${
+                        navMode === 'dynamic' ? active ? 'px-3' : 'w-9' : 'w-[50px] flex-col'
+                      }`}
                       style={{
                         borderRadius: itemRadius,
                         color: active ? primaryFg : surfaceTheme.mutedForeground,
@@ -1479,9 +1483,11 @@ export function BrandingPreview({ values, focus }: BrandingPreviewProps) {
                         />
                       )}
                       <Icon className="h-3.5 w-3.5 shrink-0" />
-                      <span className="max-w-full truncate text-[7px] font-medium leading-none tracking-tight">
-                        {t(`brandingPage.sections.nav.dest.${item.id}`)}
-                      </span>
+                      {(navMode !== 'dynamic' || active) && (
+                        <span className={`max-w-full truncate font-medium leading-none tracking-tight ${navMode === 'dynamic' ? 'text-[10px]' : 'text-[7px]'}`}>
+                          {t(`brandingPage.sections.nav.dest.${item.id}`)}
+                        </span>
+                      )}
                     </div>
                   );
                 })}
