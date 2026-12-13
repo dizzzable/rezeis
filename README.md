@@ -1,33 +1,46 @@
 <p align="center">
-  <img src="docs/logo.svg" width="160" alt="Rezeis Logo" />
+  <a href="README.en.md">English</a> · <strong>Русский</strong>
 </p>
 
-<h1 align="center">Rezeis Admin Panel</h1>
+<h1 align="center"><img src="docs/readme/cover.webp" width="100%" alt="Rezeis" /></h1>
 
 <p align="center">
-  <strong>Полнофункциональная админ-панель для управления VPN-сервисом с интеграцией Remnawave</strong>
-</p>
-
-<p align="center">
-  <a href="https://github.com/dizzzable/rezeis/releases/latest"><img src="https://img.shields.io/badge/version-0.9.7.86-blue" alt="Version" /></a>
-  <a href="https://github.com/dizzzable/rezeis/pkgs/container/rezeis"><img src="https://img.shields.io/badge/ghcr.io-rezeis-2496ED?logo=docker&logoColor=white" alt="GHCR" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License" /></a>
-  <a href="#"><img src="https://img.shields.io/badge/NestJS-12-red" alt="NestJS" /></a>
-  <a href="#"><img src="https://img.shields.io/badge/React-19-61dafb" alt="React" /></a>
-  <a href="#"><img src="https://img.shields.io/badge/TypeScript-6-3178c6" alt="TypeScript" /></a>
-  <a href="#"><img src="https://img.shields.io/badge/Prisma-7-2d3748" alt="Prisma" /></a>
-  <a href="#"><img src="https://img.shields.io/badge/PostgreSQL-17-336791" alt="PostgreSQL" /></a>
+  <strong>Панель управления VPN-подписками. Интеграция с панелью Remnawave.</strong><br>
+  Создавайте тарифы, принимайте платежи и выдавайте доступ подписчикам.
 </p>
 
 <p align="center">
-  <a href="https://github.com/dizzzable/rezeis/releases/latest">Релизы</a> •
-  <a href="RELEASE_NOTES.md">История изменений</a> •
-  <a href="#-quick-start">Быстрый старт</a> •
-  <a href="rezeis-admin/docs/environment.md">Настройка окружения</a> •
-  <a href="#-возможности">Возможности</a>
+  <a href="https://github.com/dizzzable/rezeis">☆ Поставить звезду</a> ·
+  <a href="https://github.com/dizzzable/rezeis/releases/latest">Релизы</a> ·
+  <a href="#-готовые-docker-образы">Docker</a> ·
+  <a href="LICENSE">MIT</a>
+</p>
+
+<p align="center">
+  <strong><a href="#-quick-start">Быстрый старт →</a></strong><br><br>
+  <a href="docs/install/deployment-modes.md">Варианты установки</a> ·
+  <a href="#-возможности">Справочник</a> ·
+  <a href="https://github.com/dizzzable/reiwa">Кабинет Reiwa</a>
 </p>
 
 ---
+
+## Rezeis на компьютере и телефоне
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/ru-dark.webp">
+  <img src="docs/readme/ru-light.webp" width="100%" alt="Rezeis: сводка подписок и платежей на компьютере и в мобильном приложении" />
+</picture>
+
+**Установить панель как приложение.** Откройте по HTTPS адрес **панели**, а не кабинета. В Chrome на Android выберите в меню установку приложения. В Safari на iPhone нажмите «Поделиться» → «На экран „Домой“» → «Добавить». Если есть переключатель «Открыть как веб-приложение», включите его. Для работы нужен доступ к серверу.
+
+## С чего начать
+
+1. **Выберите размещение.** На одном VPS панель и кабинет используют общую сеть и [один прокси на два домена](rezeis-admin/deploy/proxies/README.md). На [двух VPS](https://github.com/dizzzable/reiwa/blob/main/docs/split-vps-deployment.md) у каждого сервиса свой прокси. В обоих случаях Remnawave устанавливается отдельно.
+2. **Запустите [Rezeis](#-quick-start).** Подключите панель Remnawave. Убедитесь, что видны нужные группы. Создайте тариф и задайте срок, трафик и число устройств.
+3. **Подключите [Reiwa](https://github.com/dizzzable/reiwa#-quick-start).** Выпустите для кабинета API-токен в Rezeis. Откройте кабинет как подписчик и проверьте тестовую подписку без реального платежа.
+
+**Уже пользуетесь панелью?** [Окружение](rezeis-admin/docs/environment.md) · [Брендинг кабинета](#-брендинг-web-reiwa) · [Восстановление](#восстановление-из-бэкапа) · [Изменения](RELEASE_NOTES.md)
 
 ## 🎯 О проекте
 
@@ -39,7 +52,7 @@ Rezeis — продвинутая админ-панель для управле�
 - 🔗 **Remnawave 3.2–3.4** — собственная таблица команд панели, в тестах сверяется с официальным контрактом каждой версии 3.x; вендорных пакетов в рантайме нет. Панели 2.x не поддерживаются: любой запрос к такой панели, кроме чтения её версии, отклоняется с кодом `REZEIS_PANEL_TOO_OLD`, пока панель не обновлена до 3.x
 - 📊 **Real-time everything** — WebSocket-инвалидация кеша, live-метрики, optimistic UI
 - 🛡 **Anti-Abuse** с 8 детекторами и lifecycle сигналов
-- 💰 **15 платёжных шлюзов** с per-gateway аналитикой
+- 💰 **18 платёжных шлюзов** с аналитикой по провайдерам
 - 🤝 **Партнёрская программа** с многоуровневыми комиссиями (L1/L2/L3) и cohort-аналитикой
 - 🔐 **Passkey / WebAuthn** + 2FA TOTP + 6 OAuth-провайдеров
 - 🤖 Telegram-бот интеграция через сервис Reiwa
@@ -89,7 +102,8 @@ sed -i "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$(openssl rand -hex 16)|" .env
 
 # 5. Дозаполнить вручную остальное:
 #      REMNAWAVE_HOST / REMNAWAVE_TOKEN   — из панели Remnawave
-#      REZEIS_DOMAIN, ADMIN_CORS_ORIGINS  — ваш домен админки (https://panel.example.com)
+#      REZEIS_DOMAIN=panel.example.com и ADMIN_CORS_ORIGINS=https://panel.example.com
+#      REZEIS_INTERNAL_SHARED_SECRET — сгенерируйте один раз для пары и укажите то же значение в Reiwa
 #    (WEBHOOK_ENABLED оставьте false, WEBHOOK_SECRET_HEADER пустым — заполните,
 #     когда будете подключать reiwa/бота; см. docs/environment.md.)
 nano .env
@@ -102,6 +116,8 @@ docker compose up -d
 Полный разбор каждой переменной — **[docs/environment.md](rezeis-admin/docs/environment.md)**.
 
 **Обновление:**
+
+> Для [v0.9.7.86](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.86) сначала обновите панель и `rezeis-worker`. Проверьте миграцию `20261213010000_user_avatars` и готовность обоих сервисов, затем обновите [Reiwa](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.68). Загруженные фото увеличивают размер резервной копии PostgreSQL.
 
 1. Сделайте свежий бэкап: панель → «Бэкапы» → «Создать бэкап» (объём
    «Только БД» или «Полный»), дождитесь статуса «Готово».
@@ -118,7 +134,7 @@ cd /opt/rezeis && docker compose pull && docker compose up -d
 
 ```bash
 docker compose ps
-curl -fsS http://127.0.0.1:8000/api/health/ready || echo "не готов"
+docker compose exec -T rezeis wget -qO- http://127.0.0.1:8000/api/health/ready
 docker compose logs --tail=100 rezeis | grep -i "migrat"
 ```
 
@@ -349,13 +365,13 @@ cd rezeis-admin/web && npm install && npm run dev
 - Points exchange: дни подписки / подарок-промокод / скидка / трафик
 - Полный таб «Аналитика»: funnel, timeseries, top referrers, reward distribution, source breakdown
 
-### 💳 Платежи (15 шлюзов)
+### 💳 Платежи (18 шлюзов)
 
 | Категория | Провайдеры |
 |---|---|
-| **Карты RU** | YooKassa, Antilopay, OverPay, Paypalych, RioPay, MulenPay, Platega |
-| **Карты INT** | WATA, AuraPay, RollyPay, SeverPay, Lava.top |
-| **Криптовалюты** | Cryptomus, Heleket |
+| **RUB по умолчанию** | YooKassa, Antilopay, Overpay, Paypalych, RioPay, MulenPay, Valutix, Cashera, WATA, AuraPay, RollyPay, Lava |
+| **USD по умолчанию** | Platega, SeverPay |
+| **Криптовалюты** | Cryptomus, Heleket, CryptoPay |
 | **Telegram** | Telegram Stars (XTR) |
 
 Для каждого шлюза:
@@ -430,13 +446,14 @@ cd rezeis-admin/web && npm install && npm run dev
 
 Страница **WEB Reiwa** — источник истины для внешнего вида пользовательского кабинета. После сохранения Rezeis хранит не только id пресета, но и его разрешённые визуальные токены, поэтому Reiwa может стабильно отрисовать выбранную тему независимо от доступности каталога пресетов в панели.
 
-- **104 концепта + 8 стандартных тем:** концепт переносит палитру, фон/текстуру, поверхность, шрифт, радиусы, градиент, паттерн и параметры карточек. Оператор может донастроить любой из этих параметров.
+- **9 стандартных тем и 104 концепта.** Новый кабинет без настроенного оформления получает светлый и тёмный варианты Reiwa. Обновление не заменяет ранее настроенную тему.
+- **Навигация → Аватары профиля.** Разрешите фото из Mini App, загрузку своего изображения или оба варианта. Своё фото имеет приоритет. Если фотографии нет, видны инициалы или логотип проекта. Здесь же выбирают классическую или динамическую навигацию.
 - **Режим яркости:** оператор фиксирует светлый или тёмный вариант либо разрешает пользователю выбирать только яркость выбранного концепта; сам концепт остаётся операторским решением.
 - **Карточки подписок:** глобальный эффект, градиент, паттерн, текст и стекло задаются для всех карт. До 20 позиций могут наследовать глобальный эффект или получить явный `override`; статический градиент позиции остаётся отдельной настройкой.
 - **Предсказуемый приоритет:** прямое изменение оператором глобального градиента, эффекта, паттерна или текста синхронизируется с вариантами яркости и не должно быть скрыто старыми настройками слотов.
 - **Живой предпросмотр:** применяет тот же безопасный runtime, что и Reiwa. При отсутствии нужного Canvas/WebGL вместо пустой карты показывается CSS-представление выбранного эффекта с операторскими цветами и прозрачностью.
 
-Подробный пользовательский контракт рендеринга находится в [README Reiwa](../reiwa/README.md#-контракт-брендинга-web-reiwa).
+Как эти настройки выглядят у подписчика — в [README Reiwa](https://github.com/dizzzable/reiwa#-контракт-брендинга-web-reiwa).
 
 ### 📱 Клиентский контур Reiwa
 
