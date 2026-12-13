@@ -1,6 +1,6 @@
 # Режимы развертывания
 
-Пара — это два репозитория и два набора контейнеров: панель `rezeis` (этот репозиторий) и кабинет [`reiwa`](https://github.com/dizzzable/reiwa). Пошаговая установка — в [Quick Start](../../README.md#-quick-start); здесь только карта compose-файлов и сервисов. Переменные окружения — в [environment-variables.md](environment-variables.md).
+Пара — это два репозитория и два набора контейнеров: панель `rezeis` (этот репозиторий) и кабинет [`reiwa`](https://github.com/dizzzable/reiwa). Пошаговая установка — в [Quick Start](../reference.md#-quick-start); здесь только карта compose-файлов и сервисов. Переменные окружения — в [environment-variables.md](environment-variables.md).
 
 ## Панель: `rezeis-admin/docker-compose.yml` (production)
 

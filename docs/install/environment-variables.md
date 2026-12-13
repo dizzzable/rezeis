@@ -1,6 +1,6 @@
 # Переменные окружения
 
-Здесь только имена и смысл. Значения, примеры и комментарии к каждой переменной — в шаблонах: панель `rezeis-admin/.env.example`, кабинет `.env.example` в репозитории reiwa. Шаблон копируется в `.env` рядом с compose-файлом (см. [Quick Start](../../README.md#-quick-start) и [deployment-modes.md](deployment-modes.md)). Источник истины по именам — схемы валидации: `rezeis-admin/src/common/config/env.schema.ts` у панели и `src/core/config/app.config.ts` у кабинета.
+Здесь только имена и смысл. Значения, примеры и комментарии к каждой переменной — в шаблонах: панель `rezeis-admin/.env.example`, кабинет `.env.example` в репозитории reiwa. Шаблон копируется в `.env` рядом с compose-файлом (см. [Quick Start](../reference.md#-quick-start) и [deployment-modes.md](deployment-modes.md)). Источник истины по именам — схемы валидации: `rezeis-admin/src/common/config/env.schema.ts` у панели и `src/core/config/app.config.ts` у кабинета.
 
 Операторские настройки (шлюзы, бот, тексты, тарифы, оформление) в `.env` не живут — их хранит панель и правит через свой интерфейс.
 
