@@ -21,6 +21,8 @@ export interface InternalUserNotificationInterface {
  * ещё» and stop.
  */
 export interface InternalUserNotificationsPageInterface {
+  /** First page only; independent of feed pagination and ticket status. */
+  readonly unreadSupportByTicket?: Readonly<Record<string, number>>;
   readonly notifications: readonly InternalUserNotificationInterface[];
   /** Rows behind the filter, all pages together. */
   readonly total: number;

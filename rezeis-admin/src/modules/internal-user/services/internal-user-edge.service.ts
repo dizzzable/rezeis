@@ -511,7 +511,7 @@ export class InternalUserEdgeService {
       DEFAULT_NOTIFICATION_PAGE_SIZE,
     );
     const where = { userId };
-    const [events, total] = await Promise.all([
+    const [events, total, support] = await Promise.all([
       this.prismaService.userNotificationEvent.findMany({
         where,
         orderBy: { createdAt: 'desc' },
@@ -519,8 +519,22 @@ export class InternalUserEdgeService {
         take: limit,
       }),
       this.prismaService.userNotificationEvent.count({ where }),
+      page === 1
+        ? this.prismaService.userNotificationEvent.findMany({
+            where: { userId, type: 'support_reply', readAt: null },
+            select: { payload: true },
+          })
+        : [],
     ]);
+    const unread = new Map<string, number>();
+    for (const { payload } of support) {
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) continue;
+      const id = payload['ticketId'];
+      if (typeof id !== 'string' || !id) continue;
+      unread.set(id, (unread.get(id) ?? 0) + 1);
+    }
     return {
+      ...(page === 1 ? { unreadSupportByTicket: Object.fromEntries(unread) } : {}),
       notifications: events.map((event): InternalUserNotificationInterface => ({
         id: event.id,
         type: event.type,

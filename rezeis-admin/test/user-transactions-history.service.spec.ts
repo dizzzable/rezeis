@@ -45,9 +45,11 @@ describe('InternalUserEdgeService activity feed', () => {
     assert.deepStrictEqual(state.userFindCalls, [{ where: { telegramId: BigInt(12345) }, select: { id: true } }]);
     assert.deepStrictEqual(state.notificationFindManyCalls, [
       { where: { userId: 'user-1' }, orderBy: { createdAt: 'desc' }, skip: 0, take: 50 },
+      { where: { userId: 'user-1', type: 'support_reply', readAt: null }, select: { payload: true } },
     ]);
     assert.deepStrictEqual(state.notificationCountCalls, [{ where: { userId: 'user-1' } }]);
     assert.deepStrictEqual(result, {
+      unreadSupportByTicket: { closed: 2, open: 1 },
       notifications: [
         {
           id: 'notification-1',
@@ -337,6 +339,9 @@ function createPrismaDouble(state: ReturnType<typeof createState>) {
     userNotificationEvent: {
       findMany: async (args: unknown) => {
         state.notificationFindManyCalls.push(args);
+        if (typeof args === 'object' && args && 'select' in args) {
+          return ['closed', 'open', 'closed', null].map(ticketId => ({ payload: { ticketId } }));
+        }
         return [
           {
             id: 'notification-1',
