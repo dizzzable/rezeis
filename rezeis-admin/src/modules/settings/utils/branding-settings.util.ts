@@ -215,6 +215,10 @@ export function readBrandingSettings(value: unknown): BrandingSettingsInterface 
     navGap: readNavGap(record),
     navMode: record['navMode'] === 'dynamic' ? 'dynamic' : 'classic',
     navCollapseOnScroll: record['navCollapseOnScroll'] !== false,
+    avatarPhotos: record['avatarPhotos'] !== false,
+    avatarTelegram: record['avatarTelegram'] !== false,
+    avatarUpload: record['avatarUpload'] !== false,
+    avatarUseLogo: record['avatarUseLogo'] === true,
     profileNaming: readProfileNaming(record),
   };
 }

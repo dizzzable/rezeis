@@ -5619,6 +5619,12 @@ export const en = {
       nav: {
         title: 'Cabinet navigation',
         mode: 'Mobile navigation',
+        avatars: 'Profile pictures',
+        avatarHint: 'An uploaded photo takes priority over Telegram. Without a photo, show initials or the project logo.',
+        avatarPhotos: 'Show profile photos',
+        avatarTelegram: 'Use photos from the Telegram Mini App',
+        avatarUpload: 'Allow photo uploads',
+        avatarUseLogo: 'Show the logo instead of initials',
         classic: 'Classic',
         dynamic: 'Dynamic',
         dynamicHint: 'Only the selected tab shows its name.',

@@ -142,6 +142,28 @@ export class InternalUserController {
     );
   }
 
+  @Get('session/avatar')
+  public getAvatar(@Query() query: InternalByTelegramQueryDto) {
+    return this.internalUserEdgeService.getAvatar(requireUserReference(query), false);
+  }
+
+  @Get('session/avatar/full')
+  public getFullAvatar(@Query() query: InternalByTelegramQueryDto) {
+    return this.internalUserEdgeService.getAvatar(requireUserReference(query), true);
+  }
+
+  @Patch('session/avatar')
+  public saveAvatar(@Query() query: InternalByTelegramQueryDto, @Body() body: { image?: unknown }) {
+    return this.internalUserEdgeService.saveAvatar(requireUserReference(query), body?.image);
+  }
+
+  @Patch('session/avatar/telegram')
+  public syncTelegramPhoto(@Query() query: InternalByTelegramQueryDto, @Body() body: { photo?: unknown }) {
+    return this.internalUserEdgeService.syncTelegramPhoto(
+      requireUserReference({ telegramId: query.telegramId }), body?.photo,
+    );
+  }
+
   /**
    * Snoozes the resolved user's linked web-account prompt.
    */

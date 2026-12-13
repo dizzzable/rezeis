@@ -98,6 +98,9 @@ run('an account merge and the child tables it used to lose, on PostgreSQL', () =
       ],
     });
 
+    await prisma.userAvatar.create({
+      data: { userId: source, image: Buffer.from('photo'), thumbnail: Buffer.from('thumb') },
+    });
     const result = await (await merger()).merge({
       sourceId: source,
       targetId: target,
@@ -108,6 +111,8 @@ run('an account merge and the child tables it used to lose, on PostgreSQL', () =
 
     assert.equal(result.mergedUserId, target);
     assert.equal(await prisma.user.count({ where: { id: source } }), 0, 'the source is deleted');
+    const avatar = await prisma.userAvatar.findUniqueOrThrow({ where: { userId: target } });
+    assert.equal(Buffer.from(avatar.thumbnail!).toString(), 'thumb');
 
     const survivor = await prisma.user.findUniqueOrThrow({ where: { id: target }, select: { spinBalance: true } });
     assert.equal(survivor.spinBalance, 7, 'the source\'s 5 spins land on the survivor\'s 2');

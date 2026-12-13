@@ -57,7 +57,7 @@ These existed before this handoff. Do not overwrite or delete them unless explic
 
 ## Current Gate Snapshot
 
-Generated: 2026-12-13T11:27:41.695Z (checks not re-run; previous observed results preserved)
+Generated: 2026-12-13T15:13:42.861Z (checks not re-run; previous observed results preserved)
 
 Run these from `V:\REZEIS_ADMIN_RUID_USER\rezeis` or the listed subdirectory.
 
@@ -224,6 +224,8 @@ Historical P0.3 triage notes retained for context:
 - Docker/release metadata now aligns on `0.7.3`: Dockerfile accepts `APP_VERSION` and `GIT_SHA`, docker-publish passes package version and commit SHA as build args, health responses include `version` and non-sensitive `gitSha`, and README/docs image examples use unified `ghcr.io/dizzzable/rezeis` tags.
 
 ## Internet Research Used
+
+- 2026-12-13: Mini App photo availability and privacy (`https://core.telegram.org/bots/webapps#webappuser`); Sharp input pixel limits and output metadata removal (`https://sharp.pixelplumbing.com/api-constructor/`, `https://sharp.pixelplumbing.com/api-output/`). Profile uploads use two private WebP variants. Telegram fallback is associated with the linked Telegram ID, not the web login.
 
 - [Effect GHSA-7589-6fvf-x4pw](https://github.com/Effect-TS/effect/security/advisories/GHSA-7589-6fvf-x4pw) (2026-12-13): first fixed version for CVE-2026-121707 is 3.22.1.
 - MDN `<script>` reference (checked 2026-07-30): dynamically loaded scripts expose explicit `load` / `error` events; Reiwa's Telegram SDK loader now signals those states instead of treating a fixed timeout as a final web-mode decision. https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script

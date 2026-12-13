@@ -114,6 +114,7 @@ function createMergeMock(fx: MergeFixtures): { prisma: PrismaService; calls: Cal
     },
     userPendingDiscount: { updateMany: async (a: Record<string, unknown>) => { rec('userPendingDiscount', 'updateMany', a); return { count: 0 }; } },
     referralInvite: { updateMany: async (a: Record<string, unknown>) => { rec('referralInvite', 'updateMany', a); return { count: 0 }; } },
+    userAvatar: { findUnique: async () => null },
     userNotificationEvent: { updateMany: async (a: Record<string, unknown>) => { rec('userNotificationEvent', 'updateMany', a); return { count: 0 }; } },
     webPushSubscription: { updateMany: async (a: Record<string, unknown>) => { rec('webPushSubscription', 'updateMany', a); return { count: 0 }; } },
     supportTicket: { updateMany: async (a: Record<string, unknown>) => { rec('supportTicket', 'updateMany', a); return { count: 0 }; } },

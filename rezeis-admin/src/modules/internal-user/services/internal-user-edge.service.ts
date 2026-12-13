@@ -22,6 +22,7 @@ import { UserIpObservationService } from '../../device-intelligence/services/use
 import { BlockedIdentityService } from '../../blocked-identities/services/blocked-identity.service';
 import { ReferralManualAttachService } from '../../referrals/services/referral-manual-attach.service';
 import { InternalBootstrapUserInput } from '../interfaces/internal-user-bootstrap.interface';
+import { encodeAvatar, telegramPhotoUrl } from '../utils/user-avatar';
 import {
   InternalUserAddOnEntitlementInterface,
   InternalUserNotificationInterface,
@@ -1120,6 +1121,68 @@ export class InternalUserEdgeService {
         await this.ipObservations.record(userId.id, input.clientIp).catch(() => false);
       }
     }
+  }
+
+  public async getAvatar(reference: string, full: boolean) {
+    const policy = await this.settingsService.getBrandingSettings();
+    const user = await this.prismaService.user.findUnique({
+      where: buildUserReferenceWhere(reference),
+      select: {
+        telegramId: true,
+        avatar: { select: {
+          telegramPhoto: true, photoTelegramId: true,
+          image: full && policy.avatarPhotos, thumbnail: !full && policy.avatarPhotos,
+        } },
+      },
+    });
+    if (!user) throw new NotFoundException('User not found');
+    const avatar = user.avatar;
+    const bytes = policy.avatarPhotos && (full ? avatar?.image : avatar?.thumbnail);
+    const telegram = policy.avatarPhotos && policy.avatarTelegram && user.telegramId !== null &&
+      user.telegramId === avatar?.photoTelegramId ? avatar.telegramPhoto : null;
+    return {
+      src: bytes ? `data:image/webp;base64,${Buffer.from(bytes).toString('base64')}` : telegram,
+      custom: Boolean(bytes),
+      hasTelegram: Boolean(telegram),
+      canUpload: policy.avatarPhotos && policy.avatarUpload,
+      useLogo: policy.avatarUseLogo,
+    };
+  }
+
+  public async saveAvatar(reference: string, image: unknown) {
+    const userId = await this.resolveUserId(reference);
+    if (image === null) {
+      await this.prismaService.userAvatar.updateMany({
+        where: { userId }, data: { image: null, thumbnail: null },
+      });
+    } else {
+      const policy = await this.settingsService.getBrandingSettings();
+      if (!policy.avatarPhotos || !policy.avatarUpload) throw new ForbiddenException('Avatar uploads disabled');
+      const photos = await encodeAvatar(image);
+      await this.prismaService.userAvatar.upsert({
+        where: { userId }, create: { userId, ...photos }, update: photos,
+      });
+    }
+    return this.getAvatar(reference, false);
+  }
+
+  public async syncTelegramPhoto(telegramId: string, photo: unknown) {
+    const userId = await this.resolveUserId(telegramId);
+    const policy = await this.settingsService.getBrandingSettings();
+    const url = policy.avatarPhotos && policy.avatarTelegram ? telegramPhotoUrl(photo) : null;
+    // A verified launch with no photo also revokes the previous Telegram fallback.
+    if (!url) {
+      await this.prismaService.userAvatar.updateMany({
+        where: { userId, photoTelegramId: BigInt(telegramId) },
+        data: { telegramPhoto: null, photoTelegramId: null },
+      });
+    } else {
+      const fields = { telegramPhoto: url, photoTelegramId: BigInt(telegramId) };
+      await this.prismaService.userAvatar.upsert({
+        where: { userId }, create: { userId, ...fields }, update: fields,
+      });
+    }
+    return { ok: true };
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────

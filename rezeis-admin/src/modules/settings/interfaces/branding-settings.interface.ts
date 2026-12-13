@@ -1140,6 +1140,10 @@ export interface BrandingSettingsInterface {
   readonly navGap: number;
   readonly navMode: 'classic' | 'dynamic';
   readonly navCollapseOnScroll: boolean;
+  readonly avatarPhotos: boolean;
+  readonly avatarTelegram: boolean;
+  readonly avatarUpload: boolean;
+  readonly avatarUseLogo: boolean;
 
   /**
    * Remnawave profile-naming template (prefix / separator / suffix base).
@@ -1267,5 +1271,9 @@ export const DEFAULT_BRANDING: BrandingSettingsInterface = {
   navGap: 2,
   navMode: 'classic',
   navCollapseOnScroll: true,
+  avatarPhotos: true,
+  avatarTelegram: true,
+  avatarUpload: true,
+  avatarUseLogo: false,
   profileNaming: { prefix: 'rz', separator: '_', suffixBase: 'sub' },
 };

@@ -357,6 +357,27 @@ export class AccountMergeService {
       //     the delete below would have taken (Cascade) or orphaned (SetNull).
       await this.moveLaterChildren(tx, source.id, target.id);
 
+      // Keep the survivor's upload. A Telegram fallback belongs only to
+      // the Telegram identity retained by the merged account.
+      const previousPhoto = await tx.userAvatar.findUnique({ where: { userId: source.id } });
+      if (previousPhoto) {
+        const survivor = await tx.user.findUniqueOrThrow({
+          where: { id: target.id }, select: { telegramId: true, avatar: true },
+        });
+        const upload = survivor.avatar?.image ? survivor.avatar : previousPhoto;
+        const telegram = survivor.telegramId === previousPhoto.photoTelegramId
+          ? previousPhoto : survivor.avatar;
+        const fields = {
+          image: upload.image, thumbnail: upload.thumbnail,
+          photoTelegramId: survivor.telegramId,
+          telegramPhoto: survivor.telegramId && telegram?.photoTelegramId === survivor.telegramId
+            ? telegram.telegramPhoto : null,
+        };
+        await tx.userAvatar.upsert({
+          where: { userId: target.id }, create: { userId: target.id, ...fields }, update: fields,
+        });
+      }
+
       // 9. Delete the now-drained source.
       await tx.user.delete({ where: { id: source.id } });
 

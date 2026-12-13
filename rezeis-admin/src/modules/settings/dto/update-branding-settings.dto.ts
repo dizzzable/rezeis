@@ -1478,6 +1478,22 @@ export class UpdateBrandingSettingsDto {
   public navCollapseOnScroll?: boolean;
 
   @IsOptional()
+  @IsBoolean()
+  public avatarPhotos?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  public avatarTelegram?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  public avatarUpload?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  public avatarUseLogo?: boolean;
+
+  @IsOptional()
   @ValidateNested()
   @Type(() => ProfileNamingDto)
   public profileNaming?: ProfileNamingDto;

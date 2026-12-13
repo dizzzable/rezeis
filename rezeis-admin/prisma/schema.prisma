@@ -1536,7 +1536,19 @@ model AutomationExecution {
 //  END-USERS
 // =============================================================================
 
+model UserAvatar {
+  userId          String  @id @map("user_id")
+  image           Bytes?
+  thumbnail       Bytes?
+  telegramPhoto   String? @map("telegram_photo")
+  photoTelegramId BigInt? @map("photo_telegram_id")
+  user            User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_avatars")
+}
+
 model User {
+  avatar                         UserAvatar?
   id                             String    @id @default(cuid()) @map("id")
   telegramId                     BigInt?   @unique @map("telegram_id") @db.BigInt
   username                       String?   @map("username")

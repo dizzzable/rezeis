@@ -212,6 +212,7 @@ function createMergeWorld() {
     // deleted and the FK cascades, so a restricted grant would be destroyed.
     userPendingDiscount: { updateMany: noopUpdateMany('userPendingDiscount') },
     referralInvite: { updateMany: noopUpdateMany('referralInvite') },
+    userAvatar: { findUnique: async () => null },
     userNotificationEvent: { updateMany: noopUpdateMany('userNotificationEvent') },
     webPushSubscription: { updateMany: noopUpdateMany('webPushSubscription') },
     supportTicket: { updateMany: noopUpdateMany('supportTicket') },

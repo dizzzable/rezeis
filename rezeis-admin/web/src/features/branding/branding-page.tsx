@@ -212,7 +212,7 @@ export function tabForBrandingField(field: string): BrandingTab {
   if (field === 'bgEffect' || field === 'appBackground' || field === 'authBackground') return 'appbg';
   if (field.startsWith('icon')) return 'icons';
   if (field === 'planCardStyles') return 'planCards';
-  if (field.startsWith('nav')) return 'nav';
+  if (field.startsWith('nav') || field.startsWith('avatar')) return 'nav';
   if (field === 'serversGlobe') return 'servers';
   if (field === 'qrStyle') return 'qr';
   return 'brand';
@@ -2370,6 +2370,31 @@ export default function WebReiwaPage() {
 
           {/* ── Navigation tab ────────────────────────────────────────── */}
           <div className={gate('nav')}>
+            {tab === 'nav' && (
+              <Card className="mb-4">
+                <CardHeader>
+                  <CardTitle>{t('brandingPage.sections.nav.avatars', { defaultValue: 'Аватары профиля' })}</CardTitle>
+                  <CardDescription>{t('brandingPage.sections.nav.avatarHint', { defaultValue: 'Своё фото важнее фото Telegram. Если фото нет, показываем инициалы или логотип.' })}</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {([
+                    ['avatarPhotos', t('brandingPage.sections.nav.avatarPhotos', { defaultValue: 'Показывать фотографии' })],
+                    ['avatarTelegram', t('brandingPage.sections.nav.avatarTelegram', { defaultValue: 'Брать фото из Telegram Mini App' })],
+                    ['avatarUpload', t('brandingPage.sections.nav.avatarUpload', { defaultValue: 'Разрешить загрузку своего фото' })],
+                    ['avatarUseLogo', t('brandingPage.sections.nav.avatarUseLogo', { defaultValue: 'Логотип вместо инициалов' })],
+                  ] as const).map(([key, label]) => (
+                    <label key={key} className="flex items-center justify-between gap-3 text-sm">
+                      {label}
+                      <Switch
+                        checked={watchedValues[key] ?? (key !== 'avatarUseLogo')}
+                        disabled={(key === 'avatarTelegram' || key === 'avatarUpload') && watchedValues.avatarPhotos === false}
+                        onCheckedChange={value => form.setValue(key, value, { shouldDirty: true })}
+                      />
+                    </label>
+                  ))}
+                </CardContent>
+              </Card>
+            )}
             <Controller
               name="navItems"
               control={form.control}

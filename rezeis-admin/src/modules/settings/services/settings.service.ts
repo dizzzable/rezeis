@@ -2002,6 +2002,10 @@ export function extractUpdatedBrandingFields(dto: UpdateBrandingSettingsDto): re
     'navGap',
     'navMode',
     'navCollapseOnScroll',
+    'avatarPhotos',
+    'avatarTelegram',
+    'avatarUpload',
+    'avatarUseLogo',
     'profileNaming',
   ];
   return fields.filter((field) => hasOwnField(dto, field)).map((f) => String(f));

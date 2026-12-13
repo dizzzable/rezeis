@@ -325,6 +325,10 @@ export interface BrandingFormDraft {
   readonly navGap?: number
   readonly navMode?: 'classic' | 'dynamic'
   readonly navCollapseOnScroll?: boolean
+  readonly avatarPhotos?: boolean
+  readonly avatarTelegram?: boolean
+  readonly avatarUpload?: boolean
+  readonly avatarUseLogo?: boolean
 }
 
 /**
@@ -650,6 +654,10 @@ export const DEFAULT_BRANDING_DRAFT: BrandingFormDraft = {
   navGap: 2,
   navMode: 'classic',
   navCollapseOnScroll: true,
+  avatarPhotos: true,
+  avatarTelegram: true,
+  avatarUpload: true,
+  avatarUseLogo: false,
 }
 
 export function createBrandingFormSchema(messages: BrandingFormValidationMessages) {
@@ -950,6 +958,10 @@ export function createBrandingFormSchema(messages: BrandingFormValidationMessage
       navGap: z.number().min(0).max(24).optional(),
       navMode: z.enum(['classic', 'dynamic']).optional(),
       navCollapseOnScroll: z.boolean().optional(),
+      avatarPhotos: z.boolean().optional(),
+      avatarTelegram: z.boolean().optional(),
+      avatarUpload: z.boolean().optional(),
+      avatarUseLogo: z.boolean().optional(),
     })
     .transform((values): BrandingFormData => ({
       ...values,
@@ -1093,6 +1105,10 @@ export function createInitialBrandingDraft(input?: Partial<BrandingFormDraft> | 
     navGap: typeof input?.navGap === 'number' ? input.navGap : 2,
     navMode: input?.navMode === 'dynamic' ? 'dynamic' : 'classic',
     navCollapseOnScroll: input?.navCollapseOnScroll !== false,
+    avatarPhotos: input?.avatarPhotos !== false,
+    avatarTelegram: input?.avatarTelegram !== false,
+    avatarUpload: input?.avatarUpload !== false,
+    avatarUseLogo: input?.avatarUseLogo === true,
   }
 }
 

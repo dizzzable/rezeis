@@ -5759,6 +5759,12 @@ export const ru = {
       nav: {
         title: 'Навигация кабинета',
         mode: 'Навигация на телефоне',
+        avatars: 'Аватары профиля',
+        avatarHint: 'Своё фото важнее фото Telegram. Если фото нет, показываем инициалы или логотип.',
+        avatarPhotos: 'Показывать фотографии',
+        avatarTelegram: 'Брать фото из Telegram Mini App',
+        avatarUpload: 'Разрешить загрузку своего фото',
+        avatarUseLogo: 'Логотип вместо инициалов',
         classic: 'Классическая',
         dynamic: 'Динамическая',
         dynamicHint: 'Название видно только у выбранного раздела.',
