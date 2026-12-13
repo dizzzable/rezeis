@@ -50,9 +50,35 @@ afterEach(() => {
   grant([])
 })
 
+async function openTab(name: 'Entry screen' | 'Planet and routes' | 'Project and access') {
+  await userEvent.click(screen.getByRole('tab', { name }))
+}
+
 describe('Settings → Branding: the entry screen', () => {
-  it('draws the shipped composition when the stored section is absent', () => {
+  it('keeps a single draft across all tabs and saves it in one request', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<BrandingTab settings={settingsWithEntry({ format: 'split', visual: 'globe' })} />)
+    await user.type(screen.getByRole('textbox', { name: 'Project Name' }), ' VPN')
+    await openTab('Entry screen')
+    await user.click(screen.getByRole('switch', { name: 'Logo above the form' }))
+    await openTab('Planet and routes')
+    await user.click(screen.getByRole('switch', { name: 'Country cards under the planet' }))
+    await openTab('Project and access')
+    expect(screen.getByRole('textbox', { name: 'Project Name' })).toHaveValue('Rezeis VPN')
+    expect(api.patch).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Save Branding' }))
+    expect(api.patch).toHaveBeenCalledTimes(1)
+    expect(api.patch).toHaveBeenCalledWith('/admin/settings/platform', {
+      platformBranding: expect.objectContaining({
+        projectName: 'Rezeis VPN',
+        entry: expect.objectContaining({ showLogo: false, placeStrip: false }),
+      }),
+    })
+  })
+
+  it('draws the shipped composition when the stored section is absent', async () => {
     renderWithProviders(<BrandingTab settings={settingsWithEntry(undefined)} />)
+    await openTab('Entry screen')
 
     for (const name of ['Logo above the form', 'Line under the heading', 'Sign-in providers', 'Support capsule']) {
       expect(screen.getByRole('switch', { name }), `${name} is not on the card`).toHaveAttribute(
@@ -81,6 +107,7 @@ describe('Settings → Branding: the entry screen', () => {
       />,
     )
 
+    await openTab('Entry screen')
     expect(screen.getByRole('switch', { name: 'Logo above the form' })).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByRole('switch', { name: 'Sign-in providers' })).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByDisplayValue('Вход в кабинет')).toBeInTheDocument()
@@ -136,6 +163,7 @@ describe('Settings → Branding: the entry screen', () => {
   it('sends `null` for an emptied text, never an empty heading', async () => {
     const user = userEvent.setup()
     renderWithProviders(<BrandingTab settings={settingsWithEntry({ title: 'Своё', subtitle: 'Своё' })} />)
+    await openTab('Entry screen')
 
     await user.clear(screen.getAllByDisplayValue('Своё')[0]!)
     await user.click(screen.getByRole('button', { name: 'Save Branding' }))
@@ -146,9 +174,11 @@ describe('Settings → Branding: the entry screen', () => {
     expect(body.platformBranding.entry['title']).toBeNull()
   })
 
-  it('lets nobody without settings:edit touch the section', () => {
+  it('lets nobody without settings:edit touch the section', async () => {
     grant(['settings:view'])
     renderWithProviders(<BrandingTab settings={settingsWithEntry(undefined)} />)
+    expect(screen.getByRole('textbox', { name: 'Project Name' })).toBeDisabled()
+    await openTab('Entry screen')
 
     for (const name of ['Logo above the form', 'Sign-in providers', 'Support capsule']) {
       expect(screen.getByRole('switch', { name })).toBeDisabled()
@@ -166,6 +196,7 @@ describe('Settings → Branding: the entry screen', () => {
       <BrandingTab settings={settingsWithEntry({ format: 'split', visual: 'media' })} />,
     )
 
+    await openTab('Entry screen')
     const input = document.querySelector<HTMLInputElement>('[data-entry-media-input]')
     expect(input).not.toBeNull()
     await user.upload(input!, new File(['clip'], 'loop.mp4', { type: 'video/mp4' }))
@@ -189,6 +220,7 @@ describe('Settings → Branding: the entry screen', () => {
       <BrandingTab settings={settingsWithEntry({ format: 'split', visual: 'media' })} />,
     )
 
+    await openTab('Entry screen')
     const input = document.querySelector<HTMLInputElement>('[data-entry-media-input]')!
     await user.upload(input, new File(['x'], 'notes.txt', { type: 'text/plain' }))
 
@@ -201,6 +233,7 @@ describe('Settings → Branding: «Показывать тарифы гостя�
     const user = userEvent.setup()
     renderWithProviders(<BrandingTab settings={settingsWithEntry(undefined)} />)
 
+    await openTab('Entry screen')
     expect(screen.getByRole('switch', { name: 'Show plans to guests' })).toHaveAttribute('aria-checked', 'false')
     await user.click(screen.getByRole('button', { name: 'Save Branding' }))
     const body = vi.mocked(api.patch).mock.calls[0]?.[1] as { platformBranding: { entry: Record<string, unknown> } }
@@ -211,6 +244,7 @@ describe('Settings → Branding: «Показывать тарифы гостя�
     const user = userEvent.setup()
     renderWithProviders(<BrandingTab settings={settingsWithEntry({ showTariffs: false })} />)
 
+    await openTab('Entry screen')
     await user.click(screen.getByRole('switch', { name: 'Show plans to guests' }))
     expect(screen.getByRole('switch', { name: 'Show plans to guests' })).toHaveAttribute('aria-checked', 'true')
     await user.click(screen.getByRole('button', { name: 'Save Branding' }))
@@ -218,10 +252,11 @@ describe('Settings → Branding: «Показывать тарифы гостя�
     expect(body.platformBranding.entry['showTariffs']).toBe(true)
   })
 
-  it('cannot be switched without the right to edit settings', () => {
+  it('cannot be switched without the right to edit settings', async () => {
     grant(['settings:view'])
     renderWithProviders(<BrandingTab settings={settingsWithEntry({ showTariffs: true })} />)
 
+    await openTab('Entry screen')
     const toggle = screen.getByRole('switch', { name: 'Show plans to guests' })
     expect(toggle).toHaveAttribute('aria-checked', 'true')
     expect(toggle).toBeDisabled()
@@ -237,6 +272,7 @@ describe('Settings → Branding: the planet’s size and the strip of countries'
     const user = userEvent.setup()
     renderWithProviders(<BrandingTab settings={settingsWithEntry({ format: 'split' })} />)
 
+    await openTab('Planet and routes')
     expect(screen.getByRole('slider', { name: 'Planet size' })).toHaveAttribute('aria-valuenow', '100')
     expect(screen.getByRole('switch', { name: 'Country cards under the planet' })).toHaveAttribute('aria-checked', 'true')
     await user.click(screen.getByRole('button', { name: 'Save Branding' }))
@@ -250,6 +286,7 @@ describe('Settings → Branding: the planet’s size and the strip of countries'
       <BrandingTab settings={settingsWithEntry({ format: 'split', planetSize: 120, placeStrip: true })} />,
     )
 
+    await openTab('Planet and routes')
     const slider = screen.getByRole('slider', { name: 'Planet size' })
     expect(slider).toHaveAttribute('aria-valuenow', '120')
     slider.focus()
@@ -261,10 +298,11 @@ describe('Settings → Branding: the planet’s size and the strip of countries'
     expect(savedEntry()['placeStrip']).toBe(false)
   })
 
-  it('bounds the slider to 60–140 and locks both controls without the right to edit', () => {
+  it('bounds the slider to 60–140 and locks both controls without the right to edit', async () => {
     grant(['settings:view'])
     renderWithProviders(<BrandingTab settings={settingsWithEntry({ format: 'split' })} />)
 
+    await openTab('Planet and routes')
     const slider = screen.getByRole('slider', { name: 'Planet size' })
     expect(slider).toHaveAttribute('aria-valuemin', '60')
     expect(slider).toHaveAttribute('aria-valuemax', '140')

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Save, Loader2, Coins, Upload } from 'lucide-react'
+import { ArrowDown, Save, Loader2, Coins, Upload, Globe2, PanelsTopLeft, SlidersHorizontal } from 'lucide-react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
@@ -18,6 +18,7 @@ import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Separator } from '@/components/ui/separator'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 import { instantToLocalInput, localInputToInstant } from './channel-new-users'
 import { readPlatformTimezoneRefusal } from './platform-timezone'
@@ -175,23 +176,31 @@ export default function SettingsPage() {
 
   return (
     <div className="w-full space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">{t('settingsPage.title')}</h1>
-        <p className="text-muted-foreground">{t('settingsPage.subtitle')}</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">{t('settingsPage.title')}</h1>
+          <p className="text-muted-foreground">{t('settingsPage.subtitle')}</p>
+        </div>
+        <Button asChild variant="outline" size="sm">
+          <a href="#platform-branding">
+            {t('settingsPage.branding.title', { defaultValue: 'Брендинг' })}
+            <ArrowDown aria-hidden />
+          </a>
+        </Button>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2 xl:grid-cols-3 lg:items-start">
-        <div className="space-y-6">
-          <PlatformTab settings={settings} />
+      <div className="grid items-start gap-6 lg:grid-cols-2 xl:grid-cols-3">
+        <PlatformTab settings={settings} />
+        <div className="min-w-0 space-y-6">
+          <BotTokenSection settings={settings} />
           <MultiSubTab settings={settings} />
         </div>
-        <div className="space-y-6">
-          <BotTokenSection settings={settings} />
+        <div className="grid min-w-0 items-start gap-6 lg:col-span-2 lg:grid-cols-2 xl:col-span-1 xl:grid-cols-1">
           <WebPushSection settings={settings} />
           <PointsSection settings={settings} />
         </div>
-        <BrandingTab settings={settings} />
       </div>
+      <BrandingTab settings={settings} />
     </div>
   )
 }
@@ -456,7 +465,7 @@ export function PlatformTab({ settings }: { settings: AdminSettings | undefined 
 
         <Separator />
 
-        <Button onClick={handleSave} disabled={mutation.isPending || channelNewUsersDateMissing}>
+        <Button className="h-auto min-h-9 max-w-full whitespace-normal" onClick={handleSave} disabled={mutation.isPending || channelNewUsersDateMissing}>
           {mutation.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
           {t('settingsPage.platform.saveButton')}
         </Button>
@@ -809,763 +818,875 @@ export function BrandingTab({ settings }: { settings: AdminSettings | undefined 
     })
   }
 
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('settingsPage.branding.title')}</CardTitle>
-        <CardDescription>{t('settingsPage.branding.description')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="settings-branding-project-name">{t('settingsPage.branding.projectName')}</Label>
-            <Input
-              id="settings-branding-project-name"
-              value={projectName}
-              onChange={(e) => setProjectName(e.target.value)}
-              placeholder={t('settingsPage.branding.projectNamePlaceholder')}
-            />
-            <p className="text-xs text-muted-foreground">{t('settingsPage.branding.projectNameHint')}</p>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="settings-branding-web-title">{t('settingsPage.branding.webTitle')}</Label>
-            <Input
-              id="settings-branding-web-title"
-              value={webTitle}
-              onChange={(e) => setWebTitle(e.target.value)}
-              placeholder={t('settingsPage.branding.webTitlePlaceholder')}
-            />
-            <p className="text-xs text-muted-foreground">{t('settingsPage.branding.webTitleHint')}</p>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="settings-branding-channel-username">{t('settingsPage.branding.channelUsername')}</Label>
-            <Input
-              id="settings-branding-channel-username"
-              value={channelUsername}
-              onChange={(e) => setChannelUsername(e.target.value)}
-              placeholder={t('settingsPage.branding.channelUsernamePlaceholder')}
-            />
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between rounded-lg border p-3">
-          <div className="pr-3">
-            <Label>{t('settingsPage.branding.channelRecheck')}</Label>
-            <p className="text-xs text-muted-foreground">{t('settingsPage.branding.channelRecheckHint')}</p>
-          </div>
-          <Switch
-            checked={channelRecheck}
-            onCheckedChange={setChannelRecheck}
-            aria-label={t('settingsPage.branding.channelRecheck')}
-          />
-        </div>
-
-        <div className="flex items-center justify-between rounded-lg border p-3">
-          <div className="pr-3">
-            <Label>{t('settingsPage.branding.requireTgWebCreds')}</Label>
-            <p className="text-xs text-muted-foreground">{t('settingsPage.branding.requireTgWebCredsHint')}</p>
-          </div>
-          <Switch
-            checked={requireTelegramWebCredentials}
-            onCheckedChange={setRequireTelegramWebCredentials}
-            aria-label={t('settingsPage.branding.requireTgWebCreds')}
-          />
-        </div>
-
-        <div className="flex items-center justify-between rounded-lg border p-3">
-          <div className="pr-3">
-            <Label>{t('settingsPage.branding.emailRegistration', { defaultValue: 'Регистрация и вход по e-mail' })}</Label>
-            <p className="text-xs text-muted-foreground">
-              {t('settingsPage.branding.emailRegistrationHint', {
-                defaultValue:
-                  'Если включено — при регистрации обязательна почта (логин, почта и пароль), а на входе вместо логина можно ввести почту. Вход по логину работает всегда. Адрес не подтверждается, поэтому это только идентификатор для входа.',
-              })}
-            </p>
-          </div>
-          <Switch
-            checked={emailRegistration}
-            onCheckedChange={setEmailRegistration}
+  const project = (
+    <section className="min-w-0 space-y-4">
+      <h3 className="font-semibold">{t('settingsPage.branding.project', { defaultValue: 'Проект и канал' })}</h3>
+      <div className="grid gap-4">
+        <div className="space-y-2">
+          <Label htmlFor="settings-branding-project-name">{t('settingsPage.branding.projectName')}</Label>
+          <Input
+            id="settings-branding-project-name"
             disabled={!canEdit}
-            aria-label={t('settingsPage.branding.emailRegistration', { defaultValue: 'Регистрация и вход по e-mail' })}
+            value={projectName}
+            onChange={(e) => setProjectName(e.target.value)}
+            placeholder={t('settingsPage.branding.projectNamePlaceholder')}
+          />
+          <p className="text-xs text-muted-foreground">{t('settingsPage.branding.projectNameHint')}</p>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="settings-branding-web-title">{t('settingsPage.branding.webTitle')}</Label>
+          <Input
+            id="settings-branding-web-title"
+            disabled={!canEdit}
+            value={webTitle}
+            onChange={(e) => setWebTitle(e.target.value)}
+            placeholder={t('settingsPage.branding.webTitlePlaceholder')}
+          />
+          <p className="text-xs text-muted-foreground">{t('settingsPage.branding.webTitleHint')}</p>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="settings-branding-channel-username">{t('settingsPage.branding.channelUsername')}</Label>
+          <Input
+            id="settings-branding-channel-username"
+            disabled={!canEdit}
+            value={channelUsername}
+            onChange={(e) => setChannelUsername(e.target.value)}
+            placeholder={t('settingsPage.branding.channelUsernamePlaceholder')}
           />
         </div>
+      </div>
 
+      <div className="flex items-center justify-between rounded-lg border p-3">
+        <div className="pr-3">
+          <Label>{t('settingsPage.branding.channelRecheck')}</Label>
+          <p className="text-xs text-muted-foreground">{t('settingsPage.branding.channelRecheckHint')}</p>
+        </div>
+        <Switch
+          checked={channelRecheck}
+          disabled={!canEdit}
+          onCheckedChange={setChannelRecheck}
+          aria-label={t('settingsPage.branding.channelRecheck')}
+        />
+      </div>
+    </section>
+  )
+
+  const access = (
+    <section className="min-w-0 space-y-4">
+      <h3 className="font-semibold">{t('settingsPage.branding.access', { defaultValue: 'Вход и регистрация' })}</h3>
+      <div className="flex items-center justify-between rounded-lg border p-3">
+        <div className="pr-3">
+          <Label>{t('settingsPage.branding.requireTgWebCreds')}</Label>
+          <p className="text-xs text-muted-foreground">{t('settingsPage.branding.requireTgWebCredsHint')}</p>
+        </div>
+        <Switch
+          checked={requireTelegramWebCredentials}
+          disabled={!canEdit}
+          onCheckedChange={setRequireTelegramWebCredentials}
+          aria-label={t('settingsPage.branding.requireTgWebCreds')}
+        />
+      </div>
+
+      <div className="flex items-center justify-between rounded-lg border p-3">
+        <div className="pr-3">
+          <Label>{t('settingsPage.branding.emailRegistration', { defaultValue: 'Регистрация и вход по e-mail' })}</Label>
+          <p className="text-xs text-muted-foreground">
+            {t('settingsPage.branding.emailRegistrationHint', {
+              defaultValue:
+                'Если включено — при регистрации обязательна почта (логин, почта и пароль), а на входе вместо логина можно ввести почту. Вход по логину работает всегда. Адрес не подтверждается, поэтому это только идентификатор для входа.',
+            })}
+          </p>
+        </div>
+        <Switch
+          checked={emailRegistration}
+          onCheckedChange={setEmailRegistration}
+          disabled={!canEdit}
+          aria-label={t('settingsPage.branding.emailRegistration', { defaultValue: 'Регистрация и вход по e-mail' })}
+        />
+      </div>
+
+      <div className="flex items-center justify-between rounded-lg border p-3">
+        <div className="pr-3">
+          <div className="flex items-center gap-1.5">
+            <Label>{t('settingsPage.branding.subscriptionLinkRecovery')}</Label>
+            <InfoTip label={t('settingsPage.branding.subscriptionLinkRecoveryInfoLabel')}>
+              {t('settingsPage.branding.subscriptionLinkRecoveryInfo', { count: RECOVERY_WITHDRAWAL_HOLD_HOURS })}
+            </InfoTip>
+          </div>
+          <p className="text-xs text-muted-foreground">{t('settingsPage.branding.subscriptionLinkRecoveryHint')}</p>
+        </div>
+        <Switch
+          checked={subscriptionLinkRecovery}
+          onCheckedChange={setSubscriptionLinkRecovery}
+          disabled={!canEdit}
+          aria-label={t('settingsPage.branding.subscriptionLinkRecovery')}
+        />
+      </div>
+    </section>
+  )
+
+  const entryForm = (
+    <section className="@container min-w-0 space-y-4">
+      <div>
+        <h3 className="font-semibold">{t('settingsPage.entry.form', { defaultValue: 'Содержимое формы' })}</h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {t('settingsPage.entry.hint', {
+            defaultValue:
+              'Что показывать на входе и регистрации в кабинете: блоки, тексты и форма плитки. Пустое поле — кабинет покажет свой текст на языке клиента.',
+          })}
+        </p>
+      </div>
+
+      <div className="grid gap-3 @md:grid-cols-2">
         <div className="flex items-center justify-between rounded-lg border p-3">
+          <Label htmlFor="settings-entry-logo">{t('settingsPage.entry.showLogo', { defaultValue: 'Логотип над формой' })}</Label>
+          <Switch
+            id="settings-entry-logo"
+            checked={entryShowLogo}
+            onCheckedChange={setEntryShowLogo}
+            disabled={!canEdit}
+            aria-label={t('settingsPage.entry.showLogo', { defaultValue: 'Логотип над формой' })}
+          />
+        </div>
+        <div className="flex items-center justify-between rounded-lg border p-3">
+          <Label htmlFor="settings-entry-subtitle">
+            {t('settingsPage.entry.showSubtitle', { defaultValue: 'Подпись под заголовком' })}
+          </Label>
+          <Switch
+            id="settings-entry-subtitle"
+            checked={entryShowSubtitle}
+            onCheckedChange={setEntryShowSubtitle}
+            disabled={!canEdit}
+            aria-label={t('settingsPage.entry.showSubtitle', { defaultValue: 'Подпись под заголовком' })}
+          />
+        </div>
+        <div className="flex items-center justify-between rounded-lg border p-3 @md:col-span-2">
           <div className="pr-3">
-            <div className="flex items-center gap-1.5">
-              <Label>{t('settingsPage.branding.subscriptionLinkRecovery')}</Label>
-              <InfoTip label={t('settingsPage.branding.subscriptionLinkRecoveryInfoLabel')}>
-                {t('settingsPage.branding.subscriptionLinkRecoveryInfo', { count: RECOVERY_WITHDRAWAL_HOLD_HOURS })}
-              </InfoTip>
-            </div>
-            <p className="text-xs text-muted-foreground">{t('settingsPage.branding.subscriptionLinkRecoveryHint')}</p>
+            <Label htmlFor="settings-entry-create">
+              {t('settingsPage.entry.showCreateAccount', { defaultValue: 'Кнопка «Создать аккаунт»' })}
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              {t('settingsPage.entry.showCreateAccountHint', {
+                defaultValue: 'Скрывается и без этой настройки, если регистрация закрыта.',
+              })}
+            </p>
           </div>
           <Switch
-            checked={subscriptionLinkRecovery}
-            onCheckedChange={setSubscriptionLinkRecovery}
+            id="settings-entry-create"
+            checked={entryShowCreateAccount}
+            onCheckedChange={setEntryShowCreateAccount}
             disabled={!canEdit}
-            aria-label={t('settingsPage.branding.subscriptionLinkRecovery')}
+            aria-label={t('settingsPage.entry.showCreateAccount', { defaultValue: 'Кнопка «Создать аккаунт»' })}
           />
         </div>
-
-        <Separator />
-
-        {/* ── «Экран входа» (owner, 04.12.2026) ─────────────────────────────
-            The composition of the cabinet's unauthenticated screens: which
-            blocks appear, the two texts an operator may replace, and the shape
-            of the sheet. A miniature of what the cabinet will draw sits beside
-            the controls, so a switch is never saved blind. */}
-        <div className="space-y-4">
-          <div>
-            <Label>{t('settingsPage.entry.title', { defaultValue: 'Экран входа' })}</Label>
-            <p className="text-xs text-muted-foreground">
-              {t('settingsPage.entry.hint', {
-                defaultValue:
-                  'Что показывать на входе и регистрации в кабинете: блоки, тексты и форма плитки. Пустое поле — кабинет покажет свой текст на языке клиента.',
-              })}
-            </p>
-          </div>
-
-          <div className="grid gap-3 md:grid-cols-2">
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <Label htmlFor="settings-entry-logo">{t('settingsPage.entry.showLogo', { defaultValue: 'Логотип над формой' })}</Label>
-              <Switch
-                id="settings-entry-logo"
-                checked={entryShowLogo}
-                onCheckedChange={setEntryShowLogo}
-                disabled={!canEdit}
-                aria-label={t('settingsPage.entry.showLogo', { defaultValue: 'Логотип над формой' })}
-              />
-            </div>
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <Label htmlFor="settings-entry-subtitle">{t('settingsPage.entry.showSubtitle', { defaultValue: 'Подпись под заголовком' })}</Label>
-              <Switch
-                id="settings-entry-subtitle"
-                checked={entryShowSubtitle}
-                onCheckedChange={setEntryShowSubtitle}
-                disabled={!canEdit}
-                aria-label={t('settingsPage.entry.showSubtitle', { defaultValue: 'Подпись под заголовком' })}
-              />
-            </div>
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <div className="pr-3">
-                <Label htmlFor="settings-entry-create">{t('settingsPage.entry.showCreateAccount', { defaultValue: 'Кнопка «Создать аккаунт»' })}</Label>
-                <p className="text-xs text-muted-foreground">
-                  {t('settingsPage.entry.showCreateAccountHint', {
-                    defaultValue: 'Скрывается и без этой настройки, если регистрация закрыта.',
-                  })}
-                </p>
-              </div>
-              <Switch
-                id="settings-entry-create"
-                checked={entryShowCreateAccount}
-                onCheckedChange={setEntryShowCreateAccount}
-                disabled={!canEdit}
-                aria-label={t('settingsPage.entry.showCreateAccount', { defaultValue: 'Кнопка «Создать аккаунт»' })}
-              />
-            </div>
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <Label htmlFor="settings-entry-providers">{t('settingsPage.entry.showProviders', { defaultValue: 'Провайдеры входа' })}</Label>
-              <Switch
-                id="settings-entry-providers"
-                checked={entryShowProviders}
-                onCheckedChange={setEntryShowProviders}
-                disabled={!canEdit}
-                aria-label={t('settingsPage.entry.showProviders', { defaultValue: 'Провайдеры входа' })}
-              />
-            </div>
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <Label htmlFor="settings-entry-support">{t('settingsPage.entry.showSupport', { defaultValue: 'Капсула поддержки' })}</Label>
-              <Switch
-                id="settings-entry-support"
-                checked={entryShowSupport}
-                onCheckedChange={setEntryShowSupport}
-                disabled={!canEdit}
-                aria-label={t('settingsPage.entry.showSupport', { defaultValue: 'Капсула поддержки' })}
-              />
-            </div>
-            <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
-              <div className="space-y-0.5">
-                <Label htmlFor="settings-entry-tariffs">{t('settingsPage.entry.showTariffs', { defaultValue: 'Показывать тарифы гостям' })}</Label>
-                <p className="text-xs text-muted-foreground">
-                  {t('settingsPage.entry.showTariffsHint', {
-                    defaultValue:
-                      'Страница /tariffs в кабинете и ссылка «Тарифы» на экранах входа: каталог с общими ценами, без личных скидок. Кнопка на карточке ведёт в регистрацию, а после входа — к покупке этого тарифа. Выключено — /tariffs ведёт на вход.',
-                  })}
-                </p>
-              </div>
-              <Switch
-                id="settings-entry-tariffs"
-                checked={entryShowTariffs}
-                onCheckedChange={setEntryShowTariffs}
-                disabled={!canEdit}
-                aria-label={t('settingsPage.entry.showTariffs', { defaultValue: 'Показывать тарифы гостям' })}
-              />
-            </div>
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <Label htmlFor="settings-entry-sheet">{t('settingsPage.entry.sheet', { defaultValue: 'Плитка' })}</Label>
-              <Select value={entrySheet} onValueChange={(v) => setEntrySheet(v === 'none' ? 'none' : 'glass')} disabled={!canEdit}>
-                <SelectTrigger id="settings-entry-sheet" className="w-40" aria-label={t('settingsPage.entry.sheet', { defaultValue: 'Плитка' })}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="glass">{t('settingsPage.entry.sheetGlass', { defaultValue: 'Стеклянная' })}</SelectItem>
-                  <SelectItem value="none">{t('settingsPage.entry.sheetNone', { defaultValue: 'Без плитки' })}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="settings-entry-title">{t('settingsPage.entry.titleText', { defaultValue: 'Заголовок' })}</Label>
-              <Input
-                id="settings-entry-title"
-                value={entryTitle}
-                maxLength={120}
-                onChange={(e) => setEntryTitle(e.target.value)}
-                placeholder={t('settingsPage.entry.textPlaceholder', { defaultValue: 'Как в кабинете' })}
-                disabled={!canEdit}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="settings-entry-subtitle-text">{t('settingsPage.entry.subtitleText', { defaultValue: 'Подпись' })}</Label>
-              <Input
-                id="settings-entry-subtitle-text"
-                value={entrySubtitle}
-                maxLength={200}
-                onChange={(e) => setEntrySubtitle(e.target.value)}
-                placeholder={t('settingsPage.entry.textPlaceholder', { defaultValue: 'Как в кабинете' })}
-                disabled={!canEdit}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="settings-entry-width">{t('settingsPage.entry.width', { defaultValue: 'Ширина' })}</Label>
-              <Select value={entryWidth} onValueChange={(v) => setEntryWidth(v === 'narrow' || v === 'wide' ? v : 'medium')} disabled={!canEdit}>
-                <SelectTrigger id="settings-entry-width" className="w-full" aria-label={t('settingsPage.entry.width', { defaultValue: 'Ширина' })}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="narrow">{t('settingsPage.entry.widthNarrow', { defaultValue: 'Узкая' })}</SelectItem>
-                  <SelectItem value="medium">{t('settingsPage.entry.widthMedium', { defaultValue: 'Средняя' })}</SelectItem>
-                  <SelectItem value="wide">{t('settingsPage.entry.widthWide', { defaultValue: 'Широкая' })}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="settings-entry-density">{t('settingsPage.entry.density', { defaultValue: 'Плотность' })}</Label>
-              <Select value={entryDensity} onValueChange={(v) => setEntryDensity(v === 'compact' ? 'compact' : 'regular')} disabled={!canEdit}>
-                <SelectTrigger id="settings-entry-density" className="w-full" aria-label={t('settingsPage.entry.density', { defaultValue: 'Плотность' })}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="compact">{t('settingsPage.entry.densityCompact', { defaultValue: 'Компактно' })}</SelectItem>
-                  <SelectItem value="regular">{t('settingsPage.entry.densityRegular', { defaultValue: 'Обычная' })}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          {/* ── Формат для ПК (owner, 05.12.2026) ─────────────────────────
-              «Классический» — одна плитка по центру на любом экране.
-              «Две панели» — форма с одной стороны, витрина с другой, от 1024 px;
-              на телефоне остаётся классический вид и витрина не грузится. */}
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="settings-entry-format">{t('settingsPage.entry.format', { defaultValue: 'Формат на ПК' })}</Label>
-              <Select
-                value={entryFormat}
-                onValueChange={(v) => setEntryFormat(v === 'split' ? 'split' : 'classic')}
-                disabled={!canEdit}
-              >
-                <SelectTrigger id="settings-entry-format" className="w-full" aria-label={t('settingsPage.entry.format', { defaultValue: 'Формат на ПК' })}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="classic">{t('settingsPage.entry.formatClassic', { defaultValue: 'Классический — плитка по центру' })}</SelectItem>
-                  <SelectItem value="split">{t('settingsPage.entry.formatSplit', { defaultValue: 'Две панели — форма и витрина' })}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="settings-entry-side">{t('settingsPage.entry.side', { defaultValue: 'Сторона формы' })}</Label>
-              <Select
-                value={entrySide}
-                onValueChange={(v) => setEntrySide(v === 'right' ? 'right' : 'left')}
-                disabled={!canEdit || entryFormat !== 'split'}
-              >
-                <SelectTrigger id="settings-entry-side" className="w-full" aria-label={t('settingsPage.entry.side', { defaultValue: 'Сторона формы' })}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="left">{t('settingsPage.entry.sideLeft', { defaultValue: 'Слева' })}</SelectItem>
-                  <SelectItem value="right">{t('settingsPage.entry.sideRight', { defaultValue: 'Справа' })}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="settings-entry-visual">{t('settingsPage.entry.visual', { defaultValue: 'Вторая сторона' })}</Label>
-              <Select
-                value={entryVisual}
-                onValueChange={(v) => setEntryVisual(v as EntryVisual)}
-                disabled={!canEdit || entryFormat !== 'split'}
-              >
-                <SelectTrigger id="settings-entry-visual" className="w-full" aria-label={t('settingsPage.entry.visual', { defaultValue: 'Вторая сторона' })}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">{t('settingsPage.entry.visualNone', { defaultValue: 'Ничего — только фон' })}</SelectItem>
-                  <SelectItem value="globe">{t('settingsPage.entry.visualGlobe', { defaultValue: 'Планета (география)' })}</SelectItem>
-                  <SelectItem value="globe-mesh">{t('settingsPage.entry.visualGlobeMesh', { defaultValue: 'Планета-сетка' })}</SelectItem>
-                  <SelectItem value="dither">{t('settingsPage.entry.visualDither', { defaultValue: 'Планета (дизеринг)' })}</SelectItem>
-                  <SelectItem value="media">{t('settingsPage.entry.visualMedia', { defaultValue: 'Своё фото или клип' })}</SelectItem>
-                  <SelectItem value="brand">{t('settingsPage.entry.visualBrand', { defaultValue: 'Знак и слоган' })}</SelectItem>
-                  <SelectItem value="effect">{t('settingsPage.entry.visualEffect', { defaultValue: 'Эффект из брендинга' })}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <div className="pr-3">
-                <Label htmlFor="settings-entry-markers">{t('settingsPage.entry.showMarkers', { defaultValue: 'Маркеры стран' })}</Label>
-                <p className="text-xs text-muted-foreground">
-                  {t('settingsPage.entry.showMarkersHint', {
-                    defaultValue: 'Выключено — планета без отметок: до входа не видно, в каких странах серверы.',
-                  })}
-                </p>
-              </div>
-              <Switch
-                id="settings-entry-markers"
-                checked={entryShowMarkers}
-                onCheckedChange={setEntryShowMarkers}
-                disabled={!canEdit || entryFormat !== 'split'}
-                aria-label={t('settingsPage.entry.showMarkers', { defaultValue: 'Маркеры стран' })}
-              />
-            </div>
-            <div className="space-y-2 rounded-lg border p-3">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="settings-entry-planet-size">{t('settingsPage.entry.planetSize', { defaultValue: 'Размер планеты' })}</Label>
-                <span className="font-mono text-xs text-muted-foreground">{entryPlanetSize}%</span>
-              </div>
-              <Slider
-                id="settings-entry-planet-size"
-                value={[entryPlanetSize]}
-                min={60}
-                max={140}
-                step={1}
-                onValueChange={(next: number[]) => setEntryPlanetSize(next[0] ?? 100)}
-                disabled={!canEdit || entryFormat !== 'split'}
-                aria-label={t('settingsPage.entry.planetSize', { defaultValue: 'Размер планеты' })}
-              />
-              <p className="text-xs text-muted-foreground">
-                {t('settingsPage.entry.planetSizeHint', {
-                  defaultValue: '100% — как сейчас. Планета не выходит за свою половину экрана, даже при 140%.',
-                })}
-              </p>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <div className="pr-3">
-                <Label htmlFor="settings-entry-place-strip">{t('settingsPage.entry.placeStrip', { defaultValue: 'Плашки стран под планетой' })}</Label>
-                <p className="text-xs text-muted-foreground">
-                  {t('settingsPage.entry.placeStripHint', {
-                    defaultValue: 'Выключено — флаги остаются только на самой планете.',
-                  })}
-                </p>
-              </div>
-              <Switch
-                id="settings-entry-place-strip"
-                checked={entryPlaceStrip}
-                onCheckedChange={setEntryPlaceStrip}
-                disabled={!canEdit || entryFormat !== 'split'}
-                aria-label={t('settingsPage.entry.placeStrip', { defaultValue: 'Плашки стран под планетой' })}
-              />
-            </div>
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <div className="pr-3">
-                <Label htmlFor="settings-entry-routes">{t('settingsPage.entry.showRoutes', { defaultValue: 'Названия стран и маршруты' })}</Label>
-                <p className="text-xs text-muted-foreground">
-                  {t('settingsPage.entry.showRoutesHint', {
-                    defaultValue: 'Над каждой отметкой — название страны, между ними идут светящиеся пути. Нужны маркеры.',
-                  })}
-                </p>
-              </div>
-              <Switch
-                id="settings-entry-routes"
-                checked={entryShowRoutes}
-                onCheckedChange={setEntryShowRoutes}
-                disabled={!canEdit || entryFormat !== 'split' || !entryShowMarkers}
-                aria-label={t('settingsPage.entry.showRoutes', { defaultValue: 'Названия стран и маршруты' })}
-              />
-            </div>
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <div className="pr-3">
-                <Label htmlFor="settings-entry-label-color">{t('settingsPage.entry.labelColor', { defaultValue: 'Цвет названий' })}</Label>
-                <p className="text-xs text-muted-foreground">
-                  {t('settingsPage.entry.labelColorHint', {
-                    defaultValue: 'Пусто — как у маркеров планеты.',
-                  })}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  id="settings-entry-label-color"
-                  type="color"
-                  value={/^#[0-9a-fA-F]{6}$/.test(entryLabelColor) ? entryLabelColor : '#ffffff'}
-                  onChange={(e) => setEntryLabelColor(e.target.value)}
-                  className="h-8 w-12 cursor-pointer rounded border bg-transparent"
-                  disabled={!canEdit || entryFormat !== 'split' || !entryShowRoutes}
-                  aria-label={t('settingsPage.entry.labelColor', { defaultValue: 'Цвет названий' })}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setEntryLabelColor('')}
-                  disabled={!canEdit || entryLabelColor === ''}
-                >
-                  {t('settingsPage.entry.colorAuto', { defaultValue: 'Авто' })}
-                </Button>
-              </div>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <div className="pr-3">
-                <Label htmlFor="settings-entry-route-color">{t('settingsPage.entry.routeColor', { defaultValue: 'Цвет маршрутов' })}</Label>
-                <p className="text-xs text-muted-foreground">
-                  {t('settingsPage.entry.routeColorHint', {
-                    defaultValue: 'Пусто — как у маркеров планеты.',
-                  })}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  id="settings-entry-route-color"
-                  type="color"
-                  value={/^#[0-9a-fA-F]{6}$/.test(entryRouteColor) ? entryRouteColor : '#ffffff'}
-                  onChange={(e) => setEntryRouteColor(e.target.value)}
-                  className="h-8 w-12 cursor-pointer rounded border bg-transparent"
-                  disabled={!canEdit || entryFormat !== 'split' || !entryShowRoutes}
-                  aria-label={t('settingsPage.entry.routeColor', { defaultValue: 'Цвет маршрутов' })}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setEntryRouteColor('')}
-                  disabled={!canEdit || entryRouteColor === ''}
-                >
-                  {t('settingsPage.entry.colorAuto', { defaultValue: 'Авто' })}
-                </Button>
-              </div>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <div className="pr-3">
-                <Label htmlFor="settings-entry-route-speed">{t('settingsPage.entry.routeSpeed', { defaultValue: 'Скорость маршрутов' })}</Label>
-                <p className="text-xs text-muted-foreground">
-                  {t('settingsPage.entry.routeSpeedHint', {
-                    defaultValue: 'Как быстро бегут светящиеся головы по путям.',
-                  })}
-                </p>
-              </div>
-              <Select
-                value={entryRouteSpeed}
-                onValueChange={(v) =>
-                  setEntryRouteSpeed(v === 'slow' || v === 'fast' ? v : 'normal')
-                }
-                disabled={!canEdit || entryFormat !== 'split' || !entryShowRoutes}
-              >
-                <SelectTrigger id="settings-entry-route-speed" className="w-40" aria-label={t('settingsPage.entry.routeSpeed', { defaultValue: 'Скорость маршрутов' })}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="slow">{t('settingsPage.entry.routeSpeedSlow', { defaultValue: 'Медленно' })}</SelectItem>
-                  <SelectItem value="normal">{t('settingsPage.entry.routeSpeedNormal', { defaultValue: 'Обычно' })}</SelectItem>
-                  <SelectItem value="fast">{t('settingsPage.entry.routeSpeedFast', { defaultValue: 'Быстро' })}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          {/* «Точки на планете» (owner, 05.12.2026): the operator's own places —
-              a country, a city and a latency, typed by hand or seeded from their
-              Remnawave nodes. Stored as a list, so the unauthenticated screen
-              shows fixed words and numbers and no live server data leaves here. */}
-          <div className="space-y-2 rounded-lg border p-3">
-            <Label>{t('settingsPage.entry.places', { defaultValue: 'Точки на планете' })}</Label>
-            <p className="text-xs text-muted-foreground">
-              {t('settingsPage.entry.placesHint', {
-                defaultValue:
-                  'Страна, город и пинг для входного экрана: чип на планете и карточка под ней. Пусто — набор по умолчанию. Пинг — ваши цифры, не замер: экран открыт до входа.',
-              })}
-            </p>
-            <div className="space-y-1.5">
-              {entryPlaces.map((place, index) => (
-                <div key={place.code} className="flex flex-wrap items-center gap-1.5">
-                  <Input
-                    value={place.code}
-                    onChange={(e) =>
-                      setEntryPlaces((prev) =>
-                        prev.map((one, i) =>
-                          i === index ? { ...one, code: e.target.value.toUpperCase().slice(0, 2) } : one,
-                        ),
-                      )
-                    }
-                    className="w-16"
-                    maxLength={2}
-                    disabled={!canEdit}
-                    aria-label={t('settingsPage.entry.countryCode', { defaultValue: 'Код страны' })}
-                  />
-                  <Input
-                    value={place.city ?? ''}
-                    onChange={(e) =>
-                      setEntryPlaces((prev) =>
-                        prev.map((one, i) => (i === index ? { ...one, city: e.target.value } : one)),
-                      )
-                    }
-                    placeholder={t('settingsPage.entry.cityPlaceholder', { defaultValue: 'Город' })}
-                    className="w-40"
-                    maxLength={40}
-                    disabled={!canEdit}
-                    aria-label={t('settingsPage.entry.city', { defaultValue: 'Город' })}
-                  />
-                  <Input
-                    value={place.pingMs === null ? '' : String(place.pingMs)}
-                    onChange={(e) => {
-                      const digits = e.target.value.replace(/[^\d]/g, '').slice(0, 4)
-                      setEntryPlaces((prev) =>
-                        prev.map((one, i) =>
-                          i === index
-                            ? { ...one, pingMs: digits === '' ? null : Number.parseInt(digits, 10) }
-                            : one,
-                        ),
-                      )
-                    }}
-                    placeholder={t('settingsPage.entry.pingPlaceholder', { defaultValue: 'мс' })}
-                    className="w-20"
-                    inputMode="numeric"
-                    disabled={!canEdit}
-                    aria-label={t('settingsPage.entry.ping', { defaultValue: 'Пинг, мс' })}
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setEntryPlaces((prev) => prev.filter((_one, i) => i !== index))}
-                    disabled={!canEdit}
-                    aria-label={t('settingsPage.entry.removePlace', { defaultValue: 'Убрать точку' })}
-                  >
-                    ×
-                  </Button>
-                </div>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  setEntryPlaces((prev) => [...prev, { code: '', city: '', pingMs: null }].slice(0, 12))
-                }
-                disabled={!canEdit || entryPlaces.length >= 12}
-              >
-                {t('settingsPage.entry.addPlace', { defaultValue: 'Добавить точку' })}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  void api
-                    .get<{ countryCode?: string; name?: string }[]>('/admin/remnawave/nodes')
-                    .then((res) => {
-                      const seen = new Set<string>()
-                      const next: EntryPlaceForm[] = []
-                      for (const node of res.data ?? []) {
-                        const code = (node.countryCode ?? '').trim().toUpperCase()
-                        if (!/^[A-Z]{2}$/.test(code) || seen.has(code)) continue
-                        seen.add(code)
-                        next.push({ code, city: null, pingMs: null })
-                        if (next.length >= 12) break
-                      }
-                      if (next.length > 0) setEntryPlaces(next)
-                    })
-                    .catch(() => undefined)
-                }}
-                disabled={!canEdit}
-              >
-                {t('settingsPage.entry.countriesFromRemnawave', { defaultValue: 'Из Remnawave' })}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setEntryPlaces([])}
-                disabled={!canEdit || entryPlaces.length === 0}
-              >
-                {t('settingsPage.entry.countriesReset', { defaultValue: 'По умолчанию' })}
-              </Button>
-            </div>
-          </div>
-
-          {entryFormat === 'split' && entryVisual === 'media' && (
-            <div className="grid gap-4 md:grid-cols-[1fr_180px]">
-              <div className="space-y-2">
-                <Label htmlFor="settings-entry-media">{t('settingsPage.entry.mediaUrl', { defaultValue: 'Ссылка на фото или клип' })}</Label>
-                <Input
-                  id="settings-entry-media"
-                  value={entryMediaUrl}
-                  onChange={(e) => setEntryMediaUrl(e.target.value)}
-                  placeholder="https://…"
-                  disabled={!canEdit}
-                />
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    ref={entryMediaInputRef}
-                    type="file"
-                    accept={ENTRY_MEDIA_ACCEPT}
-                    className="hidden"
-                    data-entry-media-input=""
-                    onChange={(event) => {
-                      const file = event.target.files?.[0]
-                      // Same field, same file: picking it twice must upload twice.
-                      event.target.value = ''
-                      if (file) void uploadEntryMedia(file)
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => entryMediaInputRef.current?.click()}
-                    disabled={!canEdit || isEntryMediaUploading}
-                  >
-                    {isEntryMediaUploading ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
-                    ) : (
-                      <Upload className="mr-2 h-4 w-4" aria-hidden />
-                    )}
-                    {t('settingsPage.entry.mediaUpload', { defaultValue: 'Загрузить файл' })}
-                  </Button>
-                  {entryMediaUrl.trim() !== '' && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setEntryMediaUrl('')}
-                      disabled={!canEdit}
-                    >
-                      {t('settingsPage.entry.mediaClear', { defaultValue: 'Убрать' })}
-                    </Button>
-                  )}
-                  <span className="text-xs text-muted-foreground">
-                    {t('settingsPage.entry.mediaUploadLimit', {
-                      defaultValue: 'Фото до 8 МБ, MP4/WebM до 100 МБ',
-                    })}
-                  </span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {t('settingsPage.entry.mediaUrlHint', {
-                    defaultValue:
-                      'https-ссылка или загруженный файл: картинка либо mp4/webm. Клип играет без звука и замирает при «уменьшить движение».',
-                  })}
-                </p>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="settings-entry-scrim">{t('settingsPage.entry.mediaScrim', { defaultValue: 'Затемнение, %' })}</Label>
-                <Input
-                  id="settings-entry-scrim"
-                  type="number"
-                  min={0}
-                  max={80}
-                  value={entryMediaScrim}
-                  onChange={(e) => {
-                    const next = Number.parseInt(e.target.value, 10)
-                    setEntryMediaScrim(Number.isFinite(next) ? Math.min(80, Math.max(0, next)) : 0)
-                  }}
-                  disabled={!canEdit}
-                />
-              </div>
-            </div>
-          )}
-
-          <EntryScreenPreview
-            caption={t('settingsPage.entry.previewLabel', { defaultValue: 'Так это выглядит' })}
-            format={entryFormat}
-            side={entrySide}
-            visual={entryVisual}
-            showLogo={entryShowLogo}
-            showSubtitle={entryShowSubtitle}
-            showCreateAccount={entryShowCreateAccount}
-            showProviders={entryShowProviders}
-            showSupport={entryShowSupport}
-            sheet={entrySheet}
-            width={entryWidth}
-            density={entryDensity}
+        <div className="flex items-center justify-between rounded-lg border p-3">
+          <Label htmlFor="settings-entry-providers">
+            {t('settingsPage.entry.showProviders', { defaultValue: 'Провайдеры входа' })}
+          </Label>
+          <Switch
+            id="settings-entry-providers"
+            checked={entryShowProviders}
+            onCheckedChange={setEntryShowProviders}
+            disabled={!canEdit}
+            aria-label={t('settingsPage.entry.showProviders', { defaultValue: 'Провайдеры входа' })}
           />
         </div>
-
-        <Separator />
-
-        {/* ── «Цены в кабинете» (owner, 05.12.2026) ─────────────────────────
-            The effective monthly rate is the number a customer actually
-            compares across durations: a 3-month plan at 2 970 is «990 в месяц».
-            The period total stays visible unless the operator removes it —
-            a rate nobody can check against the total is a sales trick. */}
-        <div className="space-y-3">
-          <div>
-            <Label>{t('settingsPage.pricing.title', { defaultValue: 'Цены в кабинете' })}</Label>
+        <div className="flex items-center justify-between rounded-lg border p-3">
+          <Label htmlFor="settings-entry-support">
+            {t('settingsPage.entry.showSupport', { defaultValue: 'Капсула поддержки' })}
+          </Label>
+          <Switch
+            id="settings-entry-support"
+            checked={entryShowSupport}
+            onCheckedChange={setEntryShowSupport}
+            disabled={!canEdit}
+            aria-label={t('settingsPage.entry.showSupport', { defaultValue: 'Капсула поддержки' })}
+          />
+        </div>
+        <div className="flex items-center justify-between gap-3 rounded-lg border p-3 @md:col-span-2">
+          <div className="space-y-0.5">
+            <Label htmlFor="settings-entry-tariffs">
+              {t('settingsPage.entry.showTariffs', { defaultValue: 'Показывать тарифы гостям' })}
+            </Label>
             <p className="text-xs text-muted-foreground">
-              {t('settingsPage.pricing.hint', {
+              {t('settingsPage.entry.showTariffsHint', {
                 defaultValue:
-                  'Как кабинет печатает цену тарифа: сумма за период или цена в месяц (EMR — effective monthly rate).',
+                  'Страница /tariffs в кабинете и ссылка «Тарифы» на экранах входа: каталог с общими ценами, без личных скидок. Кнопка на карточке ведёт в регистрацию, а после входа — к покупке этого тарифа. Выключено — /tariffs ведёт на вход.',
               })}
             </p>
           </div>
-          <div className="flex items-center justify-between rounded-lg border p-3">
-            <div className="pr-3">
-              <Label htmlFor="settings-pricing-emr">
-                {t('settingsPage.pricing.emr', { defaultValue: 'Показывать цену в месяц (EMR)' })}
-              </Label>
-              <p className="text-xs text-muted-foreground">
-                {t('settingsPage.pricing.emrHint', {
-                  defaultValue:
-                    'Цена периода делится на число месяцев: 3 месяца за 2 970 — это 990 в месяц.',
-                })}
-              </p>
-            </div>
-            <Switch
-              id="settings-pricing-emr"
-              checked={pricingEmr}
-              onCheckedChange={setPricingEmr}
+          <Switch
+            id="settings-entry-tariffs"
+            checked={entryShowTariffs}
+            onCheckedChange={setEntryShowTariffs}
+            disabled={!canEdit}
+            aria-label={t('settingsPage.entry.showTariffs', { defaultValue: 'Показывать тарифы гостям' })}
+          />
+        </div>
+      </div>
+
+      <div className="grid gap-4 @sm:grid-cols-2">
+        <div className="space-y-2">
+          <Label htmlFor="settings-entry-title">{t('settingsPage.entry.titleText', { defaultValue: 'Заголовок' })}</Label>
+          <Input
+            id="settings-entry-title"
+            value={entryTitle}
+            maxLength={120}
+            onChange={(e) => setEntryTitle(e.target.value)}
+            placeholder={t('settingsPage.entry.textPlaceholder', { defaultValue: 'Как в кабинете' })}
+            disabled={!canEdit}
+          />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="settings-entry-subtitle-text">
+            {t('settingsPage.entry.subtitleText', { defaultValue: 'Подпись' })}
+          </Label>
+          <Input
+            id="settings-entry-subtitle-text"
+            value={entrySubtitle}
+            maxLength={200}
+            onChange={(e) => setEntrySubtitle(e.target.value)}
+            placeholder={t('settingsPage.entry.textPlaceholder', { defaultValue: 'Как в кабинете' })}
+            disabled={!canEdit}
+          />
+        </div>
+      </div>
+    </section>
+  )
+
+  const desktop = (
+    <div className="grid gap-4 @sm:grid-cols-2">
+      <div className="flex items-center justify-between gap-2 rounded-lg border p-3 @sm:col-span-2">
+        <Label htmlFor="settings-entry-sheet">{t('settingsPage.entry.sheet', { defaultValue: 'Плитка' })}</Label>
+        <Select value={entrySheet} onValueChange={(v) => setEntrySheet(v === 'none' ? 'none' : 'glass')} disabled={!canEdit}>
+          <SelectTrigger
+            id="settings-entry-sheet"
+            className="w-40"
+            aria-label={t('settingsPage.entry.sheet', { defaultValue: 'Плитка' })}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="glass">{t('settingsPage.entry.sheetGlass', { defaultValue: 'Стеклянная' })}</SelectItem>
+            <SelectItem value="none">{t('settingsPage.entry.sheetNone', { defaultValue: 'Без плитки' })}</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="settings-entry-width">{t('settingsPage.entry.width', { defaultValue: 'Ширина' })}</Label>
+        <Select
+          value={entryWidth}
+          onValueChange={(v) => setEntryWidth(v === 'narrow' || v === 'wide' ? v : 'medium')}
+          disabled={!canEdit}
+        >
+          <SelectTrigger
+            id="settings-entry-width"
+            className="w-full"
+            aria-label={t('settingsPage.entry.width', { defaultValue: 'Ширина' })}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="narrow">{t('settingsPage.entry.widthNarrow', { defaultValue: 'Узкая' })}</SelectItem>
+            <SelectItem value="medium">{t('settingsPage.entry.widthMedium', { defaultValue: 'Средняя' })}</SelectItem>
+            <SelectItem value="wide">{t('settingsPage.entry.widthWide', { defaultValue: 'Широкая' })}</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="settings-entry-density">{t('settingsPage.entry.density', { defaultValue: 'Плотность' })}</Label>
+        <Select
+          value={entryDensity}
+          onValueChange={(v) => setEntryDensity(v === 'compact' ? 'compact' : 'regular')}
+          disabled={!canEdit}
+        >
+          <SelectTrigger
+            id="settings-entry-density"
+            className="w-full"
+            aria-label={t('settingsPage.entry.density', { defaultValue: 'Плотность' })}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="compact">{t('settingsPage.entry.densityCompact', { defaultValue: 'Компактно' })}</SelectItem>
+            <SelectItem value="regular">{t('settingsPage.entry.densityRegular', { defaultValue: 'Обычная' })}</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-2 @sm:col-span-2">
+        <Label htmlFor="settings-entry-format">{t('settingsPage.entry.format', { defaultValue: 'Формат на ПК' })}</Label>
+        <Select
+          value={entryFormat}
+          onValueChange={(v) => setEntryFormat(v === 'split' ? 'split' : 'classic')}
+          disabled={!canEdit}
+        >
+          <SelectTrigger
+            id="settings-entry-format"
+            className="w-full"
+            aria-label={t('settingsPage.entry.format', { defaultValue: 'Формат на ПК' })}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="classic">
+              {t('settingsPage.entry.formatClassic', { defaultValue: 'Классический — плитка по центру' })}
+            </SelectItem>
+            <SelectItem value="split">
+              {t('settingsPage.entry.formatSplit', { defaultValue: 'Две панели — форма и витрина' })}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="settings-entry-side">{t('settingsPage.entry.side', { defaultValue: 'Сторона формы' })}</Label>
+        <Select
+          value={entrySide}
+          onValueChange={(v) => setEntrySide(v === 'right' ? 'right' : 'left')}
+          disabled={!canEdit || entryFormat !== 'split'}
+        >
+          <SelectTrigger
+            id="settings-entry-side"
+            className="w-full"
+            aria-label={t('settingsPage.entry.side', { defaultValue: 'Сторона формы' })}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="left">{t('settingsPage.entry.sideLeft', { defaultValue: 'Слева' })}</SelectItem>
+            <SelectItem value="right">{t('settingsPage.entry.sideRight', { defaultValue: 'Справа' })}</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="settings-entry-visual">{t('settingsPage.entry.visual', { defaultValue: 'Вторая сторона' })}</Label>
+        <Select
+          value={entryVisual}
+          onValueChange={(v) => setEntryVisual(v as EntryVisual)}
+          disabled={!canEdit || entryFormat !== 'split'}
+        >
+          <SelectTrigger
+            id="settings-entry-visual"
+            className="w-full"
+            aria-label={t('settingsPage.entry.visual', { defaultValue: 'Вторая сторона' })}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">{t('settingsPage.entry.visualNone', { defaultValue: 'Ничего — только фон' })}</SelectItem>
+            <SelectItem value="globe">{t('settingsPage.entry.visualGlobe', { defaultValue: 'Планета (география)' })}</SelectItem>
+            <SelectItem value="globe-mesh">
+              {t('settingsPage.entry.visualGlobeMesh', { defaultValue: 'Планета-сетка' })}
+            </SelectItem>
+            <SelectItem value="dither">{t('settingsPage.entry.visualDither', { defaultValue: 'Планета (дизеринг)' })}</SelectItem>
+            <SelectItem value="media">{t('settingsPage.entry.visualMedia', { defaultValue: 'Своё фото или клип' })}</SelectItem>
+            <SelectItem value="brand">{t('settingsPage.entry.visualBrand', { defaultValue: 'Знак и слоган' })}</SelectItem>
+            <SelectItem value="effect">
+              {t('settingsPage.entry.visualEffect', { defaultValue: 'Эффект из брендинга' })}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+  )
+
+  const planet = (
+    <div className="grid gap-3 @3xl:grid-cols-2">
+      <div className="flex items-center justify-between rounded-lg border p-3">
+        <div className="pr-3">
+          <Label htmlFor="settings-entry-markers">{t('settingsPage.entry.showMarkers', { defaultValue: 'Маркеры стран' })}</Label>
+          <p className="text-xs text-muted-foreground">
+            {t('settingsPage.entry.showMarkersHint', {
+              defaultValue: 'Выключено — планета без отметок: до входа не видно, в каких странах серверы.',
+            })}
+          </p>
+        </div>
+        <Switch
+          id="settings-entry-markers"
+          checked={entryShowMarkers}
+          onCheckedChange={setEntryShowMarkers}
+          disabled={!canEdit || entryFormat !== 'split'}
+          aria-label={t('settingsPage.entry.showMarkers', { defaultValue: 'Маркеры стран' })}
+        />
+      </div>
+      <div className="space-y-2 rounded-lg border p-3">
+        <div className="flex items-center justify-between">
+          <Label htmlFor="settings-entry-planet-size">
+            {t('settingsPage.entry.planetSize', { defaultValue: 'Размер планеты' })}
+          </Label>
+          <span className="font-mono text-xs text-muted-foreground">{entryPlanetSize}%</span>
+        </div>
+        <Slider
+          id="settings-entry-planet-size"
+          value={[entryPlanetSize]}
+          min={60}
+          max={140}
+          step={1}
+          onValueChange={(next: number[]) => setEntryPlanetSize(next[0] ?? 100)}
+          disabled={!canEdit || entryFormat !== 'split'}
+          aria-label={t('settingsPage.entry.planetSize', { defaultValue: 'Размер планеты' })}
+        />
+        <p className="text-xs text-muted-foreground">
+          {t('settingsPage.entry.planetSizeHint', {
+            defaultValue: '100% — как сейчас. Планета не выходит за свою половину экрана, даже при 140%.',
+          })}
+        </p>
+      </div>
+      <div className="flex items-center justify-between rounded-lg border p-3">
+        <div className="pr-3">
+          <Label htmlFor="settings-entry-place-strip">
+            {t('settingsPage.entry.placeStrip', { defaultValue: 'Плашки стран под планетой' })}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t('settingsPage.entry.placeStripHint', {
+              defaultValue: 'Выключено — флаги остаются только на самой планете.',
+            })}
+          </p>
+        </div>
+        <Switch
+          id="settings-entry-place-strip"
+          checked={entryPlaceStrip}
+          onCheckedChange={setEntryPlaceStrip}
+          disabled={!canEdit || entryFormat !== 'split'}
+          aria-label={t('settingsPage.entry.placeStrip', { defaultValue: 'Плашки стран под планетой' })}
+        />
+      </div>
+      <div className="flex items-center justify-between rounded-lg border p-3">
+        <div className="pr-3">
+          <Label htmlFor="settings-entry-routes">
+            {t('settingsPage.entry.showRoutes', { defaultValue: 'Названия стран и маршруты' })}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t('settingsPage.entry.showRoutesHint', {
+              defaultValue: 'Над каждой отметкой — название страны, между ними идут светящиеся пути. Нужны маркеры.',
+            })}
+          </p>
+        </div>
+        <Switch
+          id="settings-entry-routes"
+          checked={entryShowRoutes}
+          onCheckedChange={setEntryShowRoutes}
+          disabled={!canEdit || entryFormat !== 'split' || !entryShowMarkers}
+          aria-label={t('settingsPage.entry.showRoutes', { defaultValue: 'Названия стран и маршруты' })}
+        />
+      </div>
+      <div className="flex items-center justify-between rounded-lg border p-3">
+        <div className="pr-3">
+          <Label htmlFor="settings-entry-label-color">
+            {t('settingsPage.entry.labelColor', { defaultValue: 'Цвет названий' })}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t('settingsPage.entry.labelColorHint', {
+              defaultValue: 'Пусто — как у маркеров планеты.',
+            })}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            id="settings-entry-label-color"
+            type="color"
+            value={/^#[0-9a-fA-F]{6}$/.test(entryLabelColor) ? entryLabelColor : '#ffffff'}
+            onChange={(e) => setEntryLabelColor(e.target.value)}
+            className="h-8 w-12 cursor-pointer rounded border bg-transparent"
+            disabled={!canEdit || entryFormat !== 'split' || !entryShowRoutes}
+            aria-label={t('settingsPage.entry.labelColor', { defaultValue: 'Цвет названий' })}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setEntryLabelColor('')}
+            disabled={!canEdit || entryLabelColor === ''}
+          >
+            {t('settingsPage.entry.colorAuto', { defaultValue: 'Авто' })}
+          </Button>
+        </div>
+      </div>
+      <div className="flex items-center justify-between rounded-lg border p-3">
+        <div className="pr-3">
+          <Label htmlFor="settings-entry-route-color">
+            {t('settingsPage.entry.routeColor', { defaultValue: 'Цвет маршрутов' })}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t('settingsPage.entry.routeColorHint', {
+              defaultValue: 'Пусто — как у маркеров планеты.',
+            })}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            id="settings-entry-route-color"
+            type="color"
+            value={/^#[0-9a-fA-F]{6}$/.test(entryRouteColor) ? entryRouteColor : '#ffffff'}
+            onChange={(e) => setEntryRouteColor(e.target.value)}
+            className="h-8 w-12 cursor-pointer rounded border bg-transparent"
+            disabled={!canEdit || entryFormat !== 'split' || !entryShowRoutes}
+            aria-label={t('settingsPage.entry.routeColor', { defaultValue: 'Цвет маршрутов' })}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setEntryRouteColor('')}
+            disabled={!canEdit || entryRouteColor === ''}
+          >
+            {t('settingsPage.entry.colorAuto', { defaultValue: 'Авто' })}
+          </Button>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 @3xl:col-span-2">
+        <div className="pr-3">
+          <Label htmlFor="settings-entry-route-speed">
+            {t('settingsPage.entry.routeSpeed', { defaultValue: 'Скорость маршрутов' })}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t('settingsPage.entry.routeSpeedHint', {
+              defaultValue: 'Как быстро бегут светящиеся головы по путям.',
+            })}
+          </p>
+        </div>
+        <Select
+          value={entryRouteSpeed}
+          onValueChange={(v) => setEntryRouteSpeed(v === 'slow' || v === 'fast' ? v : 'normal')}
+          disabled={!canEdit || entryFormat !== 'split' || !entryShowRoutes}
+        >
+          <SelectTrigger
+            id="settings-entry-route-speed"
+            className="w-40"
+            aria-label={t('settingsPage.entry.routeSpeed', { defaultValue: 'Скорость маршрутов' })}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="slow">{t('settingsPage.entry.routeSpeedSlow', { defaultValue: 'Медленно' })}</SelectItem>
+            <SelectItem value="normal">{t('settingsPage.entry.routeSpeedNormal', { defaultValue: 'Обычно' })}</SelectItem>
+            <SelectItem value="fast">{t('settingsPage.entry.routeSpeedFast', { defaultValue: 'Быстро' })}</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+  )
+
+  const places = (
+    <section className="min-w-0 space-y-3">
+      <h3 className="font-semibold">{t('settingsPage.entry.places', { defaultValue: 'Точки на планете' })}</h3>
+      <p className="text-xs text-muted-foreground">
+        {t('settingsPage.entry.placesHint', {
+          defaultValue:
+            'Страна, город и пинг для входного экрана: чип на планете и карточка под ней. Пусто — набор по умолчанию. Пинг — ваши цифры, не замер: экран открыт до входа.',
+        })}
+      </p>
+      <div className="space-y-1.5">
+        {entryPlaces.map((place, index) => (
+          <div key={place.code} className="flex flex-wrap items-center gap-1.5">
+            <Input
+              value={place.code}
+              onChange={(e) =>
+                setEntryPlaces((prev) =>
+                  prev.map((one, i) => (i === index ? { ...one, code: e.target.value.toUpperCase().slice(0, 2) } : one)),
+                )
+              }
+              className="w-16"
+              maxLength={2}
               disabled={!canEdit}
-              aria-label={t('settingsPage.pricing.emr', { defaultValue: 'Показывать цену в месяц (EMR)' })}
+              aria-label={t('settingsPage.entry.countryCode', { defaultValue: 'Код страны' })}
             />
-          </div>
-          <div className="flex items-center justify-between rounded-lg border p-3">
-            <div className="pr-3">
-              <Label htmlFor="settings-pricing-total">
-                {t('settingsPage.pricing.showPeriodTotal', { defaultValue: 'Оставлять сумму за период' })}
-              </Label>
-              <p className="text-xs text-muted-foreground">
-                {t('settingsPage.pricing.showPeriodTotalHint', {
-                  defaultValue:
-                    'Рядом с ценой в месяц — сумма, которую спишут за весь период. Выключено — остаётся только цена в месяц.',
-                })}
-              </p>
-            </div>
-            <Switch
-              id="settings-pricing-total"
-              checked={pricingShowPeriodTotal}
-              onCheckedChange={setPricingShowPeriodTotal}
-              disabled={!canEdit || !pricingEmr}
-              aria-label={t('settingsPage.pricing.showPeriodTotal', { defaultValue: 'Оставлять сумму за период' })}
+            <Input
+              value={place.city ?? ''}
+              onChange={(e) =>
+                setEntryPlaces((prev) => prev.map((one, i) => (i === index ? { ...one, city: e.target.value } : one)))
+              }
+              placeholder={t('settingsPage.entry.cityPlaceholder', { defaultValue: 'Город' })}
+              className="w-40"
+              maxLength={40}
+              disabled={!canEdit}
+              aria-label={t('settingsPage.entry.city', { defaultValue: 'Город' })}
             />
+            <Input
+              value={place.pingMs === null ? '' : String(place.pingMs)}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/[^\d]/g, '').slice(0, 4)
+                setEntryPlaces((prev) =>
+                  prev.map((one, i) =>
+                    i === index ? { ...one, pingMs: digits === '' ? null : Number.parseInt(digits, 10) } : one,
+                  ),
+                )
+              }}
+              placeholder={t('settingsPage.entry.pingPlaceholder', { defaultValue: 'мс' })}
+              className="w-20"
+              inputMode="numeric"
+              disabled={!canEdit}
+              aria-label={t('settingsPage.entry.ping', { defaultValue: 'Пинг, мс' })}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setEntryPlaces((prev) => prev.filter((_one, i) => i !== index))}
+              disabled={!canEdit}
+              aria-label={t('settingsPage.entry.removePlace', { defaultValue: 'Убрать точку' })}
+            >
+              ×
+            </Button>
           </div>
-        </div>
-
-        <Button onClick={handleSave} disabled={mutation.isPending || !canEdit}>
-          {mutation.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
-          {t('settingsPage.branding.saveButton')}
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => setEntryPlaces((prev) => [...prev, { code: '', city: '', pingMs: null }].slice(0, 12))}
+          disabled={!canEdit || entryPlaces.length >= 12}
+        >
+          {t('settingsPage.entry.addPlace', { defaultValue: 'Добавить точку' })}
         </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            void api
+              .get<{ countryCode?: string; name?: string }[]>('/admin/remnawave/nodes')
+              .then((res) => {
+                const seen = new Set<string>()
+                const next: EntryPlaceForm[] = []
+                for (const node of res.data ?? []) {
+                  const code = (node.countryCode ?? '').trim().toUpperCase()
+                  if (!/^[A-Z]{2}$/.test(code) || seen.has(code)) continue
+                  seen.add(code)
+                  next.push({ code, city: null, pingMs: null })
+                  if (next.length >= 12) break
+                }
+                if (next.length > 0) setEntryPlaces(next)
+              })
+              .catch(() => undefined)
+          }}
+          disabled={!canEdit}
+        >
+          {t('settingsPage.entry.countriesFromRemnawave', { defaultValue: 'Из Remnawave' })}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setEntryPlaces([])}
+          disabled={!canEdit || entryPlaces.length === 0}
+        >
+          {t('settingsPage.entry.countriesReset', { defaultValue: 'По умолчанию' })}
+        </Button>
+      </div>
+    </section>
+  )
+
+  const media = entryFormat === 'split' && entryVisual === 'media' && (
+    <div className="grid gap-4 @md:grid-cols-[minmax(0,1fr)_140px]">
+      <div className="space-y-2">
+        <Label htmlFor="settings-entry-media">
+          {t('settingsPage.entry.mediaUrl', { defaultValue: 'Ссылка на фото или клип' })}
+        </Label>
+        <Input
+          id="settings-entry-media"
+          value={entryMediaUrl}
+          onChange={(e) => setEntryMediaUrl(e.target.value)}
+          placeholder="https://…"
+          disabled={!canEdit}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={entryMediaInputRef}
+            type="file"
+            accept={ENTRY_MEDIA_ACCEPT}
+            className="hidden"
+            data-entry-media-input=""
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              // Same field, same file: picking it twice must upload twice.
+              event.target.value = ''
+              if (file) void uploadEntryMedia(file)
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => entryMediaInputRef.current?.click()}
+            disabled={!canEdit || isEntryMediaUploading}
+          >
+            {isEntryMediaUploading ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
+            ) : (
+              <Upload className="mr-2 h-4 w-4" aria-hidden />
+            )}
+            {t('settingsPage.entry.mediaUpload', { defaultValue: 'Загрузить файл' })}
+          </Button>
+          {entryMediaUrl.trim() !== '' && (
+            <Button type="button" variant="ghost" size="sm" onClick={() => setEntryMediaUrl('')} disabled={!canEdit}>
+              {t('settingsPage.entry.mediaClear', { defaultValue: 'Убрать' })}
+            </Button>
+          )}
+          <span className="text-xs text-muted-foreground">
+            {t('settingsPage.entry.mediaUploadLimit', {
+              defaultValue: 'Фото до 8 МБ, MP4/WebM до 100 МБ',
+            })}
+          </span>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {t('settingsPage.entry.mediaUrlHint', {
+            defaultValue:
+              'https-ссылка или загруженный файл: картинка либо mp4/webm. Клип играет без звука и замирает при «уменьшить движение».',
+          })}
+        </p>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="settings-entry-scrim">{t('settingsPage.entry.mediaScrim', { defaultValue: 'Затемнение, %' })}</Label>
+        <Input
+          id="settings-entry-scrim"
+          type="number"
+          min={0}
+          max={80}
+          value={entryMediaScrim}
+          onChange={(e) => {
+            const next = Number.parseInt(e.target.value, 10)
+            setEntryMediaScrim(Number.isFinite(next) ? Math.min(80, Math.max(0, next)) : 0)
+          }}
+          disabled={!canEdit}
+        />
+      </div>
+    </div>
+  )
+
+  const pricing = (
+    <section className="min-w-0 space-y-4 @3xl:col-span-2 @5xl:col-span-1">
+      <div>
+        <h3 className="font-semibold">{t('settingsPage.pricing.title', { defaultValue: 'Цены в кабинете' })}</h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {t('settingsPage.pricing.hint', {
+            defaultValue: 'Как кабинет печатает цену тарифа: сумма за период или цена в месяц (EMR — effective monthly rate).',
+          })}
+        </p>
+      </div>
+      <div className="flex items-center justify-between rounded-lg border p-3">
+        <div className="pr-3">
+          <Label htmlFor="settings-pricing-emr">
+            {t('settingsPage.pricing.emr', { defaultValue: 'Показывать цену в месяц (EMR)' })}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t('settingsPage.pricing.emrHint', {
+              defaultValue: 'Цена периода делится на число месяцев: 3 месяца за 2 970 — это 990 в месяц.',
+            })}
+          </p>
+        </div>
+        <Switch
+          id="settings-pricing-emr"
+          checked={pricingEmr}
+          onCheckedChange={setPricingEmr}
+          disabled={!canEdit}
+          aria-label={t('settingsPage.pricing.emr', { defaultValue: 'Показывать цену в месяц (EMR)' })}
+        />
+      </div>
+      <div className="flex items-center justify-between rounded-lg border p-3">
+        <div className="pr-3">
+          <Label htmlFor="settings-pricing-total">
+            {t('settingsPage.pricing.showPeriodTotal', { defaultValue: 'Оставлять сумму за период' })}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t('settingsPage.pricing.showPeriodTotalHint', {
+              defaultValue:
+                'Рядом с ценой в месяц — сумма, которую спишут за весь период. Выключено — остаётся только цена в месяц.',
+            })}
+          </p>
+        </div>
+        <Switch
+          id="settings-pricing-total"
+          checked={pricingShowPeriodTotal}
+          onCheckedChange={setPricingShowPeriodTotal}
+          disabled={!canEdit || !pricingEmr}
+          aria-label={t('settingsPage.pricing.showPeriodTotal', { defaultValue: 'Оставлять сумму за период' })}
+        />
+      </div>
+    </section>
+  )
+
+  return (
+    <Card id="platform-branding" className="scroll-mt-4">
+      <CardHeader>
+        <h2 className="text-lg font-semibold">{t('settingsPage.branding.title', { defaultValue: 'Брендинг' })}</h2>
+        <CardDescription>
+          {t('settingsPage.branding.description', { defaultValue: 'Изменения на всех трёх вкладках сохраняются вместе.' })}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="@container">
+        <Tabs defaultValue="project">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <TabsList
+              className="h-auto w-full flex-col items-stretch @lg:w-auto @lg:flex-row"
+              aria-label={t('settingsPage.branding.title', { defaultValue: 'Брендинг' })}
+            >
+              <TabsTrigger value="project" className="gap-1.5">
+                <SlidersHorizontal className="size-3.5" aria-hidden />
+                {t('settingsPage.branding.general', { defaultValue: 'Проект и доступ' })}
+              </TabsTrigger>
+              <TabsTrigger value="entry" className="gap-1.5">
+                <PanelsTopLeft className="size-3.5" aria-hidden />
+                {t('settingsPage.entry.title', { defaultValue: 'Экран входа' })}
+              </TabsTrigger>
+              <TabsTrigger value="planet" className="gap-1.5">
+                <Globe2 className="size-3.5" aria-hidden />
+                {t('settingsPage.entry.planet', { defaultValue: 'Планета и маршруты' })}
+              </TabsTrigger>
+            </TabsList>
+            <Button
+              className="w-full @lg:w-auto"
+              onClick={handleSave}
+              disabled={mutation.isPending || isEntryMediaUploading || !canEdit}
+            >
+              {mutation.isPending ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Save className="mr-2 size-4" />}
+              {t('settingsPage.branding.saveButton', { defaultValue: 'Сохранить брендинг' })}
+            </Button>
+          </div>
+          <Separator className="my-5" />
+          <TabsContent value="project" className="grid gap-6 @3xl:grid-cols-2 @5xl:grid-cols-3">
+            {project}
+            {access}
+            {pricing}
+          </TabsContent>
+          <TabsContent value="entry" className="grid gap-6 @4xl:grid-cols-2">
+            {entryForm}
+            <section className="@container min-w-0 space-y-4">
+              <h3 className="font-semibold">{t('settingsPage.entry.layout', { defaultValue: 'Макет и предпросмотр' })}</h3>
+              {desktop}
+              {media}
+              <EntryScreenPreview
+                caption={t('settingsPage.entry.previewLabel', { defaultValue: 'Так это выглядит' })}
+                format={entryFormat}
+                side={entrySide}
+                visual={entryVisual}
+                showLogo={entryShowLogo}
+                showSubtitle={entryShowSubtitle}
+                showCreateAccount={entryShowCreateAccount}
+                showProviders={entryShowProviders}
+                showSupport={entryShowSupport}
+                sheet={entrySheet}
+                width={entryWidth}
+                density={entryDensity}
+              />
+            </section>
+          </TabsContent>
+          <TabsContent value="planet" className="grid gap-6 @4xl:grid-cols-[3fr_2fr]">
+            <section className="@container min-w-0 space-y-4">
+              <h3 className="font-semibold">{t('settingsPage.entry.planet', { defaultValue: 'Планета и маршруты' })}</h3>
+              {entryFormat !== 'split' || !['globe', 'globe-mesh', 'dither'].includes(entryVisual) ? (
+                <p className="text-sm text-muted-foreground">
+                  {t('settingsPage.entry.planetHint', {
+                    defaultValue: 'На вкладке «Экран входа» выберите формат «Две панели» и планету на второй стороне.',
+                  })}
+                </p>
+              ) : null}
+              {planet}
+            </section>
+            {places}
+          </TabsContent>
+        </Tabs>
       </CardContent>
     </Card>
   )
@@ -1610,10 +1731,11 @@ function EntryScreenPreview({
   readonly width: 'narrow' | 'medium' | 'wide'
   readonly density: 'compact' | 'regular'
 }) {
+  const { t } = useTranslation()
   const column = width === 'narrow' ? 'w-[190px]' : width === 'wide' ? 'w-[290px]' : 'w-[240px]'
   const rhythm = density === 'compact' ? 'space-y-1.5 p-3' : 'space-y-2 p-4'
   const sheetSketch = (
-    <div className={`flex flex-col items-center gap-2 ${column}`}>
+    <div className={`flex min-w-0 max-w-full flex-col items-center gap-2 ${column}`}>
       {showLogo && <div className="h-6 w-6 rounded-md bg-primary/70" aria-hidden />}
       <div
         className={`w-full ${rhythm} ${sheet === 'glass' ? 'rounded-xl border bg-card/80 shadow-sm' : ''}`}
@@ -1649,19 +1771,13 @@ function EntryScreenPreview({
   // clip — and a silent grey box would read as "nothing was chosen".
   if (format === 'split') {
     const visualLabel =
-      visual === 'globe'
-        ? 'Планета'
-        : visual === 'globe-mesh'
-          ? 'Планета-сетка'
-          : visual === 'dither'
-            ? 'Дизеринг'
-            : visual === 'media'
-              ? 'Фото или клип'
-              : visual === 'brand'
-                ? 'Знак и слоган'
-                : visual === 'effect'
-                  ? 'Эффект темы'
-                  : 'Только фон'
+      visual === 'media'
+        ? t('settingsPage.entry.visualMedia', { defaultValue: 'Своё фото или клип' })
+        : visual === 'brand'
+          ? t('settingsPage.entry.visualBrand', { defaultValue: 'Знак и слоган' })
+          : visual === 'effect'
+            ? t('settingsPage.entry.visualEffect', { defaultValue: 'Эффект брендинга' })
+            : t('settingsPage.entry.visualNone', { defaultValue: 'Ничего — только фон' })
     return (
       <div className="rounded-lg border bg-muted/40 p-4">
         <p className="mb-3 text-xs font-medium text-muted-foreground">{caption}</p>
@@ -1671,16 +1787,16 @@ function EntryScreenPreview({
           data-side={side}
           data-visual={visual}
         >
-          <div className="flex justify-center">{sheetSketch}</div>
+          <div className="flex min-w-0 max-w-[55%] justify-center">{sheetSketch}</div>
           <div
-            className={`flex h-[200px] flex-1 items-center justify-center rounded-xl border ${
+            className={`flex h-[200px] min-w-0 flex-1 items-center justify-center rounded-xl border p-2 text-center [overflow-wrap:anywhere] ${
               visual === 'none' ? 'border-dashed' : 'bg-card/60'
             }`}
             aria-hidden
           >
             {visual === 'globe' || visual === 'globe-mesh' || visual === 'dither' ? (
               <div
-                className="h-24 w-24 rounded-full border border-primary/50"
+                className="aspect-square w-24 max-w-full rounded-full border border-primary/50"
                 // The token is a WHOLE colour here, so it is mixed, never wrapped
                 // in `hsl()` — the rule `theme-tokens.test.ts` enforces.
                 style={{
@@ -1752,7 +1868,7 @@ export function MultiSubTab({ settings }: { settings: AdminSettings | undefined 
           </div>
         )}
 
-        <Button onClick={() => mutation.mutate({ enabled, defaultMaxSubscriptions: parseInt(defaultMax) || 1 })} disabled={mutation.isPending}>
+        <Button className="h-auto min-h-9 max-w-full whitespace-normal" onClick={() => mutation.mutate({ enabled, defaultMaxSubscriptions: parseInt(defaultMax) || 1 })} disabled={mutation.isPending}>
           {mutation.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
           {t('settingsPage.multiSub.saveButton')}
         </Button>

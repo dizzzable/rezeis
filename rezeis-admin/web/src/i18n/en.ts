@@ -978,7 +978,7 @@ export const en = {
   },
   settingsPage: {
     title: 'Platform Settings',
-    subtitle: 'Access control, currency, rules and channel configuration',
+    subtitle: 'Access, subscriptions, notifications and cabinet branding',
     tabs: {
       platform: 'Platform',
       branding: 'Branding',
@@ -1046,7 +1046,10 @@ export const en = {
     },
     branding: {
       title: 'Branding',
-      description: 'Customize project name, web title, and verification templates',
+      description: 'Changes across all three tabs are saved together.',
+      general: 'Project and access',
+      project: 'Project and channel',
+      access: 'Sign-in and registration',
       projectName: 'Project Name',
       projectNameHint: 'Shown in bot welcome message and web app',
       webTitle: 'Web Title',
@@ -1079,6 +1082,10 @@ export const en = {
     // «Экран входа»: the composition of the cabinet's sign-in and sign-up.
     entry: {
       title: 'Entry screen',
+      form: 'Form contents',
+      layout: 'Layout and preview',
+      planet: 'Planet and routes',
+      planetHint: 'On the Entry screen tab, select Two panes and choose a planet for the other pane.',
       hint: 'What the cabinet shows on sign-in and sign-up: the blocks, their texts, and the shape of the sheet. An empty text keeps the cabinet’s own words, in the customer’s language.',
       showLogo: 'Logo above the form',
       showSubtitle: 'Line under the heading',
