@@ -17,9 +17,9 @@
 </p>
 
 <p align="center">
-  <strong><a href="#-quick-start">Быстрый старт →</a></strong><br><br>
-  <a href="docs/install/deployment-modes.md">Варианты установки</a> ·
-  <a href="#-возможности">Справочник</a> ·
+  <strong><a href="https://rezeiwa.rest/docs/getting-started/installation/">Быстрый старт →</a></strong><br><br>
+  <a href="https://rezeiwa.rest/docs/">Документация</a> ·
+  <a href="https://rezeiwa.rest/docs/modules/">Справочник модулей</a> ·
   <a href="https://github.com/dizzzable/reiwa">Кабинет Reiwa</a>
 </p>
 
@@ -35,6 +35,8 @@
 **Установить панель как приложение.** Откройте по HTTPS адрес **панели**, а не кабинета. В Chrome на Android выберите в меню установку приложения. В Safari на iPhone нажмите «Поделиться» → «На экран „Домой“» → «Добавить». Если есть переключатель «Открыть как веб-приложение», включите его. Для работы нужен доступ к серверу.
 
 ## С чего начать
+
+[Варианты установки](docs/install/deployment-modes.md) · [Команды для VPS](#-quick-start) · [Возможности](#-возможности)
 
 1. **Выберите размещение.** На одном VPS панель и кабинет используют общую сеть и [один прокси на два домена](rezeis-admin/deploy/proxies/README.md). На [двух VPS](https://github.com/dizzzable/reiwa/blob/main/docs/split-vps-deployment.md) у каждого сервиса свой прокси. В обоих случаях Remnawave устанавливается отдельно.
 2. **Запустите [Rezeis](#-quick-start).** Подключите панель Remnawave. Убедитесь, что видны нужные группы. Создайте тариф и задайте срок, трафик и число устройств.

@@ -17,9 +17,9 @@
 </p>
 
 <p align="center">
-  <strong><a href="#quick-start">Quick start →</a></strong><br><br>
-  <a href="#operator-guide">Operator guide</a> ·
-  <a href="#updating">Updating</a> ·
+  <strong><a href="https://rezeiwa.rest/en/docs/getting-started/installation/">Quick start →</a></strong><br><br>
+  <a href="https://rezeiwa.rest/en/docs/">Documentation</a> ·
+  <a href="https://rezeiwa.rest/en/docs/modules/">Module directory</a> ·
   <a href="https://github.com/dizzzable/reiwa">Reiwa subscriber cabinet</a>
 </p>
 
@@ -35,6 +35,8 @@
 **Install the panel as an app.** Open the operator panel over HTTPS, not the subscriber cabinet. In Chrome on Android choose **Install app**. In Safari on iPhone choose **Share → Add to Home Screen → Add**. Enable **Open as Web App** if offered. The app needs access to your server.
 
 ## Quick start
+
+[Operator guide](#operator-guide) · [Updating](#updating)
 
 Rezeis owns customer accounts, plans, subscriptions, payments and settings. [Reiwa](https://github.com/dizzzable/reiwa) presents them in the browser and Telegram. An external Remnawave panel manages nodes and client configurations.
 
