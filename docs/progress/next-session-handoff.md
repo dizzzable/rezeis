@@ -1,6 +1,11 @@
 # Next Session Handoff — Rezeis Remediation
 
-Updated: 2026-08-20
+Updated: 2026-12-13
+
+## Trivy alert #132 (2026-12-13)
+
+- `@prisma/config@7.9.0` pins `effect@3.20.0`. The admin override is scoped to `@prisma/config@7`; remove it once Prisma resolves a patched version on its own.
+- Docker `dependencies` stage: `npm ci --omit=dev` installed only `effect@3.22.6`. Backend Prisma generation, both typechecks, lint (5 warnings), build, smoke boot and all 12,695 tests passed locally. GitHub still needs a new image scan.
 
 ## Current Remnawave Status
 
@@ -52,7 +57,7 @@ These existed before this handoff. Do not overwrite or delete them unless explic
 
 ## Current Gate Snapshot
 
-Generated: 2026-08-01T22:28:45.923Z
+Generated: 2026-12-13T11:27:41.695Z (checks not re-run; previous observed results preserved)
 
 Run these from `V:\REZEIS_ADMIN_RUID_USER\rezeis` or the listed subdirectory.
 
@@ -220,6 +225,7 @@ Historical P0.3 triage notes retained for context:
 
 ## Internet Research Used
 
+- [Effect GHSA-7589-6fvf-x4pw](https://github.com/Effect-TS/effect/security/advisories/GHSA-7589-6fvf-x4pw) (2026-12-13): first fixed version for CVE-2026-121707 is 3.22.1.
 - MDN `<script>` reference (checked 2026-07-30): dynamically loaded scripts expose explicit `load` / `error` events; Reiwa's Telegram SDK loader now signals those states instead of treating a fixed timeout as a final web-mode decision. https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script
 - MDN CSS `<gradient>` reference (checked 2026-07-30): persisted branding image values are limited to linear, radial, conic, and repeating gradient functions; raster assets continue through the dedicated validated asset fields. https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/gradient
 - GitHub Actions docs: workflows are discovered only from repository-root `.github/workflows`.

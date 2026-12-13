@@ -139,6 +139,9 @@
     "valibot": "^1.5.0",
     "deepmerge-ts": "^8.0.2",
     "mysql2": "^3.24.2",
+    "@prisma/config@7": {
+      "effect": "^3.22.6"
+    },
     "@nestjs/throttler": {
       "@nestjs/common": "$@nestjs/common",
       "@nestjs/core": "$@nestjs/core"
