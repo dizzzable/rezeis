@@ -52,7 +52,7 @@ function runtimeExample(folder) {
 
 test('a search fix requires an exact version and grant and falls back on unmatched input', () => {
   const { dir, policy, demo, change, ui } = runtimeExample('search-fix');
-  const other = { ...policy, panelVersion: '0.9.7.87' };
+  const other = { ...policy, panelVersion: '0.0.0.1' };
   assert.throws(() => demo.enable(other), issue('PANEL_VERSION'));
   assert.throws(() => demo.enable({ ...policy, grants: [] }), issue('DENIED'));
   demo.enable(policy);
@@ -63,7 +63,7 @@ test('a search fix requires an exact version and grant and falls back on unmatch
   }
   assert.equal(demo.simulate('t.me/Example', other), null);
   assert.throws(() => demo.configure(ui.defaults), issue('SETTINGS'));
-  assert.throws(() => demo.update(change(m => { m.version = '1.0.1'; }), policy), issue('DISABLE'));
+  assert.throws(() => demo.update(change(m => { m.version = '1.0.2'; }), policy), issue('DISABLE'));
   assert.throws(() => change((_, u) => { u.hotfix.rules[1].prefix = u.hotfix.rules[0].prefix; }), issue('DUPLICATE'));
   assert.throws(() => change(m => { m.type = 'declarative'; }), issue('KIND'));
   demo.disable();

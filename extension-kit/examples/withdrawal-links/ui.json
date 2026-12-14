@@ -10,7 +10,7 @@
   },
   "hotfix": {
     "target": "withdrawals.search",
-    "panelVersion": "0.9.7.86",
+    "panelVersion": "0.9.7.87",
     "rules": [
       {
         "prefix": "https://t.me/",

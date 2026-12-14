@@ -50,10 +50,10 @@ GitHub Container Registry публикует образ при каждом push
 docker pull ghcr.io/dizzzable/rezeis:latest
 
 # Pin to a specific release
-docker pull ghcr.io/dizzzable/rezeis:v0.9.7.86
+docker pull ghcr.io/dizzzable/rezeis:v0.9.7.87
 ```
 
-Доступные теги: `latest` (последний выпуск — двигается только push'ем тега `v*`), `v0.9.7.86` (текущий тег релиза), `main` (текущая ветка `main`, ещё не выпуск), плюс `sha-<short>` для каждого собранного коммита. Для воспроизводимого развёртывания указывайте версию релиза, а не `latest`.
+Доступные теги: `latest` (последний выпуск — двигается только push'ем тега `v*`), `v0.9.7.87` (текущий тег релиза), `main` (текущая ветка `main`, ещё не выпуск), плюс `sha-<short>` для каждого собранного коммита. Для воспроизводимого развёртывания указывайте версию релиза, а не `latest`.
 
 ---
 
@@ -98,7 +98,9 @@ docker compose up -d
 
 **Обновление:**
 
-> Для [v0.9.7.86](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.86) сначала обновите панель и `rezeis-worker`. Проверьте миграцию `20261213010000_user_avatars` и готовность обоих сервисов, затем обновите [Reiwa](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.68). Загруженные фото увеличивают размер резервной копии PostgreSQL.
+> Для [v0.9.7.87](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.87) сначала обновите панель и `rezeis-worker`. Проверьте миграцию `20261214010000_extension_registry` и готовность обоих сервисов, затем обновите [Reiwa](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.69).
+
+Расширения выключены по умолчанию. На тестовом стенде задайте `REZEIS_EXTENSIONS_PREVIEW=true` в окружении API панели. Откройте **Система → Расширения** под DEV с правом `settings:edit`. Вкладки в профиле появятся после включения соответствующих пакетов. [Инструкция по расширениям](https://rezeiwa.rest/docs/modules/how-to/extensions/).
 
 1. Сделайте свежий бэкап: панель → «Бэкапы» → «Создать бэкап» (объём
    «Только БД» или «Полный»), дождитесь статуса «Готово».

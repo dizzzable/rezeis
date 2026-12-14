@@ -4,7 +4,7 @@
   "type": "hotfix",
   "id": "org.example.csv-header",
   "publisher": "example",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": {
     "ru": "CSV для импорта",
     "en": "Import-ready CSV"

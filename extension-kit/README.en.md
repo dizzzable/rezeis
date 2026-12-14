@@ -2,9 +2,9 @@
 
 [Русский](README.md) · [Example](examples/service-status/) · [AI author guide](skills/rezeis-extension-development/SKILL.md)
 
-An isolated authoring prototype for `.rzx` packages. Build a notice, inspect the
-two localized views and simulate updates. **Released panels do not have an
-installer yet.** No changes are sent to Rezeis or Reiwa. The CLI is not on npm.
+Build a `.rzx` package for Rezeis Admin v0.9.7.87 and Reiwa v0.9.7.69,
+inspect both languages and simulate an update. The CLI runs locally and sends
+nothing to the panel. [Operator guide](https://rezeiwa.rest/en/docs/modules/how-to/extensions/).
 
 ## Start from a template
 
@@ -111,8 +111,9 @@ main message and pass mark remain unchanged.
 
 ## Two package types with behavior
 
-Use a local build with the installer, `REZEIS_EXTENSIONS_PREVIEW` enabled and a DEV account.
-A matching version on a released image without the installer cannot load a package.
+On a test instance set `REZEIS_EXTENSIONS_PREVIEW=true` for the panel API.
+Open **System → Extensions** as DEV with `settings:edit`.
+All four hotfix packages at version 1.0.1 target Rezeis Admin 0.9.7.87.
 Copy both JSON files from the relevant example and set your own ID, publisher and bilingual copy.
 The offline simulator assumes the requested permissions and panel version. It cannot verify a deployment.
 
@@ -171,10 +172,10 @@ Omit notice-specific fields, scripts and extra files from both package types.
 
 ## First notice
 
-For the private pilot, install dependencies and run
+For the first test, install dependencies and run
 `node src/cli.mjs build examples/operator-notes`. Upload the `.rzx` from
 `examples/operator-notes/dist/` in Extensions. This example requests only
-the dashboard. For a compatible Reiwa pilot, build both placements with
+the dashboard. For a compatible Reiwa instance, build both placements with
 `node src/cli.mjs build examples/service-status`. Review both languages before
 enabling: the message is visible to all signed-in subscribers.
 
@@ -341,7 +342,7 @@ Preview format: a stored ZIP with exactly `manifest.json` and `ui.json` at the
 root (8 KiB each, 18 KiB total archive limit). Other source files are not bundled.
 Use unique JSON keys: `JSON.parse` keeps the last value for duplicate keys.
 Use the pinned builder. Format validation and SHA-256 neither authenticate the
-publisher nor verify the message. This prototype is not a server-side upload
+publisher nor verify the message. The CLI is not a server-side upload
 handler for untrusted files.
 
 `npm test` covers the CLI and [installation model](src/preview.mjs), including

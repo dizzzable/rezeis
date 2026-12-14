@@ -54,6 +54,6 @@ Test both matching and unmatched inputs with the simulate command. Use the READM
    on the resulting `.rzx`. Report the artifact, version, SHA-256, permissions,
    checks and limitations in the owner's language.
 
-Это прототип. Не обещайте установку в действующей панели. Если задача требует
+Уточните версию панели и доступность режима предпросмотра. Если задача требует
 недоступных данных, событий, API или кода вне compute-v1, прямо назовите недостающую
 возможность. Не имитируйте автоматическую проверку состояния статическим текстом.

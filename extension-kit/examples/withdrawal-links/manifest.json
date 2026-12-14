@@ -4,7 +4,7 @@
   "type": "hotfix",
   "id": "org.example.withdrawal-links",
   "publisher": "example",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": {
     "ru": "Заявки по ссылке партнёра",
     "en": "Withdrawal search by partner link"

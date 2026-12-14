@@ -49,7 +49,9 @@ docker compose logs --tail=100 rezeis rezeis-worker
 
 ## Updating
 
-For [Rezeis v0.9.7.86](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.86), back up PostgreSQL off the host first. Check pinned image tags, run `docker compose pull` and repeat the [startup checks](#docker). Confirm that `20261213010000_user_avatars` applied and the panel and worker are ready **before** upgrading [Reiwa to v0.9.7.68](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.68). Uploaded photos count towards database backup size.
+For [Rezeis v0.9.7.87](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.87), back up PostgreSQL off the host first. Check pinned image tags, run `docker compose pull` and repeat the [startup checks](#docker). Confirm that `20261214010000_extension_registry` applied and the panel and worker are ready **before** upgrading [Reiwa to v0.9.7.69](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.69).
+
+Extensions are opt-in. Set `REZEIS_EXTENSIONS_PREVIEW=true` only in the Rezeis API environment on a test instance. Open **System → Extensions** as DEV with `settings:edit`. A profile tab appears after activation on a compatible panel. [Extensions guide](https://rezeiwa.rest/en/docs/modules/how-to/extensions/).
 
 If a migration fails, stop before updating Reiwa. Consult the [recovery guide in Russian](reference.md#восстановление-из-бэкапа) rather than switching to an older image against an incompatible schema.
 
