@@ -11,6 +11,13 @@ import { ExtensionRegistryService } from './extension-registry.service';
 export class InternalExtensionsController {
   public constructor(private readonly registry: ExtensionRegistryService) {}
 
+  @Post('profile/flow')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  public flow(@Headers() headers: HeaderBag, @Body() body: unknown) {
+    return this.registry.flow(headers, body);
+  }
+
   @Post('profile/points')
   @HttpCode(200)
   @Header('Cache-Control', 'private, no-store')

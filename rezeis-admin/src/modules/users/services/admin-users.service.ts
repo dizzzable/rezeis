@@ -2,6 +2,7 @@ import { Injectable, Optional, NotFoundException } from '@nestjs/common';
 import { Prisma, SubscriptionStatus } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import type { searchOverride } from '../../extensions/extension-runtime';
 import { NOT_ANONYMIZED_USER } from '../utils/anonymized-user.util';
 import { DeviceIntelligenceService } from '../../device-intelligence/services/device-intelligence.service';
 import { parseTelegramId } from '../../../common/utils/postgres-bigint.util';
@@ -98,6 +99,7 @@ export class AdminUsersService {
    */
   public async listUsers(
     query: AdminUserListQueryDto,
+    override?: ReturnType<typeof searchOverride>,
   ): Promise<AdminUserListResultInterface> {
     const limit = query.limit ?? DEFAULT_LIST_LIMIT;
     const offset = query.offset ?? DEFAULT_LIST_OFFSET;
@@ -108,7 +110,7 @@ export class AdminUsersService {
         // contradiction is exactly what the strict comparison in
         // `presenceFilter` was written to prevent, and two clocks put it back.
     const now = new Date();
-    const where = buildUserListWhere(query, now);
+    const where = buildUserListWhere(query, now, override);
 
     const [rows, total] = await this.prismaService.$transaction([
       this.prismaService.user.findMany({
@@ -199,6 +201,7 @@ export class AdminUsersService {
 export function buildUserListWhere(
   query: AdminUserListQueryDto,
   now: Date = new Date(),
+  override?: ReturnType<typeof searchOverride>,
 ): Prisma.UserWhereInput {
   // Every filter is an AND term; a multi-value filter is an OR within its own
   // term. Collected in a list rather than merged into one object because two
@@ -214,7 +217,9 @@ export function buildUserListWhere(
   // shares this builder, it is excluded there too.
   and.push({ ...NOT_ANONYMIZED_USER });
 
-  const searchTerm = buildSearchTerm(query.search);
+  const searchTerm: Prisma.UserWhereInput | null = override
+    ? { [override.field]: { equals: override.value, mode: 'insensitive' } }
+    : buildSearchTerm(query.search);
   if (searchTerm !== null) and.push(searchTerm);
 
   // ── Subscription filters ────────────────────────────────────────────

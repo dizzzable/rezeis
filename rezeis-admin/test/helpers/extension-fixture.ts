@@ -23,3 +23,15 @@ export function noticeArchive(
     'ui.json': Buffer.from(JSON.stringify(ui)),
   }, { level: 0, mtime: new Date(2000, 0, 1) }));
 }
+
+export function runtimeArchive(
+  exampleName: 'search-fix' | 'signal-station',
+  id: string,
+  change: { manifest?: object; ui?: object } = {},
+): Buffer {
+  const file = (name: string) => JSON.parse(readFileSync(join(example, '../', exampleName, name), 'utf8'));
+  return Buffer.from(zipSync({
+    'manifest.json': Buffer.from(JSON.stringify({ ...file('manifest.json'), id, ...change.manifest })),
+    'ui.json': Buffer.from(JSON.stringify({ ...file('ui.json'), ...change.ui })),
+  }, { level: 0, mtime: new Date(2000, 0, 1) }));
+}

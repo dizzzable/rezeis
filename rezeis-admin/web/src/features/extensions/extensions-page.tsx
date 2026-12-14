@@ -19,6 +19,7 @@ import { useLabels } from './use-extensions'
 function status(row: Summary) {
   if (!row.name) return 'broken'
   if (row.removed) return 'removed'
+  if (row.incompatible) return 'incompatible'
   if (row.waiting ?? row.slots.includes('cabinet.profile')) return 'waiting'
   if (row.enabled) return 'enabled'
   return 'disabled'
@@ -40,7 +41,7 @@ function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void 
         </div>
         <select className="h-10 rounded-md border bg-background px-3 text-sm" aria-label={text('filter')}
           value={filter} onChange={e => setFilter(e.target.value)}>
-          {(['all', 'enabled', 'disabled', 'waiting', 'removed', 'broken'] as const).map(key =>
+          {(['all', 'enabled', 'disabled', 'waiting', 'incompatible', 'removed', 'broken'] as const).map(key =>
             <option key={key} value={key}>{text(key)}</option>)}
         </select>
       </div>
@@ -58,10 +59,11 @@ function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void 
                 <code className="mt-1 block text-xs text-muted-foreground">{row.extensionId}</code>
               </span>
             </span>
-            <span className="text-muted-foreground">{!row.slots.length ? '—' :
+            <span className="text-muted-foreground">{row.kind === 'hotfix' ? text('hotfix') :
+              row.kind === 'module' ? text('module') : !row.slots.length ? '—' :
               text(row.slots.length === 2 ? 'both' : row.slots.includes('cabinet.profile') ? 'profile' : 'dashboard')}</span>
             <span className="inline-flex w-fit items-center gap-2 rounded-md bg-muted px-2 py-1 text-xs">
-              <span className={row.enabled ? 'size-2 rounded-full bg-primary' : 'size-2 rounded-full border border-muted-foreground'} />
+              <span className={row.enabled && !row.incompatible && !row.waiting ? 'size-2 rounded-full bg-primary' : 'size-2 rounded-full border border-muted-foreground'} />
               {text(status(row))}
             </span>
             <code className="text-xs">{row.currentVersion}</code>
@@ -92,7 +94,7 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
       </div>
       {expanded && <>
         <p className="text-sm">{text('limits')}</p>
-        <pre className="overflow-auto rounded-lg border bg-background p-4 text-xs">{`cd extension-kit\nnpm ci --ignore-scripts\nnode src/cli.mjs build examples/operator-notes`}</pre>
+        <pre className="overflow-auto rounded-lg border bg-background p-4 text-xs">{`cd extension-kit\nnpm ci --ignore-scripts\nnode src/cli.mjs build examples/operator-notes\nnode src/cli.mjs simulate examples/signal-station 1,0,1\nnode src/cli.mjs simulate examples/search-fix https://t.me/Example/`}</pre>
         <p className="rounded-lg bg-muted/50 p-4 text-sm">{text('brief')}</p>
       </>}
     </section>

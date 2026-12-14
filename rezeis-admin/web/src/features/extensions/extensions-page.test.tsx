@@ -86,6 +86,47 @@ describe('Extensions pilot', () => {
     }])
   })
 
+  it('shows search rules, asks for consent and blocks activation on a different panel version', async () => {
+    const hotfix = { target: 'users.search', panelVersion: '0.9.7.86',
+      rules: [{ prefix: 't.me/', field: 'username', stripTrailingSlash: true }] }
+    const current = { ...pkg, manifest: { ...manifest, permissions: ['fix.users.search'] },
+      ui: { component: 'hotfix', slots: [], hotfix }, panelVersion: hotfix.panelVersion }
+    const get = vi.spyOn(api, 'get').mockResolvedValue({ data: { ...row, current } })
+    const mounted = renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
+    expect(await screen.findByText('t.me/Example/')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Grant and enable' }))
+    const modal = within(screen.getByRole('dialog'))
+    expect(modal.getByRole('button', { name: 'Grant and enable' })).toBeDisabled()
+    fireEvent.click(modal.getByRole('checkbox'))
+    expect(modal.getByRole('button', { name: 'Grant and enable' })).toBeEnabled()
+    mounted.unmount()
+    get.mockResolvedValue({ data: { ...row, current: { ...current, panelVersion: '0.9.7.87' } } })
+    renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Fix inactive')
+    expect(screen.getByRole('button', { name: 'Grant and enable' })).toBeDisabled()
+  })
+
+  it('reviews all module choices and validates the operator threshold before saving', async () => {
+    const current = { ...pkg, manifest: { ...manifest, permissions: ['ui.cabinet.profile', 'run.cabinet.flow'] },
+      ui: { component: 'flow', slots: ['cabinet.profile'], flow: [
+        { text: name, choices: [{ label: message, next: 1, score: 1 }, { label: name, next: 1, score: 0 }] },
+      ] } }
+    vi.spyOn(api, 'get').mockResolvedValue({ data: { ...row, current, effectiveSettings: { ...effectiveSettings, passPercent: 75 } } })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { id, generation: 2 } })
+    renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
+    const threshold = await screen.findByRole('spinbutton')
+    expect(screen.getAllByText(/\+1 → Result/)).toHaveLength(2)
+    fireEvent.change(threshold, { target: { value: '101' } })
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled()
+    fireEvent.change(threshold, { target: { value: '55' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith(
+      '/admin/extensions/installations/' + id + '/commands',
+      expect.objectContaining({ action: 'configure', settings: { ...effectiveSettings, passPercent: 55 } }),
+    ))
+  })
+
   it('shows the exact navigation grants and previews inert host labels in package order', async () => {
     const actions = ['plans', 'quests', 'exchange']
     const permissions = ['ui.cabinet.profile', ...actions.map(action => 'open.' + action)]

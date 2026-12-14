@@ -8,6 +8,7 @@ import { InternalExtensionsController } from './internal-extensions.controller';
 @Module({
   imports: [AuthModule],
   controllers: [AdminExtensionsController, InternalExtensionsController],
+  exports: [ExtensionRegistryService],
   providers: [ExtensionPreviewGuard, ExtensionRegistryService],
 })
 export class ExtensionsModule {}

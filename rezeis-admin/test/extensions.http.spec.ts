@@ -19,7 +19,27 @@ import { inspectPackage, MAX_RZX_BYTES } from '../src/modules/extensions/extensi
 import { ExtensionRegistryService } from '../src/modules/extensions/extension-registry.service';
 import { RbacService } from '../src/modules/rbac/services/rbac.service';
 import { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-registry.service';
-import { noticeArchive } from './helpers/extension-fixture';
+import { noticeArchive, runtimeArchive } from './helpers/extension-fixture';
+
+it('rejects ambiguous targets, executable fields, mixed package types and invalid flow edges', () => {
+  const id = 'org.example.runtime';
+  const { hotfix } = inspectPackage(runtimeArchive('search-fix', id)).ui;
+  const { flow } = inspectPackage(runtimeArchive('signal-station', id)).ui;
+  assert.ok(hotfix && flow);
+  for (const change of [{ panelVersion: '*' }, { target: 'other' }, { script: 'custom' }, { rules: [] },
+    { rules: [hotfix.rules[0], hotfix.rules[0]] }, { rules: [{ ...hotfix.rules[0], prefix: '' }] }]) {
+    assert.throws(() => inspectPackage(runtimeArchive('search-fix', id, { ui: { hotfix: { ...hotfix, ...change } } })));
+  }
+  for (const change of [{ ui: { flow } }, { ui: { slots: ['admin.dashboard'] } },
+    { manifest: { permissions: [] } }, { manifest: { type: 'declarative' } }]) {
+    assert.throws(() => inspectPackage(runtimeArchive('search-fix', id, change)));
+  }
+  for (const next of [0, 2, 5]) {
+    const bad = structuredClone(flow);
+    bad[0].choices[0].next = next;
+    assert.throws(() => inspectPackage(runtimeArchive('signal-station', id, { ui: { flow: bad } })));
+  }
+});
 
 it('accepts only unique built-in actions with matching profile permissions', () => {
   const grant = ['ui.cabinet.profile', 'open.plans'];

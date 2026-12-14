@@ -1,19 +1,61 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Rezeis notice / Информационная карточка",
+  "title": "Rezeis extension / Расширение Rezeis",
   "type": "object",
   "additionalProperties": false,
   "required": ["component", "slots", "defaults"],
   "properties": {
-    "component": {"const": "notice"},
+    "component": {"enum": ["notice", "flow", "hotfix"]},
     "slots": {
       "type": "array",
-      "minItems": 1,
       "maxItems": 2,
       "uniqueItems": true,
       "items": {"enum": ["admin.dashboard", "cabinet.profile"]}
     },
     "defaults": {"$ref": "#/definitions/settings"},
+    "hotfix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "panelVersion", "rules"],
+      "properties": {
+        "target": {"const": "users.search"},
+        "panelVersion": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,5})([.](0|[1-9][0-9]{0,5})){3}$"},
+        "rules": {
+          "type": "array", "minItems": 1, "maxItems": 8,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["prefix", "field", "stripTrailingSlash"],
+            "properties": {
+              "prefix": {"type": "string", "maxLength": 64, "pattern": "^(?:[@#]|[A-Za-z0-9._:/-]+[:/])$"},
+              "field": {"enum": ["username", "referralCode", "id"]},
+              "stripTrailingSlash": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    },
+    "flow": {
+      "type": "array", "minItems": 1, "maxItems": 12,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["text", "choices"],
+        "properties": {
+          "text": {"$ref": "#/definitions/goalMessage"},
+          "choices": {
+            "type": "array", "minItems": 2, "maxItems": 4,
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["label", "score", "next"],
+              "properties": {
+                "label": {"$ref": "#/definitions/label"},
+                "score": {"type": "integer", "minimum": 0, "maximum": 1},
+                "next": {"type": "integer", "minimum": 1, "maximum": 12}
+              }
+            }
+          }
+        }
+      }
+    },
     "actions": {
       "type": "array",
       "minItems": 1,
@@ -91,7 +133,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["tone", "message"],
-      "properties": {"tone": {"enum": ["info", "success", "warning"]}, "message": {"$ref": "#/definitions/body"}}
+      "properties": {"passPercent": {"type": "integer", "minimum": 1, "maximum": 100}, "tone": {"enum": ["info", "success", "warning"]}, "message": {"$ref": "#/definitions/body"}}
     },
     "goalMessage": {
       "type": "object",

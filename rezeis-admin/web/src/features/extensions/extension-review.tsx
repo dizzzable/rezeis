@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { ArrowRight, CircleCheck, Coins, LayoutDashboard, Smartphone, TriangleAlert, Upload } from 'lucide-react'
+import { ArrowRight, CircleCheck, Coins, Gamepad2, LayoutDashboard, Search, Smartphone, TriangleAlert, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { extensionsApi, type Detail, type Review, type Settings } from './extensions-api'
@@ -10,6 +10,8 @@ const permissionLabels = {
   'ui.admin.dashboard': 'dashboard',
   'ui.cabinet.profile': 'profile',
   'display.self.points': 'personalPoints',
+  'fix.users.search': 'fixSearch',
+  'run.cabinet.flow': 'module',
   'open.quests': 'quests',
   'open.plans': 'plans',
   'open.exchange': 'exchange',
@@ -19,6 +21,43 @@ export function Messages({ pkg, settings, previous }: {
   pkg: Detail['current']; settings: Settings; previous?: Review['previousAudience']
 }) {
   const { text, translated } = useLabels()
+  const { hotfix, flow } = pkg.ui
+  if (hotfix) return (
+    <section className="space-y-3 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
+      <h3 className="font-semibold">{text('hotfix')} · {text('fixSearch')}</h3>
+      <p>{text('requiredPanel')} <b>{hotfix.panelVersion}</b> · {text('runningPanel')} <b>{pkg.panelVersion}</b></p>
+      {hotfix.panelVersion !== pkg.panelVersion && <p role="alert">{text('incompatible')}</p>}
+      <p lang="ru">{settings.message.ru}</p>
+      <p lang="en">{settings.message.en}</p>
+      <p className="text-xs text-muted-foreground">{text('fixRules')}</p>
+      {hotfix.rules.map(rule => (
+        <div key={rule.prefix} className="rounded-md bg-muted p-2">
+          <code dir="ltr">{rule.prefix}Example{rule.stripTrailingSlash ? '/' : ''}</code>
+          <span> → {text(rule.field)} </span><code>Example</code>
+          {rule.stripTrailingSlash && <p className="text-xs">{text('optionalSlash')}</p>}
+        </div>
+      ))}
+    </section>
+  )
+  if (flow) return (
+    <section className="space-y-3 text-sm [overflow-wrap:anywhere]">
+      <h3 className="font-medium">{text('module')} · {text('passMark')} {settings.passPercent}%</h3>
+      {(['ru', 'en'] as const).map(language => (
+        <details key={language} className="rounded-lg border p-3">
+          <summary className="cursor-pointer font-medium">{text(language)} · {text('steps')} {flow.length}</summary>
+          <p className="py-2" lang={language}>{settings.message[language]}</p>
+          {flow.map((step, index) => (
+            <div key={index} className="space-y-1 border-t py-2">
+              <p lang={language} className="font-medium">{index + 1}. {step.text[language]}</p>
+              {step.choices.map((choice, i) => <p key={i} className="text-muted-foreground">
+                <bdi lang={language}>{choice.label[language]}</bdi> · +{choice.score} → {choice.next === flow.length ? text('finish') : choice.next + 1}
+              </p>)}
+            </div>
+          ))}
+        </details>
+      ))}
+    </section>
+  )
   const content = previous ?? pkg.ui
   const { blocks, page } = content
   const actions = previous ? undefined : pkg.ui.actions
@@ -66,6 +105,7 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
       <h3 className="font-semibold">{text('permissions')}</h3>
       {pkg.manifest.permissions.map(grant => {
         const Icon = grant.startsWith('open.') ? ArrowRight : grant === 'display.self.points' ? Coins
+          : grant === 'fix.users.search' ? Search : grant === 'run.cabinet.flow' ? Gamepad2
           : grant === 'ui.admin.dashboard' ? LayoutDashboard : Smartphone
         return (
           <div key={grant} className="flex items-center gap-3">
@@ -75,7 +115,7 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
         )
       })}
       {pkg.ui.actions && <p className="text-xs text-muted-foreground">{text('actionScope')}</p>}
-      <p className="text-xs text-muted-foreground">{text(pkg.ui.pointsGoal ? 'pointsScope' : 'restricted')}</p>
+      <p className="text-xs text-muted-foreground">{text(pkg.ui.hotfix ? 'fixScope' : pkg.ui.flow ? 'flowScope' : pkg.ui.pointsGoal ? 'pointsScope' : 'restricted')}</p>
     </section>
   )
 }
@@ -95,7 +135,7 @@ function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
       </div>
       <Permissions pkg={pkg} />
       <div className="space-y-2 border-t pt-3 text-sm">
-        {pkg.unsupported.length ? <p className="font-semibold">{text('unsupported')}</p>
+        {pkg.ui.hotfix ? null : pkg.unsupported.length ? <p className="font-semibold">{text('unsupported')}</p>
           : <p className="flex items-center gap-2"><CircleCheck className="size-4" />{text('ready')}</p>}
         <p className="break-all font-mono text-xs text-muted-foreground">SHA-256 <span className="block">{pkg.sha256}</span></p>
       </div>
@@ -105,7 +145,7 @@ function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
       </>}
       {pkg.ui.slots.includes('cabinet.profile') && <p className="text-sm font-semibold">{text('publishHint')}</p>}
       <Messages pkg={pkg} settings={pkg.effectiveSettings} />
-      {pkg.operation === 'update' && <p className="text-sm">{text(pkg.previousAudience?.enabled ? 'disableFirst' : 'updating')}</p>}
+      {pkg.operation === 'update' && <p className="text-sm">{text(pkg.ui.hotfix ? 'fixUpdate' : pkg.previousAudience?.enabled ? 'disableFirst' : 'updating')}</p>}
     </>
   )
 }

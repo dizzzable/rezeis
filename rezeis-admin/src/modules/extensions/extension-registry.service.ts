@@ -14,6 +14,8 @@ import { z } from 'zod';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CurrentAdminInterface } from '../auth/interfaces/current-admin.interface';
+import { runFlow, searchOverride } from './extension-runtime';
+import { PANEL_VERSION } from '../reiwa-peers/panel-capabilities';
 import { CABINET_CAPABILITY } from '../reiwa-peers/cabinet-capabilities';
 import { ReiwaPeerRegistry } from '../reiwa-peers/reiwa-peer-registry.service';
 import { NOT_ANONYMIZED_USER } from '../users/utils/anonymized-user.util';
@@ -26,6 +28,10 @@ const subscriber = z.union([
   z.strictObject({ userId: z.string().min(1).max(96) }),
   z.strictObject({ telegramId: z.string().regex(/^[1-9]\d{0,17}$/) }),
 ]);
+
+const flowRequest = z.strictObject({
+  id: z.uuid(), revision: z.int().positive(), path: z.array(z.int().min(0).max(3)).max(12),
+});
 
 const REVIEW_MS = 10 * 60 * 1000;
 const commandBase = {
@@ -67,11 +73,12 @@ function checked(pkg: ExtensionPackage | null): NoticePackage {
   return parsed;
 }
 
-type ProfileSupport = { cards: boolean; points: boolean; actions: boolean };
+type ProfileSupport = { cards: boolean; points: boolean; actions: boolean; flows: boolean };
 
 function supported(ui: NoticePackage['ui'], support: ProfileSupport): boolean {
   return !ui.slots.includes('cabinet.profile') ||
-    (support.cards && (!ui.pointsGoal || support.points) && (!ui.actions || support.actions));
+    (support.cards && (!ui.pointsGoal || support.points) && (!ui.actions || support.actions) &&
+      (!ui.flow || support.flows));
 }
 
 function checkGrants(pkg: NoticePackage, grants: string[]): void {
@@ -93,6 +100,7 @@ export class ExtensionRegistryService {
     return {
       cards,
       points: cards && status.view.can(CABINET_CAPABILITY.extensionPoints),
+      flows: cards && status.view.can(CABINET_CAPABILITY.extensionFlows),
       actions: cards && status.view.can(CABINET_CAPABILITY.extensionActions),
     };
   }
@@ -100,11 +108,12 @@ export class ExtensionRegistryService {
   private async compatibility(pkg: NoticePackage) {
     const waiting = pkg.ui.slots.includes('cabinet.profile') &&
       !supported(pkg.ui, await this.profileSupport());
-    return { ...pkg, unsupported: waiting ? ['cabinet.profile'] : [] };
+    return { ...pkg, ...(pkg.ui.hotfix && { panelVersion: PANEL_VERSION }), unsupported: waiting ? ['cabinet.profile'] : [] };
   }
 
   private async authorize(pkg: NoticePackage, grants: string[]) {
     checkGrants(pkg, grants);
+    if (pkg.ui.hotfix && pkg.ui.hotfix.panelVersion !== PANEL_VERSION) conflict('EXTENSION_PANEL_VERSION');
     if ((await this.compatibility(pkg)).unsupported.length) conflict('EXTENSION_UNSUPPORTED');
   }
 
@@ -154,7 +163,10 @@ export class ExtensionRegistryService {
       try {
         const { manifest, ui } = checked(byId.get(row.id) ?? null);
         if (manifest.id !== row.extensionId || manifest.publisher !== row.publisher) conflict();
-        return { ...row, name: manifest.name, slots: ui.slots, waiting: !supported(ui, ready) };
+        return {
+          ...row, name: manifest.name, slots: ui.slots, waiting: !supported(ui, ready),
+          kind: manifest.type, incompatible: !!ui.hotfix && ui.hotfix.panelVersion !== PANEL_VERSION,
+        };
       } catch (error) {
         if (!(error instanceof HttpException)) throw error;
         return { ...row, name: null, slots: [] };
@@ -185,6 +197,31 @@ export class ExtensionRegistryService {
     return { ...row, current: await this.compatibility(current), effectiveSettings: row.settings ?? current.ui.defaults };
   }
 
+  // Match a single revision for this exact running panel. Never cache overrides across requests.
+  private async activeSearchFixes(db: Registry) {
+    const rows = await db.extensionInstallation.findMany({
+      where: { enabled: true, removed: false, grants: { has: 'fix.users.search' } },
+    });
+    const fixes = [];
+    for (const row of rows) {
+      const current = await this.current(db, row);
+      checkGrants(current, row.grants);
+      if (current.ui.hotfix?.panelVersion === PANEL_VERSION) fixes.push(current.ui.hotfix);
+    }
+    return fixes;
+  }
+
+  public async userSearch(input?: string) {
+    if (!input?.trim() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return null;
+    try {
+      const fixes = await this.activeSearchFixes(this.db);
+      return fixes.length === 1 ? searchOverride(fixes[0], input) : null;
+    } catch {
+      // A damaged or unreadable installation must leave the native search usable.
+      return null;
+    }
+  }
+
   public dashboard() {
     return this.cards('ui.admin.dashboard');
   }
@@ -198,8 +235,23 @@ export class ExtensionRegistryService {
     return this.cards('ui.cabinet.profile', {
       cards: true,
       points: support.points && caller.capabilities.includes(CABINET_CAPABILITY.extensionPoints),
+      flows: support.flows && caller.capabilities.includes(CABINET_CAPABILITY.extensionFlows),
       actions: support.actions && caller.capabilities.includes(CABINET_CAPABILITY.extensionActions),
     });
+  }
+
+  public async flow(headers: HeaderBag, body: unknown) {
+    const { id, revision, path } = validate(flowRequest, body, 'flow');
+    const card = (await this.profile(headers)).find(item => item.id === id && item.revision === revision);
+    if (!card || card.component !== 'flow') return null;
+    const row = await this.db.extensionInstallation.findFirst({
+      where: { id, enabled: true, removed: false, generation: revision },
+    });
+    if (!row) return null;
+    const pkg = await this.current(this.db, row);
+    checkGrants(pkg, row.grants);
+    if (!pkg.ui.flow || !card.passPercent) return null;
+    return runFlow(pkg.ui.flow, card.passPercent, path);
   }
 
   // This response is private. Recheck active grants independently of the shared card request.
@@ -232,7 +284,9 @@ export class ExtensionRegistryService {
         checkGrants(pkg, row.grants);
         if (support && !supported(pkg.ui, support)) continue;
         const settings = validate(noticeSettings, row.settings ?? pkg.ui.defaults, 'settings');
+        if (pkg.ui.hotfix) continue;
         cards.push({
+          ...(pkg.ui.flow && { revision: row.generation }),
           id: row.id, component: pkg.ui.component, title: pkg.manifest.name, ...settings,
           ...(pkg.ui.actions && { actions: pkg.ui.actions }),
           ...(pkg.ui.pointsGoal && { pointsGoal: pkg.ui.pointsGoal }),
@@ -268,6 +322,9 @@ export class ExtensionRegistryService {
         return { action: 'install', row: created, digest: pkg.sha256 };
       }
       if (row.publisher !== publisher) conflict();
+      const installed = await this.current(tx, row);
+      if (installed.manifest.type !== pkg.manifest.type) conflict('EXTENSION_KIND');
+      if (pkg.ui.hotfix && row.enabled) conflict('EXTENSION_DISABLE_FIRST');
       const existing = await tx.extensionPackage.findUnique({
         where: { installationId_version: { installationId: row.id, version } },
       });
@@ -302,15 +359,19 @@ export class ExtensionRegistryService {
       const data: Prisma.ExtensionInstallationUpdateInput = { generation: { increment: 1 } };
       let digest: string | undefined;
       switch (cmd.action) {
-        case 'configure':
+        case 'configure': {
           if (row.enabled) conflict();
+          const pkg = await this.current(tx, row);
+          if (pkg.ui.hotfix || !!pkg.ui.flow !== (cmd.settings.passPercent !== undefined)) conflict();
           data.settings = cmd.settings;
           break;
+        }
         case 'activate': {
           if (row.enabled) conflict();
           const pkg = await this.current(tx, row);
           if (pkg.sha256 !== cmd.sha256) conflict();
           await this.authorize(pkg, cmd.grants);
+          if (pkg.ui.hotfix && (await this.activeSearchFixes(tx)).length) conflict('EXTENSION_FIX_OCCUPIED');
           for (const grant of cmd.grants) {
             if (!grant.startsWith('ui.')) continue;
             if (await tx.extensionInstallation.count({ where: { enabled: true, grants: { has: grant } } }) >= 4) {
@@ -325,7 +386,7 @@ export class ExtensionRegistryService {
         case 'rollback': {
           if (!row.previousVersion) conflict();
           // Do not publish a previous profile text that the operator has not seen.
-          if (row.enabled && row.grants.includes('ui.cabinet.profile')) conflict();
+          if (row.enabled && (row.grants.includes('ui.cabinet.profile') || row.grants.includes('fix.users.search'))) conflict();
           const pkg = await this.current(tx, row, row.previousVersion);
           if (row.enabled) await this.authorize(pkg, row.grants);
           digest = pkg.sha256;

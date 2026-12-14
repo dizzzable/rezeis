@@ -37,6 +37,63 @@ function generate(change) {
   return build(tmp.path);
 }
 
+function runtimeExample(folder) {
+  const dir = fileURLToPath(new URL('../examples/' + folder + '/', import.meta.url));
+  const bytes = build(dir);
+  const { manifest, ui } = inspect(bytes);
+  const policy = { grants: manifest.permissions, supported: ui.slots, panelVersion: ui.hotfix?.panelVersion };
+  const change = mutate => generate((m, u) => {
+    Object.assign(m, structuredClone(manifest));
+    Object.assign(u, structuredClone(ui));
+    mutate(m, u);
+  });
+  return { dir, policy, change, demo: new Preview(bytes), ui };
+}
+
+test('a search fix requires an exact version and grant and falls back on unmatched input', () => {
+  const { dir, policy, demo, change, ui } = runtimeExample('search-fix');
+  const other = { ...policy, panelVersion: '0.9.7.87' };
+  assert.throws(() => demo.enable(other), issue('PANEL_VERSION'));
+  assert.throws(() => demo.enable({ ...policy, grants: [] }), issue('DENIED'));
+  demo.enable(policy);
+  const expected = { field: 'username', value: 'Example' };
+  assert.deepEqual(demo.simulate(' t.me/Example/ ', policy), expected);
+  for (const raw of ['ordinary', 't.me/', 't.me/one/two', 'https://t.me/Example?q']) {
+    assert.equal(demo.simulate(raw, policy), null);
+  }
+  assert.equal(demo.simulate('t.me/Example', other), null);
+  assert.throws(() => demo.configure(ui.defaults), issue('SETTINGS'));
+  assert.throws(() => demo.update(change(m => { m.version = '1.0.1'; }), policy), issue('DISABLE'));
+  assert.throws(() => change((_, u) => { u.hotfix.rules[1].prefix = u.hotfix.rules[0].prefix; }), issue('DUPLICATE'));
+  assert.throws(() => change(m => { m.type = 'declarative'; }), issue('KIND'));
+  demo.disable();
+  assert.equal(demo.simulate('t.me/Example', policy), null);
+  assert.deepEqual(command('preview', dir).simulation.examples[0].result, expected);
+  assert.deepEqual(command('simulate', dir, 'https://t.me/Example').simulation, expected);
+});
+
+test('a module replays forward paths, validates reachability and uses the configured pass mark', () => {
+  const { dir, policy, demo, change } = runtimeExample('signal-station');
+  assert.throws(() => demo.enable({ ...policy, grants: ['ui.cabinet.profile'] }), issue('DENIED'));
+  demo.enable(policy);
+  assert.match(demo.simulate([1], policy).text.en, /rover/);
+  assert.match(demo.simulate([0], policy).text.en, /detour/);
+  assert.equal(demo.simulate([0, 0, 1], policy).passed, false);
+  demo.configure({ ...operator, passPercent: 60 });
+  assert.equal(demo.simulate([0, 0, 1], policy).passed, true);
+  assert.equal(demo.simulate([1, 0, 1, 0], policy), null);
+  assert.equal(demo.simulate([3], policy), null);
+  assert.throws(() => change((_, u) => { u.flow[1].choices[0].next = 1; }), issue('FLOW'));
+  assert.throws(() => change((_, u) => { u.flow[0].choices[0].next = 2; }), issue('FLOW'));
+  assert.throws(() => change(m => { m.permissions.pop(); }), issue('GRANTS'));
+  assert.equal(command('preview', dir).simulation.ru[0].steps.length, 4);
+  assert.equal(command('simulate', dir, 'start').simulation.done, false);
+  assert.equal(command('simulate', dir, '1,,0').error.code, 'INPUT');
+  assert.deepEqual(command('simulate', dir, '1,0,1').simulation, { done: true, score: 3, total: 3, passed: true });
+  demo.disable();
+  assert.equal(demo.simulate([], policy), null);
+});
+
 test('CLI creates an independent project, builds only the two entries and never replaces another build', () => {
   using tmp = mkdtempDisposableSync(join(tmpdir(), 'rzx-cli-'));
   const project = join(tmp.path, 'new project');

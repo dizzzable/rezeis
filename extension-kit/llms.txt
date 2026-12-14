@@ -11,7 +11,9 @@
 ## Contracts / Контракты
 
 - [Manifest](schemas/manifest.schema.json)
-- [Notice UI and settings](schemas/ui.schema.json)
+- [UI, hotfix, flow and settings](schemas/ui.schema.json)
+- [Temporary search fix / Временное исправление поиска](examples/search-fix/ui.json)
+- [Game module / Игровая вкладка](examples/signal-station/ui.json)
 - [Example manifest](examples/service-status/manifest.json)
 - [Example UI](examples/service-status/ui.json)
 - [Card blocks / Блоки карточки](examples/loyalty-demo/ui.json)

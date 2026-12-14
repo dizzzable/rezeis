@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { AddOnEntitlementsModule } from '../add-on-entitlements/add-on-entitlements.module';
+import { ExtensionsModule } from '../extensions/extensions.module';
 import { AuthModule } from '../auth/auth.module';
 import { PointsModule } from '../points/points.module';
 import { InternalUserModule } from '../internal-user/internal-user.module';
@@ -40,6 +41,7 @@ import { UserDeletionService } from './services/user-deletion.service';
     // back here, so no `forwardRef`.
     AddOnEntitlementsModule,
     AuthModule,
+    ExtensionsModule,
     PointsModule,
     InternalUserModule,
     ImportsModule,

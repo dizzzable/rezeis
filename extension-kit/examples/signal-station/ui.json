@@ -1,0 +1,112 @@
+{
+  "component": "flow",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Верните связь с полярной станцией. Решите три задачи по пути к маяку.",
+      "en": "Restore the polar station link. Solve three puzzles on your way to the beacon."
+    },
+    "passPercent": 75
+  },
+  "flow": [
+    {
+      "text": {
+        "ru": "Маяк передаёт импульсы группами по 2, 4, 8. Сколько будет в следующей группе, если число удваивается?",
+        "en": "The beacon sends 2, 4, then 8 pulses. How many come next if the count doubles?"
+      },
+      "choices": [
+        {
+          "label": {
+            "ru": "12 импульсов",
+            "en": "12 pulses"
+          },
+          "next": 1,
+          "score": 0
+        },
+        {
+          "label": {
+            "ru": "16 импульсов",
+            "en": "16 pulses"
+          },
+          "next": 2,
+          "score": 1
+        }
+      ]
+    },
+    {
+      "text": {
+        "ru": "Вы на запасном маршруте. На карте 1 см равен 3 км. Сколько километров до станции, если на карте 4 см?",
+        "en": "You took the detour. The map uses 1 cm for 3 km. How far is a 4 cm journey?"
+      },
+      "choices": [
+        {
+          "label": {
+            "ru": "12 км",
+            "en": "12 km"
+          },
+          "next": 3,
+          "score": 1
+        },
+        {
+          "label": {
+            "ru": "7 км",
+            "en": "7 km"
+          },
+          "next": 3,
+          "score": 0
+        }
+      ]
+    },
+    {
+      "text": {
+        "ru": "Сигнал принят. Ровер проходит 6 км за час. Сколько времени займут 9 км с той же скоростью?",
+        "en": "Signal received. Your rover travels 6 km per hour. How long will 9 km take at that speed?"
+      },
+      "choices": [
+        {
+          "label": {
+            "ru": "90 минут",
+            "en": "90 minutes"
+          },
+          "next": 3,
+          "score": 1
+        },
+        {
+          "label": {
+            "ru": "120 минут",
+            "en": "120 minutes"
+          },
+          "next": 3,
+          "score": 0
+        }
+      ]
+    },
+    {
+      "text": {
+        "ru": "Вы у маяка. На часах 23:45. Сеанс связи начнётся через 35 минут. Введите время начала.",
+        "en": "You reached the beacon at 23:45. The link opens in 35 minutes. Choose the start time."
+      },
+      "choices": [
+        {
+          "label": {
+            "ru": "00:10",
+            "en": "00:10"
+          },
+          "next": 4,
+          "score": 0
+        },
+        {
+          "label": {
+            "ru": "00:20",
+            "en": "00:20"
+          },
+          "next": 4,
+          "score": 1
+        }
+      ]
+    }
+  ]
+}

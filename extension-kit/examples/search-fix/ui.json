@@ -1,0 +1,27 @@
+{
+  "component": "hotfix",
+  "slots": [],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "В списке пользователей и экспорте CSV искать точное имя из ссылки на профиль Telegram.",
+      "en": "Find an exact username from a Telegram profile link in the user list and CSV export."
+    }
+  },
+  "hotfix": {
+    "target": "users.search",
+    "panelVersion": "0.9.7.86",
+    "rules": [
+      {
+        "prefix": "https://t.me/",
+        "field": "username",
+        "stripTrailingSlash": true
+      },
+      {
+        "prefix": "t.me/",
+        "field": "username",
+        "stripTrailingSlash": true
+      }
+    ]
+  }
+}

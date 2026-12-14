@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Get,
   Header,
+  Optional,
   Query,
   Req,
   Res,
@@ -17,6 +18,7 @@ import { CurrentAdmin } from '../../auth/decorators/current-admin.decorator';
 import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
 import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.interface';
 import { extractRequestMetadata } from '../../auth/utils/request-metadata.util';
+import { ExtensionRegistryService } from '../../extensions/extension-registry.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { RequirePermission } from '../../rbac/decorators/require-permission.decorator';
 import { RbacGuard } from '../../rbac/guards/rbac.guard';
@@ -64,6 +66,7 @@ export class AdminUsersController {
     private readonly userExportService: UserExportService,
     private readonly rbacService: RbacService,
     private readonly prismaService: PrismaService,
+    @Optional() private readonly extensions?: ExtensionRegistryService,
   ) {}
 
   /**
@@ -85,7 +88,7 @@ export class AdminUsersController {
   public async listUsers(
     @Query() query: AdminUserListQueryDto,
   ): Promise<AdminUserListResultInterface> {
-    return this.adminUsersService.listUsers(query);
+    return this.adminUsersService.listUsers(query, await this.extensions?.userSearch(query.search));
   }
 
   /**
@@ -186,7 +189,7 @@ export class AdminUsersController {
 
     const limit = clampUserExportLimit(query.rowLimit);
     const result = await this.userExportService.exportCsv({
-      where: buildUserListWhere(query),
+      where: buildUserListWhere(query, new Date(), await this.extensions?.userSearch(query.search)),
       columns,
       limit,
     });

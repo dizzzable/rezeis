@@ -13,14 +13,17 @@ export function ExtensionSettings({ row, back, upload, reload }: {
 }) {
   const { text, locale } = useLabels()
   const [draft, setDraft] = useState(row.effectiveSettings)
-  const [pointsConsent, setPointsConsent] = useState(false)
+  const [consent, setConsent] = useState(false)
   const [action, setAction] = useState<Action>()
   const save = useWrite(() => { if (action === 'uninstall') back() })
   const { current: pkg, enabled, removed, effectiveSettings } = row
-  const publicNotice = enabled && pkg.ui.slots.includes('cabinet.profile')
-  const dirty = draft.tone !== effectiveSettings.tone || draft.message.ru !== effectiveSettings.message.ru ||
+  const fix = pkg.ui.hotfix
+  const incompatible = !!fix && fix.panelVersion !== pkg.panelVersion
+  const publicNotice = enabled && (!!fix || pkg.ui.slots.includes('cabinet.profile'))
+  const dirty = draft.passPercent !== effectiveSettings.passPercent || draft.tone !== effectiveSettings.tone || draft.message.ru !== effectiveSettings.message.ru ||
     draft.message.en !== effectiveSettings.message.en
-  const valid = Object.values(draft.message).every(s => s.trim() && Array.from(s).length <= 400)
+  const valid = (!pkg.ui.flow || (!!draft.passPercent && draft.passPercent >= 1 && draft.passPercent <= 100 && Number.isInteger(draft.passPercent))) &&
+    Object.values(draft.message).every(s => s.trim() && Array.from(s).length <= 400)
   const busy = save.isPending
   const failure = save.error && (
     <div role="alert" className="space-y-2 text-sm text-destructive">
@@ -43,7 +46,7 @@ export function ExtensionSettings({ row, back, upload, reload }: {
           <code className="text-xs text-muted-foreground">{row.extensionId} / {row.currentVersion}</code>
         </div>
         <span className="rounded-md border bg-muted/50 px-3 py-1 text-sm">
-          {text(removed ? 'removed' : pkg.unsupported.length ? 'waiting' : enabled ? 'enabled' : 'disabled')}
+          {text(removed ? 'removed' : incompatible ? 'incompatible' : pkg.unsupported.length ? 'waiting' : enabled ? 'enabled' : 'disabled')}
         </span>
       </header>
       {removed ? (
@@ -59,7 +62,12 @@ export function ExtensionSettings({ row, back, upload, reload }: {
           </TabsList>
           <TabsContent value="settings" className="mt-5 space-y-4">
             <div className="grid min-w-0 gap-4 xl:grid-cols-[1.25fr_1fr]">
-              <fieldset disabled={enabled || busy} className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-5">
+              {fix ? <Permissions pkg={pkg} /> : <fieldset disabled={enabled || busy} className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-5">
+                {pkg.ui.flow && <label className="grid gap-2 text-sm">
+                  {text('passPercent')}
+                  <input type="number" min={1} max={100} step={1} className="rounded-md border bg-background p-2"
+                    value={draft.passPercent || ''} onChange={event => setDraft({ ...draft, passPercent: Number(event.target.value) })} />
+                </label>}
                 <fieldset className="space-y-2">
                   <legend className="text-sm font-medium">{text('tone')}</legend>
                   <div className="flex flex-wrap gap-2">
@@ -81,7 +89,7 @@ export function ExtensionSettings({ row, back, upload, reload }: {
                   </div>
                 ))}
                 <Permissions pkg={pkg} />
-              </fieldset>
+              </fieldset>}
               <aside className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-5">
                 <h3 className="font-semibold">{text('preview')}</h3>
                 <Messages pkg={pkg} settings={draft} />
@@ -90,11 +98,11 @@ export function ExtensionSettings({ row, back, upload, reload }: {
             </div>
             {pkg.unsupported.length > 0 && <p className="rounded-lg border p-3 text-sm">{text('unsupported')}</p>}
             <div className="flex flex-wrap items-center justify-end gap-3">
-              <p className="mr-auto max-w-md text-sm text-muted-foreground">{text(enabled ? 'editHint' : 'saveHint')}</p>
-              {!enabled && <Button variant="outline" disabled={busy || !dirty || !valid}
+              <p className="mr-auto max-w-md text-sm text-muted-foreground">{text(fix ? 'fixUpdate' : enabled ? 'editHint' : 'saveHint')}</p>
+              {!fix && !enabled && <Button variant="outline" disabled={busy || !dirty || !valid}
                 onClick={() => save.mutate(extensionsApi.command(row, { action: 'configure', settings: draft }))}>{text('draft')}</Button>}
-              <Button disabled={busy || (!enabled && (dirty || !valid || !!pkg.unsupported.length))}
-                onClick={() => { setPointsConsent(false); setAction(enabled ? 'disable' : 'activate') }}><Power />{text(enabled ? 'disable' : 'activate')}</Button>
+              <Button disabled={busy || (!enabled && (dirty || !valid || incompatible || !!pkg.unsupported.length))}
+                onClick={() => { setConsent(false); setAction(enabled ? 'disable' : 'activate') }}><Power />{text(enabled ? 'disable' : 'activate')}</Button>
             </div>
           </TabsContent>
           <TabsContent value="versions" className="mt-5 space-y-5 rounded-xl border bg-card p-5">
@@ -104,7 +112,7 @@ export function ExtensionSettings({ row, back, upload, reload }: {
             </div>
             {row.previousVersion && <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
               <code>{row.previousVersion}</code>
-              {publicNotice ? <p className="text-sm">{text('rollbackDisabled')}</p>
+              {publicNotice ? <p className="text-sm">{text(fix ? 'fixUpdate' : 'rollbackDisabled')}</p>
                 : <Button variant="outline" disabled={busy || dirty} onClick={() => setAction('rollback')}>{text('rollback')}</Button>}
             </div>}
             {dirty && <p className="text-sm">{text('saveHint')}</p>}
@@ -117,21 +125,21 @@ export function ExtensionSettings({ row, back, upload, reload }: {
         <DialogContent className="max-h-[92dvh] w-[95vw] grid-cols-[minmax(0,1fr)] overflow-y-auto rounded-xl">
           <DialogHeader>
             <DialogTitle>{text(action)} · {action === 'rollback' ? row.previousVersion : row.currentVersion}</DialogTitle>
-            <DialogDescription>{text(action === 'activate' && pkg.ui.slots.includes('cabinet.profile') ? 'publishHint' : `${action}Hint`)}</DialogDescription>
+            <DialogDescription>{text(action === 'activate' && fix ? 'fixScope' : action === 'activate' && pkg.ui.slots.includes('cabinet.profile') ? 'publishHint' : `${action}Hint`)}</DialogDescription>
           </DialogHeader>
           {action === 'activate' && <><Permissions pkg={pkg} /><Messages pkg={pkg} settings={effectiveSettings} /></>}
-          {action === 'activate' && pkg.ui.pointsGoal && (
+          {action === 'activate' && (pkg.ui.pointsGoal || fix) && (
             <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
-              <input type="checkbox" className="mt-1" checked={pointsConsent} disabled={busy}
-                onChange={event => setPointsConsent(event.target.checked)} />
-              {text('allowPoints')}
+              <input type="checkbox" className="mt-1" checked={consent} disabled={busy}
+                onChange={event => setConsent(event.target.checked)} />
+              {text(fix ? 'allowFix' : 'allowPoints')}
             </label>
           )}
           {failure}
           <DialogFooter className="gap-2">
             <Button variant="outline" disabled={busy} onClick={() => { setAction(undefined); save.reset() }}>{text('cancel')}</Button>
             <Button variant={action === 'uninstall' ? 'destructive' : 'default'} disabled={busy || save.isError || (action === 'activate' &&
-              (!!pkg.unsupported.length || (!!pkg.ui.pointsGoal && !pointsConsent)))}
+              (incompatible || !!pkg.unsupported.length || ((!!fix || !!pkg.ui.pointsGoal) && !consent)))}
               onClick={() => confirm(action)}>{text(action)}</Button>
           </DialogFooter>
         </DialogContent>

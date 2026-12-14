@@ -1,6 +1,6 @@
 ---
 name: rezeis-extension-development
-description: Create and check bilingual declarative notice packages for Rezeis Extensions preview. Создание и проверка карточек Rezeis на двух языках.
+description: Create and check bilingual notices, game modules and search fixes for Rezeis Extensions preview. Создание и проверка карточек, игр и исправлений поиска Rezeis на двух языках.
 ---
 
 ## Контракт / Contract
@@ -10,9 +10,15 @@ is sufficient; do not request access to panel sources, production data or tokens
 Читайте `README.md` или `README.en.md`, `schemas/*.schema.json` и пример
 `examples/service-status`. Поля и места показа вне схем не поддерживаются.
 
+For a game copy both JSON files from examples/signal-station instead of creating a notice.
+For a temporary users.search fix use examples/search-fix and confirm the exact panel version.
+Test both matching and unmatched inputs with the simulate command. Use the README for grants.
+Для игры или временного исправления начните с соответствующего примера и проверьте
+обе ветви. Доступны только описанные правила поиска и сценарии без наград.
+
 1. Identify the intended audience. Ask for missing factual content; never invent
    maintenance times, payment promises or working service integrations.
-2. Run `npm ci --ignore-scripts` in the **kit**, not an extension. Use
+2. Run `npm ci --ignore-scripts` in the **kit**, not an extension. For notices use
    `node src/cli.mjs create <new-directory>` once. Edit only the two JSON files
    there. For an existing project preserve ID and publisher and bump the version.
 3. Localize the name and message into Russian and English. Select only the slots

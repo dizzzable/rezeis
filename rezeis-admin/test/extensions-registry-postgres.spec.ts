@@ -12,7 +12,9 @@ import { PrismaService } from '../src/common/prisma/prisma.service';
 import { ExtensionRegistryService } from '../src/modules/extensions/extension-registry.service';
 import { CabinetView } from '../src/modules/reiwa-peers/cabinet-capabilities';
 import type { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-registry.service';
-import { noticeArchive } from './helpers/extension-fixture';
+import { PANEL_VERSION } from '../src/modules/reiwa-peers/panel-capabilities';
+import { buildUserListWhere } from '../src/modules/users/services/admin-users.service';
+import { noticeArchive, runtimeArchive } from './helpers/extension-fixture';
 
 const url = process.env.TEST_DATABASE_URL;
 const run = url ? describe : describe.skip;
@@ -200,6 +202,101 @@ run('extensions registry on PostgreSQL', () => {
       status.view = CabinetView.all();
       await db.user.deleteMany({ where: { id: { in: [a.id, b.id] } } });
     }
+  });
+
+  it('applies only the exact-version search fix and restores core behavior when disabled', async () => {
+    const key = prefix + '-fix';
+    const make = (name: string, panelVersion = PANEL_VERSION) => runtimeArchive('search-fix', name, {
+      ui: { hotfix: { target: 'users.search', panelVersion, rules: [
+        { prefix: 'https://t.me/', field: 'username', stripTrailingSlash: true },
+      ] } },
+    });
+    const install = async (archive: Buffer) => registry.confirm(owner, archive, await confirmation(archive));
+    const activate = async (id: string) => {
+      const row = await registry.detail(id);
+      return registry.command(owner, id, {
+        requestId: randomUUID(), generation: row.generation, action: 'activate',
+        sha256: row.current.sha256, grants: row.current.manifest.permissions,
+      });
+    };
+    const legacy = await install(make(key + '-old', '0.0.0.1'));
+    await assert.rejects(activate(legacy.id), ConflictException);
+    assert.ok((await registry.list()).find(row => row.id === legacy.id && 'incompatible' in row && row.incompatible));
+    const { id } = await install(make(key));
+    const otherFix = await install(make(key + '-second'));
+    const user = await db.user.create({ data: { username: 'test_' + randomUUID().slice(0, 8) } });
+    const search = 'https://t.me/' + user.username!.toUpperCase() + '/';
+    const count = async (isBlocked = false) => db.user.count({
+      where: buildUserListWhere({ search, isBlocked } as never, new Date(), await registry.userSearch(search)),
+    });
+    try {
+      assert.equal(await count(), 0);
+      const results = await Promise.allSettled([activate(id), activate(otherFix.id)]);
+      assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+      const active = results[0].status === 'fulfilled' ? id : otherFix.id;
+      assert.equal(await count(), 1);
+      assert.equal(await count(true), 0);
+      assert.equal(await registry.userSearch('https://t.me/'), null);
+      assert.equal(await registry.userSearch('https://t.me/x/y'), null);
+      assert.equal(await registry.userSearch('ordinary text'), null);
+      assert.deepEqual(await registry.dashboard(), []);
+      flags.REZEIS_EXTENSIONS_PREVIEW = false;
+      assert.equal(await count(), 0);
+      flags.REZEIS_EXTENSIONS_PREVIEW = true;
+      const upgrade = runtimeArchive('search-fix', active === id ? key : key + '-second', {
+        manifest: { version: '2.0.0' },
+      });
+      await assert.rejects(install(upgrade), ConflictException);
+      // Emulate an enabled installation carried forward by an image upgrade.
+      await db.extensionInstallation.update({ where: { id: active }, data: { enabled: false } });
+      await db.extensionInstallation.update({ where: { id: legacy.id }, data: { enabled: true, grants: ['fix.users.search'] } });
+      assert.equal(await count(), 0);
+      await db.extensionInstallation.update({ where: { id: active }, data: { enabled: true } });
+      assert.equal(await count(), 1);
+      await registry.command(owner, active, { requestId: randomUUID(), generation: 2, action: 'disable' });
+      assert.equal(await count(), 0);
+    } finally {
+      flags.REZEIS_EXTENSIONS_PREVIEW = true;
+      await db.extensionInstallation.updateMany({ where: { id: { in: [id, otherFix.id, legacy.id] } },
+        data: { enabled: false, grants: [] } });
+      await db.user.delete({ where: { id: user.id } });
+    }
+  });
+
+  it('replays a module on the panel, rejects impossible choices and invalidates old runs', async () => {
+    status.state = 'live';
+    const bytes = runtimeArchive('signal-station', prefix + '-game');
+    const { id } = await registry.confirm(owner, bytes, await confirmation(bytes));
+    const { current } = await registry.detail(id);
+    const headers = {
+      'x-reiwa-client': 'surface=api; version=0.9.7.69; instance=reiwa',
+      'x-reiwa-capabilities': 'web.extension-cards,web.extension-flows',
+    };
+    const play = (path: number[], revision = 2) => registry.flow(headers, { id, revision, path });
+    const activate = (generation: number) => registry.command(owner, id, {
+      requestId: randomUUID(), generation, action: 'activate',
+      grants: current.manifest.permissions, sha256: current.sha256,
+    });
+    await activate(1);
+    const cards = await registry.profile(headers);
+    assert.equal(cards[0].revision, 2);
+    assert.ok(!('flow' in cards[0]));
+    assert.deepEqual(await registry.profile({ ...headers, 'x-reiwa-capabilities': 'web.extension-cards' }), []);
+    assert.deepEqual(await registry.dashboard(), []);
+    assert.deepEqual(await play([]), { done: false, text: current.ui.flow![0].text,
+      choices: current.ui.flow![0].choices.map(choice => choice.label) });
+    assert.equal(await play([2]), null);
+    assert.equal(await play([1, 0, 1, 0]), null);
+    assert.deepEqual(await play([1, 0, 1]), { done: true, score: 3, total: 3, passed: true });
+    assert.deepEqual(await play([0, 0, 1]), { done: true, score: 2, total: 3, passed: false });
+    await registry.command(owner, id, { requestId: randomUUID(), generation: 2, action: 'disable' });
+    assert.equal(await play([]), null);
+    await registry.command(owner, id, { requestId: randomUUID(), generation: 3, action: 'configure',
+      settings: { ...current.ui.defaults, passPercent: 60 } });
+    await activate(4);
+    assert.equal(await play([]), null);
+    assert.deepEqual(await play([0, 0, 1], 5), { done: true, score: 2, total: 3, passed: true });
+    await registry.command(owner, id, { requestId: randomUUID(), generation: 5, action: 'disable' });
   });
 
   it('requires each action grant and hides only unsupported packages during a rolling update', async () => {

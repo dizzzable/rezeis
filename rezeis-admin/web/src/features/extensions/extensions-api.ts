@@ -3,10 +3,10 @@ import { api } from '@/lib/api'
 
 const base = '/admin/extensions'
 const localized = z.object({ ru: z.string(), en: z.string() })
-const settings = z.object({ tone: z.enum(['info', 'warning', 'success']), message: localized })
+const settings = z.object({ passPercent: z.int().min(1).max(100).optional(), tone: z.enum(['info', 'warning', 'success']), message: localized })
 const slots = z.array(z.enum(['admin.dashboard', 'cabinet.profile']))
 const grants = z.array(z.enum(['ui.admin.dashboard', 'ui.cabinet.profile', 'display.self.points',
-  'open.quests', 'open.plans', 'open.exchange']))
+  'open.quests', 'open.plans', 'open.exchange', 'fix.users.search', 'run.cabinet.flow']))
 const blocks = z.array(z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('metric'), label: localized, value: localized }),
   z.strictObject({ type: z.literal('progress'), label: localized, percent: z.int().min(0).max(100) }),
@@ -22,11 +22,21 @@ const page = z.strictObject({
   code: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/).optional(),
 }).optional()
 const artifact = z.object({
+  panelVersion: z.string().optional(),
   manifest: z.object({
     id: z.string(), version: z.string(), publisher: z.string(), name: localized, permissions: grants,
   }),
   ui: z.object({
-    slots, blocks, page, component: z.literal('notice'),
+    slots, blocks, page, component: z.enum(['notice', 'flow', 'hotfix']),
+    hotfix: z.object({
+      panelVersion: z.string(), target: z.literal('users.search'),
+      rules: z.array(z.object({
+        prefix: z.string(), field: z.enum(['username', 'referralCode', 'id']), stripTrailingSlash: z.boolean(),
+      })),
+    }).optional(),
+    flow: z.array(z.object({
+      text: localized, choices: z.array(z.object({ label: localized, next: z.int(), score: z.int() })),
+    })).optional(),
     actions: z.array(z.enum(['quests', 'plans', 'exchange'])).min(1).max(3)
       .refine(items => new Set(items).size === items.length).optional(),
     pointsGoal: z.strictObject({
@@ -48,7 +58,10 @@ const installation = z.object({
   id: z.uuid(), extensionId: z.string(), currentVersion: z.string(), previousVersion: z.string().nullable(),
   enabled: z.boolean(), removed: z.boolean(), generation: z.int(), grants,
 })
-const summary = installation.extend({ name: localized.nullable(), slots, waiting: z.boolean().optional() })
+const summary = installation.extend({
+  kind: z.enum(['declarative', 'module', 'hotfix']).optional(), incompatible: z.boolean().optional(),
+  name: localized.nullable(), slots, waiting: z.boolean().optional(),
+})
 const detail = installation.extend({ current: artifact, effectiveSettings: settings })
 const receipt = z.object({ id: z.uuid(), generation: z.int() })
 const card = settings.extend({ blocks, page, id: z.uuid(), component: z.literal('notice'), title: localized })

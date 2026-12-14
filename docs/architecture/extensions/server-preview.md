@@ -58,7 +58,7 @@ without Reiwa, or follow the compatibility checks below for profile delivery.
 
 | `action` | Дополнительные поля и ограничения / Extra fields and limits |
 |---|---|
-| `configure` | `settings: {tone, message: {ru, en}}`, только выключенное / disabled only. |
+| `configure` | `settings: {tone, message: {ru, en}}`, для игры нужен `passPercent` (1–100). Только выключенное, кроме hotfix. / Disabled only, pass mark required for games, unavailable for fixes. |
 | `activate` | `sha256` из `current`, `grants` точно как `current.manifest.permissions` / exact current digest and grants. |
 | `disable` | Отозвать все права, оставить настройки / revoke all grants, retain settings. |
 | `rollback` | Вернуть предыдущий пакет, не восстанавливая старые права / previous package, no grant restoration. |
@@ -174,14 +174,55 @@ availability only for the corresponding buttons, with per-account query keys and
 card disappears on the usual 30-second poll. Existing cabinet pages remain
 governed by their own access checks.
 
+## Исправление поиска и вкладка игры / Search fix and game tab
+
+Установка требует новой сборки с загрузчиком. В опубликованном образе с номером
+из примера загрузчика нет. Используйте [комплект разработчика](../../../extension-kit/README.md).
+Тип пакета закреплён за его ID. Для другого типа нужен новый ID.
+
+**Временное исправление.** Загрузите `examples/search-fix`, проверьте точную версию
+панели, поля и примеры поиска. После установки отдельно подтвердите `fix.users.search`.
+На тестовом пользователе сравните `https://t.me/Example/` в списке и CSV. Остальные
+фильтры продолжают действовать. Пакет служит всем операторам и не зависит от Reiwa.
+Без совпадения, с выключенным флагом или при смене версии Rezeis штатный поиск
+продолжает работать. Переключение образа не меняет запись в БД. Отключите исправление
+после штатного патча, чтобы исключить повторное применение при откате образа.
+Для обновления или отката самого пакета сначала отключите его.
+
+**Модуль.** Загрузите `examples/signal-station`, задайте вступление и проходной процент.
+Проверьте шаги RU/EN, выдайте `ui.cabinet.profile` и `run.cabinet.flow`.
+Всем активным экземплярам API Reiwa и самому вызывающему нужны
+`web.extension-cards` и `web.extension-flows`. В профиле откройте «Станция „Полюс“».
+Выбор «16 импульсов», «90 минут», «00:20» даёт 3/3. При отключении модуль исчезает
+на следующем опросе, дальнейшие ходы панель отклоняет сразу.
+
+**English.** Use a build with the installer. The released image with the sample
+version lacks it. Package types cannot change under an existing ID.
+Inspect [search-fix](../../../extension-kit/examples/search-fix/) and explicitly
+grant `fix.users.search` on the exact panel version. Test the list and CSV with a
+known username and normal filters. At most one fix can apply to this target on
+this version. Other builds use native search. Disable the installation to prevent
+reactivation after a panel downgrade and before changing package revisions.
+No package edits application files.
+
+For [signal-station](../../../extension-kit/examples/signal-station/), inspect both
+languages and set the introduction and pass mark before activation. Require profile
+and flow grants and support for both capabilities across the live API fleet and
+caller. Signed-in Reiwa clients post `{id, revision, path}` to
+`/api/v1/me/extension-flow`. The BFF calls `/api/internal/extensions/profile/flow`
+without account information. Each call checks the active configuration and replays
+the zero-based choices. A valid response contains one question and labels or the
+final score, total and verdict. Invalid paths and stale revisions return no step.
+Progress is temporary, with no history, prizes or writes to user accounts.
+
 ## Ограничения / Limitations
 
 - Пилот: 50 ID, включая сохранённые, до четырёх активных карточек на размещение.
   Архивы версий и квитанции сохраняются, автоматической очистки нет.
   / 50 retained IDs, four active notices per placement. Archives and receipts have no automatic expiry.
-- Обновление включённого пакета допускается только с теми же правами.
+- Для исправлений обязательно отключение. Для остальных включённых пакетов нужны те же права.
   Настройки оператора сохраняются, при отсутствии переопределения используется
-  текст выбранной версии. / Active updates require the same grants. Overrides
+  текст выбранной версии. / Disable fixes first. Other active updates require the same grants. Overrides
   survive rollback; otherwise the selected package defaults apply.
 - В аудите успешные изменения, без текста и файлов. Нет отдельных прав для
   сотрудников, необратимой очистки, подписей издателя, каталога, автоматического

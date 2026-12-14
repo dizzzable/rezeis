@@ -12,7 +12,7 @@ const slot = z.enum(['admin.dashboard', 'cabinet.profile']);
 const action = z.enum(['quests', 'plans', 'exchange']);
 const grant = z.enum([
   'ui.admin.dashboard', 'ui.cabinet.profile', 'display.self.points',
-  'open.quests', 'open.plans', 'open.exchange',
+  'open.quests', 'open.plans', 'open.exchange', 'fix.users.search', 'run.cabinet.flow',
 ]);
 export const grantsSchema = z.array(grant).max(5).refine(values => new Set(values).size === values.length);
 
@@ -24,6 +24,7 @@ function localized(limit: number) {
 }
 
 export const noticeSettings = z.strictObject({
+  passPercent: z.int().min(1).max(100).optional(),
   tone: z.enum(['info', 'success', 'warning']),
   message: localized(400),
 });
@@ -31,7 +32,7 @@ export const noticeSettings = z.strictObject({
 const manifestSchema = z.strictObject({
   manifestVersion: z.literal(1),
   apiVersion: z.literal('1-preview.1'),
-  type: z.literal('declarative'),
+  type: z.enum(['declarative', 'hotfix', 'module']),
   id: z.string().max(96).regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*){2,5}$/),
   publisher: z.string().max(48).regex(/^[a-z][a-z0-9-]*$/),
   version: z.string().regex(/^(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}$/),
@@ -56,7 +57,35 @@ const page = z.strictObject({
   code: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/).optional(),
 }).optional();
 
+const searchFix = z.strictObject({
+  target: z.literal('users.search'),
+  panelVersion: z.string().regex(/^(0|[1-9]\d{0,5})(\.(0|[1-9]\d{0,5})){3}$/),
+  rules: z.array(z.strictObject({
+    prefix: z.string().max(64).regex(/^(?:[@#]|[A-Za-z0-9._:/-]+[:/])$/),
+    field: z.enum(['username', 'referralCode', 'id']),
+    stripTrailingSlash: z.boolean(),
+  })).min(1).max(8).refine(rows => new Set(rows.map(row => row.prefix)).size === rows.length),
+});
+
+const flow = z.array(z.strictObject({
+  text: localized(200),
+  choices: z.array(z.strictObject({
+    label: blockLabel,
+    next: z.int().min(1).max(12),
+    score: z.int().min(0).max(1),
+  })).min(2).max(4),
+})).min(1).max(12).refine(steps => {
+  // Forward-only graph, with steps.length as the terminal node.
+  const reached = new Set([0]);
+  return steps.every((step, index) => reached.has(index) && step.choices.every(choice => {
+    reached.add(choice.next);
+    return choice.next > index && choice.next <= steps.length;
+  }));
+});
+
 const uiSchema = z.strictObject({
+  hotfix: searchFix.optional(),
+  flow: flow.optional(),
   actions: z.array(action).min(1).max(3).refine(values => new Set(values).size === values.length).optional(),
   pointsGoal: z.strictObject({
     target: z.int().min(1).max(1_000_000),
@@ -65,8 +94,8 @@ const uiSchema = z.strictObject({
   }).optional(),
   page,
   blocks,
-  component: z.literal('notice'),
-  slots: z.array(slot).min(1).max(2).refine(values => new Set(values).size === values.length),
+  component: z.enum(['notice', 'hotfix', 'flow']),
+  slots: z.array(slot).max(2).refine(values => new Set(values).size === values.length),
   defaults: noticeSettings,
 });
 
@@ -119,10 +148,21 @@ export function inspectPackage(archive: Buffer) {
   if (!archive.equals(zipSync(entries, { level: 0, mtime: new Date(2000, 0, 1) }))) {
     invalid('package', 'PACKAGE');
   }
+  const notice = manifest.type === 'declarative';
+  const module = manifest.type === 'module';
+  const fix = manifest.type === 'hotfix';
+  if ((notice && (ui.component !== 'notice' || !ui.slots.length)) ||
+      (module && (ui.component !== 'flow' || ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) ||
+      (fix && (ui.component !== 'hotfix' || ui.slots.length !== 0)) ||
+      (!notice && (ui.pointsGoal || ui.actions || ui.page || ui.blocks)) ||
+      Boolean(ui.hotfix) !== fix || Boolean(ui.flow) !== module ||
+      (ui.defaults.passPercent !== undefined) !== module) invalid('ui.json/component', 'SCHEMA');
   if ((ui.pointsGoal || ui.actions) && (ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) {
     invalid('ui.json/slots', 'AUDIENCE');
   }
   const required = new Set(ui.slots.map(place => 'ui.' + place));
+  if (ui.hotfix) required.add('fix.users.search');
+  if (ui.flow) required.add('run.cabinet.flow');
   if (ui.pointsGoal) required.add('display.self.points');
   for (const name of ui.actions ?? []) required.add('open.' + name);
   if (manifest.permissions.length !== required.size || manifest.permissions.some(key => !required.has(key))) {

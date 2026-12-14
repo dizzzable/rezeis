@@ -3,12 +3,13 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync,
 import { join, resolve } from 'node:path';
 import { build, ContractError, inspect, maxPackage } from './contract.mjs';
 import { validPng } from './png.mjs';
-import { preview } from './preview.mjs';
+import { Preview, preview } from './preview.mjs';
 
 function run(command, target, ...extra) {
-  if (!target || extra.length || !['create', 'validate', 'build', 'preview', 'image'].includes(command)) {
+  if (!target || (command === 'simulate' ? extra.length !== 1 : extra.length !== 0) ||
+      !['simulate', 'create', 'validate', 'build', 'preview', 'image'].includes(command)) {
     throw new ContractError('USAGE', 'args',
-      'Укажите create, validate, build, preview или image и путь', 'Specify create, validate, build, preview or image and a path');
+      'Укажите команду и путь, для simulate добавьте ввод', 'Specify a command and path, plus input for simulate');
   }
   const path = resolve(target);
   if (command === 'create') {
@@ -35,8 +36,20 @@ function run(command, target, ...extra) {
     throw new ContractError('INPUT', 'path', 'Нужен файл до 18 КиБ или папка', 'Expected a file up to 18 KiB or a directory');
   }
   const bytes = source.isDirectory() ? build(path) : readFileSync(path);
-  const { manifest, sha256 } = inspect(bytes);
+  const { manifest, ui, sha256 } = inspect(bytes);
   const result = { id: manifest.id, version: manifest.version, permissions: manifest.permissions, sha256 };
+  if (command === 'simulate') {
+    const policy = { grants: manifest.permissions, supported: ui.slots, panelVersion: ui.hotfix?.panelVersion };
+    const demo = new Preview(bytes);
+    demo.enable(policy);
+    if (!ui.hotfix && (!ui.flow || !/^(?:start|[0-3](?:,[0-3]){0,11})$/.test(extra[0]))) {
+      throw new ContractError('INPUT', 'args',
+        'Для игры укажите start или номера ответов от 0 через запятую',
+        'For a game use start or comma-separated answer indices starting at 0');
+    }
+    const input = ui.hotfix ? extra[0] : extra[0] === 'start' ? [] : extra[0].split(',').map(Number);
+    result.simulation = demo.simulate(input, policy);
+  }
   if (command === 'preview') result.simulation = preview(bytes);
   if (command === 'build') {
     if (!source.isDirectory()) throw new ContractError('INPUT', 'path', 'Нужна папка проекта', 'Expected a project directory');

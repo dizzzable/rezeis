@@ -6,6 +6,53 @@ An isolated authoring prototype for `.rzx` packages. Build a notice, inspect the
 two localized views and simulate updates. **Released panels do not have an
 installer yet.** No changes are sent to Rezeis or Reiwa. The CLI is not on npm.
 
+## Two package types with behavior
+
+Use a local build with the installer, `REZEIS_EXTENSIONS_PREVIEW` enabled and a DEV account.
+A matching version on a released image without the installer cannot load a package.
+Copy both JSON files from the relevant example and set your own ID, publisher and bilingual copy.
+The offline simulator assumes the requested permissions and panel version. It cannot verify a deployment.
+
+### Temporary fix
+
+[search-fix](examples/search-fix/) parses Telegram links in user search and CSV exports.
+Use `type: "hotfix"`, `component: "hotfix"`, `slots: []`, the sole grant `fix.users.search`
+and an exact four-part `hotfix.panelVersion`. The only target is `users.search`.
+The first matching rule wins. Use 1–8 unique literal prefixes. Removing a prefix and optionally
+one trailing slash must leave 1–128 ASCII letters, digits, hyphens or underscores.
+The result is an exact lookup by `username`, `referralCode` or `id`.
+An unmatched input produces `null` in the simulator and uses normal search in Rezeis.
+
+```sh
+node src/cli.mjs preview examples/search-fix
+node src/cli.mjs simulate examples/search-fix https://t.me/Example/
+node src/cli.mjs build examples/search-fix
+```
+
+Only one fix can apply to this target on the current version. Disable it before updating or rolling
+back the package. A panel upgrade bypasses the rule. Downgrading the panel to the matching version
+can reactivate it. Disable the package once the panel ships a fix. Application files remain intact.
+
+### Game tab
+
+[signal-station](examples/signal-station/) adds a game to the profile in a compatible Reiwa.
+Use `type: "module"`, `component: "flow"`, slot `cabinet.profile` and both `ui.cabinet.profile`
+and `run.cabinet.flow`. The operator can set the introduction and `defaults.passPercent` (1–100).
+Define 1–12 reachable steps in `flow`, with 2–4 choices each. Steps and choices are zero-based
+in JSON and CLI input. Each choice scores 0 or 1. Set `next` to a later step or to the
+length of `flow` to end the game.
+
+```sh
+node src/cli.mjs simulate examples/signal-station start
+node src/cli.mjs simulate examples/signal-station 1,0,1
+node src/cli.mjs build examples/signal-station
+```
+
+The panel replays the path on every choice. At a 75% pass mark, `1,0,1` wins with 3/3 and
+`0,0,1` falls short with 2/3. Hiding the tab or changing settings resets progress. Choices
+can be replayed. Never use the result to grant rewards. Balances and subscriptions stay unchanged.
+Omit notice-specific fields, scripts and extra files from both package types.
+
 ## First notice
 
 For the private pilot, install dependencies and run
