@@ -4,6 +4,8 @@ import { PayloadTooLargeException, UnprocessableEntityException } from '@nestjs/
 import { zipSync } from 'fflate';
 import { z } from 'zod';
 
+import { validPng } from './extension-png';
+
 export const MAX_RZX_BYTES = 18 * 1024;
 const MAX_ENTRY_BYTES = 8192;
 const slot = z.enum(['admin.dashboard', 'cabinet.profile']);
@@ -41,7 +43,17 @@ const blocks = z.array(z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('details'), label: blockLabel, body: localized(400) }),
 ])).min(1).max(4).optional();
 
+const page = z.strictObject({
+  label: blockLabel,
+  title: blockLabel,
+  message: localized(400),
+  blocks,
+  image: z.strictObject({ png: z.string().max(4096).refine(validPng), alt: localized(100) }).optional(),
+  code: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/).optional(),
+}).optional();
+
 const uiSchema = z.strictObject({
+  page,
   blocks,
   component: z.literal('notice'),
   slots: z.array(slot).min(1).max(2).refine(values => new Set(values).size === values.length),

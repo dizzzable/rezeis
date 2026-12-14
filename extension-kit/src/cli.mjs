@@ -2,12 +2,13 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build, ContractError, inspect, maxPackage } from './contract.mjs';
+import { validPng } from './png.mjs';
 import { preview } from './preview.mjs';
 
 function run(command, target, ...extra) {
-  if (!target || extra.length || !['create', 'validate', 'build', 'preview'].includes(command)) {
+  if (!target || extra.length || !['create', 'validate', 'build', 'preview', 'image'].includes(command)) {
     throw new ContractError('USAGE', 'args',
-      'Укажите create, validate, build или preview и путь', 'Specify create, validate, build or preview and a path');
+      'Укажите create, validate, build, preview или image и путь', 'Specify create, validate, build, preview or image and a path');
   }
   const path = resolve(target);
   if (command === 'create') {
@@ -19,6 +20,16 @@ function run(command, target, ...extra) {
     return { directory: path };
   }
 
+  if (command === 'image') {
+    const file = lstatSync(path);
+    const png = file.isFile() && file.size <= 3072 ? readFileSync(path).toString('base64') : '';
+    if (!validPng(png)) {
+      throw new ContractError('PNG', 'image',
+        'Нужен PNG без метаданных до 512×256 и 3 КиБ, RGB/RGBA 8 бит',
+        'Use a metadata-free PNG up to 512×256 and 3 KiB, 8-bit RGB/RGBA');
+    }
+    return { png };
+  }
   const source = statSync(path);
   if (!source.isDirectory() && (!source.isFile() || source.size > maxPackage)) {
     throw new ContractError('INPUT', 'path', 'Нужен файл до 18 КиБ или папка', 'Expected a file up to 18 KiB or a directory');

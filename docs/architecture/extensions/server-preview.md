@@ -96,7 +96,7 @@ The settings poll exchanges `panel.extension-cards` (only when enabled) and
 caller declaration are required for `GET /api/internal/extensions/profile`.
 Reiwa exposes `GET /api/v1/me/extension-cards` only after sign-in. No subscriber
 identifier is sent for this read. Both responses use `Cache-Control: no-store`.
-The BFF projects `id`, `component`, `title`, `tone`, `message` and optional `blocks`. It never
+The BFF projects `id`, `component`, `title`, `tone`, `message` and optional `blocks` and `page`. It never
 persists card content. Compatibility is not a delivery receipt.
 
 ## Блоки карточки / Card blocks
@@ -112,6 +112,21 @@ block types. A basic notice client can show the required message alone.
 During a rolling API update the panel withholds all profile cards if any live
 API lacks `web.extension-cards`. Check the dashboard and profile after every
 update or rollback. The loyalty example uses fixed numbers and grants no rewards.
+
+## Страницы / Pages
+
+Соберите [Клуб путешественников](../../../extension-kit/README.md#страница-расширения).
+Перед включением проверьте обложку, все тексты и видимый код. Кнопка копирования
+в предпросмотре отключена. Страница использует право той же карточки. Она
+откроется по кнопке на дашборде или в профиле. Данные не персонализированы.
+При обновлении панели обновите вкладку управления перед проверкой нового пакета.
+
+Build [Explorers Club](../../../extension-kit/README.en.md#extension-page).
+Refresh the operator UI after a panel upgrade and review the cover, copyable
+code and both translations. The preview disables copying. The app opens
+`/?extensionPage=<installation-id>` or `/settings?extensionPage=<installation-id>`
+using only the current authorized card list. No custom routes or additional
+API grants. A revoked page displays a return link on the next poll.
 
 ## Ограничения / Limitations
 

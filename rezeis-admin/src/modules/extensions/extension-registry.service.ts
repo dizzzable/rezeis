@@ -110,6 +110,7 @@ export class ExtensionRegistryService {
       grants: row?.grants ?? [],
       previousAudience: previous && !previous.ui.slots.includes('cabinet.profile') ? {
         title: previous.manifest.name,
+        ...(previous.ui.page && { page: previous.ui.page }),
         ...(previous.ui.blocks && { blocks: previous.ui.blocks }),
         settings: row?.settings ?? previous.ui.defaults,
         enabled: row?.enabled,
@@ -193,6 +194,7 @@ export class ExtensionRegistryService {
         const settings = validate(noticeSettings, row.settings ?? pkg.ui.defaults, 'settings');
         cards.push({
           id: row.id, component: pkg.ui.component, title: pkg.manifest.name, ...settings,
+          ...(pkg.ui.page && { page: pkg.ui.page }),
           ...(pkg.ui.blocks && { blocks: pkg.ui.blocks }),
         });
       } catch (error) {

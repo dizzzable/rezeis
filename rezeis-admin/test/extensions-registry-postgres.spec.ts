@@ -158,13 +158,17 @@ run('extensions registry on PostgreSQL', () => {
     const key = prefix + '-blocks';
     const internal = [{ type: 'list', items: [settings.message] }];
     const published = [{ type: 'progress', percent: 65, label: { ru: 'Демо', en: 'Demo' } }];
-    const first = noticeArchive(key, '1.0.0', ['admin.dashboard'], undefined, internal);
+    const oldPage = { label: settings.message, title: settings.message, message: settings.message };
+    const first = noticeArchive(key, '1.0.0', ['admin.dashboard'], undefined, internal, oldPage);
     const { id } = await registry.confirm(owner, first, await confirmation(first));
     const override = { tone: 'info', message: { ru: 'Пример', en: 'Example' } };
     await registry.command(owner, id, { requestId: randomUUID(), generation: 1, action: 'configure', settings: override });
-    const next = noticeArchive(key, '1.1.0', ['cabinet.profile'], undefined, published);
+    const page = { label: override.message, title: override.message, message: override.message, code: 'DEMO_25' };
+    const next = noticeArchive(key, '1.1.0', ['cabinet.profile'], undefined, published, page);
     status.state = 'live';
     const review = await registry.inspect(owner, next);
+    assert.deepEqual(review.previousAudience?.page, oldPage);
+    assert.deepEqual(review.ui.page, page);
     assert.deepEqual(review.previousAudience?.blocks, internal);
     assert.deepEqual(review.ui.blocks, published);
     await registry.confirm(owner, next, { requestId: randomUUID(), review: review.review });
@@ -177,7 +181,7 @@ run('extensions registry on PostgreSQL', () => {
       'x-reiwa-capabilities': 'web.extension-cards',
     };
     assert.deepEqual(await registry.profile(headers), [
-      { id, component: 'notice', title: review.manifest.name, ...override, blocks: published },
+      { id, component: 'notice', title: review.manifest.name, ...override, blocks: published, page },
     ]);
     await registry.command(owner, id, { requestId: randomUUID(), action: 'disable', generation: 4 });
     assert.deepEqual(await registry.profile(headers), []);

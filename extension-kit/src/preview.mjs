@@ -85,7 +85,14 @@ export class Preview {
     this.#check(this.#current, policy);
     const { ui, manifest, settings = ui.defaults } = this.#current;
     if (!['ru', 'en'].includes(locale)) throw new ContractError('LOCALE', 'locale', 'Нужен ru или en', 'Expected ru or en');
+    const page = ui.page && {
+      label: ui.page.label[locale], title: ui.page.title[locale], message: ui.page.message[locale],
+      blocks: ui.page.blocks?.map(block => renderBlock(block, locale)),
+      image: ui.page.image && { alt: ui.page.image.alt[locale], bytes: Buffer.byteLength(ui.page.image.png, 'base64') },
+      code: ui.page.code,
+    };
     return ui.slots.map(slot => ({
+      ...(page && { page }),
       slot, component: ui.component, title: manifest.name[locale],
       tone: settings.tone, message: settings.message[locale],
       ...(ui.blocks && { blocks: ui.blocks.map(block => renderBlock(block, locale)) }),

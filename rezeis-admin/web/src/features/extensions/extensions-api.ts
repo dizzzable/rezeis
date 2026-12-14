@@ -12,11 +12,19 @@ const blocks = z.array(z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('list'), items: z.array(localized).min(1).max(5) }),
   z.strictObject({ type: z.literal('details'), label: localized, body: localized }),
 ])).min(1).max(4).optional()
+const page = z.strictObject({
+  label: localized, title: localized, message: localized, blocks,
+  image: z.strictObject({
+    png: z.string().min(80).max(4096).regex(/^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/),
+    alt: localized,
+  }).optional(),
+  code: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/).optional(),
+}).optional()
 const artifact = z.object({
   manifest: z.object({
     id: z.string(), version: z.string(), publisher: z.string(), name: localized, permissions: grants,
   }),
-  ui: z.object({ slots, blocks, component: z.literal('notice') }),
+  ui: z.object({ slots, blocks, page, component: z.literal('notice') }),
   sha256: z.hash('sha256'),
   unsupported: slots,
 })
@@ -26,7 +34,7 @@ const review = artifact.extend({
   currentVersion: z.string().nullable(),
   effectiveSettings: settings,
   operation: z.enum(['install', 'update', 'restore']),
-  previousAudience: z.object({ title: localized, settings, blocks, enabled: z.boolean() }).nullish(),
+  previousAudience: z.object({ title: localized, settings, blocks, page, enabled: z.boolean() }).nullish(),
 })
 const installation = z.object({
   id: z.uuid(), extensionId: z.string(), currentVersion: z.string(), previousVersion: z.string().nullable(),
@@ -35,7 +43,7 @@ const installation = z.object({
 const summary = installation.extend({ name: localized.nullable(), slots, waiting: z.boolean().optional() })
 const detail = installation.extend({ current: artifact, effectiveSettings: settings })
 const receipt = z.object({ id: z.uuid(), generation: z.int() })
-const card = settings.extend({ blocks, id: z.uuid(), component: z.literal('notice'), title: localized })
+const card = settings.extend({ blocks, page, id: z.uuid(), component: z.literal('notice'), title: localized })
 
 export type Settings = z.infer<typeof settings>
 export type Summary = z.infer<typeof summary>

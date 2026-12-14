@@ -1,4 +1,5 @@
 import { Suspense, type JSX } from 'react'
+import { useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Loader2, LayoutDashboard } from 'lucide-react'
@@ -34,7 +35,7 @@ import { DashboardTimelinesSection } from './dashboard-timelines'
 import { usePermissionStore } from '@/features/rbac/use-permission-store'
 import { activeLocale } from '@/lib/utils'
 import { extensionsApi } from '@/features/extensions/extensions-api'
-import { NoticeCard } from '@/features/extensions/notice-card'
+import { DashboardExtensionPage, NoticeCard } from '@/features/extensions/notice-card'
 
 /**
  * Whether this operator gets the «Онлайн пользователей» card. Its data sits
@@ -46,6 +47,12 @@ function useCanViewOnline(): boolean {
 }
 
 export default function DashboardPage(): JSX.Element {
+  const [params] = useSearchParams()
+  const pageId = params.get('extensionPage')
+  return pageId === null ? <DashboardHome /> : <DashboardNotices pageId={pageId} />
+}
+
+function DashboardHome(): JSX.Element {
   const { t } = useTranslation()
 
   const summaryQuery = useQuery({
@@ -156,16 +163,23 @@ function DashboardContent({
   )
 }
 
-function DashboardNotices() {
+function DashboardNotices({ pageId }: { pageId?: string }) {
   const enabled = usePermissionStore(s => s.loaded && s.extensionsPreview)
   const notices = useQuery({
     queryKey: adminQueryKeys.extensions.dashboard,
     queryFn: extensionsApi.dashboard,
     enabled,
+    // A card can be revoked while its dashboard response is still fresh.
+    staleTime: 0,
     gcTime: 0,
     refetchInterval: 30_000,
     refetchOnWindowFocus: true,
   })
+  if (pageId !== undefined) {
+    const current = enabled && notices.isFetchedAfterMount && !notices.isError && !notices.isPaused
+    return <DashboardExtensionPage loading={enabled && notices.isFetching && !notices.isFetchedAfterMount}
+      card={current ? notices.data?.find(card => card.id === pageId) : undefined} />
+  }
   if (!enabled || notices.isError || !notices.data?.length) return null
   return (
     <div className="grid gap-3 lg:grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))]">

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { isAxiosError } from 'axios'
 import { toast } from 'sonner'
 import { en } from '@/i18n/features/extensions.en'
+import { ru } from '@/i18n/features/extensions.ru'
 import { adminQueryKeys } from '@/lib/admin-query-keys'
 
 export type Label = keyof typeof en.extensions
@@ -10,7 +11,9 @@ export type Label = keyof typeof en.extensions
 export function useLabels() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language.startsWith('ru') ? 'ru' : 'en'
-  return { locale, text: (key: Label) => t(`extensions.${key}`, { defaultValue: en.extensions[key] }) } as const
+  // Dashboard links can open directly, before the extensions route loads its dictionary.
+  const defaults = locale === 'ru' ? ru.extensions : en.extensions
+  return { locale, text: (key: Label) => t(`extensions.${key}`, { defaultValue: defaults[key] }) } as const
 }
 
 export function errorLabel(error: unknown): Label {

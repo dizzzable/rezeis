@@ -20,6 +20,10 @@ is sufficient; do not request access to panel sources, production data or tokens
    Optional blocks follow `examples/loyalty-demo`. Keep the main message useful
    on its own and label sample values. All signed-in users see the same data.
    Блоки общие для всех подписчиков. Пометьте демонстрационные значения.
+   For an optional page use `examples/summit-club`. The app handles opening and
+   copying the visible code. Check static PNGs with `node src/cli.mjs image <file>`.
+   Для страницы проверьте подпись кнопки, обложку и её описание на обоих языках.
+   Код общий для всех. Не добавляйте внешние ссылки или персональные значения.
 4. Run `node src/cli.mjs validate <directory>` and `node src/cli.mjs preview <directory>`.
    Inspect both locales and slot counts. Fix `error.path` at the source. Never
    edit the validator or silently expand permissions to make a check pass.

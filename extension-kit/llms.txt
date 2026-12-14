@@ -15,4 +15,5 @@
 - [Example manifest](examples/service-status/manifest.json)
 - [Example UI](examples/service-status/ui.json)
 - [Card blocks / Блоки карточки](examples/loyalty-demo/ui.json)
+- [Extension page / Страница расширения](examples/summit-club/ui.json)
 - [Lifecycle scenarios](test/kit.test.mjs)

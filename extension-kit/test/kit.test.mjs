@@ -149,3 +149,24 @@ test('loyalty demo projects localized blocks and rejects malformed display data'
     assert.throws(() => generate((_, ui) => { ui.blocks = blocks; }), error => error.issue?.path.startsWith('ui.json/blocks'));
   }
 });
+
+test('static pages have a bilingual preview, a bounded image and no author-defined navigation', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'rzx-image-'));
+  const dir = join(example, '../summit-club');
+  const { page } = inspect(build(dir)).ui;
+  const file = join(tmp.path, 'image.png');
+  writeFileSync(file, Buffer.from(page.image.png, 'base64'));
+  assert.equal(command('image', file).png, page.image.png);
+  const { simulation } = command('preview', dir);
+  assert.equal(simulation.ru[0].page.title, page.title.ru);
+  assert.equal(simulation.en[1].page.image.alt, page.image.alt.en);
+  assert.equal(simulation.en[1].page.code, 'SUMMIT-DEMO');
+  assert.equal(simulation.ru[0].page.blocks[0].value, page.blocks[0].value.ru);
+  writeFileSync(file, Buffer.alloc(3073));
+  assert.equal(command('image', file).error.code, 'PNG');
+  for (const change of [{ code: 'with space' }, { href: 'other' }, { title: { en: 'One' } },
+    { image: { ...page.image, png: page.image.png.slice(0, -4) } }, { action: 'open' }]) {
+    assert.throws(() => generate((_, ui) => { ui.page = { ...page, ...change }; }),
+      error => error.issue?.path.startsWith('ui.json/page'));
+  }
+});

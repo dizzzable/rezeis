@@ -1,9 +1,13 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { adminQueryKeys } from '@/lib/admin-query-keys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { renderWithProviders } from '@/test/test-utils'
 import { api } from '@/lib/api'
 import { usePermissionStore } from '@/features/rbac'
 import { navItemMap, canShowNavItem } from '@/components/layout/admin-nav-config'
+import DashboardPage from '@/features/dashboard/dashboard-page'
+import { NoticeCard } from './notice-card'
 import ExtensionsPage from './extensions-page'
 import { extensionsApi } from './extensions-api'
 
@@ -14,6 +18,12 @@ const manifest = { id: 'org.example.notes', name, publisher: 'example', version:
 const pkg = {
   manifest, ui: { component: 'notice', slots: ['admin.dashboard'] },
   sha256: 'a'.repeat(64), unsupported: [],
+}
+const page = {
+  label: { ru: 'Уровни', en: 'Tiers' },
+  title: { ru: 'Клуб', en: 'Club' },
+  message: { ru: 'Описание клуба', en: 'About the club' },
+  code: 'DEMO_25',
 }
 const effectiveSettings = { tone: 'info', message }
 const row = {
@@ -80,7 +90,7 @@ describe('Extensions pilot', () => {
     vi.spyOn(api, 'get').mockResolvedValue({ data: [] })
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {
       ...pkg, manifest: { ...manifest, version: '2.0.0', permissions: ['ui.cabinet.profile'] },
-      ui: { component: 'notice', slots: ['cabinet.profile'], blocks: [
+      ui: { component: 'notice', slots: ['cabinet.profile'], page, blocks: [
         { type: 'metric', label: name, value: { ru: 'Уровень', en: 'Tier' } },
         { type: 'progress', label: name, percent: 65 },
         { type: 'details', label: name, body: { ru: 'Подробнее', en: 'More' } },
@@ -99,6 +109,10 @@ describe('Extensions pilot', () => {
     expect(await screen.findByText('Public notice')).toBeInTheDocument()
     expect(screen.getByText(message.ru)).toBeInTheDocument()
     expect(screen.getByText(message.en)).toBeInTheDocument()
+    expect(screen.getByText('Клуб').closest('article')).toHaveTextContent('Публичный текст')
+    expect(screen.getByText('About the club').closest('article')).toHaveTextContent('Public notice')
+    expect(screen.getAllByRole('button', { name: 'Copy code' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: 'Copy code' })[0]).toBeDisabled()
     expect(screen.getByText('Staff').closest('article')).toHaveTextContent(message.en)
     expect(screen.getByText('Tier').closest('article')).toHaveTextContent('Public notice')
     expect(screen.getByText('Подробнее').closest('details')).toHaveAttribute('open')
@@ -106,6 +120,53 @@ describe('Extensions pilot', () => {
     expect(screen.getByText('Публичный текст')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Update' })).toBeDisabled()
     expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens only the local active card page and copies the displayed code on demand', async () => {
+    const card = { ...effectiveSettings, tone: 'info' as const, id, component: 'notice' as const, title: name, page }
+    const { unmount } = renderWithProviders(<NoticeCard {...card} />)
+    const href = screen.getByRole('link', { name: 'Tiers' }).getAttribute('href')!
+    expect(href).toBe('/?extensionPage=' + id)
+    unmount()
+    vi.spyOn(api, 'get').mockResolvedValue({ data: [card] })
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    try {
+      renderWithProviders(<DashboardPage />, { route: href })
+      expect(await screen.findByRole('heading', { name: 'Club' })).toBeVisible()
+      expect(writeText).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Copy code' }))
+      expect(await screen.findByText('Code copied')).toBeInTheDocument()
+      expect(writeText).toHaveBeenCalledWith(page.code)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('rechecks a fresh dashboard cache immediately on opening a page', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: false } } })
+    const card = { ...effectiveSettings, id, component: 'notice', title: name, page }
+    client.setQueryData(adminQueryKeys.extensions.dashboard, [{ ...card, page: { ...page, code: 'OLD' } }])
+    const fetch = vi.spyOn(api, 'get').mockResolvedValue({ data: [card] })
+    const { unmount } = renderWithProviders(
+      <QueryClientProvider client={client}><DashboardPage /></QueryClientProvider>,
+      { route: '/?extensionPage=' + id },
+    )
+    try {
+      expect(screen.queryByText('OLD')).toBeNull()
+      expect(await screen.findByText('DEMO_25')).toBeVisible()
+      expect(fetch).toHaveBeenCalledTimes(1)
+    } finally {
+      unmount()
+      client.clear()
+    }
+  })
+
+  it('keeps a return path for a revoked page', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({ data: [] })
+    renderWithProviders(<DashboardPage />, { route: '/?extensionPage=' + id })
+    expect(await screen.findByText('This extension page is unavailable.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to dashboard' })).toHaveAttribute('href', '/')
   })
 
   it('shows incompatible notices as text and never offers working activation for a missing Reiwa slot', async () => {

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { validPng } from './png.mjs';
 import Ajv from 'ajv';
 import { unzipSync, zipSync } from 'fflate';
 import manifestSchema from '../schemas/manifest.schema.json' with { type: 'json' };
@@ -57,6 +58,9 @@ function validate(input) {
   }
   const manifest = data['manifest.json'];
   const ui = data['ui.json'];
+  if (ui.page?.image && !validPng(ui.page.image.png)) {
+    throw new ContractError('PNG', 'ui.json/page/image/png', 'Проверьте размер и формат PNG', 'Check PNG dimensions and format');
+  }
   const required = ui.slots.map(slot => `ui.${slot}`);
   if (manifest.permissions.length !== required.length || required.some(p => !manifest.permissions.includes(p))) {
     throw new ContractError('GRANTS', 'manifest.json/permissions',

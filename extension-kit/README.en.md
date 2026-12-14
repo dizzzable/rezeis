@@ -76,6 +76,44 @@ follow the package during updates and rollbacks. Review both languages before
 enabling. All subscribers see identical values. The demo cannot read balances
 or award points. Omit `blocks` for a basic notice.
 
+## Extension page
+
+[Explorers Club](examples/summit-club/ui.json) adds a cover and an Explore tiers
+button to the card. The button opens a page inside the current app.
+
+```sh
+node src/cli.mjs validate examples/summit-club
+node src/cli.mjs preview examples/summit-club
+node src/cli.mjs build examples/summit-club
+```
+
+Add one `page` object next to `defaults` in `ui.json`. This example shows the field in isolation.
+
+```json
+{
+  "page": {
+    "label": { "ru": "Уровни клуба", "en": "Explore tiers" },
+    "title": { "ru": "Клуб", "en": "Club" },
+    "message": { "ru": "Участие бесплатное.", "en": "Membership is free." }
+  }
+}
+```
+
+- `label` and `title` allow 64 characters per language, `message` allows 400.
+  Optionally add up to four of the same blocks in `page.blocks`.
+- For a cover, run `node src/cli.mjs image cover.png`. Copy the returned `png`
+  value to `page.image.png`. Add bilingual `page.image.alt` text of up to
+  100 characters per language. Use an 8-bit RGB or RGBA PNG up to 512×256 and
+  3 KiB. Omit interlacing, palettes and metadata. Only IHDR, IDAT and IEND
+  chunks are supported. The entire `ui.json` must still fit within 8 KiB.
+- Set `page.code` to show a Copy code button. Use 1–48 ASCII letters, digits,
+  underscores or hyphens starting with a letter or digit. Readers see the same
+  value and can copy it explicitly. Copying does not redeem it. Never use private codes.
+- Review both translations, cover, page and code before enabling. The app
+  provides navigation and the return link. Packages cannot supply URLs or scripts.
+  Revoking the grant removes the page on the next poll. Older clients may only
+  show the base card.
+
 ## Troubleshooting
 
 Exit status `0` means success and `1` means rejection. For example, `GRANTS`

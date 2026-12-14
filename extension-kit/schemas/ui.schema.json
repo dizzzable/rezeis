@@ -14,9 +14,61 @@
       "items": {"enum": ["admin.dashboard", "cabinet.profile"]}
     },
     "defaults": {"$ref": "#/definitions/settings"},
+    "page": {"$ref": "#/definitions/page"},
     "blocks": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"$ref": "#/definitions/block"}}
   },
   "definitions": {
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "title",
+        "message"
+      ],
+      "properties": {
+        "label": {
+          "$ref": "#/definitions/label"
+        },
+        "title": {
+          "$ref": "#/definitions/label"
+        },
+        "message": {
+          "$ref": "#/definitions/body"
+        },
+        "blocks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/definitions/block"
+          }
+        },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "png",
+            "alt"
+          ],
+          "properties": {
+            "png": {
+              "type": "string",
+              "minLength": 80,
+              "maxLength": 4096,
+              "pattern": "^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$"
+            },
+            "alt": {
+              "$ref": "#/definitions/item"
+            }
+          }
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$"
+        }
+      }
+    },
     "text": {"type": "string", "maxLength": 400, "pattern": "\\S", "not": {"pattern": "[\\u0000\\uD800-\\uDFFF]"}},
     "settings": {
       "type": "object",

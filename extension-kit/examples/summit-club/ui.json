@@ -1,0 +1,77 @@
+{
+  "component": "notice",
+  "slots": [
+    "admin.dashboard",
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Посмотрите, как устроены уровни клуба и какие преимущества даёт каждый из них.",
+      "en": "Explore the club tiers and see what each one offers."
+    }
+  },
+  "page": {
+    "label": {
+      "ru": "Уровни клуба",
+      "en": "Explore tiers"
+    },
+    "title": {
+      "ru": "Путь к вершине",
+      "en": "Road to the summit"
+    },
+    "message": {
+      "ru": "Демонстрационная программа. Уровни и код приведены для примера.",
+      "en": "A sample program. The tiers and code are for demonstration only."
+    },
+    "image": {
+      "alt": {
+        "ru": "Солнце над горным озером",
+        "en": "Sun over a mountain lake"
+      },
+      "png": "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"
+    },
+    "blocks": [
+      {
+        "type": "metric",
+        "label": {
+          "ru": "Первый уровень",
+          "en": "First tier"
+        },
+        "value": {
+          "ru": "Искатель",
+          "en": "Explorer"
+        }
+      },
+      {
+        "type": "list",
+        "items": [
+          {
+            "ru": "Искатель — доступ к маршрутам",
+            "en": "Explorer — access to trails"
+          },
+          {
+            "ru": "Проводник — подборки от экспертов",
+            "en": "Guide — expert picks"
+          },
+          {
+            "ru": "Вершина — ранний доступ к экспедициям",
+            "en": "Summit — early access to expeditions"
+          }
+        ]
+      },
+      {
+        "type": "details",
+        "label": {
+          "ru": "Для чего нужен код?",
+          "en": "What is the code for?"
+        },
+        "body": {
+          "ru": "Проверьте копирование. Код не даёт скидку и не меняет подписку.",
+          "en": "Try copying the code. It gives no discount and does not change your subscription."
+        }
+      }
+    ],
+    "code": "SUMMIT-DEMO"
+  }
+}

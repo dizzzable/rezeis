@@ -1,6 +1,8 @@
 import 'reflect-metadata';
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 
 import { ExecutionContext, INestApplication, ValidationPipe } from '@nestjs/common';
@@ -30,6 +32,20 @@ it('accepts localized display blocks only within the package limits', () => {
     [{ ...progress, label: { en: 'Goal' } }], [{ ...progress, url: 'external' }], [{ type: 'script' }]]) {
     assert.throws(() => inspect(bad), /Invalid extension/);
   }
+});
+
+it('accepts a bounded page with a static PNG and excludes arbitrary actions and links', () => {
+  const { page } = JSON.parse(readFileSync(join(__dirname, '../../extension-kit/examples/summit-club/ui.json'), 'utf8'));
+  const inspect = (data: unknown) =>
+    inspectPackage(noticeArchive(undefined, undefined, undefined, undefined, undefined, data));
+  assert.deepEqual(inspect(page).ui.page, page);
+  for (const change of [
+    { href: 'outside' }, { action: 'submit' }, { code: 'two lines\nhere' }, { code: 'x'.repeat(49) },
+    { title: { en: 'Only English' } }, { blocks: [{ type: 'page' }] },
+    { image: { ...page.image, png: 'data:image/svg+xml,test' } },
+    { image: { ...page.image, png: page.image.png.slice(0, -4) } },
+    { image: { ...page.image, png: page.image.png.slice(0, 68) + 'AAAA' + page.image.png.slice(72) } },
+  ]) assert.throws(() => inspect({ ...page, ...change }), /Invalid extension/);
 });
 
 describe('extension preview HTTP contract', () => {

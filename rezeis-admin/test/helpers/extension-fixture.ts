@@ -11,10 +11,11 @@ export function noticeArchive(
   slots = ['admin.dashboard'],
   permissions = slots.map(place => `ui.${place}`),
   blocks?: unknown,
+  page?: unknown,
 ): Buffer {
   const source = (name: string) => JSON.parse(readFileSync(join(example, name), 'utf8'));
   const manifest = { ...source('manifest.json'), id, version, permissions };
-  const ui = { ...source('ui.json'), slots, blocks };
+  const ui = { ...source('ui.json'), slots, blocks, page };
   return Buffer.from(zipSync({
     'manifest.json': Buffer.from(JSON.stringify(manifest)),
     'ui.json': Buffer.from(JSON.stringify(ui)),

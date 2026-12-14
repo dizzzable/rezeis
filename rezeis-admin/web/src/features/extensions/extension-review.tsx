@@ -10,17 +10,18 @@ export function Messages({ pkg, settings, previous }: {
   pkg: Detail['current']; settings: Settings; previous?: Review['previousAudience']
 }) {
   const { text } = useLabels()
-  const blocks = previous ? previous.blocks : pkg.ui.blocks
+  const content = previous ?? pkg.ui
+  const { blocks, page } = content
   return (
     <div className="grid min-w-0 gap-3">
-      {blocks && (
+      {(blocks || page) && (
         <p className="text-xs text-muted-foreground">{text('packageBlocks')}</p>
       )}
       {(['ru', 'en'] as const).map(language => (
         <div key={language} className="min-w-0 space-y-1">
           <p className="text-xs text-muted-foreground">{text(language)}</p>
           <NoticeCard {...settings} title={previous?.title ?? pkg.manifest.name} language={language}
-            blocks={blocks} />
+            blocks={blocks} page={page} />
         </div>
       ))}
     </div>
