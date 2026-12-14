@@ -16,6 +16,7 @@ import { AdminExtensionsController, ExtensionPreviewGuard } from '../src/modules
 import { MAX_RZX_BYTES } from '../src/modules/extensions/extension-package';
 import { ExtensionRegistryService } from '../src/modules/extensions/extension-registry.service';
 import { RbacService } from '../src/modules/rbac/services/rbac.service';
+import { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-registry.service';
 import { noticeArchive } from './helpers/extension-fixture';
 
 describe('extension preview HTTP contract', () => {
@@ -31,6 +32,7 @@ describe('extension preview HTTP contract', () => {
       controllers: [AdminExtensionsController],
       providers: [
         ExtensionRegistryService, ExtensionPreviewGuard,
+        { provide: ReiwaPeerRegistry, useValue: { surfaceStatus: async () => ({ state: 'quiet' }) } },
         { provide: ConfigService, useValue: config },
         { provide: PrismaService, useValue: { extensionInstallation: { findUnique: async () => null } } },
         { provide: RbacService, useValue: { hasPermission: async () => permission } },

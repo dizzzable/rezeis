@@ -38,6 +38,6 @@ export interface PanelAnnouncement {
   readonly capabilities: readonly string[];
 }
 
-export function panelAnnouncement(): PanelAnnouncement {
-  return { version: PANEL_VERSION, capabilities: [...PANEL_CAPABILITIES] };
+export function panelAnnouncement(extensions = false): PanelAnnouncement {
+  return { version: PANEL_VERSION, capabilities: extensions ? [...PANEL_CAPABILITIES, 'panel.extension-cards'] : [...PANEL_CAPABILITIES] };
 }

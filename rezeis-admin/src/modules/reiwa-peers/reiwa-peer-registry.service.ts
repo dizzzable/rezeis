@@ -278,7 +278,8 @@ function describeRecords(records: readonly ReiwaPeerRecord[]): string {
 }
 
 function missingFrom(surface: PeerSurface, view: CabinetView): CabinetCapabilityRow[] {
-  const lacking = capabilityRowsHostedBy(surface).filter((row) => !view.can(row.id));
+  // Optional pilot features report compatibility in their own settings, not the global update banner.
+  const lacking = capabilityRowsHostedBy(surface).filter((row) => !row.previewOnly && !view.can(row.id));
   return [...lacking.filter((row) => row.kind === 'gate'), ...lacking.filter((row) => row.kind !== 'gate')];
 }
 

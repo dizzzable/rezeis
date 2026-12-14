@@ -10,6 +10,8 @@ import { UserRole } from '@prisma/client';
 
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { ExtensionRegistryService } from '../src/modules/extensions/extension-registry.service';
+import { CabinetView } from '../src/modules/reiwa-peers/cabinet-capabilities';
+import type { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-registry.service';
 import { noticeArchive } from './helpers/extension-fixture';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -23,6 +25,8 @@ run('extensions registry on PostgreSQL', () => {
   const settings = { tone: 'warning', message: { ru: 'Только операторам', en: 'Operators only' } };
   let db: PrismaService;
   let registry: ExtensionRegistryService;
+  const flags = { REZEIS_CRYPT_KEY: randomUUID(), REZEIS_EXTENSIONS_PREVIEW: true };
+  const status = { state: 'quiet', view: CabinetView.all() };
 
   before(async () => {
     process.env.DATABASE_URL = url;
@@ -33,7 +37,8 @@ run('extensions registry on PostgreSQL', () => {
         id, login: id, loginNormalized: id, passwordHash: 'unused', role: UserRole.DEV,
       })),
     });
-    registry = new ExtensionRegistryService(db, new ConfigService({ REZEIS_CRYPT_KEY: randomUUID() }));
+    registry = new ExtensionRegistryService(db, new ConfigService(flags),
+      { surfaceStatus: async () => status } as unknown as ReiwaPeerRegistry);
   });
   after(async () => {
     const ids = [owner.id, other.id];
@@ -88,6 +93,10 @@ run('extensions registry on PostgreSQL', () => {
     const card = async () => (await registry.dashboard()).find(item => item.id === id);
     assert.deepEqual((await card())?.message, settings.message);
     const changed = noticeArchive(key, '2.0.0', ['admin.dashboard', 'cabinet.profile']);
+    const review = await registry.inspect(owner, changed);
+    assert.deepEqual(review.previousAudience?.settings, settings);
+    assert.equal(review.previousAudience?.enabled, true);
+    assert.deepEqual(review.effectiveSettings, settings);
     await assert.rejects(registry.confirm(owner, changed, await confirmation(changed)), ConflictException);
     assert.deepEqual((await card())?.message, settings.message);
     assert.equal((await registry.detail(id)).generation, 3);
@@ -120,5 +129,50 @@ run('extensions registry on PostgreSQL', () => {
       requestId: randomUUID(), action: 'uninstall', generation: 1,
     }), ForbiddenException);
     assert.equal((await registry.detail(id)).generation, 1);
+    status.state = 'live';
+    const headers = {
+      'x-reiwa-client': 'surface=api; version=0.9.7.69; instance=reiwa',
+      'x-reiwa-capabilities': 'web.extension-cards',
+    };
+    await registry.command(owner, id, {
+      requestId: randomUUID(), action: 'activate', generation: 1,
+      grants: current.manifest.permissions, sha256: current.sha256,
+    });
+    assert.deepEqual(await registry.profile(headers), [
+      { id, component: 'notice', title: current.manifest.name, ...current.ui.defaults },
+    ]);
+    assert.deepEqual(await registry.dashboard(), []);
+    assert.deepEqual(await registry.profile({}), []);
+    assert.deepEqual(await registry.profile({ ...headers, 'x-reiwa-capabilities': '' }), []);
+    status.view = CabinetView.floor();
+    assert.deepEqual(await registry.profile(headers), []);
+    status.view = CabinetView.all();
+    flags.REZEIS_EXTENSIONS_PREVIEW = false;
+    assert.deepEqual(await registry.profile(headers), []);
+    flags.REZEIS_EXTENSIONS_PREVIEW = true;
+    await registry.command(owner, id, { action: 'disable', generation: 2, requestId: randomUUID() });
+    assert.deepEqual(await registry.profile(headers), []);
+  });
+
+  it('never publishes an unseen rollback on the profile', async () => {
+    const key = `${prefix}-public`;
+    status.state = 'live';
+    const first = noticeArchive(key, '1.0.0', ['admin.dashboard', 'cabinet.profile']);
+    const next = noticeArchive(key, '1.1.0', ['admin.dashboard', 'cabinet.profile']);
+    const { id } = await registry.confirm(owner, first, await confirmation(first));
+    await registry.confirm(owner, next, await confirmation(next));
+    const { current } = await registry.detail(id);
+    await registry.command(owner, id, {
+      requestId: randomUUID(), action: 'activate', generation: 2,
+      grants: current.manifest.permissions, sha256: current.sha256,
+    });
+    await assert.rejects(registry.command(owner, id, {
+      requestId: randomUUID(), action: 'rollback', generation: 3,
+    }), ConflictException);
+    await registry.command(owner, id, { requestId: randomUUID(), action: 'disable', generation: 3 });
+    await registry.command(owner, id, { requestId: randomUUID(), action: 'rollback', generation: 4 });
+    const restored = await registry.detail(id);
+    assert.equal(restored.enabled, false);
+    assert.equal(restored.currentVersion, '1.0.0');
   });
 });

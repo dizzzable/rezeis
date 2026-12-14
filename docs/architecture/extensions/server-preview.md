@@ -5,13 +5,13 @@
 изолированном стенде задать `REZEIS_EXTENSIONS_PREVIEW=true` процессу API и
 перезапустить его. Доступ только с обычной авторизацией активного `DEV` с правом
 `settings:edit` без обязательной смены пароля. Не давать токен панели автору пакета.
-Выключение флага закрывает все маршруты, включая выдачу карточек, но не меняет БД.
+Выключение флага скрывает раздел, закрывает управление и прекращает выдачу карточек, но не меняет БД.
 
 **English.** Private operator API, off by default. On an isolated, migrated test
 instance set `REZEIS_EXTENSIONS_PREVIEW=true` and restart the API. Requires an
 active `DEV` with `settings:edit` and no pending password reset. Never share
-panel credentials with extension authors. Turning the flag off hides every
-route without changing persisted state. Only the panel dashboard renders notices.
+panel credentials with extension authors. Turning the flag off hides management
+and stops delivery without changing persisted state.
 
 ## Проверка в панели / Panel walkthrough
 
@@ -47,16 +47,14 @@ The existing server guards still decide access on every operation.
 запрос с тем же UUID. Для новой операции взять новый UUID и актуальное поколение
 из `GET`. Проверка действует 10 минут для конкретного оператора, байтов и поколения.
 Значение `publisher` не подтверждено. `unsupported` показывает отсутствующие
-возможности. Чтобы проверить включение, в копии примера SDK оставить только
-`admin.dashboard` и `ui.admin.dashboard`. Исходный двусторонний пример пока
-можно только установить, проверить и настроить.
+возможности. Для проверки без Reiwa используйте `examples/operator-notes`.
+Для показа в профиле проверьте совместимость пары по инструкции ниже.
 
 Writes return `{id, generation}`. Retry exactly the same request with the same
 UUID if the response is lost. Use a fresh UUID and current generation for each
 new operation. Reviews expire in ten minutes and bind the actor, bytes and
-installation state. Publisher names are unverified. For activation use only
-`admin.dashboard` with `ui.admin.dashboard`. The two-slot kit example can be
-inspected, installed and configured but cannot be enabled until Reiwa supports it.
+installation state. Publisher names are unverified. Use `examples/operator-notes`
+without Reiwa, or follow the compatibility checks below for profile delivery.
 
 | `action` | Дополнительные поля и ограничения / Extra fields and limits |
 |---|---|
@@ -71,17 +69,47 @@ missing; `409` — перечитать состояние и проверить
 the code; `413` — размер / too large; `422` — ошибка пакета или команды /
 invalid package or command, see `issues[].path` and `issues[].message`.
 
+## Профиль Reiwa / Reiwa profile
+
+1. В `extension-kit` соберите `node src/cli.mjs build examples/service-status`.
+   Этот пример запрашивает дашборд и профиль. Для одного профиля используйте `examples/support-hours`.
+2. Загрузите файл из `dist/` выбранного примера. Если статус «Ожидает Reiwa»,
+   проверьте связь с панелью и поддержку `web.extension-cards` у **всех** работающих
+   экземпляров API кабинета. Один старый экземпляр приостановит выдачу в профиль.
+3. Проверьте оба языка перед выдачей прав. Текст общий для всех вошедших
+   подписчиков. Не публикуйте внутренние заметки. При смене аудитории сначала
+   отключите карточку. Для отката публичной версии отключение тоже обязательно.
+4. Откройте «Профиль» (`/settings`). Сообщение появится под именем. Отключите
+   расширение: при нормальной связи открытый профиль уберёт его при следующем
+   опросе (интервал 30 секунд). После потери сети старая копия не показывается.
+
+Build `examples/service-status` for both placements or `examples/support-hours`
+for the profile only. Upload the archive from the example's `dist/` directory.
+Check both languages before granting access: every signed-in subscriber can see
+the same text under their name in Profile (`/settings`). Disable first to change
+the audience or roll back a public version. An open, visible profile refreshes
+every 30 seconds and hides offline or failed results. If waiting for Reiwa,
+check panel connectivity and **every** running cabinet API instance.
+
+The settings poll exchanges `panel.extension-cards` (only when enabled) and
+`web.extension-cards` (API, not bot). A live, compatible API fleet and a matching
+caller declaration are required for `GET /api/internal/extensions/profile`.
+Reiwa exposes `GET /api/v1/me/extension-cards` only after sign-in. No subscriber
+identifier is sent for this read. Both responses use `Cache-Control: no-store`.
+The BFF projects only `id`, `component`, `title`, `tone` and `message`. It never
+persists card content. Compatibility is not a delivery receipt.
+
 ## Ограничения / Limitations
 
-- Пилот: 50 ID, включая сохранённые, до четырёх активных карточек дашборда.
+- Пилот: 50 ID, включая сохранённые, до четырёх активных карточек на размещение.
   Архивы версий и квитанции сохраняются, автоматической очистки нет.
-  / 50 retained IDs, four active notices. Archives and receipts have no automatic expiry.
+  / 50 retained IDs, four active notices per placement. Archives and receipts have no automatic expiry.
 - Обновление включённого пакета допускается только с теми же правами.
   Настройки оператора сохраняются, при отсутствии переопределения используется
   текст выбранной версии. / Active updates require the same grants. Overrides
   survive rollback; otherwise the selected package defaults apply.
 - В аудите успешные изменения, без текста и файлов. Нет отдельных прав для
   сотрудников, необратимой очистки, подписей издателя, каталога, автоматического
-  восстановления или выдачи в кабинет. / Successful writes are audited without
+  восстановления или подтверждения прочтения. / Successful writes are audited without
   content. No delegated roles, purge, publisher signatures, catalog, automatic
-  recovery or subscriber delivery. Not ready for production.
+  recovery or read receipts. Not ready for production.

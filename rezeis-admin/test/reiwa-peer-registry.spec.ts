@@ -104,6 +104,7 @@ const RESET_END = CABINET_CAPABILITY.addonResetEnd;
  * process neither declares it nor is asked about it.
  */
 const AFTER_THE_CEILING = capabilityRowsHostedBy('api')
+  .filter((row) => !row.previewOnly)
   .filter((row) => compareCabinetVersions(row.since, IMPLIED_CEILING_VERSION) > 0)
   .map((row) => row.id);
 
@@ -139,7 +140,7 @@ describe('a silent cabinet, placed by the evidence it leaves', () => {
     assert.equal(status.version, '0.9.7.52');
     assert.deepEqual(
       status.missing.map((row) => row.id),
-      capabilityRowsHostedBy('api').map((row) => row.id).sort((a, b) => Number(a !== RESET_END) - Number(b !== RESET_END)),
+      capabilityRowsHostedBy('api').filter(row => !row.previewOnly).map((row) => row.id).sort((a, b) => Number(a !== RESET_END) - Number(b !== RESET_END)),
     );
     assert.equal(status.missing[0]?.kind, 'gate', 'the withheld sale is named first');
   });

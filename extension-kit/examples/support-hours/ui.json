@@ -1,0 +1,11 @@
+{
+  "component": "notice",
+  "slots": ["cabinet.profile"],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Отвечаем ежедневно с 09:00 до 21:00 по Москве. Оставить обращение можно в любое время.",
+      "en": "We reply daily from 09:00 to 21:00 Moscow time. You can submit a ticket at any time."
+    }
+  }
+}

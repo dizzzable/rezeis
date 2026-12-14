@@ -6,14 +6,16 @@ import { extensionsApi, type Detail, type Review, type Settings } from './extens
 import { NoticeCard } from './notice-card'
 import { errorLabel, useLabels, useWrite } from './use-extensions'
 
-export function Messages({ pkg, settings }: { pkg: Detail['current']; settings: Settings }) {
+export function Messages({ pkg, settings, title = pkg.manifest.name }: {
+  pkg: Detail['current']; settings: Settings; title?: Detail['current']['manifest']['name']
+}) {
   const { text } = useLabels()
   return (
     <div className="grid min-w-0 gap-3">
       {(['ru', 'en'] as const).map(language => (
         <div key={language} className="min-w-0 space-y-1">
           <p className="text-xs text-muted-foreground">{text(language)}</p>
-          <NoticeCard {...settings} title={pkg.manifest.name} language={language} />
+          <NoticeCard {...settings} title={title} language={language} />
         </div>
       ))}
     </div>
@@ -59,8 +61,13 @@ function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
           : <p className="flex items-center gap-2"><CircleCheck className="size-4" />{text('ready')}</p>}
         <p className="break-all font-mono text-xs text-muted-foreground">SHA-256 <span className="block">{pkg.sha256}</span></p>
       </div>
+      {pkg.previousAudience && <>
+        <p className="text-sm font-semibold">{text('internalBefore')}</p>
+        <Messages pkg={pkg} title={pkg.previousAudience.title} settings={pkg.previousAudience.settings} />
+      </>}
+      {pkg.ui.slots.includes('cabinet.profile') && <p className="text-sm font-semibold">{text('publishHint')}</p>}
       <Messages pkg={pkg} settings={pkg.effectiveSettings} />
-      {pkg.operation === 'update' && <p className="text-sm">{text('updating')}</p>}
+      {pkg.operation === 'update' && <p className="text-sm">{text(pkg.previousAudience?.enabled ? 'disableFirst' : 'updating')}</p>}
     </>
   )
 }
@@ -88,7 +95,7 @@ export function PackageDialog({ file, expectedId, onCancel, onSaved }: {
         <DialogFooter className="gap-2">
           <Button variant="outline" disabled={save.isPending} onClick={onCancel}>{text('cancel')}</Button>
           {!invalidFile && !mismatch && (pkg && !save.isError
-            ? <Button disabled={save.isPending} onClick={() => save.mutate(extensionsApi.confirm(file, pkg.review))}>{text(pkg.operation)}</Button>
+            ? <Button disabled={save.isPending || pkg.previousAudience?.enabled} onClick={() => save.mutate(extensionsApi.confirm(file, pkg.review))}>{text(pkg.operation)}</Button>
             : <Button disabled={inspect.isPending} onClick={() => { save.reset(); inspect.mutate(file) }}>
               <Upload />{text(inspect.isPending ? 'checking' : error ? 'retry' : 'review')}
             </Button>)}

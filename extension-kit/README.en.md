@@ -11,7 +11,9 @@ installer yet.** No changes are sent to Rezeis or Reiwa. The CLI is not on npm.
 For the private pilot, install dependencies and run
 `node src/cli.mjs build examples/operator-notes`. Upload the `.rzx` from
 `examples/operator-notes/dist/` in Extensions. This example requests only
-the dashboard. The two-slot example below cannot be enabled until Reiwa supports it.
+the dashboard. For a compatible Reiwa pilot, build both placements with
+`node src/cli.mjs build examples/service-status`. Review both languages before
+enabling: the message is visible to all signed-in subscribers.
 
 Use Node.js 26. Copy just `extension-kit` and run these commands inside it.
 The initial install needs npm packages or a populated cache. Afterwards the CLI

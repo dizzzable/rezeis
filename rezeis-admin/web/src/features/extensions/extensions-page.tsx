@@ -19,8 +19,9 @@ import { useLabels } from './use-extensions'
 function status(row: Summary) {
   if (!row.name) return 'broken'
   if (row.removed) return 'removed'
+  if (row.waiting ?? row.slots.includes('cabinet.profile')) return 'waiting'
   if (row.enabled) return 'enabled'
-  return row.slots.includes('cabinet.profile') ? 'waiting' : 'disabled'
+  return 'disabled'
 }
 
 function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void }) {
@@ -106,10 +107,12 @@ function Workspace() {
   const input = useRef<HTMLInputElement>(null)
   const list = useQuery({
     queryKey: adminQueryKeys.extensions.list, queryFn: extensionsApi.list, enabled: !id,
+    refetchInterval: 30_000,
   })
   const detail = useQuery({
     queryKey: adminQueryKeys.extensions.detail(id), queryFn: () => extensionsApi.detail(id),
     enabled: !!id, gcTime: 0,
+    refetchInterval: 30_000,
   })
   const upload = () => input.current?.click()
   const back = () => setParams({})

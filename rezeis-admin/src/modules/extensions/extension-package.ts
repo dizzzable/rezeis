@@ -92,12 +92,10 @@ export function inspectPackage(archive: Buffer) {
       ui.slots.some(place => !manifest.permissions.includes(`ui.${place}`))) {
     invalid('manifest.json/permissions', 'GRANTS');
   }
-  const unsupported = ui.slots.filter(place => place === 'cabinet.profile');
   return {
     manifest,
     ui,
     sha256: createHash('sha256').update(archive).digest('hex'),
-    unsupported,
     publisherVerified: false,
   };
 }

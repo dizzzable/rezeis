@@ -16,6 +16,7 @@ export function ExtensionSettings({ row, back, upload, reload }: {
   const [action, setAction] = useState<Action>()
   const save = useWrite(() => { if (action === 'uninstall') back() })
   const { current: pkg, enabled, removed, effectiveSettings } = row
+  const publicNotice = enabled && pkg.ui.slots.includes('cabinet.profile')
   const dirty = draft.tone !== effectiveSettings.tone || draft.message.ru !== effectiveSettings.message.ru ||
     draft.message.en !== effectiveSettings.message.en
   const valid = Object.values(draft.message).every(s => s.trim() && Array.from(s).length <= 400)
@@ -41,7 +42,7 @@ export function ExtensionSettings({ row, back, upload, reload }: {
           <code className="text-xs text-muted-foreground">{row.extensionId} / {row.currentVersion}</code>
         </div>
         <span className="rounded-md border bg-muted/50 px-3 py-1 text-sm">
-          {text(removed ? 'removed' : enabled ? 'enabled' : pkg.unsupported.length ? 'waiting' : 'disabled')}
+          {text(removed ? 'removed' : pkg.unsupported.length ? 'waiting' : enabled ? 'enabled' : 'disabled')}
         </span>
       </header>
       {removed ? (
@@ -102,7 +103,8 @@ export function ExtensionSettings({ row, back, upload, reload }: {
             </div>
             {row.previousVersion && <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
               <code>{row.previousVersion}</code>
-              <Button variant="outline" disabled={busy || dirty} onClick={() => setAction('rollback')}>{text('rollback')}</Button>
+              {publicNotice ? <p className="text-sm">{text('rollbackDisabled')}</p>
+                : <Button variant="outline" disabled={busy || dirty} onClick={() => setAction('rollback')}>{text('rollback')}</Button>}
             </div>}
             {dirty && <p className="text-sm">{text('saveHint')}</p>}
             <Button variant="destructive" disabled={busy || dirty} onClick={() => setAction('uninstall')}><Trash2 />{text('uninstall')}</Button>
@@ -114,13 +116,13 @@ export function ExtensionSettings({ row, back, upload, reload }: {
         <DialogContent className="max-h-[92dvh] w-[95vw] grid-cols-[minmax(0,1fr)] overflow-y-auto rounded-xl">
           <DialogHeader>
             <DialogTitle>{text(action)} · {action === 'rollback' ? row.previousVersion : row.currentVersion}</DialogTitle>
-            <DialogDescription>{text(`${action}Hint`)}</DialogDescription>
+            <DialogDescription>{text(action === 'activate' && pkg.ui.slots.includes('cabinet.profile') ? 'publishHint' : `${action}Hint`)}</DialogDescription>
           </DialogHeader>
           {action === 'activate' && <><Permissions pkg={pkg} /><Messages pkg={pkg} settings={effectiveSettings} /></>}
           {failure}
           <DialogFooter className="gap-2">
             <Button variant="outline" disabled={busy} onClick={() => { setAction(undefined); save.reset() }}>{text('cancel')}</Button>
-            <Button variant={action === 'uninstall' ? 'destructive' : 'default'} disabled={busy || save.isError}
+            <Button variant={action === 'uninstall' ? 'destructive' : 'default'} disabled={busy || save.isError || (action === 'activate' && !!pkg.unsupported.length)}
               onClick={() => confirm(action)}>{text(action)}</Button>
           </DialogFooter>
         </DialogContent>

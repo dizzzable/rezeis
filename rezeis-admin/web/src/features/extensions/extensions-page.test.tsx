@@ -76,6 +76,29 @@ describe('Extensions pilot', () => {
     }])
   })
 
+  it('compares operator and subscriber messages and refuses a live switch of audience', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({ data: [] })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {
+      ...pkg, manifest: { ...manifest, version: '2.0.0', permissions: ['ui.cabinet.profile'] },
+      ui: { component: 'notice', slots: ['cabinet.profile'] },
+      operation: 'update', review: 'review', installationId: id, currentVersion: '1.0.0',
+      previousAudience: { enabled: true, settings: effectiveSettings, title: name },
+      effectiveSettings: { tone: 'info', message: { ru: 'Публичный текст', en: 'Public notice' } },
+    } })
+    renderWithProviders(<ExtensionsPage />)
+    await screen.findByText('Install your first extension')
+    fireEvent.change(screen.getByLabelText('Choose file', { selector: 'input' }), {
+      target: { files: [new File(['fixture'], 'update.rzx')] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Review extension' }))
+    expect(await screen.findByText('Public notice')).toBeInTheDocument()
+    expect(screen.getByText(message.ru)).toBeInTheDocument()
+    expect(screen.getByText(message.en)).toBeInTheDocument()
+    expect(screen.getByText('Публичный текст')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Update' })).toBeDisabled()
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
   it('shows incompatible notices as text and never offers working activation for a missing Reiwa slot', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({ data: {
       ...row, current: { ...pkg, unsupported: ['cabinet.profile'] },

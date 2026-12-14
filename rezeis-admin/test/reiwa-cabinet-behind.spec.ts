@@ -40,6 +40,7 @@ const MINUTE = 60_000;
  * declared by the api process nor named in its card.
  */
 const AFTER_THE_CEILING = capabilityRowsHostedBy('api')
+  .filter((row) => !row.previewOnly)
   .filter((row) => compareCabinetVersions(row.since, IMPLIED_CEILING_VERSION) > 0)
   .map((row) => row.id);
 const BOT_054_ALL = {
@@ -125,7 +126,8 @@ describe('«🧩 Кабинет старше панели»', () => {
     const lines = note.split('\n');
     assert.equal(lines[0], `Кабинет Reiwa 0.9.7.52 (сайт и API) старше этой панели ${PANEL_VERSION}. До его обновления:`);
     assert.equal(lines[1], '• докупка трафика «до сброса» в кабинете не продаётся;');
-    assert.equal(lines.length, capabilityRowsHostedBy('api').length + 2);
+    assert.equal(lines.length, capabilityRowsHostedBy('api').filter(row => !row.previewOnly).length + 2);
+    assert.ok(!lines.some(line => line.includes('карточки расширений')));
     assert.ok(lines[lines.length - 2]?.endsWith('.'), 'the last item closes the list');
     assert.equal(lines[lines.length - 1], 'Остальное работает, деньги за скрытое не списываются. Обновите Reiwa.');
     assert.equal(card.metadata['cabinetVersion'], '0.9.7.52');

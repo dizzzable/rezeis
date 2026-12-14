@@ -1,0 +1,13 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "1-preview.1",
+  "type": "declarative",
+  "id": "org.example.support-hours",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Часы поддержки",
+    "en": "Support hours"
+  },
+  "permissions": ["ui.cabinet.profile"]
+}

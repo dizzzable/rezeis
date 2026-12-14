@@ -20,12 +20,13 @@ const review = artifact.extend({
   currentVersion: z.string().nullable(),
   effectiveSettings: settings,
   operation: z.enum(['install', 'update', 'restore']),
+  previousAudience: z.object({ title: localized, settings, enabled: z.boolean() }).nullish(),
 })
 const installation = z.object({
   id: z.uuid(), extensionId: z.string(), currentVersion: z.string(), previousVersion: z.string().nullable(),
   enabled: z.boolean(), removed: z.boolean(), generation: z.int(), grants,
 })
-const summary = installation.extend({ name: localized.nullable(), slots })
+const summary = installation.extend({ name: localized.nullable(), slots, waiting: z.boolean().optional() })
 const detail = installation.extend({ current: artifact, effectiveSettings: settings })
 const receipt = z.object({ id: z.uuid(), generation: z.int() })
 const card = settings.extend({ id: z.uuid(), component: z.literal('notice'), title: localized })

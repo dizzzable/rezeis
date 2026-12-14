@@ -1,4 +1,5 @@
 import { Body, Controller, Headers, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 
@@ -100,6 +101,7 @@ export class InternalConfigVersionsController {
     private readonly versions: ConfigVersionsService,
     private readonly state: ConfigDeliveryState,
     private readonly peers: ReiwaPeerRegistry,
+    private readonly config?: ConfigService,
   ) {}
 
   @Post()
@@ -114,6 +116,6 @@ export class InternalConfigVersionsController {
     if (report !== null) {
       await this.state.recordReport(report.consumer, { held: report.held, reportedAt: Date.now() });
     }
-    return { versions: await this.versions.current(), panel: panelAnnouncement() };
+    return { versions: await this.versions.current(), panel: panelAnnouncement(this.config?.get('REZEIS_EXTENSIONS_PREVIEW') === true) };
   }
 }
