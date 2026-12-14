@@ -1,0 +1,51 @@
+{
+  "component": "notice",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Ваша цель на этот месяц — 500 баллов.",
+      "en": "Your goal this month is 500 points."
+    }
+  },
+  "pointsGoal": {
+    "target": 500,
+    "below": {
+      "ru": "Проверьте доступные задания. Они помогут набрать баллы до цели.",
+      "en": "Check available quests to earn points toward your goal."
+    },
+    "reached": {
+      "ru": "Поздравляем! Новая вершина — 1 000 баллов.",
+      "en": "Congratulations! Aim for 1,000 points next."
+    }
+  },
+  "page": {
+    "label": {
+      "ru": "Как считается прогресс",
+      "en": "How progress works"
+    },
+    "title": {
+      "ru": "Путь к вершине",
+      "en": "Climb to the summit"
+    },
+    "message": {
+      "ru": "Шкала показывает текущий баланс. После обмена баллов прогресс может уменьшиться.",
+      "en": "Progress reflects your current balance. Redeeming points can lower it."
+    },
+    "blocks": [
+      {
+        "type": "details",
+        "label": {
+          "ru": "Что будет на отметке 500?",
+          "en": "What happens at 500?"
+        },
+        "body": {
+          "ru": "Это личный ориентир. При достижении цели баллы останутся на счёте. Автоматической награды нет.",
+          "en": "This is a personal milestone. You keep your points when you reach it. There is no automatic reward."
+        }
+      }
+    ]
+  }
+}

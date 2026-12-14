@@ -91,7 +91,15 @@ export class Preview {
       image: ui.page.image && { alt: ui.page.image.alt[locale], bytes: Buffer.byteLength(ui.page.image.png, 'base64') },
       code: ui.page.code,
     };
+    const goal = ui.pointsGoal;
     return ui.slots.map(slot => ({
+      ...(goal && { pointsGoal: {
+        target: goal.target,
+        examples: [
+          { demoPoints: Math.floor(goal.target / 2), message: goal.below[locale] },
+          { demoPoints: goal.target, message: goal.reached[locale] },
+        ],
+      } }),
       ...(page && { page }),
       slot, component: ui.component, title: manifest.name[locale],
       tone: settings.tone, message: settings.message[locale],

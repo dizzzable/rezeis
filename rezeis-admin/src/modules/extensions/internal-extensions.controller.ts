@@ -1,4 +1,4 @@
-import { Controller, Get, Header, Headers, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, Headers, HttpCode, Post, UseGuards } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 
 import { InternalAdminAuthGuard } from '../auth/guards/internal-admin-auth.guard';
@@ -10,6 +10,13 @@ import { ExtensionRegistryService } from './extension-registry.service';
 @SkipThrottle()
 export class InternalExtensionsController {
   public constructor(private readonly registry: ExtensionRegistryService) {}
+
+  @Post('profile/points')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  public profilePoints(@Headers() headers: HeaderBag, @Body() body: unknown) {
+    return this.registry.profilePoints(headers, body);
+  }
 
   @Get('profile')
   @Header('Cache-Control', 'no-store')

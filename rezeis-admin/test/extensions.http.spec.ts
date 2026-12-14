@@ -21,6 +21,21 @@ import { RbacService } from '../src/modules/rbac/services/rbac.service';
 import { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-registry.service';
 import { noticeArchive } from './helpers/extension-fixture';
 
+it('pairs the points display grant with one profile-only goal and no other data bindings', () => {
+  const below = { en: 'Keep going', ru: 'Продолжайте' };
+  const goal = { target: 100, below, reached: below };
+  const grants = ['ui.cabinet.profile', 'display.self.points'];
+  const inspect = (data?: unknown, permissions = grants, slots = ['cabinet.profile']) =>
+    inspectPackage(noticeArchive(undefined, undefined, slots, permissions, undefined, undefined, data));
+  assert.deepEqual(inspect(goal).ui.pointsGoal, goal);
+  for (const bad of [undefined, { ...goal, target: 0 }, { ...goal, target: 1.5 },
+    { ...goal, target: 1_000_001 }, { ...goal, accountId: 'other' }, { ...goal, reached: { ru: 'Да' } }]) {
+    assert.throws(() => inspect(bad), /Invalid extension/);
+  }
+  assert.throws(() => inspect(goal, grants.slice(0, 1)), /Invalid extension/);
+  assert.throws(() => inspect(goal, ['ui.admin.dashboard', grants[1]], ['admin.dashboard']), /Invalid extension/);
+});
+
 it('accepts localized display blocks only within the package limits', () => {
   const title = { ru: 'Цель', en: 'Goal' };
   const progress = { type: 'progress', label: title, percent: 0 };

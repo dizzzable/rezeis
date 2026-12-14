@@ -5,7 +5,7 @@ const base = '/admin/extensions'
 const localized = z.object({ ru: z.string(), en: z.string() })
 const settings = z.object({ tone: z.enum(['info', 'warning', 'success']), message: localized })
 const slots = z.array(z.enum(['admin.dashboard', 'cabinet.profile']))
-const grants = z.array(z.enum(['ui.admin.dashboard', 'ui.cabinet.profile']))
+const grants = z.array(z.enum(['ui.admin.dashboard', 'ui.cabinet.profile', 'display.self.points']))
 const blocks = z.array(z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('metric'), label: localized, value: localized }),
   z.strictObject({ type: z.literal('progress'), label: localized, percent: z.int().min(0).max(100) }),
@@ -24,7 +24,12 @@ const artifact = z.object({
   manifest: z.object({
     id: z.string(), version: z.string(), publisher: z.string(), name: localized, permissions: grants,
   }),
-  ui: z.object({ slots, blocks, page, component: z.literal('notice') }),
+  ui: z.object({
+    slots, blocks, page, component: z.literal('notice'),
+    pointsGoal: z.strictObject({
+      target: z.int().min(1).max(1_000_000), below: localized, reached: localized,
+    }).optional(),
+  }),
   sha256: z.hash('sha256'),
   unsupported: slots,
 })

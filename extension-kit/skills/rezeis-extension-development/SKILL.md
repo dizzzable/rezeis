@@ -18,8 +18,12 @@ is sufficient; do not request access to panel sources, production data or tokens
 3. Localize the name and message into Russian and English. Select only the slots
    requested by the owner. Each requires exactly `ui.` plus its slot name.
    Optional blocks follow `examples/loyalty-demo`. Keep the main message useful
-   on its own and label sample values. All signed-in users see the same data.
+   on its own and label sample values. Static blocks are common to everyone.
    Блоки общие для всех подписчиков. Пометьте демонстрационные значения.
+   For an account's own points follow `examples/personal-goal`. The only allowed
+   audience is `cabinet.profile`, with both `ui.cabinet.profile` and `display.self.points`.
+   Both outcomes are public. The host displays progress and owns all user data.
+   Личная цель доступна только в профиле. Оба текста открыты, награды не начисляются.
    For an optional page use `examples/summit-club`. The app handles opening and
    copying the visible code. Check static PNGs with `node src/cli.mjs image <file>`.
    Для страницы проверьте подпись кнопки, обложку и её описание на обоих языках.

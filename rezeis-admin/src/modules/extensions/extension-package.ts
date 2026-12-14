@@ -9,7 +9,7 @@ import { validPng } from './extension-png';
 export const MAX_RZX_BYTES = 18 * 1024;
 const MAX_ENTRY_BYTES = 8192;
 const slot = z.enum(['admin.dashboard', 'cabinet.profile']);
-const grant = z.enum(['ui.admin.dashboard', 'ui.cabinet.profile']);
+const grant = z.enum(['ui.admin.dashboard', 'ui.cabinet.profile', 'display.self.points']);
 export const grantsSchema = z.array(grant).max(2).refine(values => new Set(values).size === values.length);
 
 function localized(limit: number) {
@@ -53,6 +53,11 @@ const page = z.strictObject({
 }).optional();
 
 const uiSchema = z.strictObject({
+  pointsGoal: z.strictObject({
+    target: z.int().min(1).max(1_000_000),
+    below: localized(200),
+    reached: localized(200),
+  }).optional(),
   page,
   blocks,
   component: z.literal('notice'),
@@ -109,7 +114,9 @@ export function inspectPackage(archive: Buffer) {
   if (!archive.equals(zipSync(entries, { level: 0, mtime: new Date(2000, 0, 1) }))) {
     invalid('package', 'PACKAGE');
   }
-  if (manifest.permissions.length !== ui.slots.length ||
+  if ((ui.pointsGoal && (ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) ||
+      Boolean(ui.pointsGoal) !== manifest.permissions.includes('display.self.points') ||
+      manifest.permissions.length !== ui.slots.length + Number(!!ui.pointsGoal) ||
       ui.slots.some(place => !manifest.permissions.includes(`ui.${place}`))) {
     invalid('manifest.json/permissions', 'GRANTS');
   }

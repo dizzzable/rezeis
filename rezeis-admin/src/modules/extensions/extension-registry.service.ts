@@ -16,10 +16,16 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { CurrentAdminInterface } from '../auth/interfaces/current-admin.interface';
 import { CABINET_CAPABILITY } from '../reiwa-peers/cabinet-capabilities';
 import { ReiwaPeerRegistry } from '../reiwa-peers/reiwa-peer-registry.service';
+import { NOT_ANONYMIZED_USER } from '../users/utils/anonymized-user.util';
 import { readReiwaDeclaration, type HeaderBag } from '../reiwa-peers/reiwa-client-headers';
 import {
   grantsSchema, inspectPackage, noticeSettings, validate, type NoticePackage,
 } from './extension-package';
+
+const subscriber = z.union([
+  z.strictObject({ userId: z.string().min(1).max(96) }),
+  z.strictObject({ telegramId: z.string().regex(/^[1-9]\d{0,17}$/) }),
+]);
 
 const REVIEW_MS = 10 * 60 * 1000;
 const commandBase = {
@@ -74,13 +80,15 @@ export class ExtensionRegistryService {
     private readonly peers: ReiwaPeerRegistry,
   ) {}
 
-  private async profileReady() {
+  private async profileSupport() {
     const status = await this.peers.surfaceStatus('api');
-    return status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionCards);
+    const cards = status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionCards);
+    return { cards, points: cards && status.view.can(CABINET_CAPABILITY.extensionPoints) };
   }
 
   private async compatibility(pkg: NoticePackage) {
-    const waiting = pkg.ui.slots.includes('cabinet.profile') && !(await this.profileReady());
+    const waiting = pkg.ui.slots.includes('cabinet.profile') &&
+      !(await this.profileSupport())[pkg.ui.pointsGoal ? 'points' : 'cards'];
     return { ...pkg, unsupported: waiting ? ['cabinet.profile'] : [] };
   }
 
@@ -130,12 +138,12 @@ export class ExtensionRegistryService {
     });
     if (!rows.length) return [];
     const byId = await this.currentPackages(rows);
-    const ready = await this.profileReady();
+    const ready = await this.profileSupport();
     return rows.map(row => {
       try {
         const { manifest, ui } = checked(byId.get(row.id) ?? null);
         if (manifest.id !== row.extensionId || manifest.publisher !== row.publisher) conflict();
-        return { ...row, name: manifest.name, slots: ui.slots, waiting: !ready && ui.slots.includes('cabinet.profile') };
+        return { ...row, name: manifest.name, slots: ui.slots, waiting: ui.slots.includes('cabinet.profile') && !(ui.pointsGoal ? ready.points : ready.cards) };
       } catch (error) {
         if (!(error instanceof HttpException)) throw error;
         return { ...row, name: null, slots: [] };
@@ -173,12 +181,28 @@ export class ExtensionRegistryService {
   public async profile(headers: HeaderBag) {
     if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return [];
     const caller = readReiwaDeclaration(headers);
-    if (caller?.surface !== 'api' || !caller.capabilities.includes(CABINET_CAPABILITY.extensionCards) ||
-        !(await this.profileReady())) return [];
-    return this.cards('ui.cabinet.profile');
+    if (caller?.surface !== 'api' || !caller.capabilities.includes(CABINET_CAPABILITY.extensionCards)) return [];
+    const support = await this.profileSupport();
+    if (!support.cards) return [];
+    return this.cards('ui.cabinet.profile', support.points && caller.capabilities.includes(CABINET_CAPABILITY.extensionPoints));
   }
 
-  private async cards(grant: 'ui.cabinet.profile' | 'ui.admin.dashboard') {
+  // This response is private. Recheck active grants independently of the shared card request.
+  public async profilePoints(headers: HeaderBag, body: unknown) {
+    const identity = validate(subscriber, body, 'subscriber');
+    const ids = (await this.profile(headers)).filter(card => card.pointsGoal).map(card => card.id);
+    if (!ids.length) return null;
+    const user = await this.db.user.findFirst({
+      where: {
+        ...NOT_ANONYMIZED_USER, isBlocked: false,
+        ...('userId' in identity ? { id: identity.userId } : { telegramId: BigInt(identity.telegramId) }),
+      },
+      select: { id: true, points: true },
+    });
+    return user && { accountId: user.id, points: user.points, ids };
+  }
+
+  private async cards(grant: 'ui.cabinet.profile' | 'ui.admin.dashboard', allowPoints = false) {
     const rows = await this.db.extensionInstallation.findMany({
       where: { enabled: true, removed: false, grants: { has: grant } },
       orderBy: { id: 'asc' }, take: 4,
@@ -191,9 +215,11 @@ export class ExtensionRegistryService {
         const pkg = checked(byId.get(row.id) ?? null);
         if (pkg.manifest.id !== row.extensionId || pkg.manifest.publisher !== row.publisher) conflict();
         checkGrants(pkg, row.grants);
+        if (pkg.ui.pointsGoal && !allowPoints) continue;
         const settings = validate(noticeSettings, row.settings ?? pkg.ui.defaults, 'settings');
         cards.push({
           id: row.id, component: pkg.ui.component, title: pkg.manifest.name, ...settings,
+          ...(pkg.ui.pointsGoal && { pointsGoal: pkg.ui.pointsGoal }),
           ...(pkg.ui.page && { page: pkg.ui.page }),
           ...(pkg.ui.blocks && { blocks: pkg.ui.blocks }),
         });
@@ -270,6 +296,7 @@ export class ExtensionRegistryService {
           if (pkg.sha256 !== cmd.sha256) conflict();
           await this.authorize(pkg, cmd.grants);
           for (const grant of cmd.grants) {
+            if (grant === 'display.self.points') continue;
             if (await tx.extensionInstallation.count({ where: { enabled: true, grants: { has: grant } } }) >= 4) {
               conflict('EXTENSION_LIMIT');
             }

@@ -76,6 +76,27 @@ follow the package during updates and rollbacks. Review both languages before
 enabling. All subscribers see identical values. The demo cannot read balances
 or award points. Omit `blocks` for a basic notice.
 
+## Personal points goal
+
+[Summit Club](examples/personal-goal/ui.json) shows current points and progress
+on both the card and its page. Review both possible messages.
+
+```sh
+node src/cli.mjs preview examples/personal-goal
+node src/cli.mjs build examples/personal-goal
+```
+
+- Set only `slots: ["cabinet.profile"]` in `ui.json`. The manifest must request
+  exactly `ui.cabinet.profile` and `display.self.points`.
+- Set `pointsGoal.target` to an integer from 1 to 1,000,000. Provide `below` and
+  `reached` in Russian and English, up to 200 characters each. At equality the
+  subscriber sees `reached`. A lower balance can switch back to `below`.
+  Both messages are public. Keep secrets and personal codes out of them.
+- CLI examples use simulated `demoPoints`. After explicit operator approval
+  Reiwa shows each signed-in subscriber their own points. Neither message appears
+  when the balance is unavailable. Publishers receive no data. Reaching the goal
+  cannot credit or debit points or authorize a discount.
+
 ## Extension page
 
 [Explorers Club](examples/summit-club/ui.json) adds a cover and an Explore tiers

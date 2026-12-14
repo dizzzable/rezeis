@@ -154,6 +154,54 @@ run('extensions registry on PostgreSQL', () => {
     assert.deepEqual(await registry.profile(headers), []);
   });
 
+  it('requires explicit consent and isolates balances across accounts and capability changes', async () => {
+    const goal = { target: 100, below: settings.message, reached: settings.message };
+    const permissions = ['ui.cabinet.profile', 'display.self.points'];
+    const key = prefix + '-points';
+    const old = noticeArchive(key, '1.0.0', ['cabinet.profile']);
+    const bytes = noticeArchive(key, '1.1.0', ['cabinet.profile'], permissions, undefined, undefined, goal);
+    const { id } = await registry.confirm(owner, old, await confirmation(old));
+    const command = (generation: number, action: string, data = {}) => registry.command(owner, id, {
+      requestId: randomUUID(), generation, action, ...data,
+    });
+    status.state = 'live';
+    await command(1, 'activate', { grants: [permissions[0]], sha256: (await registry.detail(id)).current.sha256 });
+    await assert.rejects(registry.confirm(owner, bytes, await confirmation(bytes)), ConflictException);
+    await command(2, 'disable');
+    await registry.confirm(owner, bytes, await confirmation(bytes));
+    const { sha256 } = (await registry.detail(id)).current;
+    await assert.rejects(command(4, 'activate', { grants: [permissions[0]], sha256 }), ConflictException);
+    status.view = CabinetView.of(['web.extension-cards'], 'old');
+    await assert.rejects(command(4, 'activate', { grants: permissions, sha256 }), ConflictException);
+    status.view = CabinetView.all();
+    await command(4, 'activate', { grants: permissions, sha256 });
+    const headers = {
+      'x-reiwa-client': 'surface=api; version=0.9.7.69; instance=reiwa',
+      'x-reiwa-capabilities': 'web.extension-cards,web.extension-points',
+    };
+    const a = await db.user.create({ data: { points: 32 } });
+    const b = await db.user.create({ data: { points: 127, telegramId: 8157230987654n } });
+    const read = () => registry.profilePoints(headers, { userId: a.id });
+    try {
+      assert.deepEqual((await registry.profile(headers)).map(card => card.pointsGoal), [goal]);
+      assert.deepEqual(await registry.dashboard(), []);
+      assert.deepEqual(await Promise.all([read(), registry.profilePoints(headers, { telegramId: String(b.telegramId) })]),
+        [{ accountId: a.id, points: 32, ids: [id] }, { accountId: b.id, points: 127, ids: [id] }]);
+      assert.equal(await registry.profilePoints({ ...headers, 'x-reiwa-capabilities': 'web.extension-cards' },
+        { userId: a.id }), null);
+      status.view = CabinetView.of(['web.extension-cards'], 'mixed');
+      assert.equal(await read(), null);
+      status.view = CabinetView.all();
+      await db.user.update({ where: { id: b.id }, data: { isBlocked: true } });
+      assert.equal(await registry.profilePoints(headers, { userId: b.id }), null);
+      await command(5, 'disable');
+      assert.equal(await read(), null);
+    } finally {
+      status.view = CabinetView.all();
+      await db.user.deleteMany({ where: { id: { in: [a.id, b.id] } } });
+    }
+  });
+
   it('separates blocks by audience and keeps overrides across package updates', async () => {
     const key = prefix + '-blocks';
     const internal = [{ type: 'list', items: [settings.message] }];

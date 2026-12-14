@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { CircleCheck, LayoutDashboard, Smartphone, TriangleAlert, Upload } from 'lucide-react'
+import { CircleCheck, Coins, LayoutDashboard, Smartphone, TriangleAlert, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { extensionsApi, type Detail, type Review, type Settings } from './extensions-api'
@@ -12,9 +12,10 @@ export function Messages({ pkg, settings, previous }: {
   const { text } = useLabels()
   const content = previous ?? pkg.ui
   const { blocks, page } = content
+  const goal = previous ? undefined : pkg.ui.pointsGoal
   return (
     <div className="grid min-w-0 gap-3">
-      {(blocks || page) && (
+      {(blocks || page || goal) && (
         <p className="text-xs text-muted-foreground">{text('packageBlocks')}</p>
       )}
       {(['ru', 'en'] as const).map(language => (
@@ -22,6 +23,17 @@ export function Messages({ pkg, settings, previous }: {
           <p className="text-xs text-muted-foreground">{text(language)}</p>
           <NoticeCard {...settings} title={previous?.title ?? pkg.manifest.name} language={language}
             blocks={blocks} page={page} />
+          {goal && <div className="rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
+            <p className="font-medium">{text('target')} · {goal.target}</p>
+            <dl className="mt-1 space-y-1">
+              {(['below', 'reached'] as const).map(stage => (
+                <div key={stage}>
+                  <dt className="text-xs text-muted-foreground">{text(stage)}</dt>
+                  <dd lang={language} dir="auto">{goal[stage][language]}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>}
         </div>
       ))}
     </div>
@@ -35,15 +47,16 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
       <h3 className="font-semibold">{text('permissions')}</h3>
       {pkg.manifest.permissions.map(grant => {
         const dashboard = grant === 'ui.admin.dashboard'
-        const Icon = dashboard ? LayoutDashboard : Smartphone
+        const points = grant === 'display.self.points'
+        const Icon = points ? Coins : dashboard ? LayoutDashboard : Smartphone
         return (
           <div key={grant} className="flex items-center gap-3">
             <Icon aria-hidden className="size-4 text-muted-foreground" />
-            <div>{text(dashboard ? 'dashboard' : 'profile')}<code className="block text-xs text-muted-foreground">{grant}</code></div>
+            <div>{text(points ? 'personalPoints' : dashboard ? 'dashboard' : 'profile')}<code className="block text-xs text-muted-foreground">{grant}</code></div>
           </div>
         )
       })}
-      <p className="text-xs text-muted-foreground">{text('restricted')}</p>
+      <p className="text-xs text-muted-foreground">{text(pkg.ui.pointsGoal ? 'pointsScope' : 'restricted')}</p>
     </section>
   )
 }

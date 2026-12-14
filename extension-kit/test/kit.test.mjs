@@ -170,3 +170,29 @@ test('static pages have a bilingual preview, a bounded image and no author-defin
       error => error.issue?.path.startsWith('ui.json/page'));
   }
 });
+
+test('personal goals require an exact profile grant and preview both outcomes with sample points', () => {
+  const folder = fileURLToPath(new URL('../examples/personal-goal/', import.meta.url));
+  const bytes = build(folder);
+  const { manifest, ui } = inspect(bytes);
+  const demo = new Preview(bytes);
+  assert.throws(() => demo.enable(policy), issue('DENIED'));
+  const { simulation } = command('preview', folder);
+  for (const locale of ['ru', 'en']) {
+    assert.deepEqual(simulation[locale][0].pointsGoal.examples, [
+      { demoPoints: 250, message: ui.pointsGoal.below[locale] },
+      { demoPoints: 500, message: ui.pointsGoal.reached[locale] },
+    ]);
+  }
+  const attempt = (permissions, slots, pointsGoal) => generate((m, u) => {
+    m.permissions = permissions;
+    u.slots = slots;
+    u.pointsGoal = pointsGoal;
+  });
+  assert.throws(() => attempt(manifest.permissions, ui.slots), issue('GRANTS'));
+  assert.throws(() => attempt(['ui.cabinet.profile'], ui.slots, ui.pointsGoal), issue('GRANTS'));
+  assert.throws(() => attempt(manifest.permissions, policy.supported, ui.pointsGoal), issue('AUDIENCE'));
+  for (const change of [{ target: 0 }, { target: 1.5 }, { target: 1000001 }, { points: 90 }, { below: operator }]) {
+    assert.throws(() => attempt(manifest.permissions, ui.slots, { ...ui.pointsGoal, ...change }));
+  }
+});

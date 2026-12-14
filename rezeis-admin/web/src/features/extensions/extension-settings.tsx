@@ -13,6 +13,7 @@ export function ExtensionSettings({ row, back, upload, reload }: {
 }) {
   const { text, locale } = useLabels()
   const [draft, setDraft] = useState(row.effectiveSettings)
+  const [pointsConsent, setPointsConsent] = useState(false)
   const [action, setAction] = useState<Action>()
   const save = useWrite(() => { if (action === 'uninstall') back() })
   const { current: pkg, enabled, removed, effectiveSettings } = row
@@ -93,7 +94,7 @@ export function ExtensionSettings({ row, back, upload, reload }: {
               {!enabled && <Button variant="outline" disabled={busy || !dirty || !valid}
                 onClick={() => save.mutate(extensionsApi.command(row, { action: 'configure', settings: draft }))}>{text('draft')}</Button>}
               <Button disabled={busy || (!enabled && (dirty || !valid || !!pkg.unsupported.length))}
-                onClick={() => setAction(enabled ? 'disable' : 'activate')}><Power />{text(enabled ? 'disable' : 'activate')}</Button>
+                onClick={() => { setPointsConsent(false); setAction(enabled ? 'disable' : 'activate') }}><Power />{text(enabled ? 'disable' : 'activate')}</Button>
             </div>
           </TabsContent>
           <TabsContent value="versions" className="mt-5 space-y-5 rounded-xl border bg-card p-5">
@@ -119,10 +120,18 @@ export function ExtensionSettings({ row, back, upload, reload }: {
             <DialogDescription>{text(action === 'activate' && pkg.ui.slots.includes('cabinet.profile') ? 'publishHint' : `${action}Hint`)}</DialogDescription>
           </DialogHeader>
           {action === 'activate' && <><Permissions pkg={pkg} /><Messages pkg={pkg} settings={effectiveSettings} /></>}
+          {action === 'activate' && pkg.ui.pointsGoal && (
+            <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
+              <input type="checkbox" className="mt-1" checked={pointsConsent} disabled={busy}
+                onChange={event => setPointsConsent(event.target.checked)} />
+              {text('allowPoints')}
+            </label>
+          )}
           {failure}
           <DialogFooter className="gap-2">
             <Button variant="outline" disabled={busy} onClick={() => { setAction(undefined); save.reset() }}>{text('cancel')}</Button>
-            <Button variant={action === 'uninstall' ? 'destructive' : 'default'} disabled={busy || save.isError || (action === 'activate' && !!pkg.unsupported.length)}
+            <Button variant={action === 'uninstall' ? 'destructive' : 'default'} disabled={busy || save.isError || (action === 'activate' &&
+              (!!pkg.unsupported.length || (!!pkg.ui.pointsGoal && !pointsConsent)))}
               onClick={() => confirm(action)}>{text(action)}</Button>
           </DialogFooter>
         </DialogContent>

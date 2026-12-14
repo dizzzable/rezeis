@@ -62,6 +62,13 @@ function validate(input) {
     throw new ContractError('PNG', 'ui.json/page/image/png', 'Проверьте размер и формат PNG', 'Check PNG dimensions and format');
   }
   const required = ui.slots.map(slot => `ui.${slot}`);
+  if (ui.pointsGoal) {
+    if (ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile') {
+      throw new ContractError('AUDIENCE', 'ui.json/slots',
+        'Личная цель доступна только в профиле', 'A personal goal is available only in the profile');
+    }
+    required.push('display.self.points');
+  }
   if (manifest.permissions.length !== required.length || required.some(p => !manifest.permissions.includes(p))) {
     throw new ContractError('GRANTS', 'manifest.json/permissions',
       `Укажите только: ${required.join(', ')}`, `Use exactly: ${required.join(', ')}`);

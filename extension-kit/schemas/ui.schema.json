@@ -14,6 +14,16 @@
       "items": {"enum": ["admin.dashboard", "cabinet.profile"]}
     },
     "defaults": {"$ref": "#/definitions/settings"},
+    "pointsGoal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "below", "reached"],
+      "properties": {
+        "target": {"type": "integer", "minimum": 1, "maximum": 1000000},
+        "below": {"$ref": "#/definitions/goalMessage"},
+        "reached": {"$ref": "#/definitions/goalMessage"}
+      }
+    },
     "page": {"$ref": "#/definitions/page"},
     "blocks": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"$ref": "#/definitions/block"}}
   },
@@ -75,6 +85,12 @@
       "additionalProperties": false,
       "required": ["tone", "message"],
       "properties": {"tone": {"enum": ["info", "success", "warning"]}, "message": {"$ref": "#/definitions/body"}}
+    },
+    "goalMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ru", "en"],
+      "properties": {"ru": {"$ref": "#/definitions/goalText"}, "en": {"$ref": "#/definitions/goalText"}}
     },
     "label": {
       "type": "object",
@@ -158,6 +174,7 @@
         }
       ]
     },
+    "goalText": {"type": "string", "maxLength": 200, "pattern": "\\S", "not": {"pattern": "[\\u0000\\uD800-\\uDFFF]"}},
     "labelText": {"type": "string", "maxLength": 64, "pattern": "\\S", "not": {"pattern": "[\\u0000\\uD800-\\uDFFF]"}},
     "itemText": {"type": "string", "maxLength": 100, "pattern": "\\S", "not": {"pattern": "[\\u0000\\uD800-\\uDFFF]"}},
     "valueText": {"type": "string", "maxLength": 40, "pattern": "\\S", "not": {"pattern": "[\\u0000\\uD800-\\uDFFF]"}}

@@ -96,7 +96,7 @@ The settings poll exchanges `panel.extension-cards` (only when enabled) and
 caller declaration are required for `GET /api/internal/extensions/profile`.
 Reiwa exposes `GET /api/v1/me/extension-cards` only after sign-in. No subscriber
 identifier is sent for this read. Both responses use `Cache-Control: no-store`.
-The BFF projects `id`, `component`, `title`, `tone`, `message` and optional `blocks` and `page`. It never
+The BFF projects `id`, `component`, `title`, `tone`, `message` and optional `blocks`, `page` and `pointsGoal`. It never
 persists card content. Compatibility is not a delivery receipt.
 
 ## Блоки карточки / Card blocks
@@ -118,7 +118,7 @@ update or rollback. The loyalty example uses fixed numbers and grants no rewards
 Соберите [Клуб путешественников](../../../extension-kit/README.md#страница-расширения).
 Перед включением проверьте обложку, все тексты и видимый код. Кнопка копирования
 в предпросмотре отключена. Страница использует право той же карточки. Она
-откроется по кнопке на дашборде или в профиле. Данные не персонализированы.
+откроется по кнопке на дашборде или в профиле. В этом примере все видят одинаковые данные.
 При обновлении панели обновите вкладку управления перед проверкой нового пакета.
 
 Build [Explorers Club](../../../extension-kit/README.en.md#extension-page).
@@ -127,6 +127,26 @@ code and both translations. The preview disables copying. The app opens
 `/?extensionPage=<installation-id>` or `/settings?extensionPage=<installation-id>`
 using only the current authorized card list. No custom routes or additional
 API grants. A revoked page displays a return link on the next poll.
+
+## Личная цель / Personal goal
+
+Проверьте [пример](../../../extension-kit/examples/personal-goal/ui.json) в двух
+тестовых профилях с балансом ниже и выше цели. Во вкладке управления обновите
+панель, отключите старый пакет перед изменением прав и подтвердите показ
+баллов при включении. У всех активных API Reiwa должны быть `web.extension-cards`
+и `web.extension-points`. При исчезновении второй возможности скрываются только
+карточки с целью. Отключите расширение и проверьте обе вкладки через 30 секунд.
+Фоновая или отключённая от сети вкладка скрывает карточки до обновления.
+Баллы и сообщения не определяют право на награду.
+
+The shared read contains only the goal and its two public messages. The signed-in
+client requests `GET /api/v1/me/extension-points` separately. Reiwa derives identity
+from the current session and sends `POST /api/internal/extensions/profile/points`.
+The panel rechecks active grants and compatibility, excludes blocked and anonymized
+users, and returns the canonical account ID, current points and authorized installation
+IDs. The client matches both IDs before rendering. No shared promise, persistent
+storage or subscriber history is used for this read. Test the added per-profile load
+separately from the shared card query. No publisher callback or financial operation.
 
 ## Ограничения / Limitations
 

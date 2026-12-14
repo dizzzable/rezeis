@@ -86,6 +86,33 @@ describe('Extensions pilot', () => {
     }])
   })
 
+  it('previews both goal outcomes and requires fresh explicit consent before activation', async () => {
+    const permissions = ['ui.cabinet.profile', 'display.self.points']
+    const pointsGoal = { target: 500, below: { ru: 'Ещё немного', en: 'Almost' }, reached: { ru: 'Готово', en: 'Done' } }
+    vi.spyOn(api, 'get').mockResolvedValue({ data: {
+      ...row, current: { ...pkg, manifest: { ...manifest, permissions },
+        ui: { component: 'notice', slots: ['cabinet.profile'], pointsGoal } },
+    } })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { id, generation: 2 } })
+    renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
+    const enable = await screen.findByRole('button', { name: 'Grant and enable' })
+    fireEvent.click(enable)
+    const modal = within(screen.getByRole('dialog'))
+    expect(modal.getByText('Ещё немного')).toBeInTheDocument()
+    expect(modal.getByText('Done')).toBeInTheDocument()
+    expect(modal.getByRole('button', { name: 'Grant and enable' })).toBeDisabled()
+    fireEvent.click(modal.getByRole('checkbox'))
+    fireEvent.click(modal.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(enable)
+    const reopened = within(screen.getByRole('dialog'))
+    expect(reopened.getByRole('checkbox')).not.toBeChecked()
+    fireEvent.click(reopened.getByRole('checkbox'))
+    fireEvent.click(reopened.getByRole('button', { name: 'Grant and enable' }))
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith(
+      '/admin/extensions/installations/' + id + '/commands', expect.objectContaining({ grants: permissions }),
+    ))
+  })
+
   it('compares operator and subscriber messages and refuses a live switch of audience', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({ data: [] })
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {
