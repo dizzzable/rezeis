@@ -1,0 +1,27 @@
+{
+  "component": "hotfix",
+  "slots": [],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Искать по точному имени партнёра из ссылки Telegram.",
+      "en": "Find the exact partner username from a Telegram profile link."
+    }
+  },
+  "hotfix": {
+    "target": "partners.search",
+    "panelVersion": "0.9.7.86",
+    "rules": [
+      {
+        "prefix": "https://t.me/",
+        "field": "username",
+        "stripTrailingSlash": true
+      },
+      {
+        "prefix": "t.me/",
+        "field": "username",
+        "stripTrailingSlash": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "1-preview.1",
+  "type": "hotfix",
+  "id": "org.example.withdrawal-links",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Заявки по ссылке партнёра",
+    "en": "Withdrawal search by partner link"
+  },
+  "permissions": [
+    "fix.withdrawals.search"
+  ]
+}

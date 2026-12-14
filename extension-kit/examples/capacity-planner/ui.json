@@ -1,0 +1,81 @@
+{
+  "component": "compute",
+  "slots": [
+    "admin.dashboard"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Оцените число узлов для пиковой нагрузки с учётом резерва.",
+      "en": "Estimate the number of nodes needed at peak load, including spares."
+    }
+  },
+  "fields": {
+    "title": {
+      "ru": "Название инструмента",
+      "en": "Tool title"
+    }
+  },
+  "compute": {
+    "action": {
+      "ru": "Рассчитать",
+      "en": "Calculate"
+    },
+    "inputs": [
+      {
+        "label": {
+          "ru": "Пользователей",
+          "en": "Users"
+        },
+        "min": 1,
+        "max": 1000000,
+        "initial": 1200
+      },
+      {
+        "label": {
+          "ru": "Одновременно в сети, %",
+          "en": "Online at peak, %"
+        },
+        "min": 1,
+        "max": 100,
+        "initial": 35
+      }
+    ],
+    "parameters": [
+      {
+        "label": {
+          "ru": "Пользователей на узел",
+          "en": "Users per node"
+        },
+        "min": 1,
+        "max": 100000,
+        "initial": 100,
+        "key": "capacity"
+      },
+      {
+        "label": {
+          "ru": "Резервных узлов",
+          "en": "Spare nodes"
+        },
+        "min": 0,
+        "max": 100,
+        "initial": 1,
+        "key": "spares"
+      }
+    ],
+    "outputs": [
+      {
+        "label": {
+          "ru": "В сети на пике",
+          "en": "Online at peak"
+        }
+      },
+      {
+        "label": {
+          "ru": "Всего узлов",
+          "en": "Total nodes"
+        }
+      }
+    ]
+  }
+}

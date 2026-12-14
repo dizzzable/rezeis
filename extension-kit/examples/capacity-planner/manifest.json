@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "1-preview.1",
+  "type": "module",
+  "id": "org.example.capacity-planner",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Планирование ёмкости",
+    "en": "Capacity planning"
+  },
+  "permissions": [
+    "ui.admin.dashboard",
+    "run.module.compute"
+  ]
+}

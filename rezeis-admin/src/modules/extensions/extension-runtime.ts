@@ -1,7 +1,7 @@
 import type { NoticePackage } from './extension-package';
 
 export type PanelFix = NonNullable<NoticePackage['ui']['hotfix']>;
-type SearchFix = Extract<PanelFix, { target: 'users.search' }>;
+type SearchFix = Exclude<PanelFix, { target: 'users.csv' }>;
 type Flow = NonNullable<NoticePackage['ui']['flow']>;
 
 export function searchOverride(fix: SearchFix, input: string) {

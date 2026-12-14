@@ -347,3 +347,69 @@ test('starts a new project from a named template and counts all distinct winning
   }));
   assert.deepEqual(routeStats(flow, 100), { paths: 4 ** 12, wins: 1 });
 });
+
+test('authors can build, configure, replace and roll back their own pure formula', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'rzx-program-'));
+  const dir = join(tmp.path, 'formula');
+  assert.ok(command('create', dir, 'data-planner').ok);
+  const bytes = build(dir);
+  const { manifest, ui } = inspect(bytes);
+  const grants = { supported: ui.slots, grants: manifest.permissions };
+  const demo = new Preview(bytes);
+  const inputs = [60, 30, 2];
+  assert.deepEqual(command('simulate', dir, inputs.join(',')).simulation.results, [45, 0]);
+  assert.throws(() => demo.enable(policy), issue('DENIED'));
+  assert.throws(() => demo.configure({ ...operator, parameters: [{ key: 'rate', value: 2501 }] }), issue('SETTINGS'));
+  demo.configure({ ...operator, parameters: [{ key: 'rate', value: 1000 }] });
+  demo.enable(grants);
+  assert.throws(() => demo.configure(operator), issue('SETTINGS'));
+  assert.deepEqual(demo.simulate(inputs, grants).results, [60, 1]);
+  assert.equal(demo.simulate([60, 0, 2], grants), null);
+  const cards = demo.cards('en', grants);
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0].compute.outputs[1].labels[1], 'Above allowance');
+  assert.doesNotMatch(JSON.stringify(cards), /wasm|parameters/);
+  const source = join(dir, 'logic.wat');
+  const formula = readFileSync(source, 'utf8');
+  writeFileSync(source, formula.replace('local.get $minutes', 'i32.const 30'));
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ ...manifest, version: '1.0.1' }));
+  const next = build(dir);
+  assert.throws(() => demo.update(next, grants), issue('DISABLE'));
+  demo.disable();
+  assert.equal(demo.simulate(inputs, grants), null);
+  demo.update(next, grants);
+  demo.enable(grants);
+  assert.deepEqual(demo.simulate(inputs, grants).results, [30, 0]);
+  assert.throws(() => demo.rollback(grants), issue('DISABLE'));
+  demo.disable();
+  demo.rollback(grants);
+  demo.enable(grants);
+  assert.deepEqual(demo.simulate(inputs, grants).results, [60, 1]);
+  writeFileSync(source, formula.replace('(module', '(module (memory 1)'));
+  assert.throws(() => build(dir), issue('ABI'));
+  writeFileSync(source, '(module');
+  assert.throws(() => build(dir), issue('WAT'));
+});
+
+test('traps and expired calculations produce no results and do not prevent the next run', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'rzx-time-'));
+  const dir = join(tmp.path, 'formula');
+  assert.ok(command('create', dir, 'data-planner').ok);
+  for (const body of ['unreachable', 'loop br 0 end i32.const 0', 'i32.const 9', 'i32.const 1']) {
+    writeFileSync(join(dir, 'logic.wat'), '(module (func (export "compute") ' +
+      '(param i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32) ' + body + '))');
+    const demo = new Preview(build(dir));
+    const permissions = { ...policy, grants: [...policy.grants, 'run.module.compute'] };
+    demo.enable(permissions);
+    assert.deepEqual(demo.simulate([60, 30, 2], permissions), body === 'i32.const 1' ? { results: [1, 1] } : null);
+  }
+});
+
+test('dashboard-only program and independent username search targets', () => {
+  assert.deepEqual(command('simulate', 'examples/capacity-planner', '1200,35').simulation.results, [420, 6]);
+  assert.equal(command('simulate', 'examples/capacity-planner', '1200,').ok, false);
+  for (const name of ['partner-links', 'withdrawal-links']) {
+    assert.deepEqual(command('simulate', 'examples/' + name, 'https://t.me/Example/').simulation,
+      { field: 'username', value: 'Example' });
+  }
+});

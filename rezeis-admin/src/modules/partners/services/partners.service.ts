@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Partner, Prisma, WithdrawalStatus } from '@prisma/client';
 
+import { ExtensionRegistryService } from '../../extensions/extension-registry.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { SystemEventsService, EVENT_TYPES } from '../../../common/services/system-events.service';
 import { CurrentAdminInterface } from '../../auth/interfaces/current-admin.interface';
@@ -103,7 +104,20 @@ export class PartnersService {
     private readonly prismaService: PrismaService,
     private readonly events: SystemEventsService,
     private readonly partnerNotificationsService: PartnerNotificationsService,
+    @Optional() private readonly extensions?: ExtensionRegistryService,
   ) {}
+
+  private async searchUsers(target: 'partners.search' | 'withdrawals.search', input: string): Promise<Prisma.UserWhereInput> {
+    const override = await this.extensions?.partnerSearch(target, input);
+    if (override) return { username: { equals: override.value, mode: 'insensitive' } };
+    const trimmed = input.trim();
+    const clauses: Prisma.UserWhereInput[] = [
+      { name: { contains: trimmed, mode: 'insensitive' } },
+      { username: { contains: trimmed, mode: 'insensitive' } },
+    ];
+    if (/^\d{3,}$/.test(trimmed)) clauses.push({ telegramId: BigInt(trimmed) });
+    return { OR: clauses };
+  }
 
   public async listPartners(
     query: ListPartnersQueryDto,
@@ -114,26 +128,7 @@ export class PartnersService {
     } else if (query.isActive === 'false') {
       where.isActive = false;
     }
-    if (query.search !== undefined && query.search.trim().length > 0) {
-      const trimmed = query.search.trim();
-      const userFilter: Prisma.UserWhereInput = {
-        OR: [
-          { name: { contains: trimmed, mode: 'insensitive' } },
-          { username: { contains: trimmed, mode: 'insensitive' } },
-        ],
-      };
-      const numericTelegramId = trimmed.match(/^\d{3,}$/);
-      if (numericTelegramId) {
-        try {
-          (userFilter.OR as Prisma.UserWhereInput[]).push({
-            telegramId: BigInt(trimmed),
-          });
-        } catch {
-          // ignore non-bigint inputs
-        }
-      }
-      where.user = userFilter;
-    }
+    if (query.search?.trim()) where.user = await this.searchUsers('partners.search', query.search);
     const orderBy: Prisma.PartnerOrderByWithRelationInput[] = [];
     const sort = query.sort ?? 'totalEarned';
     const order = query.order ?? 'desc';
@@ -158,26 +153,7 @@ export class PartnersService {
       partnerId: query.partnerId,
       status: query.status,
     };
-    if (query.search !== undefined && query.search.trim().length > 0) {
-      const trimmed = query.search.trim();
-      const userFilter: Prisma.UserWhereInput = {
-        OR: [
-          { name: { contains: trimmed, mode: 'insensitive' } },
-          { username: { contains: trimmed, mode: 'insensitive' } },
-        ],
-      };
-      const numericTelegramId = trimmed.match(/^\d{3,}$/);
-      if (numericTelegramId) {
-        try {
-          (userFilter.OR as Prisma.UserWhereInput[]).push({
-            telegramId: BigInt(trimmed),
-          });
-        } catch {
-          // ignore
-        }
-      }
-      where.partner = { user: userFilter };
-    }
+    if (query.search?.trim()) where.partner = { user: await this.searchUsers('withdrawals.search', query.search) };
     const withdrawals = await this.prismaService.partnerWithdrawal.findMany({
       where,
       include: WITHDRAWAL_PARTNER_INCLUDE,

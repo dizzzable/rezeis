@@ -7,6 +7,7 @@ import { api } from '@/lib/api'
 import { usePermissionStore } from '@/features/rbac'
 import { navItemMap, canShowNavItem } from '@/components/layout/admin-nav-config'
 import DashboardPage from '@/features/dashboard/dashboard-page'
+import { ComputeCard } from './compute-card'
 import { NoticeCard } from './notice-card'
 import ExtensionsPage from './extensions-page'
 import { extensionsApi } from './extensions-api'
@@ -95,6 +96,56 @@ describe('Extensions pilot', () => {
     expect(post.mock.calls[2]).toEqual([`/admin/extensions/installations/${id}/commands`, {
       action: 'activate', generation: 1, sha256: pkg.sha256, grants: manifest.permissions, requestId: expect.any(String),
     }])
+  })
+
+  it('uses the dashboard endpoint and rejects late results from an older revision', async () => {
+    const field = { label: name, min: 1, max: 30, initial: 5 }
+    const compute = { action: { en: 'Calculate', ru: 'Расчёт' }, inputs: [field], outputs: [{ label: name }] }
+    vi.spyOn(api, 'get').mockResolvedValue({ data: [
+      { id, ...effectiveSettings, component: 'compute', revision: 3, title: name, compute },
+    ] })
+    const [tool] = await extensionsApi.dashboard()
+    if (tool.component !== 'compute') throw Error('missing tool')
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { revision: 2, results: [90] } })
+    renderWithProviders(<ComputeCard {...tool} />)
+    const input = screen.getByRole('spinbutton')
+    const run = screen.getByRole('button', { name: 'Calculate' })
+    fireEvent.change(input, { target: { value: '100' } })
+    expect(run).toBeDisabled()
+    fireEvent.change(input, { target: { value: '7' } })
+    fireEvent.click(run)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Calculation unavailable')
+    expect(post).toHaveBeenCalledWith('/admin/extensions/dashboard/' + id + '/compute', { revision: 3, inputs: [7] })
+    expect(screen.queryByText('90')).toBeNull()
+  })
+
+  it('tests a saved formula only on demand and validates operator settings before activation', async () => {
+    const field = { label: { en: 'Days', ru: 'Дни' }, min: 1, max: 30, initial: 5 }
+    const compute = { action: { en: 'Calculate', ru: 'Расчёт' }, inputs: [field],
+      parameters: [{ ...field, key: 'rate', label: { en: 'Rate', ru: 'Ставка' } }], outputs: [{ label: name }] }
+    const current = { ...pkg, manifest: { ...manifest, permissions: ['ui.admin.dashboard', 'run.module.compute'] },
+      ui: { component: 'compute', slots: ['admin.dashboard'], compute } }
+    vi.spyOn(api, 'get').mockResolvedValue({ data: { ...row, current } })
+    const post = vi.spyOn(api, 'post').mockResolvedValueOnce({ data: { revision: 1, results: [25] } })
+    renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
+    const run = await screen.findByRole('button', { name: 'Calculate' })
+    expect(post).not.toHaveBeenCalled()
+    fireEvent.click(run)
+    expect(await screen.findByText('25')).toBeInTheDocument()
+    expect(post).toHaveBeenCalledWith('/admin/extensions/installations/' + id + '/try', { revision: 1, inputs: [5] })
+    fireEvent.click(screen.getByRole('button', { name: 'Grant and enable' }))
+    const modal = within(screen.getByRole('dialog'))
+    expect(modal.getByRole('button', { name: 'Grant and enable' })).toBeDisabled()
+    fireEvent.click(modal.getByRole('checkbox'))
+    expect(modal.getByRole('button', { name: 'Grant and enable' })).toBeEnabled()
+    fireEvent.click(modal.getByRole('button', { name: 'Cancel' }))
+    const rate = screen.getByRole('spinbutton', { name: /Rate/ })
+    fireEvent.change(rate, { target: { value: '' } })
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled()
+    fireEvent.change(rate, { target: { value: '12' } })
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled()
+    expect(run).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Grant and enable' })).toBeDisabled()
   })
 
   it('shows search rules, asks for consent and blocks activation on a different panel version', async () => {

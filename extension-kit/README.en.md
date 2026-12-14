@@ -28,6 +28,53 @@ node src/cli.mjs build my-plugin
 The default template is `service-status`. The CLI refuses existing directories.
 The Developers tab in the panel offers starter commands and a copyable AI brief.
 
+### Your own formula in the panel and profile
+
+With Node.js 26, run `npm ci --ignore-scripts` in the kit directory, then run
+
+```sh
+node src/cli.mjs create my-tool data-planner
+node src/cli.mjs validate my-tool
+node src/cli.mjs preview my-tool
+node src/cli.mjs simulate my-tool 60,30,2
+node src/cli.mjs build my-tool
+```
+
+[Data usage](examples/data-planner/) returns `[45, 0]` for one hour per day
+on two devices for 30 days. Install the package from `my-tool/dist`, set the
+hourly rate to 1000 MB and save the draft. Click Calculate before enabling.
+Expect 60 GB and “Above allowance”. After approval the same tool appears on
+the dashboard and in its own profile tab on compatible Reiwa instances.
+[Capacity planning](examples/capacity-planner/) runs only on the dashboard.
+For `1200,35` expect 420 connections and six nodes including a spare.
+
+1. Set manifest `type: "module"`, grant `run.module.compute` and add
+   `ui.admin.dashboard` or `ui.cabinet.profile` for each corresponding slot.
+   In `ui.json` use `component: "compute"`, tone and message in `defaults`,
+   optional `fields.title` and a bilingual `compute.action` up to 32 characters per language.
+2. Declare 1–4 `inputs` and 0–4 operator `parameters`, each with a bilingual
+   `label` up to 64 characters and integers `min ≤ initial ≤ max` within ±1,000,000.
+   Each parameter has a unique stable `key` matching `^[a-z][a-z0-9-]{0,31}$`.
+   Omit `defaults.parameters`. Never use secrets as parameters.
+3. Declare 1–4 `outputs`, each with a `label`. For text output provide
+   `labels` with 2–8 bilingual options up to 100 characters per language.
+   Return a zero-based option index or, without options, a signed integer.
+4. Edit [logic.wat](examples/data-planner/logic.wat) up to 32 KiB.
+   The `compute-v1` format exports a single function named `compute`.
+   It takes nine `i32` arguments and returns one `i32`. For each output the
+   panel passes its zero-based index, four inputs, then four parameters in
+   declaration order. Empty slots are zero. Test arithmetic at both extremes.
+   The CLI embeds up to 4096 bytes of WebAssembly into `ui.json`. Omit `wasm`
+   in the source JSON. The resulting JSON still has an 8 KiB limit.
+5. No imports, linear memory, globals, other functions, network, account or
+   database access. Each click runs a separate process with a 1.5 second
+   timeout. A trap, timeout or unknown option drops the whole result.
+   For `SOURCE`, `WAT` or `ABI` check the source, for `FIELDS` check the
+   field definitions, for `COMPUTE` reproduce the exact inputs. No rewards are granted.
+6. Bump the package version for an update. Disable before replacing or rolling back.
+   The panel keeps settings by key. Reset parameters and save before switching
+   to a version with incompatible ranges.
+
 ### Operator form
 
 Declare one or more controls in `ui.fields` with Russian and English labels
@@ -92,7 +139,12 @@ Setting `bom: false` also removes the UTF-8 byte order mark. The delimiter,
 cell encoding, columns and separate registration export remain unchanged.
 Run `node src/cli.mjs preview examples/csv-header` to check the output format.
 
-Both fixes can run together. Use a distinct ID for each target. Only one fix
+[partner-links](examples/partner-links/) targets `partners.search` with the
+`fix.partners.search` grant. [withdrawal-links](examples/withdrawal-links/)
+targets `withdrawals.search` with the `fix.withdrawals.search` grant. Both allow
+only the `username` field. List filters, ordering and payout amounts stay intact.
+
+All four fixes can run together. Use a distinct ID for each target. Only one fix
 per target can apply on the current version. Disable it before updating or rolling
 back the package. A panel upgrade bypasses the rule. Downgrading the panel to the matching version
 can reactivate it. Disable the package once the panel ships a fix. Application files remain intact.
@@ -294,4 +346,4 @@ handler for untrusted files.
 
 `npm test` covers the CLI and [installation model](src/preview.mjs), including
 failed upgrades, revoked permissions, rollback and settings retention. This
-contract exposes no HTTP API, events, outbound calls or executable modules.
+contract exposes no HTTP API, events, outbound calls or access to application code.

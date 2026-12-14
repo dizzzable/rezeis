@@ -7,10 +7,16 @@ const values = z.strictObject({
   title: localized.optional(), pageTitle: localized.optional(), pageMessage: localized.optional(),
   pageCode: z.string().optional(), goal: z.int().optional(), scenario: z.string().optional(),
 })
-const settings = z.object({ values: values.optional(), passPercent: z.int().min(1).max(100).optional(), tone: z.enum(['info', 'warning', 'success']), message: localized })
+const numericField = z.object({ label: localized, min: z.int(), max: z.int(), initial: z.int() })
+const compute = z.object({
+  action: localized, inputs: z.array(numericField).min(1).max(4),
+  outputs: z.array(z.object({ label: localized, labels: z.array(localized).optional() })).min(1).max(4),
+})
+const settings = z.object({
+  parameters: z.array(z.object({ key: z.string(), value: z.int() })).optional(), values: values.optional(), passPercent: z.int().min(1).max(100).optional(), tone: z.enum(['info', 'warning', 'success']), message: localized })
 const slots = z.array(z.enum(['admin.dashboard', 'cabinet.profile']))
 const grants = z.array(z.enum(['ui.admin.dashboard', 'ui.cabinet.profile', 'display.self.points',
-  'open.quests', 'open.plans', 'open.exchange', 'fix.users.search', 'fix.users.csv', 'run.cabinet.flow']))
+  'open.quests', 'open.plans', 'open.exchange', 'fix.partners.search', 'fix.withdrawals.search', 'run.module.compute', 'fix.users.search', 'fix.users.csv', 'run.cabinet.flow']))
 const blocks = z.array(z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('metric'), label: localized, value: localized }),
   z.strictObject({ type: z.literal('progress'), label: localized, percent: z.int().min(0).max(100) }),
@@ -41,10 +47,11 @@ const artifact = z.object({
     id: z.string(), version: z.string(), publisher: z.string(), name: localized, permissions: grants,
   }),
   ui: z.object({
-    slots, blocks, page, component: z.enum(['notice', 'flow', 'hotfix']),
+    slots, blocks, page, component: z.enum(['notice', 'flow', 'compute', 'hotfix']),
     fields: fields.optional(),
+    compute: compute.extend({ parameters: z.array(numericField.extend({ key: z.string() })) }).optional(),
     hotfix: z.discriminatedUnion('target', [z.object({
-      panelVersion: z.string(), target: z.literal('users.search'),
+      panelVersion: z.string(), target: z.enum(['users.search', 'partners.search', 'withdrawals.search']),
       rules: z.array(z.object({
         prefix: z.string(), field: z.enum(['username', 'referralCode', 'id']), stripTrailingSlash: z.boolean(),
       })),
@@ -79,6 +86,10 @@ const detail = installation.extend({ current: artifact, effectiveSettings: setti
 const receipt = z.object({ id: z.uuid(), generation: z.int() })
 const card = settings.extend({ blocks, page, id: z.uuid(), component: z.literal('notice'), title: localized })
 
+const tool = settings.pick({ tone: true, message: true }).extend({
+  id: z.uuid(), title: localized, component: z.literal('compute'), revision: z.int().positive(), compute,
+})
+export type Tool = z.infer<typeof tool>
 export type Settings = z.infer<typeof settings>
 export type Summary = z.infer<typeof summary>
 export type Detail = z.infer<typeof detail>
@@ -107,7 +118,12 @@ export const extensionsApi = {
     return detail.parse((await api.get(`${base}/installations/${id}`)).data)
   },
   async dashboard() {
-    return z.array(card).max(4).parse((await api.get(`${base}/dashboard`)).data)
+    return z.array(z.discriminatedUnion('component', [card, tool])).max(4).parse((await api.get(`${base}/dashboard`)).data)
+  },
+  async compute(id: string, revision: number, inputs: number[], preview: boolean) {
+    const path = preview ? '/installations/' + id + '/try' : '/dashboard/' + id + '/compute'
+    const { data } = await api.post(base + path, { revision, inputs })
+    return z.object({ revision: z.literal(revision), results: z.array(z.int32()).min(1).max(4) }).parse(data).results
   },
   async inspect(file: File) {
     const form = new FormData()

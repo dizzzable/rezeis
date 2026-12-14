@@ -1,4 +1,10 @@
-import type { Settings } from './extensions-api'
+import type { Detail, Settings } from './extensions-api'
+
+export function fixScope(target: NonNullable<Detail['current']['ui']['hotfix']>['target']) {
+  if (target === 'users.csv') return 'csvScope'
+  if (target === 'users.search') return 'fixScope'
+  return 'listScope'
+}
 
 export const localizedKeys = ['title', 'pageTitle', 'pageMessage'] as const
 export const validText = (text: string, limit: number) => !!text.trim() && Array.from(text).length <= limit

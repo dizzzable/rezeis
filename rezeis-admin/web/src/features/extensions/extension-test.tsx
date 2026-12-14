@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import type { Detail } from './extensions-api'
 import { useLabels } from './use-extensions'
 
-type UserFix = Extract<NonNullable<Detail['current']['ui']['hotfix']>, { target: 'users.search' }>
+type UserFix = Exclude<NonNullable<Detail['current']['ui']['hotfix']>, { target: 'users.csv' }>
 type Flow = NonNullable<Detail['current']['ui']['flow']>
 
 export function TestSearch({ rules }: { rules: UserFix['rules'] }) {

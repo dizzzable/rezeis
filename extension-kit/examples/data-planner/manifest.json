@@ -1,0 +1,17 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "1-preview.1",
+  "type": "module",
+  "id": "org.example.data-planner",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Расход трафика",
+    "en": "Data usage"
+  },
+  "permissions": [
+    "ui.admin.dashboard",
+    "ui.cabinet.profile",
+    "run.module.compute"
+  ]
+}

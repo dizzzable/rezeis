@@ -5,7 +5,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { extensionsApi, type Action, type Detail } from './extensions-api'
-import { validValues } from './extension-values'
+import { fixScope, validValues } from './extension-values'
+import { ComputeCard } from './compute-card'
 import { PackageFields } from './package-fields'
 import { Messages, Permissions } from './extension-review'
 import { errorLabel, useLabels, useWrite } from './use-extensions'
@@ -21,12 +22,20 @@ export function ExtensionSettings({ row, back, upload, reload }: {
   const { current: pkg, enabled, removed, effectiveSettings } = row
   const fix = pkg.ui.hotfix
   const csv = fix?.target === 'users.csv'
+  const program = pkg.ui.compute
+  const activationScope = fix ? fixScope(fix.target) : program ? 'computeScope'
+    : pkg.ui.slots.includes('cabinet.profile') ? 'publishHint' : 'activateHint'
+  const consentLabel = fix ? (csv ? 'allowCsv' : fix.target === 'users.search' ? 'allowFix' : 'allowList')
+    : program ? 'allowCompute' : pkg.ui.pointsGoal ? 'allowPoints' : undefined
+  const validParameters = draft.parameters?.every(({ key, value }) =>
+    program?.parameters.some(field => key === field.key && Number.isInteger(value) && value >= field.min && value <= field.max)) ?? true
   const incompatible = !!fix && fix.panelVersion !== pkg.panelVersion
-  const publicNotice = enabled && (!!fix || pkg.ui.slots.includes('cabinet.profile'))
-  const dirty = JSON.stringify(draft.values) !== JSON.stringify(effectiveSettings.values) ||
+  const publicNotice = enabled && (!!fix || !!program || pkg.ui.slots.includes('cabinet.profile'))
+  const dirty = JSON.stringify(draft.parameters) !== JSON.stringify(effectiveSettings.parameters) ||
+    JSON.stringify(draft.values) !== JSON.stringify(effectiveSettings.values) ||
     draft.passPercent !== effectiveSettings.passPercent || draft.tone !== effectiveSettings.tone || draft.message.ru !== effectiveSettings.message.ru ||
     draft.message.en !== effectiveSettings.message.en
-  const valid = validValues(draft.values) && (!pkg.ui.flow || (!!draft.passPercent && draft.passPercent >= 1 && draft.passPercent <= 100 && Number.isInteger(draft.passPercent))) &&
+  const valid = validParameters && validValues(draft.values) && (!pkg.ui.flow || (!!draft.passPercent && draft.passPercent >= 1 && draft.passPercent <= 100 && Number.isInteger(draft.passPercent))) &&
     Object.values(draft.message).every(s => s.trim() && Array.from(s).length <= 400)
   const busy = save.isPending
   const failure = save.error && (
@@ -68,6 +77,24 @@ export function ExtensionSettings({ row, back, upload, reload }: {
             <div className="grid min-w-0 gap-4 xl:grid-cols-[1.25fr_1fr]">
               {fix ? <Permissions pkg={pkg} /> : <fieldset disabled={enabled || busy} className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-5">
                 <PackageFields pkg={pkg} draft={draft} change={setDraft} />
+                {program?.parameters.map(({ key, label, min, max, initial }) => {
+                  const value = draft.parameters?.find(p => p.key === key)?.value ?? initial
+                  return (
+                    <label className="grid gap-1 text-sm" key={key}>
+                      <bdi>{label[locale]}</bdi>
+                      <span className="text-xs text-muted-foreground">{min} … {max}</span>
+                      <input type="number" step={1} min={min} max={max} className="min-w-0 rounded-md border bg-background p-2"
+                        aria-invalid={!Number.isInteger(value) || value < min || value > max}
+                        value={Number.isFinite(value) ? value : ''} onChange={event => {
+                          const rest = draft.parameters?.filter(p => p.key !== key) ?? []
+                          setDraft({ ...draft, parameters: [...rest, { key, value: event.target.valueAsNumber }] })
+                        }} />
+                    </label>
+                  )
+                })}
+                {!validParameters && <p role="alert">{text('integerRange')}</p>}
+                {draft.parameters && <Button variant="outline" type="button"
+                  onClick={() => setDraft({ ...draft, parameters: undefined })}>{text('resetParameters')}</Button>}
                 {pkg.ui.flow && <label className="grid gap-2 text-sm">
                   {text('passPercent')}
                   <input type="number" min={1} max={100} step={1} className="rounded-md border bg-background p-2"
@@ -98,6 +125,10 @@ export function ExtensionSettings({ row, back, upload, reload }: {
               <aside className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-5">
                 <h3 className="font-semibold">{text('preview')}</h3>
                 <Messages pkg={pkg} settings={draft} />
+                {program && !enabled && (dirty || busy
+                  ? <p>{text('computeSave')}</p>
+                  : <ComputeCard key={row.generation} preview id={row.id} component="compute" revision={row.generation}
+                      title={pkg.manifest.name} compute={program} {...effectiveSettings} />)}
                 <p className="break-all font-mono text-xs text-muted-foreground">SHA-256 · {pkg.sha256}</p>
               </aside>
             </div>
@@ -117,7 +148,7 @@ export function ExtensionSettings({ row, back, upload, reload }: {
             </div>
             {row.previousVersion && <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
               <code>{row.previousVersion}</code>
-              {publicNotice ? <p className="text-sm">{text(fix ? 'fixUpdate' : 'rollbackDisabled')}</p>
+              {publicNotice ? <p className="text-sm">{text(fix || program ? 'fixUpdate' : 'rollbackDisabled')}</p>
                 : <Button variant="outline" disabled={busy || dirty} onClick={() => setAction('rollback')}>{text('rollback')}</Button>}
             </div>}
             {dirty && <p className="text-sm">{text('saveHint')}</p>}
@@ -130,21 +161,21 @@ export function ExtensionSettings({ row, back, upload, reload }: {
         <DialogContent className="max-h-[92dvh] w-[95vw] grid-cols-[minmax(0,1fr)] overflow-y-auto rounded-xl">
           <DialogHeader>
             <DialogTitle>{text(action)} · {action === 'rollback' ? row.previousVersion : row.currentVersion}</DialogTitle>
-            <DialogDescription>{text(action === 'activate' && fix ? (csv ? 'csvScope' : 'fixScope') : action === 'activate' && pkg.ui.slots.includes('cabinet.profile') ? 'publishHint' : `${action}Hint`)}</DialogDescription>
+            <DialogDescription>{text(action === 'activate' ? activationScope : `${action}Hint`)}</DialogDescription>
           </DialogHeader>
           {action === 'activate' && <><Permissions pkg={pkg} /><Messages pkg={pkg} settings={effectiveSettings} /></>}
-          {action === 'activate' && (pkg.ui.pointsGoal || fix) && (
+          {action === 'activate' && consentLabel && (
             <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
               <input type="checkbox" className="mt-1" checked={consent} disabled={busy}
                 onChange={event => setConsent(event.target.checked)} />
-              {text(fix ? (csv ? 'allowCsv' : 'allowFix') : 'allowPoints')}
+              {text(consentLabel)}
             </label>
           )}
           {failure}
           <DialogFooter className="gap-2">
             <Button variant="outline" disabled={busy} onClick={() => { setAction(undefined); save.reset() }}>{text('cancel')}</Button>
             <Button variant={action === 'uninstall' ? 'destructive' : 'default'} disabled={busy || save.isError || (action === 'activate' &&
-              (incompatible || !!pkg.unsupported.length || ((!!fix || !!pkg.ui.pointsGoal) && !consent)))}
+              (incompatible || !!pkg.unsupported.length || (!!consentLabel && !consent)))}
               onClick={() => confirm(action)}>{text(action)}</Button>
           </DialogFooter>
         </DialogContent>

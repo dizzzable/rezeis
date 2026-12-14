@@ -35,6 +35,7 @@ import { DashboardTimelinesSection } from './dashboard-timelines'
 import { usePermissionStore } from '@/features/rbac/use-permission-store'
 import { activeLocale } from '@/lib/utils'
 import { extensionsApi } from '@/features/extensions/extensions-api'
+import { ComputeCard } from '@/features/extensions/compute-card'
 import { DashboardExtensionPage, NoticeCard } from '@/features/extensions/notice-card'
 
 /**
@@ -178,12 +179,14 @@ function DashboardNotices({ pageId }: { pageId?: string }) {
   if (pageId !== undefined) {
     const current = enabled && notices.isFetchedAfterMount && !notices.isError && !notices.isPaused
     return <DashboardExtensionPage loading={enabled && notices.isFetching && !notices.isFetchedAfterMount}
-      card={current ? notices.data?.find(card => card.id === pageId) : undefined} />
+      card={current ? notices.data?.filter(item => item.component === 'notice').find(card => card.id === pageId) : undefined} />
   }
   if (!enabled || notices.isError || !notices.data?.length) return null
   return (
     <div className="grid gap-3 lg:grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
-      {notices.data.map(notice => <NoticeCard key={notice.id} {...notice} />)}
+      {notices.data.map(notice => notice.component === 'compute'
+        ? <ComputeCard key={notice.id + ':' + notice.revision} {...notice} />
+        : <NoticeCard key={notice.id} {...notice} />)}
     </div>
   )
 }

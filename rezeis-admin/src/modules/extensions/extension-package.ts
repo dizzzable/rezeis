@@ -12,6 +12,7 @@ const slot = z.enum(['admin.dashboard', 'cabinet.profile']);
 const action = z.enum(['quests', 'plans', 'exchange']);
 const grant = z.enum([
   'ui.admin.dashboard', 'ui.cabinet.profile', 'display.self.points',
+  'run.module.compute', 'fix.partners.search', 'fix.withdrawals.search',
   'open.quests', 'open.plans', 'open.exchange', 'fix.users.search', 'fix.users.csv', 'run.cabinet.flow',
 ]);
 export const grantsSchema = z.array(grant).max(5).refine(values => new Set(values).size === values.length);
@@ -32,7 +33,11 @@ const values = z.strictObject({
   scenario: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
 });
 
+const parameterKey = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+const quantity = z.int().min(-1_000_000).max(1_000_000);
 export const noticeSettings = z.strictObject({
+  parameters: z.array(z.strictObject({ key: parameterKey, value: quantity }))
+    .min(1).max(4).refine(items => new Set(items.map(item => item.key)).size === items.length).optional(),
   values: values.optional(),
   passPercent: z.int().min(1).max(100).optional(),
   tone: z.enum(['info', 'success', 'warning']),
@@ -68,7 +73,7 @@ const page = z.strictObject({
 }).optional();
 
 const searchFix = z.strictObject({
-  target: z.literal('users.search'),
+  target: z.enum(['users.search', 'partners.search', 'withdrawals.search']),
   panelVersion: z.string().regex(/^(0|[1-9]\d{0,5})(\.(0|[1-9]\d{0,5})){3}$/),
   rules: z.array(z.strictObject({
     prefix: z.string().max(64).regex(/^(?:[@#]|[A-Za-z0-9._:/-]+[:/])$/),
@@ -114,7 +119,23 @@ const fields = z.strictObject({
   }).optional(),
 }).refine(value => Object.keys(value).length > 0);
 
+const numericField = z.strictObject({
+  label: blockLabel, min: quantity, max: quantity, initial: quantity,
+});
+const validRange = (field: z.infer<typeof numericField>) => field.min <= field.initial && field.initial <= field.max;
+const compute = z.strictObject({
+  wasm: z.string().min(64).max(5464).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  action: localized(32),
+  inputs: z.array(numericField.refine(validRange)).min(1).max(4),
+  parameters: z.array(numericField.extend({ key: parameterKey }).refine(validRange))
+    .max(4).refine(items => new Set(items.map(item => item.key)).size === items.length),
+  outputs: z.array(z.strictObject({
+    label: blockLabel, labels: z.array(localized(100)).min(2).max(8).optional(),
+  })).min(1).max(4),
+});
+
 const uiSchema = z.strictObject({
+  compute: compute.optional(),
   fields: fields.optional(),
   hotfix: z.discriminatedUnion('target', [searchFix, csvFix]).optional(),
   flow: flow.optional(),
@@ -126,7 +147,7 @@ const uiSchema = z.strictObject({
   }).optional(),
   page,
   blocks,
-  component: z.enum(['notice', 'hotfix', 'flow']),
+  component: z.enum(['notice', 'hotfix', 'flow', 'compute']),
   slots: z.array(slot).max(2).refine(values => new Set(values).size === values.length),
   defaults: noticeSettings,
 });
@@ -183,12 +204,17 @@ export function inspectPackage(archive: Buffer) {
   const notice = manifest.type === 'declarative';
   const module = manifest.type === 'module';
   const fix = manifest.type === 'hotfix';
+  const program = ui.component === 'compute';
+  if (ui.hotfix && (ui.hotfix.target === 'partners.search' || ui.hotfix.target === 'withdrawals.search') &&
+      ui.hotfix.rules.some(rule => rule.field !== 'username')) invalid('ui.json/hotfix/rules', 'FIELD');
   if ((notice && (ui.component !== 'notice' || !ui.slots.length)) ||
-      (module && (ui.component !== 'flow' || ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) ||
+      (module && (program ? !ui.slots.length :
+        ui.component !== 'flow' || ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) ||
       (fix && (ui.component !== 'hotfix' || ui.slots.length !== 0)) ||
       (!notice && (ui.pointsGoal || ui.actions || ui.page || ui.blocks)) ||
-      Boolean(ui.hotfix) !== fix || Boolean(ui.flow) !== module ||
-      (ui.defaults.passPercent !== undefined) !== module) invalid('ui.json/component', 'SCHEMA');
+      Boolean(ui.hotfix) !== fix || Boolean(ui.flow) !== (module && !program) ||
+      Boolean(ui.compute) !== program || ui.defaults.parameters !== undefined ||
+      (ui.defaults.passPercent !== undefined) !== !!ui.flow) invalid('ui.json/component', 'SCHEMA');
   if ((ui.pointsGoal || ui.actions) && (ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) {
     invalid('ui.json/slots', 'AUDIENCE');
   }
@@ -201,6 +227,7 @@ export function inspectPackage(archive: Buffer) {
   }
   const required = new Set(ui.slots.map(place => 'ui.' + place));
   if (ui.hotfix) required.add('fix.' + ui.hotfix.target);
+  if (ui.compute) required.add('run.module.compute');
   if (ui.flow) required.add('run.cabinet.flow');
   if (ui.pointsGoal) required.add('display.self.points');
   for (const name of ui.actions ?? []) required.add('open.' + name);

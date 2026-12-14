@@ -63,6 +63,20 @@ export class AdminExtensionsController {
     return this.registry.dashboard();
   }
 
+  @Post('installations/:id/try')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  public previewCompute(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.registry.calculate(id, body, 'preview');
+  }
+
+  @Post('dashboard/:id/compute')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  public dashboardCompute(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.registry.calculate(id, body, 'dashboard');
+  }
+
   @Post('inspect')
   @HttpCode(200)
   @ApiConsumes('multipart/form-data')

@@ -12,6 +12,10 @@
 
 - [Manifest](schemas/manifest.schema.json)
 - [UI, hotfix, flow and settings](schemas/ui.schema.json)
+- [Formula for both slots / Расчёт в двух разделах](examples/data-planner/logic.wat)
+- [Dashboard calculation / Расчёт на дашборде](examples/capacity-planner/ui.json)
+- [Partner search / Поиск партнёров](examples/partner-links/ui.json)
+- [Withdrawal search / Поиск заявок на вывод](examples/withdrawal-links/ui.json)
 - [Temporary search fix / Временное исправление поиска](examples/search-fix/ui.json)
 - [CSV export / Заголовок CSV](examples/csv-header/ui.json)
 - [Operator controls / Поля формы](examples/club-settings/ui.json)

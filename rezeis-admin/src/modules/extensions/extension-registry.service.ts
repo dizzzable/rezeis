@@ -14,6 +14,7 @@ import { z } from 'zod';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CurrentAdminInterface } from '../auth/interfaces/current-admin.interface';
+import { accepts, runCompute, verifyProgram } from './extension-compute';
 import { runFlow, searchOverride, type PanelFix } from './extension-runtime';
 import { PANEL_VERSION } from '../reiwa-peers/panel-capabilities';
 import { CABINET_CAPABILITY } from '../reiwa-peers/cabinet-capabilities';
@@ -29,6 +30,10 @@ const subscriber = z.union([
   z.strictObject({ telegramId: z.string().regex(/^[1-9]\d{0,17}$/) }),
 ]);
 
+const computeRequest = z.strictObject({
+  revision: z.int().positive(),
+  inputs: z.array(z.int().min(-1_000_000).max(1_000_000)).min(1).max(4),
+});
 const flowRequest = z.strictObject({
   id: z.uuid(), revision: z.int().positive(), path: z.array(z.int().min(0).max(3)).max(12),
 });
@@ -73,12 +78,12 @@ function checked(pkg: ExtensionPackage | null): NoticePackage {
   return parsed;
 }
 
-type ProfileSupport = { cards: boolean; points: boolean; actions: boolean; flows: boolean };
+type ProfileSupport = { cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
 
 function supported(ui: NoticePackage['ui'], support: ProfileSupport): boolean {
   return !ui.slots.includes('cabinet.profile') ||
     (support.cards && (!ui.pointsGoal || support.points) && (!ui.actions || support.actions) &&
-      (!ui.flow || support.flows));
+      (!ui.compute || support.compute) && (!ui.flow || support.flows));
 }
 
 function checkGrants(pkg: NoticePackage, grants: string[]): void {
@@ -91,14 +96,19 @@ function checkGrants(pkg: NoticePackage, grants: string[]): void {
 function resolveSettings(pkg: NoticePackage, stored: unknown) {
   const ui = pkg.ui;
   const settings = validate(noticeSettings, stored ?? ui.defaults, 'settings');
-  const { values, ...display } = settings;
+  const { values, parameters: overrides, ...display } = settings;
+  const specs = ui.compute?.parameters ?? [];
+  if (overrides?.some(item => !specs.some(spec => spec.key === item.key && accepts(spec, item.value)))) {
+    conflict('EXTENSION_SETTINGS');
+  }
+  const parameters = specs.map(spec => overrides?.find(item => item.key === spec.key)?.value ?? spec.initial);
   const fields = ui.fields;
   const scenario = fields?.scenario?.options.find(option => option.id === values?.scenario);
   if (!!ui.flow !== (display.passPercent !== undefined) ||
       (values && (!fields || Object.keys(values).some(key => !Object.keys(fields).includes(key)))) ||
       (values?.scenario !== undefined && !scenario)) conflict('EXTENSION_SETTINGS');
   return {
-    settings, display,
+    settings, display, parameters,
     title: values?.title ?? pkg.manifest.name,
     flow: scenario?.flow ?? ui.flow,
     page: ui.page && {
@@ -123,6 +133,7 @@ export class ExtensionRegistryService {
     return {
       cards,
       points: cards && status.view.can(CABINET_CAPABILITY.extensionPoints),
+      compute: cards && status.view.can(CABINET_CAPABILITY.extensionCompute),
       flows: cards && status.view.can(CABINET_CAPABILITY.extensionFlows),
       actions: cards && status.view.can(CABINET_CAPABILITY.extensionActions),
     };
@@ -151,6 +162,7 @@ export class ExtensionRegistryService {
 
   public async inspect(actor: Actor, bytes: Buffer) {
     const pkg = inspectPackage(bytes);
+    if (pkg.ui.compute) await verifyProgram(pkg.ui.compute.wasm);
     const row = await this.db.extensionInstallation.findUnique({ where: { extensionId: pkg.manifest.id } });
     const previous = row && pkg.ui.slots.includes('cabinet.profile') ? await this.current(this.db, row) : null;
     const effectiveSettings = resolveSettings(pkg, row?.settings).settings;
@@ -254,6 +266,11 @@ export class ExtensionRegistryService {
     return fix?.target === 'users.search' ? searchOverride(fix, input) : null;
   }
 
+  public async partnerSearch(target: 'partners.search' | 'withdrawals.search', input: string) {
+    const fix = await this.activeFix(target);
+    return fix?.target === target ? searchOverride(fix, input) : null;
+  }
+
   public async userCsvHeader() {
     const fix = await this.activeFix('users.csv');
     return fix?.target === 'users.csv' ? { bom: fix.bom } : undefined;
@@ -272,9 +289,38 @@ export class ExtensionRegistryService {
     return this.cards('ui.cabinet.profile', {
       cards: true,
       points: support.points && caller.capabilities.includes(CABINET_CAPABILITY.extensionPoints),
+      compute: support.compute && caller.capabilities.includes(CABINET_CAPABILITY.extensionCompute),
       flows: support.flows && caller.capabilities.includes(CABINET_CAPABILITY.extensionFlows),
       actions: support.actions && caller.capabilities.includes(CABINET_CAPABILITY.extensionActions),
     });
+  }
+
+  public async profileCompute(headers: HeaderBag, body: unknown) {
+    const { id, revision, inputs } = validate(computeRequest.extend({ id: z.uuid() }), body, 'compute');
+    const card = (await this.profile(headers)).find(item => item.id === id && item.revision === revision);
+    if (card?.component !== 'compute') return null;
+    return this.calculate(id, { revision, inputs }, 'profile');
+  }
+
+  public async calculate(id: string, body: unknown, mode: 'preview' | 'profile' | 'dashboard') {
+    const { revision, inputs } = validate(computeRequest, body, 'compute');
+    if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return null;
+    const where = { id, enabled: mode !== 'preview', removed: false, generation: revision };
+    const row = await this.db.extensionInstallation.findFirst({ where });
+    if (!row) return null;
+    const pkg = await this.current(this.db, row);
+    if (!pkg.ui.compute) return null;
+    if (mode !== 'preview') {
+      checkGrants(pkg, row.grants);
+      const slot = mode === 'profile' ? 'cabinet.profile' : 'admin.dashboard';
+      if (!pkg.ui.slots.includes(slot)) return null;
+    }
+    const { parameters } = resolveSettings(pkg, row.settings);
+    const result = await runCompute(pkg.ui.compute, inputs, parameters);
+    if (!result) return null;
+    // Do not deliver a result for a revision revoked during the child process.
+    const live = await this.db.extensionInstallation.findFirst({ where, select: { id: true } });
+    return live ? { revision, results: result } : null;
   }
 
   public async flow(headers: HeaderBag, body: unknown) {
@@ -325,6 +371,10 @@ export class ExtensionRegistryService {
         if (pkg.ui.hotfix) continue;
         cards.push({
           ...(pkg.ui.flow && { revision: row.generation }),
+          ...(pkg.ui.compute && {
+            revision: row.generation,
+            compute: { action: pkg.ui.compute.action, inputs: pkg.ui.compute.inputs, outputs: pkg.ui.compute.outputs },
+          }),
           id: row.id, component: pkg.ui.component, title, ...display,
           ...(pkg.ui.actions && { actions: pkg.ui.actions }),
           ...(goal && { pointsGoal: goal }),
@@ -363,7 +413,8 @@ export class ExtensionRegistryService {
       const installed = await this.current(tx, row);
       resolveSettings(pkg, row.settings);
       if (installed.manifest.type !== pkg.manifest.type || installed.ui.hotfix?.target !== pkg.ui.hotfix?.target) conflict('EXTENSION_KIND');
-      if (pkg.ui.hotfix && row.enabled) conflict('EXTENSION_DISABLE_FIRST');
+      if (!!installed.ui.compute !== !!pkg.ui.compute) conflict('EXTENSION_KIND');
+      if ((pkg.ui.hotfix || pkg.ui.compute) && row.enabled) conflict('EXTENSION_DISABLE_FIRST');
       const existing = await tx.extensionPackage.findUnique({
         where: { installationId_version: { installationId: row.id, version } },
       });
@@ -427,7 +478,7 @@ export class ExtensionRegistryService {
         case 'rollback': {
           if (!row.previousVersion) conflict();
           // Do not publish a previous profile text that the operator has not seen.
-          if (row.enabled && (row.grants.includes('ui.cabinet.profile') || row.grants.some(grant => grant.startsWith('fix.')))) conflict();
+          if (row.enabled && (row.grants.includes('ui.cabinet.profile') || row.grants.includes('run.module.compute') || row.grants.some(grant => grant.startsWith('fix.')))) conflict();
           const pkg = await this.current(tx, row, row.previousVersion);
           resolveSettings(pkg, row.settings);
           if (row.enabled) await this.authorize(pkg, row.grants);

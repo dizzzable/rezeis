@@ -15,6 +15,7 @@ import { AdminSafeExceptionFilter } from '../src/common/filters/admin-safe-excep
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { AdminJwtAuthGuard } from '../src/modules/auth/guards/admin-jwt-auth.guard';
 import { AdminExtensionsController, ExtensionPreviewGuard } from '../src/modules/extensions/admin-extensions.controller';
+import { verifyProgram, runCompute } from '../src/modules/extensions/extension-compute';
 import { inspectPackage, MAX_RZX_BYTES } from '../src/modules/extensions/extension-package';
 import { ExtensionRegistryService } from '../src/modules/extensions/extension-registry.service';
 import { RbacService } from '../src/modules/rbac/services/rbac.service';
@@ -183,4 +184,24 @@ it('validates field bindings, alternative graphs and the exact grant for each fi
     { scenario: { ...scenario, options: [{ id: 'broken', label, flow: [] }] } }]) {
     assert.throws(() => inspectPackage(runtimeArchive('station-modes', id, { ui: { fields } })));
   }
+});
+
+it('runs only the compute ABI with bounded numeric inputs and matching SDK helper', async () => {
+  const worker = 'compute-worker.cjs';
+  assert.deepEqual(readFileSync(join(__dirname, '../src/modules/extensions', worker)),
+    readFileSync(join(__dirname, '../../extension-kit/src', worker)));
+  const pkg = inspectPackage(runtimeArchive('data-planner', 'org.example.form'));
+  const program = pkg.ui.compute!;
+  await verifyProgram(program.wasm);
+  await assert.rejects(verifyProgram('A'.repeat(80)));
+  assert.equal(await runCompute(program, [60, 2], [750, 50]), null);
+  assert.equal(await runCompute(program, [60, 30, 2], [0, 50]), null);
+  assert.deepEqual(await runCompute(program, [60, 30, 2], [750, 50]), [45, 0]);
+  assert.throws(() => inspectPackage(runtimeArchive('data-planner', 'org.example.form', {
+    ui: { compute: { ...program, parameters: [...program.parameters, ...program.parameters] } },
+  })));
+  assert.throws(() => inspectPackage(runtimeArchive('partner-links', 'org.example.fix', {
+    ui: { hotfix: { target: 'partners.search', panelVersion: '0.9.7.86',
+      rules: [{ prefix: '#', field: 'id', stripTrailingSlash: false }] } },
+  })));
 });

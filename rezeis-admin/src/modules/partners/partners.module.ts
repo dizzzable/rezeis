@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 
+import { ExtensionsModule } from '../extensions/extensions.module';
 import { AuthModule } from '../auth/auth.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { AdminPartnersController } from './controllers/admin-partners.controller';
@@ -24,7 +25,7 @@ import { PartnersService } from './services/partners.service';
  *    partner builds no edges: earnings count only from activation onward.
  */
 @Module({
-  imports: [AuthModule, NotificationsModule],
+  imports: [AuthModule, NotificationsModule, ExtensionsModule],
   controllers: [AdminPartnersController, InternalPartnerController],
   providers: [
     PartnersService,

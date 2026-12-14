@@ -5,7 +5,9 @@ import { build, ContractError, inspect, maxPackage } from './contract.mjs';
 import { validPng } from './png.mjs';
 import { Preview, preview } from './preview.mjs';
 
+const formulas = ['data-planner', 'capacity-planner'];
 const templates = [
+  ...formulas, 'partner-links', 'withdrawal-links',
   'service-status', 'operator-notes', 'support-hours', 'loyalty-demo', 'summit-club',
   'personal-goal', 'club-actions', 'search-fix', 'csv-header', 'signal-station', 'station-modes', 'club-settings',
 ];
@@ -27,7 +29,7 @@ function run(command, target, ...extra) {
     }
     if (existsSync(path)) throw new ContractError('EXISTS', 'path', 'Выберите новую папку', 'Choose a new directory');
     mkdirSync(path);
-    for (const file of ['manifest.json', 'ui.json']) {
+    for (const file of ['manifest.json', 'ui.json', ...(formulas.includes(template) ? ['logic.wat'] : [])]) {
       copyFileSync(new URL(`../examples/${template}/${file}`, import.meta.url), join(path, file));
     }
     return { directory: path, template };
@@ -55,13 +57,20 @@ function run(command, target, ...extra) {
     const demo = new Preview(bytes);
     if (extra.length === 2) demo.configure({ ...ui.defaults, values: { scenario: extra[1] } });
     demo.enable(policy);
-    if (!ui.hotfix && (!ui.flow || !/^(?:start|[0-3](?:,[0-3]){0,11})$/.test(extra[0]))) {
+    if (ui.compute && !/^-?\d{1,7}(?:,-?\d{1,7}){0,3}$/.test(extra[0])) {
+      throw new ContractError('INPUT', 'args', 'Введите целые числа через запятую', 'Use comma-separated integers');
+    }
+    if (!ui.compute && !ui.hotfix && (!ui.flow || !/^(?:start|[0-3](?:,[0-3]){0,11})$/.test(extra[0]))) {
       throw new ContractError('INPUT', 'args',
         'Для игры укажите start или номера ответов от 0 через запятую',
         'For a game use start or comma-separated answer indices starting at 0');
     }
     const input = ui.hotfix ? extra[0] : extra[0] === 'start' ? [] : extra[0].split(',').map(Number);
     result.simulation = demo.simulate(input, policy);
+    if (ui.compute && !result.simulation) {
+      throw new ContractError('COMPUTE', 'logic.wat', 'Проверьте числа, формулу и время выполнения',
+        'Check the inputs, formula and execution time');
+    }
   }
   if (command === 'preview') result.simulation = preview(bytes);
   if (command === 'build') {

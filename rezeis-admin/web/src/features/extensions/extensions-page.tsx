@@ -60,7 +60,7 @@ function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void 
               </span>
             </span>
             <span className="text-muted-foreground">{row.kind === 'hotfix' ? text('hotfix') :
-              row.kind === 'module' ? text('module') : !row.slots.length ? '—' :
+              !row.slots.length ? '—' :
               text(row.slots.length === 2 ? 'both' : row.slots.includes('cabinet.profile') ? 'profile' : 'dashboard')}</span>
             <span className="inline-flex w-fit items-center gap-2 rounded-md bg-muted px-2 py-1 text-xs">
               <span className={row.enabled && !row.incompatible && !row.waiting ? 'size-2 rounded-full bg-primary' : 'size-2 rounded-full border border-muted-foreground'} />
@@ -80,6 +80,10 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
   const { text } = useLabels()
   const [template, setTemplate] = useState('station-modes')
   const examples = {
+    'data-planner': text('dataPlanner'),
+    'capacity-planner': text('capacityPlanner'),
+    'partner-links': text('partnersSearch'),
+    'withdrawal-links': text('withdrawalsSearch'),
     'station-modes': text('gameTemplate'),
     'club-settings': text('clubTemplate'),
     'search-fix': text('fixSearch'),
@@ -94,7 +98,9 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
     'node src/cli.mjs validate my-plugin',
     'node src/cli.mjs preview my-plugin',
     ...(template === 'station-modes' ? ['node src/cli.mjs simulate my-plugin 0,1 ice'] : []),
-    ...(template === 'search-fix' ? ['node src/cli.mjs simulate my-plugin https://t.me/Example/'] : []),
+    ...(template === 'data-planner' ? ['node src/cli.mjs simulate my-plugin 60,30,2'] : []),
+    ...(template === 'capacity-planner' ? ['node src/cli.mjs simulate my-plugin 1200,35'] : []),
+    ...(['search-fix', 'partner-links', 'withdrawal-links'].includes(template) ? ['node src/cli.mjs simulate my-plugin https://t.me/Example/'] : []),
     'node src/cli.mjs build my-plugin',
   ]
   const brief = (expanded ? text('template') + ' · examples/' + template + '. ' : '') + text('brief')

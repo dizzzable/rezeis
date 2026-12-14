@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { compile, evaluate } from './compute.mjs';
 import { validPng } from './png.mjs';
 import Ajv from 'ajv';
 import { unzipSync, zipSync } from 'fflate';
@@ -64,15 +65,31 @@ function validate(input) {
   const notice = manifest.type === 'declarative';
   const module = manifest.type === 'module';
   const fix = manifest.type === 'hotfix';
+  const program = ui.component === 'compute';
   if ((notice && (ui.component !== 'notice' || !ui.slots.length)) ||
-      (module && (ui.component !== 'flow' || ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) ||
+      (module && (program ? !ui.slots.length : ui.component !== 'flow' || ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) ||
       (fix && (ui.component !== 'hotfix' || ui.slots.length !== 0)) ||
       (!notice && (ui.pointsGoal || ui.actions || ui.page || ui.blocks)) ||
-      Boolean(ui.hotfix) !== fix || Boolean(ui.flow) !== module ||
-      (ui.defaults.passPercent !== undefined) !== module) {
+      Boolean(ui.hotfix) !== fix || Boolean(ui.flow) !== (module && !program) ||
+      Boolean(ui.compute) !== program || ui.defaults.parameters !== undefined ||
+      (ui.defaults.passPercent !== undefined) !== !!ui.flow) {
     throw new ContractError('KIND', 'ui.json/component', 'Проверьте тип пакета и поля', 'Check package type and fields');
   }
-  if (ui.hotfix?.target === 'users.search' && new Set(ui.hotfix.rules.map(rule => rule.prefix)).size !== ui.hotfix.rules.length) {
+  if (ui.compute) {
+    const { inputs, parameters, wasm } = ui.compute;
+    if ([...inputs, ...parameters].some(f => f.min > f.initial || f.initial > f.max) ||
+        new Set(parameters.map(p => p.key)).size !== parameters.length) {
+      throw new ContractError('FIELDS', 'ui.json/compute', 'Проверьте диапазоны и ключи',
+        'Check ranges and keys');
+    }
+    if (!wasm || evaluate({ wasm, validateOnly: true }) !== true) {
+      throw new ContractError('ABI', 'logic.wat', 'Нужен модуль compute-v1', 'Expected a compute-v1 module');
+    }
+  }
+  if (ui.hotfix?.rules && ui.hotfix.target !== 'users.search' && ui.hotfix.rules.some(r => r.field !== 'username')) {
+    throw new ContractError('FIELD', 'ui.json/hotfix/rules', 'Доступно только имя пользователя', 'Only username is supported');
+  }
+  if (ui.hotfix?.rules && new Set(ui.hotfix.rules.map(rule => rule.prefix)).size !== ui.hotfix.rules.length) {
     throw new ContractError('DUPLICATE', 'ui.json/hotfix/rules', 'Префиксы должны различаться', 'Use unique prefixes');
   }
   const fields = ui.fields;
@@ -105,6 +122,7 @@ function validate(input) {
       'Личные цели и кнопки доступны только в профиле', 'Personal goals and actions require a profile-only notice');
   }
   if (ui.hotfix) required.push('fix.' + ui.hotfix.target);
+  if (ui.compute) required.push('run.module.compute');
   if (ui.flow) required.push('run.cabinet.flow');
   if (ui.pointsGoal) required.push('display.self.points');
   for (const action of ui.actions ?? []) required.push('open.' + action);
@@ -132,6 +150,23 @@ export function build(dir) {
     if (!stat?.isFile()) throw new ContractError('MISSING', file, 'Нужен обычный файл', 'Expected a regular file');
     if (stat.size > maxFile) throw new ContractError('SIZE', file, 'Допустимо до 8 КиБ', 'Maximum size is 8 KiB');
     input[file] = readFileSync(path);
+  }
+  const ui = parse(input['ui.json'], 'ui.json');
+  const source = join(dir, 'logic.wat');
+  const stat = lstatSync(source, { throwIfNoEntry: false });
+  if (ui?.component === 'compute' || stat) {
+    if (ui?.component !== 'compute' || !ui.compute || Object.hasOwn(ui.compute, 'wasm') ||
+        !stat?.isFile() || stat.size > 32768) {
+      throw new ContractError('SOURCE', 'logic.wat', 'Нужен исходник до 32 КиБ, без wasm в JSON',
+        'Use a source file up to 32 KiB and omit wasm in JSON');
+    }
+    try {
+      ui.compute.wasm = compile(readFileSync(source, 'utf8'));
+    } catch (error) {
+      const detail = String(error.message).slice(0, 500);
+      throw new ContractError('WAT', 'logic.wat', 'Ошибка сборки. ' + detail, 'Compilation failed. ' + detail);
+    }
+    input['ui.json'] = Buffer.from(JSON.stringify(ui));
   }
   return encode(validate(input));
 }

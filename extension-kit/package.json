@@ -2,13 +2,20 @@
   "name": "rezeis-extension-kit",
   "version": "0.1.0-preview.1",
   "private": true,
-  "description": "Offline contract preview for declarative Rezeis extensions",
+  "description": "Offline toolkit for Rezeis notices, modules and temporary fixes",
   "type": "module",
-  "engines": { "node": ">=26" },
-  "bin": { "rzx": "./src/cli.mjs" },
-  "scripts": { "test": "node --test test/*.test.mjs" },
+  "engines": {
+    "node": ">=26"
+  },
+  "bin": {
+    "rzx": "./src/cli.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
   "dependencies": {
     "ajv": "8.18.0",
-    "fflate": "0.8.4"
+    "fflate": "0.8.4",
+    "wabt": "1.0.39"
   }
 }

@@ -1,0 +1,101 @@
+{
+  "component": "compute",
+  "slots": [
+    "admin.dashboard",
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Оцените расход на просмотр видео. Укажите среднее время на одном устройстве.",
+      "en": "Estimate video data usage. Enter the average daily time on one device."
+    }
+  },
+  "fields": {
+    "title": {
+      "ru": "Название инструмента",
+      "en": "Tool title"
+    }
+  },
+  "compute": {
+    "action": {
+      "ru": "Рассчитать",
+      "en": "Calculate"
+    },
+    "inputs": [
+      {
+        "label": {
+          "ru": "Минут видео в день",
+          "en": "Video minutes per day"
+        },
+        "min": 0,
+        "max": 1440,
+        "initial": 60
+      },
+      {
+        "label": {
+          "ru": "Количество дней",
+          "en": "Days"
+        },
+        "min": 1,
+        "max": 60,
+        "initial": 30
+      },
+      {
+        "label": {
+          "ru": "Устройств",
+          "en": "Devices"
+        },
+        "min": 1,
+        "max": 8,
+        "initial": 2
+      }
+    ],
+    "parameters": [
+      {
+        "label": {
+          "ru": "Расход за час, МБ",
+          "en": "Data per hour, MB"
+        },
+        "min": 1,
+        "max": 2500,
+        "initial": 750,
+        "key": "rate"
+      },
+      {
+        "label": {
+          "ru": "Ориентир, ГБ",
+          "en": "Reference allowance, GB"
+        },
+        "min": 1,
+        "max": 10000,
+        "initial": 50,
+        "key": "limit"
+      }
+    ],
+    "outputs": [
+      {
+        "label": {
+          "ru": "Расход, ГБ",
+          "en": "Usage, GB"
+        }
+      },
+      {
+        "label": {
+          "ru": "Сравнение с ориентиром",
+          "en": "Allowance check"
+        },
+        "labels": [
+          {
+            "ru": "В пределах ориентира",
+            "en": "Within allowance"
+          },
+          {
+            "ru": "Выше ориентира",
+            "en": "Above allowance"
+          }
+        ]
+      }
+    ]
+  }
+}

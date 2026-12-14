@@ -13,6 +13,12 @@ is sufficient; do not request access to panel sources, production data or tokens
 Start a project with `node src/cli.mjs create <folder> <example>`.
 Use station-modes for game routes and club-settings for operator fields.
 For each game check the paths and wins in preview and simulate every route.
+For pure calculations start with data-planner or capacity-planner. Read the compute-v1
+contract in the README. Edit logic.wat, test all ranges and outputs with simulate,
+then build. Allow only run.module.compute plus grants for the selected UI slots.
+Для расчёта меняйте logic.wat и описания полей. Код и параметры остаются в панели.
+Use partner-links and withdrawal-links for username filters in their respective lists.
+Фильтры партнёров и заявок требуют отдельных прав и не меняют выплаты.
 Use csv-header for a header-first user CSV and request only fix.users.csv.
 For a temporary users.search fix use examples/search-fix and confirm the exact panel version.
 Test both matching and unmatched inputs with the simulate command. Use the README for grants.
@@ -49,5 +55,5 @@ Test both matching and unmatched inputs with the simulate command. Use the READM
    checks and limitations in the owner's language.
 
 Это прототип. Не обещайте установку в действующей панели. Если задача требует
-данных подписчика, событий, API или выполнения кода, прямо назовите недостающую
+недоступных данных, событий, API или кода вне compute-v1, прямо назовите недостающую
 возможность. Не имитируйте автоматическую проверку состояния статическим текстом.

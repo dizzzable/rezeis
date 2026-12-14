@@ -5,6 +5,7 @@
   "compilerOptions": {
     "deleteOutDir": false,
     "tsConfigPath": "tsconfig.build.json",
+    "assets": ["modules/extensions/compute-worker.cjs"],
     "webpack": false
   },
   "projects": {

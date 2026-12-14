@@ -10,6 +10,7 @@ import { UserRole } from '@prisma/client';
 
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { ExtensionRegistryService } from '../src/modules/extensions/extension-registry.service';
+import { PartnersService } from '../src/modules/partners/services/partners.service';
 import { CabinetView } from '../src/modules/reiwa-peers/cabinet-capabilities';
 import type { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-registry.service';
 import { PANEL_VERSION } from '../src/modules/reiwa-peers/panel-capabilities';
@@ -273,6 +274,105 @@ run('extensions registry on PostgreSQL', () => {
       await db.extensionInstallation.updateMany({ where: { id: { in: [id, otherFix.id, legacy.id, csv.id] } },
         data: { enabled: false, grants: [] } });
       await db.user.delete({ where: { id: user.id } });
+    }
+  });
+
+  it('isolates authored computations, projects only public controls and binds every result to a revision', async () => {
+    status.state = 'live';
+    status.view = CabinetView.all();
+    const key = prefix + '-compute';
+    const bytes = runtimeArchive('data-planner', key);
+    const { id } = await registry.confirm(owner, bytes, await confirmation(bytes));
+    const { current } = await registry.detail(id);
+    const headers = {
+      'x-reiwa-client': 'surface=api; version=0.9.7.69; instance=reiwa',
+      'x-reiwa-capabilities': 'web.extension-cards,web.extension-compute',
+    };
+    const inputs = [60, 30, 2];
+    const command = (generation: number, action: string, extra = {}) => registry.command(owner, id,
+      { generation, action, requestId: randomUUID(), ...extra });
+    const activate = (generation: number) => command(generation, 'activate',
+      { grants: current.manifest.permissions, sha256: current.sha256 });
+    const compute = (revision: number) => registry.profileCompute(headers, { id, revision, inputs });
+    const configure = (key: string, value: number) => command(1, 'configure',
+      { settings: { ...current.ui.defaults, parameters: [{ key, value }] } });
+    assert.equal(await compute(1), null);
+    assert.deepEqual(await registry.calculate(id, { revision: 1, inputs }, 'preview'), { revision: 1, results: [45, 0] });
+    await assert.rejects(configure('other', 100), ConflictException);
+    await assert.rejects(configure('rate', 9999), ConflictException);
+    await configure('rate', 1000);
+    await assert.rejects(command(2, 'activate', {
+      grants: ['ui.admin.dashboard', 'ui.cabinet.profile'], sha256: current.sha256,
+    }), ConflictException);
+    status.view = CabinetView.of(['web.extension-cards'], 'mixed');
+    await assert.rejects(activate(2), ConflictException);
+    status.view = CabinetView.all();
+    await activate(2);
+    const [card] = await registry.profile(headers);
+    assert.equal(card.component, 'compute');
+    assert.deepEqual(Object.keys(card.compute!).sort(), ['action', 'inputs', 'outputs']);
+    assert.ok(!('parameters' in card) && !('values' in card));
+    assert.deepEqual(await registry.dashboard(), [card]);
+    assert.deepEqual(await compute(3), { revision: 3, results: [60, 1] });
+    assert.deepEqual(await registry.calculate(id, { revision: 3, inputs }, 'dashboard'), { revision: 3, results: [60, 1] });
+    assert.equal(await registry.calculate(id, { revision: 3, inputs }, 'preview'), null);
+    assert.equal(await registry.profileCompute(headers, { id, revision: 3, inputs: [60, 30, 9] }), null);
+    assert.equal(await registry.profileCompute({ ...headers, 'x-reiwa-capabilities': 'web.extension-cards' },
+      { id, revision: 3, inputs }), null);
+    assert.equal(await compute(2), null);
+    const upgrade = runtimeArchive('data-planner', key, { manifest: { version: '1.0.1' } });
+    await assert.rejects(registry.confirm(owner, upgrade, await confirmation(upgrade)), ConflictException);
+    await command(3, 'disable');
+    assert.equal(await compute(3), null);
+    await registry.confirm(owner, upgrade, await confirmation(upgrade));
+    await command(5, 'rollback');
+    await activate(6);
+    assert.deepEqual(await compute(7), { revision: 7, results: [60, 1] });
+    await command(7, 'uninstall');
+    assert.equal(await compute(7), null);
+  });
+
+  it('keeps an operator-only tool off the cabinet even without Reiwa', async () => {
+    status.state = 'quiet';
+    const bytes = runtimeArchive('capacity-planner', prefix + '-admin-tool');
+    const { id } = await registry.confirm(owner, bytes, await confirmation(bytes));
+    const { current } = await registry.detail(id);
+    await registry.command(owner, id, { generation: 1, requestId: randomUUID(), action: 'activate',
+      grants: current.manifest.permissions, sha256: current.sha256 });
+    const args = { revision: 2, inputs: [1200, 35] };
+    assert.deepEqual(await registry.calculate(id, args, 'dashboard'), { revision: 2, results: [420, 6] });
+    assert.equal(await registry.calculate(id, args, 'profile'), null);
+    await registry.command(owner, id, { generation: 2, requestId: randomUUID(), action: 'disable' });
+    status.state = 'live';
+  });
+
+  it('keeps partner and withdrawal filters independent while interpreting profile links', async () => {
+    const seen: unknown[] = [];
+    const capture = async ({ where }: { where: unknown }) => { seen.push(where); return []; };
+    const service = new PartnersService({ partner: { findMany: capture }, partnerWithdrawal: { findMany: capture } } as never,
+      {} as never, {} as never, registry);
+    const query = { search: 't.me/Example/' };
+    const exact = { username: { equals: 'Example', mode: 'insensitive' } };
+    for (const [example, target] of [['partner-links', 'partners.search'], ['withdrawal-links', 'withdrawals.search']] as const) {
+      const bytes = runtimeArchive(example, prefix + '-' + example, {
+        ui: { hotfix: { panelVersion: PANEL_VERSION, target,
+          rules: [{ prefix: 't.me/', field: 'username', stripTrailingSlash: true }] } },
+      });
+      const { id } = await registry.confirm(owner, bytes, await confirmation(bytes));
+      const { current } = await registry.detail(id);
+      await registry.command(owner, id, { generation: 1, requestId: randomUUID(), action: 'activate',
+        grants: current.manifest.permissions, sha256: current.sha256 });
+      await service.listPartners({ ...query, isActive: 'true' } as never);
+      await service.listWithdrawals({ ...query, partnerId: 'partner', status: 'PENDING' } as never);
+      const [partners, withdrawals] = seen.splice(0);
+      if (target === 'partners.search') {
+        assert.deepEqual(partners, { isActive: true, user: exact });
+        assert.match(JSON.stringify(withdrawals), /contains/);
+      } else {
+        assert.deepEqual(withdrawals, { partnerId: 'partner', status: 'PENDING', partner: { user: exact } });
+        assert.match(JSON.stringify(partners), /contains/);
+      }
+      await registry.command(owner, id, { generation: 2, requestId: randomUUID(), action: 'disable' });
     }
   });
 

@@ -1,3 +1,4 @@
+import { calculate } from './compute.mjs';
 import { checkSettings, ContractError, inspect, slots } from './contract.mjs';
 
 const labels = {
@@ -52,6 +53,11 @@ export function routeStats(flow, passPercent) {
 
 function effective(pkg, settings = pkg.settings ?? pkg.ui.defaults) {
   checkSettings(settings);
+  const overrides = settings.parameters ?? [];
+  if (new Set(overrides.map(p => p.key)).size !== overrides.length ||
+      overrides.some(p => !pkg.ui.compute?.parameters.some(f => f.key === p.key && p.value >= f.min && p.value <= f.max))) {
+    throw new ContractError('SETTINGS', 'settings/parameters', 'Проверьте параметры расчёта', 'Check calculation parameters');
+  }
   const fields = pkg.ui.fields;
   const values = settings.values;
   const option = fields?.scenario?.options.find(entry => entry.id === values?.scenario);
@@ -104,7 +110,7 @@ export class Preview {
 
   configure(settings) {
     effective(this.#current, settings);
-    if (this.#current.ui.hotfix) {
+    if (this.#current.ui.hotfix || (this.#enabled && this.#current.ui.compute)) {
       throw new ContractError('SETTINGS', 'settings', 'Проверьте настройки пакета', 'Check settings for this package');
     }
     this.#current.settings = structuredClone(settings);
@@ -114,10 +120,10 @@ export class Preview {
     const candidate = inspect(bytes);
     const installed = this.#current;
     if (candidate.sha256 === installed.sha256) return;
-    if (this.#enabled && installed.ui.hotfix) {
-      throw new ContractError('DISABLE', 'revision', 'Сначала отключите исправление', 'Disable the fix first');
+    if (this.#enabled && (installed.ui.hotfix || installed.ui.compute)) {
+      throw new ContractError('DISABLE', 'revision', 'Сначала отключите расширение', 'Disable the extension first');
     }
-    if (candidate.ui.hotfix?.target !== installed.ui.hotfix?.target ||
+    if (!!candidate.ui.compute !== !!installed.ui.compute || candidate.ui.hotfix?.target !== installed.ui.hotfix?.target ||
         candidate.manifest.type !== installed.manifest.type || candidate.manifest.id !== installed.manifest.id ||
         candidate.manifest.publisher !== installed.manifest.publisher) {
       throw new ContractError('IDENTITY', 'manifest.json', 'Другой ID, автор, тип или цель', 'Different ID, publisher, type or target');
@@ -139,8 +145,8 @@ export class Preview {
 
   rollback(policy) {
     if (!this.#previous) throw new ContractError('NO_HISTORY', 'revision', 'Нет прошлой версии', 'No previous revision');
-    if (this.#enabled && this.#current.ui.hotfix) {
-      throw new ContractError('DISABLE', 'revision', 'Сначала отключите исправление', 'Disable the fix first');
+    if (this.#enabled && (this.#current.ui.hotfix || this.#current.ui.compute)) {
+      throw new ContractError('DISABLE', 'revision', 'Сначала отключите расширение', 'Disable the extension first');
     }
     this.#check(this.#previous, policy);
     this.#previous.settings = this.#current.settings;
@@ -154,6 +160,7 @@ export class Preview {
     const { ui, settings } = effective(this.#current);
     if (ui.hotfix && policy?.panelVersion !== ui.hotfix.panelVersion) return null;
     this.#check(this.#current, policy);
+    if (ui.compute) return calculate(ui.compute, input, settings.parameters);
     if (ui.hotfix?.target === 'users.csv') {
       return { bom: ui.hotfix.bom, firstLine: 'username,email' };
     }
@@ -198,6 +205,11 @@ export class Preview {
     };
     const goal = ui.pointsGoal;
     return ui.slots.map(slot => ({
+      ...(ui.compute && { compute: {
+        action: ui.compute.action[locale],
+        inputs: ui.compute.inputs.map(f => ({ ...f, label: f.label[locale] })),
+        outputs: ui.compute.outputs.map(o => ({ label: o.label[locale], labels: o.labels?.map(v => v[locale]) })),
+      } }),
       ...(ui.flow && { passPercent: settings.passPercent, steps: ui.flow.map(step => ({
         text: step.text[locale], choices: step.choices.map(choice => ({ ...choice, label: choice.label[locale] })),
       })) }),
@@ -238,6 +250,7 @@ export function preview(bytes) {
     ...(ui.fields?.scenario?.options ?? []).map(({ id, flow }) => ({ id, ...routeStats(flow, ui.defaults.passPercent) })),
   ];
   return {
+    ...(ui.compute && { parameters: ui.compute.parameters }),
     ...(ui.fields && { fields: ui.fields }), ...(routes && { routes }),
     ru: demo.cards('ru', policy), en: demo.cards('en', policy),
   };

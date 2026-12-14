@@ -251,14 +251,79 @@ and optionally the UTF-8 BOM. Column selection, quoting, filtering and the separ
 registration export stay unchanged. Applied overrides are recorded as `headerFirst`
 in the export audit entry.
 
+## Вычисления и фильтры / Calculations and filters
+
+В [наборе автора](../../../extension-kit/README.md) есть примеры `data-planner`
+для двух экранов и `capacity-planner` для дашборда. Для первого нужны обе
+возможности `web.extension-cards` и `web.extension-compute` у каждого активного
+API Reiwa и у вызывающего экземпляра. При несовместимости кабинет не показывает
+инструмент. Второй пример работает без Reiwa.
+
+Параметры оператора хранятся в `configure.settings.parameters` как массив
+`[{"key":"rate","value":1000}]`. Для отсутствующего ключа берётся `initial`.
+После сохранения проверьте на вводе `[60,30,2]`, что результат равен `[60,1]`.
+Включение требует `run.module.compute` и прав каждого места показа. Отключите
+модуль перед настройкой, заменой или откатом. При конфликте ключей и диапазонов
+сбросьте параметры и сохраните настройки до перехода на другую версию.
+Модуль сохраняет вид `compute` или `flow` при обновлении.
+
+| POST | Вызов / Caller |
+|---|---|
+| `/api/admin/extensions/installations/:id/try` | Сохранённая отключённая версия / Saved disabled version |
+| `/api/admin/extensions/dashboard/:id/compute` | Активная карточка / Active dashboard |
+| `/api/v1/me/extension-compute` → `/api/internal/extensions/profile/compute` | Из профиля с сессией / Signed-in profile |
+
+Тело `{"revision":3,"inputs":[60,30,2]}`, в кабинете дополнительно `id` установки.
+Ответ `{"revision":3,"results":[60,1]}`. Устаревший результат не показывается.
+Reiwa получает только поля ввода и вывода, подписи и ревизию. Код, параметры
+и данные аккаунта в запрос расчёта из браузера не включаются. Не храните в
+параметрах секреты, формула может отобразить любое переданное число.
+
+Формат `compute-v1` ограничивает интерфейс WebAssembly целыми числами.
+На каждый запуск API создаёт отдельный процесс Node 26 с пустым окружением,
+без импортов WebAssembly и линейной памяти. Лимит времени 1500 мс, до трёх
+процессов одновременно и 20 запусков в секунду на экземпляр API, включая
+проверки пакетов. При перегрузке возможен HTTP 503. Ограничение старого
+поколения V8 в 32 МиБ не ограничивает память всего процесса. Перед развёртыванием
+проверьте доступность `dist/modules/extensions/compute-worker.cjs` и запуск
+дочернего процесса в целевом образе. Это отдельный процесс на том же хосте.
+Проверяйте происхождение пакетов и не принимайте расчёт за подтверждение оплаты.
+
+Два дополнительных исправления используют `fix.partners.search` и
+`fix.withdrawals.search`. Проверьте ссылку `https://t.me/Example/` в обоих
+списках. При отключении одного пакета другой сохраняет точный поиск.
+Меняется только условие по имени пользователя. Суммы, статусы и доступ к
+заявкам определяет панель. Смена версии возвращает штатный поиск. Отключите
+устаревшие пакеты до отката образа.
+
+**English.** Install data-planner for both surfaces or capacity-planner for the
+dashboard only. For the profile require both capabilities listed above from all
+live API peers and the caller. Save operator parameters while disabled, try the
+sample input, then approve the placement grants and `run.module.compute`.
+Disable before editing, updating or rolling back. Reset incompatible overrides
+before switching versions. Use the request and response above, adding installation
+`id` for the profile. Stale results are discarded. The profile receives public
+labels and field definitions. Parameters must never contain secrets.
+
+Each invocation uses a fresh Node 26 child on the same host, with an empty
+environment, no WebAssembly imports or linear memory, and a 1500 ms timeout.
+Per API process, up to three children and 20 launches per second including package
+checks. Excess load may return HTTP 503. A 32 MiB V8 old space setting is not a
+process memory limit. Verify the built helper and child process support in the
+target image. Only install packages from sources you trust.
+
+Partner and withdrawal search fixes accept only username rules. Test both lists
+with the same link, then disable one. The other list should retain exact matching.
+Payout amounts, statuses and permissions are unchanged.
+
 ## Ограничения / Limitations
 
 - Пилот: 50 ID, включая сохранённые, до четырёх активных карточек на размещение.
   Архивы версий и квитанции сохраняются, автоматической очистки нет.
   / 50 retained IDs, four active notices per placement. Archives and receipts have no automatic expiry.
-- Для исправлений обязательно отключение. Для остальных включённых пакетов нужны те же права.
+- Перед заменой исправления или формулы отключите пакет. Для остальных включённых пакетов нужны те же права.
   Настройки оператора сохраняются, при отсутствии переопределения используется
-  текст выбранной версии. / Disable fixes first. Other active updates require the same grants. Overrides
+  текст выбранной версии. / Disable fixes and calculations first. Other active updates require the same grants. Overrides
   survive rollback; otherwise the selected package defaults apply.
 - В аудите успешные изменения, без текста и файлов. Нет отдельных прав для
   сотрудников, необратимой очистки, подписей издателя, каталога, автоматического
