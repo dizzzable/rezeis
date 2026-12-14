@@ -66,6 +66,7 @@ import { LinkingModule } from './modules/linking/linking.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { TelegramDirectModule } from './modules/notifications/telegram-direct.module';
 import { OAuthModule } from './modules/oauth/oauth.module';
+import { ExtensionsModule } from './modules/extensions/extensions.module';
 import { ExternalAuthModule } from './modules/external-auth/external-auth.module';
 import { EmailDeliveryModule } from './modules/email/email.module';
 import { PartnersModule } from './modules/partners/partners.module';
@@ -205,6 +206,7 @@ import { WebhooksModule } from './modules/webhooks/webhooks.module';
     // so this is belt and braces; both are cheap and the failure was not.
     TelegramDirectModule,
     OAuthModule,
+    ExtensionsModule,
     ExternalAuthModule,
     EmailDeliveryModule,
     PartnersModule,

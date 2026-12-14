@@ -4,8 +4,9 @@ Updated: 2026-12-14
 
 ## Extensions contract preview (2026-12-14)
 
-- `docs/architecture/extensions/` describes proposed P1; `extension-kit/` is standalone P0, not a runtime installer. No Studio, panel integration or deployment. Next: review slots and permissions before integrating.
-- Standalone checkout of the kit: offline npm ci with a populated cache, 6/6 tests, CLI build/validate/preview of a profile-only notice, 27 local links checked. No panel or cabinet CI run for this isolated kit.
+- P1 server preview: `docs/architecture/extensions/server-preview.md`. Flag off, DEV only; stored notices, review, grants, lifecycle and audit. No Studio, SPA or Reiwa delivery. Profile activation must stay blocked until a compatible consumer exists.
+- UTC: Prisma generate, typechecks, lint (5 existing warnings), build, smoke (132 modules), npm test 12702/12702 (Windows System32 tar first), disposable PostgreSQL 17 migrate deploy, empty schema diff, 98 CI files 1053/1053, kit 6/6. Next: panel UI under the flag. No deployment.
+- Framework references (2026-12-14): https://docs.nestjs.com/http/file-upload, https://docs.nestjs.com/application/validation, https://www.prisma.io/docs/orm/v7/prisma-client/queries/transactions.
 - References for the preview: https://ajv.js.org/api.html and https://github.com/101arrowz/fflate/blob/master/docs/interfaces/ZipOptions.md.
 
 ## Trivy alert #132 (2026-12-13)

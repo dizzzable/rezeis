@@ -1,0 +1,105 @@
+import { createHash } from 'node:crypto';
+
+import { PayloadTooLargeException, UnprocessableEntityException } from '@nestjs/common';
+import { zipSync } from 'fflate';
+import { z } from 'zod';
+
+export const MAX_RZX_BYTES = 18 * 1024;
+const MAX_ENTRY_BYTES = 8192;
+const slot = z.enum(['admin.dashboard', 'cabinet.profile']);
+const grant = z.enum(['ui.admin.dashboard', 'ui.cabinet.profile']);
+export const grantsSchema = z.array(grant).max(2).refine(values => new Set(values).size === values.length);
+
+function localized(limit: number) {
+  // JSON Schema counts Unicode code points. Postgres text cannot store NUL or lone surrogates.
+  const text = z.string().max(limit * 2).regex(/\S/).refine(value =>
+    !value.includes('\0') && !/[\uD800-\uDFFF]/u.test(value) && Array.from(value).length <= limit);
+  return z.strictObject({ ru: text, en: text });
+}
+
+export const noticeSettings = z.strictObject({
+  tone: z.enum(['info', 'success', 'warning']),
+  message: localized(400),
+});
+
+const manifestSchema = z.strictObject({
+  manifestVersion: z.literal(1),
+  apiVersion: z.literal('1-preview.1'),
+  type: z.literal('declarative'),
+  id: z.string().max(96).regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*){2,5}$/),
+  publisher: z.string().max(48).regex(/^[a-z][a-z0-9-]*$/),
+  version: z.string().regex(/^(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}$/),
+  name: localized(64),
+  permissions: grantsSchema,
+});
+
+const uiSchema = z.strictObject({
+  component: z.literal('notice'),
+  slots: z.array(slot).min(1).max(2).refine(values => new Set(values).size === values.length),
+  defaults: noticeSettings,
+});
+
+export function invalid(path: string, reason: string): never {
+  throw new UnprocessableEntityException({
+    code: 'EXTENSION_INVALID',
+    message: 'Invalid extension',
+    issues: [{ path, message: reason }],
+  });
+}
+
+export function validate<T extends z.ZodType>(schema: T, value: unknown, path: string): z.output<T> {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    invalid([path, ...issue.path].join('/'), 'SCHEMA');
+  }
+  return parsed.data;
+}
+
+export function inspectPackage(archive: Buffer) {
+  if (archive.length > MAX_RZX_BYTES) throw new PayloadTooLargeException();
+
+  // The preview accepts ONLY the two consecutive stored entries produced by the kit.
+  // Bound the slices before parsing; never decompress or follow archive-supplied paths.
+  let cursor = 0;
+  const entries: Record<string, Buffer> = {};
+  function read<T extends z.ZodType>(name: string, schema: T): z.output<T> {
+    const start = cursor + 30 + name.length;
+    if (start > archive.length || archive.readUInt16LE(cursor + 8) !== 0 ||
+        !archive.subarray(cursor + 30, start).equals(Buffer.from(name))) invalid('package', 'PACKAGE');
+    const size = archive.readUInt32LE(cursor + 18);
+    if (size > MAX_ENTRY_BYTES || start + size > archive.length) invalid(name, 'SIZE');
+    cursor = start + size;
+    const bytes = archive.subarray(start, cursor);
+    let value: unknown;
+    try {
+      value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    } catch {
+      invalid(name, 'JSON');
+    }
+    const result = validate(schema, value, name);
+    entries[name] = Buffer.from(JSON.stringify(value));
+    return result;
+  }
+
+  const manifest = read('manifest.json', manifestSchema);
+  const ui = read('ui.json', uiSchema);
+  // Rebuild from accepted JSON to check both headers, CRCs, directory and exact end of file.
+  if (!archive.equals(zipSync(entries, { level: 0, mtime: new Date(2000, 0, 1) }))) {
+    invalid('package', 'PACKAGE');
+  }
+  if (manifest.permissions.length !== ui.slots.length ||
+      ui.slots.some(place => !manifest.permissions.includes(`ui.${place}`))) {
+    invalid('manifest.json/permissions', 'GRANTS');
+  }
+  const unsupported = ui.slots.filter(place => place === 'cabinet.profile');
+  return {
+    manifest,
+    ui,
+    sha256: createHash('sha256').update(archive).digest('hex'),
+    unsupported,
+    publisherVerified: false,
+  };
+}
+
+export type NoticePackage = ReturnType<typeof inspectPackage>;

@@ -1,0 +1,95 @@
+import {
+  Body, CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Header,
+  HttpCode, Injectable, NotFoundException, Param, ParseUUIDPipe, Post, UploadedFile,
+  UseGuards, UseInterceptors,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
+import { UserRole } from '@prisma/client';
+
+import { CurrentAdmin } from '../auth/decorators/current-admin.decorator';
+import { AdminJwtAuthGuard } from '../auth/guards/admin-jwt-auth.guard';
+import { CurrentAdminInterface } from '../auth/interfaces/current-admin.interface';
+import { RequirePermission } from '../rbac/decorators/require-permission.decorator';
+import { RbacGuard } from '../rbac/guards/rbac.guard';
+import { invalid, MAX_RZX_BYTES } from './extension-package';
+import { ExtensionRegistryService } from './extension-registry.service';
+
+@Injectable()
+export class ExtensionPreviewGuard implements CanActivate {
+  public constructor(private readonly config: ConfigService) {}
+
+  public canActivate(context: ExecutionContext): boolean {
+    if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) throw new NotFoundException();
+    const { user } = context.switchToHttp().getRequest<{ user?: CurrentAdminInterface }>();
+    if (!user?.isActive || user.role !== UserRole.DEV || user.mustChangePassword) throw new ForbiddenException();
+    return true;
+  }
+}
+
+const Upload = FileInterceptor('file', {
+  limits: { files: 1, fields: 2, parts: 4, fieldSize: 128, fieldNameSize: 32, fileSize: MAX_RZX_BYTES },
+});
+
+function archive(file?: Express.Multer.File): Buffer {
+  if (!file?.buffer) invalid('file', 'MISSING');
+  return file.buffer;
+}
+
+@ApiTags('admin/extensions')
+@ApiBearerAuth('JWT')
+@Controller('admin/extensions')
+@UseGuards(AdminJwtAuthGuard, ExtensionPreviewGuard, RbacGuard)
+@RequirePermission('settings', 'edit')
+export class AdminExtensionsController {
+  public constructor(private readonly registry: ExtensionRegistryService) {}
+
+  @Get('installations')
+  @Header('Cache-Control', 'no-store')
+  public list() {
+    return this.registry.list();
+  }
+
+  @Get('installations/:id')
+  @Header('Cache-Control', 'no-store')
+  public detail(@Param('id', ParseUUIDPipe) id: string) {
+    return this.registry.detail(id);
+  }
+
+  @Get('dashboard')
+  @Header('Cache-Control', 'no-store')
+  public dashboard() {
+    return this.registry.dashboard();
+  }
+
+  @Post('inspect')
+  @HttpCode(200)
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(Upload)
+  public inspect(@CurrentAdmin() actor: CurrentAdminInterface, @UploadedFile() file?: Express.Multer.File) {
+    return this.registry.inspect(actor, archive(file));
+  }
+
+  @Post('installations')
+  @HttpCode(200)
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(Upload)
+  public confirm(
+    @CurrentAdmin() actor: CurrentAdminInterface,
+    @Body() body: unknown,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    return this.registry.confirm(actor, archive(file), body);
+  }
+
+  @Post('installations/:id/commands')
+  @HttpCode(200)
+  public command(
+    @CurrentAdmin() actor: CurrentAdminInterface,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    return this.registry.command(actor, id, body);
+  }
+}

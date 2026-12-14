@@ -16,7 +16,7 @@
     "defaults": { "$ref": "#/definitions/settings" }
   },
   "definitions": {
-    "text": { "type": "string", "maxLength": 400, "pattern": "\\S" },
+    "text": { "type": "string", "maxLength": 400, "pattern": "\\S", "not": { "pattern": "[\\u0000\\uD800-\\uDFFF]" } },
     "settings": {
       "type": "object",
       "additionalProperties": false,

@@ -29,6 +29,6 @@
     }
   },
   "definitions": {
-    "label": { "type": "string", "pattern": "\\S", "maxLength": 64 }
+    "label": { "type": "string", "pattern": "\\S", "not": { "pattern": "[\\u0000\\uD800-\\uDFFF]" }, "maxLength": 64 }
   }
 }

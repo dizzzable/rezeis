@@ -300,3 +300,4 @@ jobs:
           test/account-merge-children-postgres.spec.ts
           test/operator-add-on-grant-postgres.spec.ts
           test/quest-repeat-cooldown-postgres.spec.ts
+          test/extensions-registry-postgres.spec.ts

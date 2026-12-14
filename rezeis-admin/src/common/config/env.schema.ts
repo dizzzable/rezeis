@@ -46,6 +46,7 @@ const environmentSchema = z
     REZEIS_HOST: z.string().min(1).default('0.0.0.0'),
     REZEIS_PORT: z.coerce.number().int().min(1).max(65535).default(8000),
     API_DOCS_ENABLED: envBoolean(false),
+    REZEIS_EXTENSIONS_PREVIEW: envBoolean(false),
     ADMIN_CORS_ORIGINS: z.preprocess(normalizeOptionalString, z.string().min(1).optional()),
     // Default `uniquelocal`: the panel almost always sits behind a local
     // reverse proxy (nginx/caddy on the same host / private network), so

@@ -770,6 +770,51 @@ model AdminAuditLog {
   @@map("admin_audit_log")
 }
 
+/// Private notice registry. Removing an installation retains its history, never its grants.
+model ExtensionInstallation {
+  id              String             @id @default(uuid())
+  extensionId     String             @unique @map("extension_id")
+  publisher       String
+  generation      Int                @default(1)
+  currentVersion  String             @map("current_version")
+  previousVersion String?            @map("previous_version")
+  enabled         Boolean            @default(false)
+  removed         Boolean            @default(false)
+  grants          String[]           @default([])
+  settings        Json?
+  updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  packages        ExtensionPackage[]
+  receipts        ExtensionReceipt[]
+
+  @@map("extension_installations")
+}
+
+model ExtensionPackage {
+  installationId String                @map("installation_id")
+  version        String
+  sha256         String
+  archive        Bytes
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  installation   ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@id([installationId, version])
+  @@map("extension_packages")
+}
+
+/// Store only an operation fingerprint and its acknowledgement, never the submission.
+model ExtensionReceipt {
+  actorId        String                @map("actor_id")
+  requestId      String                @map("request_id")
+  fingerprint    String
+  installationId String                @map("installation_id")
+  generation     Int
+  installation   ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@id([actorId, requestId])
+  @@index([installationId])
+  @@map("extension_receipts")
+}
+
 // =============================================================================
 //  PHASE 5 — Login Guard + Admin IP Allowlist
 // =============================================================================

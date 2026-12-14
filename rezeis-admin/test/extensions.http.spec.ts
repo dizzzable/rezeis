@@ -1,0 +1,89 @@
+import 'reflect-metadata';
+
+import assert from 'node:assert/strict';
+import { after, before, beforeEach, describe, it } from 'node:test';
+
+import { ExecutionContext, INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import { UserRole } from '@prisma/client';
+import request from 'supertest';
+
+import { AdminSafeExceptionFilter } from '../src/common/filters/admin-safe-exception.filter';
+import { PrismaService } from '../src/common/prisma/prisma.service';
+import { AdminJwtAuthGuard } from '../src/modules/auth/guards/admin-jwt-auth.guard';
+import { AdminExtensionsController, ExtensionPreviewGuard } from '../src/modules/extensions/admin-extensions.controller';
+import { MAX_RZX_BYTES } from '../src/modules/extensions/extension-package';
+import { ExtensionRegistryService } from '../src/modules/extensions/extension-registry.service';
+import { RbacService } from '../src/modules/rbac/services/rbac.service';
+import { noticeArchive } from './helpers/extension-fixture';
+
+describe('extension preview HTTP contract', () => {
+  let app: INestApplication;
+  const flags = { REZEIS_CRYPT_KEY: 'test-only-key', REZEIS_EXTENSIONS_PREVIEW: false };
+  const config = new ConfigService(flags);
+  const actor = { id: 'dev', role: UserRole.DEV as UserRole, isActive: true, tokenVersion: 0 };
+  const path = '/admin/extensions/inspect';
+  let permission = true;
+
+  before(async () => {
+    const module = await Test.createTestingModule({
+      controllers: [AdminExtensionsController],
+      providers: [
+        ExtensionRegistryService, ExtensionPreviewGuard,
+        { provide: ConfigService, useValue: config },
+        { provide: PrismaService, useValue: { extensionInstallation: { findUnique: async () => null } } },
+        { provide: RbacService, useValue: { hasPermission: async () => permission } },
+      ],
+    }).overrideGuard(AdminJwtAuthGuard).useValue({
+      canActivate(ctx: ExecutionContext) {
+        ctx.switchToHttp().getRequest().user = actor;
+        return true;
+      },
+    }).compile();
+    app = module.createNestApplication({ logger: false });
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }));
+    app.useGlobalFilters(new AdminSafeExceptionFilter());
+    await app.init();
+  });
+  after(async () => { await app?.close(); });
+  beforeEach(() => {
+    flags.REZEIS_EXTENSIONS_PREVIEW = true;
+    actor.role = UserRole.DEV;
+    permission = true;
+  });
+
+  it('checks the flag, owner and RBAC before processing any file', async () => {
+    const post = () => request(app.getHttpServer()).post(path);
+    flags.REZEIS_EXTENSIONS_PREVIEW = false;
+    await post().expect(404);
+    flags.REZEIS_EXTENSIONS_PREVIEW = true;
+    actor.role = UserRole.ADMIN;
+    await post().expect(403);
+    actor.role = UserRole.DEV;
+    permission = false;
+    await post().expect(403);
+  });
+
+  it('returns the real kit digest, but does not report support for a missing Reiwa renderer', async () => {
+    const bytes = noticeArchive(undefined, undefined, ['admin.dashboard', 'cabinet.profile']);
+    const { body } = await request(app.getHttpServer()).post(path).attach('file', bytes, 'notice.rzx').expect(200);
+    assert.equal(body.sha256, '78eb7eacf56c862644453b8081fe41d70f4a119d425304b0259ecdff7aa72280');
+    assert.equal(body.publisherVerified, false);
+    assert.deepEqual(body.unsupported, ['cabinet.profile']);
+    assert.equal(body.operation, 'install');
+    assert.equal(body.archive, undefined);
+  });
+
+  it('limits multipart size, rejects altered archives and exposes only safe issue paths', async () => {
+    const post = (bytes: Buffer) => request(app.getHttpServer()).post(path).attach('file', bytes, 'notice.rzx');
+    await post(Buffer.alloc(MAX_RZX_BYTES + 1)).expect(413);
+    await post(Buffer.from('not a package')).expect(422);
+    await post(Buffer.concat([noticeArchive(), Buffer.of(1)])).expect(422);
+    const bad = noticeArchive(undefined, undefined, ['cabinet.profile'], ['ui.admin.dashboard']);
+    const { body } = await post(bad).expect(422);
+    assert.equal(body.code, 'EXTENSION_INVALID');
+    assert.deepEqual(body.issues, [{ path: 'manifest.json/permissions', message: 'GRANTS' }]);
+    assert.ok(!JSON.stringify(body).includes('org.example'));
+  });
+});

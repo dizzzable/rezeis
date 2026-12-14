@@ -1,0 +1,270 @@
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+
+import {
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { ExtensionInstallation, ExtensionPackage, Prisma } from '@prisma/client';
+import { z } from 'zod';
+
+import { PrismaService } from '../../common/prisma/prisma.service';
+import { CurrentAdminInterface } from '../auth/interfaces/current-admin.interface';
+import {
+  grantsSchema, inspectPackage, noticeSettings, validate, type NoticePackage,
+} from './extension-package';
+
+const REVIEW_MS = 10 * 60 * 1000;
+const commandBase = {
+  requestId: z.uuid(),
+  generation: z.int().positive(),
+};
+const commandSchema = z.discriminatedUnion('action', [
+  z.strictObject({ ...commandBase, action: z.literal('configure'), settings: noticeSettings }),
+  z.strictObject({ ...commandBase, action: z.literal('activate'), grants: grantsSchema, sha256: z.hash('sha256') }),
+  z.strictObject({ ...commandBase, action: z.literal('disable') }),
+  z.strictObject({ ...commandBase, action: z.literal('rollback') }),
+  z.strictObject({ ...commandBase, action: z.literal('uninstall') }),
+]);
+const confirmation = z.strictObject({
+  requestId: z.uuid(),
+  review: z.string().regex(/^\d{13}\.\d{1,10}\.[a-f0-9]{64}$/),
+});
+type Actor = Pick<CurrentAdminInterface, 'id' | 'tokenVersion'>;
+type Tx = Prisma.TransactionClient;
+type Registry = PrismaService | Tx;
+type Receipt = Pick<ExtensionInstallation, 'id' | 'generation'>;
+
+function conflict(code = 'EXTENSION_CONFLICT'): never {
+  throw new ConflictException({ code, message: code });
+}
+
+function newer(next: string, current: string): boolean {
+  const baseline = current.split('.').map(Number);
+  for (const [i, part] of next.split('.').entries()) {
+    if (Number(part) !== baseline[i]) return Number(part) > baseline[i];
+  }
+  return false;
+}
+
+function checked(pkg: ExtensionPackage | null): NoticePackage {
+  if (!pkg) conflict();
+  const parsed = inspectPackage(Buffer.from(pkg.archive));
+  if (parsed.sha256 !== pkg.sha256 || parsed.manifest.version !== pkg.version) conflict();
+  return parsed;
+}
+
+function checkGrants(pkg: NoticePackage, grants: string[]): void {
+  if (pkg.unsupported.length) conflict('EXTENSION_UNSUPPORTED');
+  if (pkg.manifest.permissions.length !== grants.length ||
+      pkg.manifest.permissions.some(key => !grants.includes(key))) conflict('EXTENSION_GRANTS_REQUIRED');
+}
+
+@Injectable()
+export class ExtensionRegistryService {
+  public constructor(private readonly db: PrismaService, private readonly config: ConfigService) {}
+
+  private signature(actor: Actor, digest: string, row: ExtensionInstallation | null, deadline: number): string {
+    const key = this.config.get<string>('REZEIS_CRYPT_KEY');
+    if (!key) throw new ServiceUnavailableException();
+    const purposeKey = createHmac('sha256', key).update('rezeis/extension-review/1').digest();
+    return createHmac('sha256', purposeKey)
+      .update(JSON.stringify([actor.id, actor.tokenVersion, digest, row?.id, row?.generation, deadline]))
+      .digest('hex');
+  }
+
+  public async inspect(actor: Actor, bytes: Buffer) {
+    const pkg = inspectPackage(bytes);
+    const row = await this.db.extensionInstallation.findUnique({ where: { extensionId: pkg.manifest.id } });
+    const deadline = Date.now() + REVIEW_MS;
+    const review = `${deadline}.${row?.generation ?? 0}.${this.signature(actor, pkg.sha256, row, deadline)}`;
+    return {
+      ...pkg, review, expiresAt: new Date(deadline),
+      installationId: row?.id ?? null, currentVersion: row?.currentVersion ?? null,
+      grants: row?.grants ?? [],
+      effectiveSettings: row?.settings ?? pkg.ui.defaults,
+      operation: !row ? 'install' : row.removed ? 'restore' : 'update',
+    };
+  }
+
+  public list() {
+    return this.db.extensionInstallation.findMany({
+      orderBy: { extensionId: 'asc' },
+      select: {
+        id: true, extensionId: true, publisher: true, generation: true, currentVersion: true,
+        previousVersion: true, enabled: true, removed: true, updatedAt: true, grants: true,
+      },
+    });
+  }
+
+  private async current(db: Registry, row: ExtensionInstallation, version = row.currentVersion) {
+    const pkg = checked(await db.extensionPackage.findUnique({
+      where: { installationId_version: { installationId: row.id, version } },
+    }));
+    if (pkg.manifest.id !== row.extensionId || pkg.manifest.publisher !== row.publisher) conflict();
+    return pkg;
+  }
+
+  public async detail(id: string) {
+    const row = await this.db.extensionInstallation.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException();
+    const current = await this.current(this.db, row);
+    return { ...row, current, effectiveSettings: row.settings ?? current.ui.defaults };
+  }
+
+  public async dashboard() {
+    const rows = await this.db.extensionInstallation.findMany({
+      where: { enabled: true, removed: false, grants: { has: 'ui.admin.dashboard' } },
+      orderBy: { id: 'asc' }, take: 4,
+    });
+    const cards = [];
+    for (const row of rows) {
+      try {
+        const pkg = await this.current(this.db, row);
+        checkGrants(pkg, row.grants);
+        const settings = validate(noticeSettings, row.settings ?? pkg.ui.defaults, 'settings');
+        cards.push({ id: row.id, component: pkg.ui.component, title: pkg.manifest.name, ...settings });
+      } catch (error) {
+        // A broken stored notice must not suppress the other dashboard notices.
+        if (!(error instanceof HttpException)) throw error;
+      }
+    }
+    return cards;
+  }
+
+  public async confirm(actor: Actor, bytes: Buffer, body: unknown): Promise<Receipt> {
+    const { requestId, review } = validate(confirmation, body, 'confirmation');
+    const pkg = inspectPackage(bytes);
+    const { id: extensionId, publisher, version } = pkg.manifest;
+    const [expiry, generation, signature] = review.split('.');
+    return this.write(actor, requestId, ['confirm', pkg.sha256, review], async tx => {
+      const row = await tx.extensionInstallation.findUnique({ where: { extensionId } });
+      if ((row?.generation ?? 0) !== Number(generation)) conflict();
+      const expected = this.signature(actor, pkg.sha256, row, Number(expiry));
+      if (Number(expiry) <= Date.now() || !timingSafeEqual(Buffer.from(expected), Buffer.from(signature))) {
+        conflict('EXTENSION_REVIEW_EXPIRED');
+      }
+      const archive = { version, sha256: pkg.sha256, archive: new Uint8Array(bytes) };
+      if (!row) {
+        if (await tx.extensionInstallation.count() >= 50) conflict('EXTENSION_LIMIT');
+        const created = await tx.extensionInstallation.create({
+          data: { extensionId, publisher, currentVersion: version, packages: { create: archive } },
+        });
+        return { action: 'install', row: created, digest: pkg.sha256 };
+      }
+      if (row.publisher !== publisher) conflict();
+      const existing = await tx.extensionPackage.findUnique({
+        where: { installationId_version: { installationId: row.id, version } },
+      });
+      if (existing && existing.sha256 !== pkg.sha256) conflict();
+      if (row.removed) {
+        // Reattaching retained settings requires the exact previously accepted artifact.
+        if (version !== row.currentVersion || !existing) conflict();
+      } else {
+        if (!newer(version, row.currentVersion)) conflict();
+        if (row.enabled) checkGrants(pkg, row.grants);
+      }
+      if (!existing) {
+        await tx.extensionPackage.create({ data: { ...archive, installationId: row.id } });
+      }
+      const updated = await tx.extensionInstallation.update({
+        where: { id: row.id },
+        data: {
+          generation: { increment: 1 }, removed: false, currentVersion: version,
+          previousVersion: row.removed ? row.previousVersion : row.currentVersion,
+        },
+      });
+      return { action: row.removed ? 'restore' : 'update', row: updated, digest: pkg.sha256 };
+    });
+  }
+
+  public async command(actor: Actor, id: string, body: unknown): Promise<Receipt> {
+    const cmd = validate(commandSchema, body, 'command');
+    return this.write(actor, cmd.requestId, [id, cmd], async tx => {
+      const row = await tx.extensionInstallation.findUnique({ where: { id } });
+      if (!row || row.removed) throw new NotFoundException();
+      if (row.generation !== cmd.generation) conflict();
+      const data: Prisma.ExtensionInstallationUpdateInput = { generation: { increment: 1 } };
+      let digest: string | undefined;
+      switch (cmd.action) {
+        case 'configure':
+          if (row.enabled) conflict();
+          data.settings = cmd.settings;
+          break;
+        case 'activate': {
+          if (row.enabled) conflict();
+          const pkg = await this.current(tx, row);
+          if (pkg.sha256 !== cmd.sha256) conflict();
+          checkGrants(pkg, cmd.grants);
+          if (await tx.extensionInstallation.count({ where: { enabled: true } }) >= 4) conflict('EXTENSION_LIMIT');
+          digest = pkg.sha256;
+          data.enabled = true;
+          data.grants = cmd.grants;
+          break;
+        }
+        case 'rollback': {
+          if (!row.previousVersion) conflict();
+          const pkg = await this.current(tx, row, row.previousVersion);
+          if (row.enabled) checkGrants(pkg, row.grants);
+          digest = pkg.sha256;
+          data.currentVersion = row.previousVersion;
+          data.previousVersion = null;
+          break;
+        }
+        case 'uninstall':
+        case 'disable':
+          data.enabled = false;
+          data.grants = [];
+          data.removed = cmd.action === 'uninstall';
+          break;
+      }
+      const updated = await tx.extensionInstallation.update({ where: { id }, data });
+      return { row: updated, action: cmd.action, digest, previousGrants: row.grants };
+    });
+  }
+
+  private async write(
+    actor: Actor,
+    requestId: string,
+    intent: unknown,
+    apply: (tx: Tx) => Promise<{
+      row: ExtensionInstallation; action: string; digest?: string; previousGrants?: string[];
+    }>,
+  ): Promise<Receipt> {
+    const fingerprint = createHash('sha256').update(JSON.stringify(intent)).digest('hex');
+    return this.db.$transaction(async tx => {
+      // Rare operator writes share one lock: the installation and visible-card limits span rows.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('rezeis:extension-registry')::bigint)`;
+      const actors = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM admin_users WHERE id = ${actor.id} AND role = 'DEV'
+          AND is_active AND NOT must_change_password AND token_version = ${actor.tokenVersion} FOR SHARE
+      `;
+      if (!actors.length) throw new ForbiddenException();
+      const key = { actorId: actor.id, requestId };
+      const receipt = await tx.extensionReceipt.findUnique({ where: { actorId_requestId: key } });
+      if (receipt) {
+        if (receipt.fingerprint !== fingerprint) conflict();
+        return { id: receipt.installationId, generation: receipt.generation };
+      }
+      const { row, action, digest, previousGrants } = await apply(tx);
+      await tx.adminAuditLog.create({
+        data: {
+          adminUserId: actor.id, action: `extensions.${action}`,
+          metadata: {
+            requestId, installationId: row.id, extensionId: row.extensionId, version: row.currentVersion,
+            generation: row.generation, sha256: digest ?? null, grants: row.grants,
+            previousGrants: previousGrants ?? [], enabled: row.enabled,
+          },
+        },
+      });
+      await tx.extensionReceipt.create({
+        data: { ...key, fingerprint, installationId: row.id, generation: row.generation },
+      });
+      return { id: row.id, generation: row.generation };
+    });
+  }
+}

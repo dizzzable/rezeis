@@ -85,6 +85,12 @@ const GENERIC_INTERNAL_ERROR_CODE = 'INTERNAL_SERVER_ERROR';
  * else may add to at runtime.
  */
 export const SAFE_PRODUCT_CODES: ReadonlySet<string> = new Set<string>([
+  'EXTENSION_INVALID',
+  'EXTENSION_CONFLICT',
+  'EXTENSION_REVIEW_EXPIRED',
+  'EXTENSION_UNSUPPORTED',
+  'EXTENSION_GRANTS_REQUIRED',
+  'EXTENSION_LIMIT',
   'SUBSCRIPTION_LIMIT_REACHED',
   // Its sibling at the same draft guard: the buyer holds a trial, so the
   // purchase has to UPGRADE it rather than create a subscription. The cabinet
@@ -529,6 +535,7 @@ const SAFE_REAUTH_FACTORS = new Set<string>(['totp', 'password'] satisfies SafeR
  * take their place.
  */
 export const CODES_CARRYING_ISSUES: ReadonlySet<string> = new Set<string>([
+  'EXTENSION_INVALID',
   'CONNECT_PAGE_CATALOG_INVALID',
 ]);
 /**

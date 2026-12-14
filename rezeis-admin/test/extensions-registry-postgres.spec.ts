@@ -1,0 +1,120 @@
+import 'reflect-metadata';
+
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { after, before, describe, it } from 'node:test';
+
+import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { UserRole } from '@prisma/client';
+
+import { PrismaService } from '../src/common/prisma/prisma.service';
+import { ExtensionRegistryService } from '../src/modules/extensions/extension-registry.service';
+import { noticeArchive } from './helpers/extension-fixture';
+
+const url = process.env.TEST_DATABASE_URL;
+const run = url ? describe : describe.skip;
+
+run('extensions registry on PostgreSQL', () => {
+  const prefix = `org.example.p${randomUUID()}`;
+  const owner = { id: randomUUID(), tokenVersion: 0 };
+  const other = { id: randomUUID(), tokenVersion: 0 };
+  const grants = ['ui.admin.dashboard'];
+  const settings = { tone: 'warning', message: { ru: 'Только операторам', en: 'Operators only' } };
+  let db: PrismaService;
+  let registry: ExtensionRegistryService;
+
+  before(async () => {
+    process.env.DATABASE_URL = url;
+    db = new PrismaService();
+    await db.$connect();
+    await db.adminUser.createMany({
+      data: [owner, other].map(({ id }) => ({
+        id, login: id, loginNormalized: id, passwordHash: 'unused', role: UserRole.DEV,
+      })),
+    });
+    registry = new ExtensionRegistryService(db, new ConfigService({ REZEIS_CRYPT_KEY: randomUUID() }));
+  });
+  after(async () => {
+    const ids = [owner.id, other.id];
+    await db.extensionInstallation.deleteMany({ where: { extensionId: { startsWith: prefix } } });
+    await db.adminAuditLog.deleteMany({ where: { adminUserId: { in: ids } } });
+    await db.adminUser.deleteMany({ where: { id: { in: ids } } });
+    await db.$disconnect();
+  });
+
+  async function confirmation(bytes: Buffer) {
+    const { review } = await registry.inspect(owner, bytes);
+    return { requestId: randomUUID(), review };
+  }
+
+  it('binds review to the actor and exact package, serializes installs and rejects stale writes', async () => {
+    const bytes = noticeArchive(prefix);
+    const ticket = await confirmation(bytes);
+    await assert.rejects(registry.confirm(other, bytes, ticket), ConflictException);
+    await assert.rejects(registry.confirm(owner, noticeArchive(prefix, '1.0.1'), ticket), ConflictException);
+    const [one, two] = await Promise.all([registry.confirm(owner, bytes, ticket), registry.confirm(owner, bytes, ticket)]);
+    assert.deepEqual(one, two);
+    assert.equal(one.generation, 1);
+    assert.equal((await registry.detail(one.id)).enabled, false);
+    await assert.rejects(registry.confirm(owner, bytes, { ...ticket, requestId: randomUUID() }), ConflictException);
+    const edits = await Promise.allSettled([owner, other].map(actor => registry.command(actor, one.id, {
+      generation: 1, requestId: randomUUID(), action: 'configure', settings,
+    })));
+    assert.equal(edits.filter(result => result.status === 'fulfilled').length, 1);
+    assert.ok(edits.some(result => result.status === 'rejected' && result.reason instanceof ConflictException));
+    const logs = await db.adminAuditLog.findMany({
+      where: { adminUserId: { in: [owner.id, other.id] }, action: { startsWith: 'extensions.' } },
+    });
+    assert.equal(logs.length, 2);
+    assert.ok(!JSON.stringify(logs).includes(settings.message.en));
+  });
+
+  it('failed updates leave delivery unchanged, rollback retains settings, removal revokes grants', async () => {
+    const key = `${prefix}-update`;
+    const bytes = noticeArchive(key);
+    const { id } = await registry.confirm(owner, bytes, await confirmation(bytes));
+    const command = (generation: number, action: string, fields = {}) => registry.command(owner, id, {
+      requestId: randomUUID(), generation, action, ...fields,
+    });
+    const { sha256 } = (await registry.detail(id)).current;
+    await command(1, 'configure', { settings });
+    await assert.rejects(command(2, 'activate', { sha256, grants: [] }), ConflictException);
+    await command(2, 'activate', { sha256, grants });
+    const card = async () => (await registry.dashboard()).find(item => item.id === id);
+    assert.deepEqual((await card())?.message, settings.message);
+    const changed = noticeArchive(key, '2.0.0', ['admin.dashboard', 'cabinet.profile']);
+    await assert.rejects(registry.confirm(owner, changed, await confirmation(changed)), ConflictException);
+    assert.deepEqual((await card())?.message, settings.message);
+    assert.equal((await registry.detail(id)).generation, 3);
+    const next = noticeArchive(key, '1.1.0');
+    await registry.confirm(owner, next, await confirmation(next));
+    await command(4, 'rollback');
+    assert.equal((await registry.detail(id)).currentVersion, '1.0.0');
+    assert.deepEqual((await card())?.message, settings.message);
+    await command(5, 'disable');
+    assert.equal(await card(), undefined);
+    await command(6, 'uninstall');
+    assert.deepEqual((await registry.detail(id)).grants, []);
+    await registry.confirm(owner, bytes, await confirmation(bytes));
+    const restored = await registry.detail(id);
+    assert.equal(restored.enabled, false);
+    assert.deepEqual(restored.settings, settings);
+  });
+
+  it('rechecks the operator inside the transaction and cannot enable an unsupported profile', async () => {
+    const bytes = noticeArchive(`${prefix}-profile`, '1.0.0', ['cabinet.profile']);
+    const ticket = await confirmation(bytes);
+    const { id } = await registry.confirm(owner, bytes, ticket);
+    const { current } = await registry.detail(id);
+    await assert.rejects(registry.command(owner, id, {
+      requestId: randomUUID(), action: 'activate', generation: 1,
+      grants: current.manifest.permissions, sha256: current.sha256,
+    }), ConflictException);
+    await db.adminUser.update({ where: { id: other.id }, data: { role: UserRole.ADMIN } });
+    await assert.rejects(registry.command(other, id, {
+      requestId: randomUUID(), action: 'uninstall', generation: 1,
+    }), ForbiddenException);
+    assert.equal((await registry.detail(id)).generation, 1);
+  });
+});
