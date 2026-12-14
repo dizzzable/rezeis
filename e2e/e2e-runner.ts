@@ -864,6 +864,13 @@ const DELAY_AFTER_CHARGE_CAPABILITY_IDS = ['web.autopay-delay-access-after-charg
  */
 const CASHERA_AUTOPAY_CAPABILITY_IDS = ['web.cashera-autopay'] as const;
 
+// Reiwa advertises these even when the operator has not enabled the preview.
+// Pre-0.9.7.87 panels ignore and count each one in unknownToPanel.
+const EXTENSION_CAPABILITY_IDS = [
+  'web.extension-cards', 'web.extension-points', 'web.extension-actions',
+  'web.extension-flows', 'web.extension-compute',
+] as const;
+
 /** Each feature: the half that has it and the first release that did. */
 const PAIR_FEATURES = {
   /** «Доп. услуги» → «Настройки»: the stage switches answer at PATCH /admin/add-on-settings. */
@@ -976,6 +983,8 @@ const PAIR_FEATURES = {
   'panel.api-token-step-up': { half: 'panel', since: '0.9.7.85' },
   'panel.profile-avatars': { half: 'panel', since: '0.9.7.86' },
   'cabinet.profile-avatars': { half: 'cabinet', since: '0.9.7.68' },
+  'panel.knows-extension-ids': { half: 'panel', since: '0.9.7.87' },
+  'cabinet.declares-extension-ids': { half: 'cabinet', since: '0.9.7.69' },
 } as const satisfies Record<string, { readonly half: Half; readonly since: string }>;
 
 type PairFeature = keyof typeof PAIR_FEATURES;
@@ -1970,7 +1979,8 @@ async function scenarioPanelKnowsItsCabinet(ctx: ScenarioContext): Promise<strin
     unknownIds('cabinet.declares-connect-walk-id', 'panel.knows-connect-walk-id', CONNECT_WALK_CAPABILITY_IDS) +
     unknownIds('cabinet.declares-support-unified-id', 'panel.knows-support-unified-id', SUPPORT_UNIFIED_CAPABILITY_IDS) +
     unknownIds('cabinet.declares-delay-after-charge-id', 'panel.knows-delay-after-charge-id', DELAY_AFTER_CHARGE_CAPABILITY_IDS) +
-    unknownIds('cabinet.declares-cashera-autopay-id', 'panel.knows-cashera-autopay-id', CASHERA_AUTOPAY_CAPABILITY_IDS);
+    unknownIds('cabinet.declares-cashera-autopay-id', 'panel.knows-cashera-autopay-id', CASHERA_AUTOPAY_CAPABILITY_IDS) +
+    unknownIds('cabinet.declares-extension-ids', 'panel.knows-extension-ids', EXTENSION_CAPABILITY_IDS);
   assert(
     api.unknownToPanel === unknown,
     `the cabinet declares ${api.unknownToPanel} capability ids this panel does not know, the table expects ${unknown}`,
