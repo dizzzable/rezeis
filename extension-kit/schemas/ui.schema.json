@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Rezeis notice / Информационная карточка",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["component", "slots", "defaults"],
+  "properties": {
+    "component": { "const": "notice" },
+    "slots": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": { "enum": ["admin.dashboard", "cabinet.profile"] }
+    },
+    "defaults": { "$ref": "#/definitions/settings" }
+  },
+  "definitions": {
+    "text": { "type": "string", "maxLength": 400, "pattern": "\\S" },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tone", "message"],
+      "properties": {
+        "tone": { "enum": ["info", "success", "warning"] },
+        "message": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ru", "en"],
+          "properties": {
+            "ru": { "$ref": "#/definitions/text" },
+            "en": { "$ref": "#/definitions/text" }
+          }
+        }
+      }
+    }
+  }
+}

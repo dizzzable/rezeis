@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { unzipSync, zipSync } from 'fflate';
+import { build, inspect, maxPackage } from '../src/contract.mjs';
+import { Preview } from '../src/preview.mjs';
+
+const example = fileURLToPath(new URL('../examples/service-status/', import.meta.url));
+const original = build(example);
+const policy = {
+  supported: ['admin.dashboard', 'cabinet.profile'],
+  grants: ['ui.admin.dashboard', 'ui.cabinet.profile'],
+};
+const operator = { tone: 'warning', message: { ru: 'Проверка в 14:30', en: 'Check at 14:30' } };
+const issue = code => error => error.issue?.code === code;
+
+function command(...args) {
+  const child = spawnSync(process.execPath, ['src/cli.mjs', ...args], {
+    cwd: fileURLToPath(new URL('../', import.meta.url)), encoding: 'utf8', timeout: 10000,
+  });
+  assert.equal(child.stderr, '');
+  const result = JSON.parse(child.stdout);
+  assert.equal(child.status, result.ok ? 0 : 1);
+  return result;
+}
+
+function generate(change) {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'rzx-test-'));
+  const { manifest, ui } = inspect(original);
+  change(manifest, ui);
+  writeFileSync(join(tmp.path, 'manifest.json'), JSON.stringify(manifest));
+  writeFileSync(join(tmp.path, 'ui.json'), JSON.stringify(ui));
+  return build(tmp.path);
+}
+
+test('CLI creates an independent project, builds only the two entries and never replaces another build', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'rzx-cli-'));
+  const project = join(tmp.path, 'new project');
+  assert.equal(command('create', project).ok, true);
+  assert.equal(command('create', project).error.code, 'EXISTS');
+  writeFileSync(join(project, 'note.txt'), 'Local notes');
+  const first = command('build', project);
+  assert.deepEqual(Object.keys(unzipSync(readFileSync(first.file))), ['manifest.json', 'ui.json']);
+  assert.equal(command('build', project).sha256, first.sha256);
+  assert.equal(command('validate', first.file).sha256, first.sha256);
+  assert.equal(command('preview', first.file).simulation.en[1].title, 'Service status');
+  const { ui } = inspect(original);
+  ui.defaults = operator;
+  writeFileSync(join(project, 'ui.json'), JSON.stringify(ui));
+  assert.equal(command('build', project).error.code, 'CONFLICT');
+  assert.deepEqual(readFileSync(first.file), original);
+});
+
+test('validation errors carry a bilingual diagnostic and the failing field, not the input', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'rzx-error-'));
+  assert.equal(command('validate', tmp.path).error.path, 'manifest.json');
+  const { manifest, ui } = inspect(original);
+  writeFileSync(join(tmp.path,'manifest.json'),JSON.stringify(manifest));
+  delete ui.defaults.message.en;
+  writeFileSync(join(tmp.path,'ui.json'),JSON.stringify(ui));
+  const { error } = command('validate', tmp.path);
+  assert.equal(error.path, 'ui.json/defaults/message/en');
+  assert.ok(error.ru && error.en && error.code);
+  assert(!JSON.stringify(error).includes(ui.defaults.message.ru));
+});
+
+test('unknown fields, capabilities, contradictory grants and invalid identifiers fail closed', () => {
+  assert.throws(() => generate(m => { m.action = 'unsupported'; }), issue('SCHEMA_ADDITIONALPROPERTIES'));
+  assert.throws(() => generate(m => { m.apiVersion = '2'; }), issue('SCHEMA_CONST'));
+  assert.throws(() => generate(m => { m.id = 'Service Status'; }), issue('SCHEMA_PATTERN'));
+  assert.throws(() => generate(m => m.permissions.pop()), issue('GRANTS'));
+  assert.throws(() => generate((m,u) => u.slots.pop()), issue('GRANTS'));
+  assert.throws(() => generate((m,u) => { u.slots[0] = 'bot.menu'; }), issue('SCHEMA_ENUM'));
+  assert.throws(() => generate((m,u) => { u.defaults.message.en = ' '; }), issue('SCHEMA_PATTERN'));
+});
+
+test('the archive must match the CLI format exactly', () => {
+  const entries = unzipSync(original);
+  assert.throws(() => inspect(zipSync({ ...entries, 'notes.txt': Buffer.alloc(0) }, { level: 0 })), issue('PACKAGE'));
+  assert.throws(() => inspect(zipSync(entries, { level: 6 })), issue('PACKAGE'));
+  assert.throws(() => inspect(original.subarray(0, 70)), issue('PACKAGE'));
+  assert.throws(() => inspect(Buffer.concat([original, Buffer.of(1)])), issue('PACKAGE'));
+  assert.throws(() => inspect(Buffer.alloc(maxPackage + 1)), issue('SIZE'));
+  const edited = Buffer.from(original);
+  edited[edited.indexOf('Service status')] = 65;
+  assert.throws(() => inspect(edited), issue('PACKAGE'));
+});
+
+test('one panel-only extension runs without Reiwa; adding a profile slot needs compatibility and consent', () => {
+  const admin = { supported: ['admin.dashboard'], grants: ['ui.admin.dashboard'] };
+  const panelOnly = generate((m,u) => {
+    m.version = '0.9.9';
+    m.permissions.pop();
+    u.slots.pop();
+  });
+  const host = new Preview(panelOnly);
+  assert.deepEqual(host.cards('ru', admin), []);
+  host.enable(admin);
+  host.configure(operator);
+  assert.throws(() => host.update(original, admin), issue('UNSUPPORTED'));
+  assert.throws(() => host.update(original, { ...policy, grants: admin.grants }), issue('DENIED'));
+  assert.equal(host.cards('en', admin).length, 1);
+  host.update(original, policy);
+  host.update(original, policy);
+  assert.deepEqual(host.cards('ru', policy)[1], {
+    slot: 'cabinet.profile', component: 'notice', title: 'Состояние сервиса',
+    tone: 'warning', message: 'Проверка в 14:30',
+  });
+  assert.throws(() => host.cards('ru', { ...policy, grants: [] }), issue('DENIED'));
+  host.rollback(admin);
+  assert.equal(host.cards('en', admin).length, 1);
+  assert.equal(host.cards('en', admin)[0].message, operator.message.en);
+  host.disable();
+  assert.deepEqual(host.cards('en'), []);
+});
+
+test('a rollback cannot restore a revoked permission or silently change a published version', () => {
+  const host = new Preview(original);
+  host.enable(policy);
+  assert.throws(() => host.update(generate(m => { m.publisher = 'someone'; }), policy), issue('IDENTITY'));
+  assert.throws(() => host.update(generate(m => { m.version = '0.9.0'; }), policy), issue('VERSION'));
+  assert.throws(() => host.configure({ ...operator, tone: 'other' }), issue('SCHEMA_ENUM'));
+  host.update(generate(m => { m.version = '1.0.1'; }), policy);
+  assert.throws(() => host.rollback({ ...policy, grants: [] }), issue('DENIED'));
+  host.rollback(policy);
+  assert.throws(() => host.update(generate((m,u) => {
+    m.version = '1.0.1';
+    u.defaults = operator;
+  }), policy), issue('CONFLICT'));
+});

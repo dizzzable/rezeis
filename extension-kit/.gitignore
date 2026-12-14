@@ -1,0 +1,3 @@
+*.rzx
+node_modules/
+dist/

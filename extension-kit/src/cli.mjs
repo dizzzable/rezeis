@@ -1,0 +1,57 @@
+#!/usr/bin/env node
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { build, ContractError, inspect, maxPackage } from './contract.mjs';
+import { preview } from './preview.mjs';
+
+function run(command, target, ...extra) {
+  if (!target || extra.length || !['create', 'validate', 'build', 'preview'].includes(command)) {
+    throw new ContractError('USAGE', 'args',
+      'Укажите create, validate, build или preview и путь', 'Specify create, validate, build or preview and a path');
+  }
+  const path = resolve(target);
+  if (command === 'create') {
+    if (existsSync(path)) throw new ContractError('EXISTS', 'path', 'Выберите новую папку', 'Choose a new directory');
+    mkdirSync(path);
+    for (const file of ['manifest.json', 'ui.json']) {
+      copyFileSync(new URL(`../examples/service-status/${file}`, import.meta.url), join(path, file));
+    }
+    return { directory: path };
+  }
+
+  const source = statSync(path);
+  if (!source.isDirectory() && (!source.isFile() || source.size > maxPackage)) {
+    throw new ContractError('INPUT', 'path', 'Нужен файл до 18 КиБ или папка', 'Expected a file up to 18 KiB or a directory');
+  }
+  const bytes = source.isDirectory() ? build(path) : readFileSync(path);
+  const { manifest, sha256 } = inspect(bytes);
+  const result = { id: manifest.id, version: manifest.version, permissions: manifest.permissions, sha256 };
+  if (command === 'preview') result.simulation = preview(bytes);
+  if (command === 'build') {
+    if (!source.isDirectory()) throw new ContractError('INPUT', 'path', 'Нужна папка проекта', 'Expected a project directory');
+    const dir = join(path, 'dist');
+    mkdirSync(dir, { recursive: true });
+    result.file = join(dir, `${manifest.id}-${manifest.version}.rzx`);
+    try {
+      writeFileSync(result.file, bytes, { flag: 'wx' });
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const existing = lstatSync(result.file);
+      if (!existing.isFile() || existing.size !== bytes.length || !readFileSync(result.file).equals(bytes)) {
+        throw new ContractError('CONFLICT', 'manifest.json/version',
+          'Файл другой сборки уже существует. Поднимите версию', 'A different build already exists. Increment the version');
+      }
+    }
+  }
+  return result;
+}
+
+try {
+  console.log(JSON.stringify({ ok: true, ...run(...process.argv.slice(2)) }, null, 2));
+} catch (error) {
+  const issue = error instanceof ContractError ? error.issue : {
+    code: 'IO', path: 'input', ru: 'Проверьте путь, файлы и доступ к ним', en: 'Check path, files and access',
+  };
+  console.log(JSON.stringify({ ok: false, error: issue }, null, 2));
+  process.exitCode = 1;
+}

@@ -1,0 +1,11 @@
+{
+  "component": "notice",
+  "slots": ["admin.dashboard", "cabinet.profile"],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Все сервисы работают. Плановых работ нет.",
+      "en": "All services are running. No maintenance is scheduled."
+    }
+  }
+}

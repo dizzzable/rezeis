@@ -1,0 +1,70 @@
+# Rezeis Extension Kit · 1-preview.1
+
+[Русский](README.md) · [Example](examples/service-status/) · [AI author guide](skills/rezeis-extension-development/SKILL.md)
+
+An isolated authoring prototype for `.rzx` packages. Build a notice, inspect the
+two localized views and simulate updates. **Released panels do not have an
+installer yet.** No changes are sent to Rezeis or Reiwa. The CLI is not on npm.
+
+## First notice
+
+Use Node.js 26. Copy just `extension-kit` and run these commands inside it.
+The initial install needs npm packages or a populated cache. Afterwards the CLI
+works offline without Docker, a database, credentials or product sources.
+
+```sh
+npm ci --ignore-scripts
+node src/cli.mjs create my-status
+node src/cli.mjs validate my-status
+node src/cli.mjs preview my-status
+node src/cli.mjs build my-status
+node src/cli.mjs validate my-status/dist/org.example.service-status-1.0.0.rzx
+```
+
+Commands print JSON to stdout. `preview` is a data simulation, not a browser.
+`simulation.ru` and `simulation.en` each contain two cards, one for the operator
+dashboard and one for the subscriber profile. The simulation assumes all requested
+permissions and capabilities **in memory only**. `validate` and `preview` take a
+directory or a built archive. Compare `sha256` for the same build.
+
+## Customize it
+
+1. Edit [manifest.json](examples/service-status/manifest.json): choose an ID such
+   as `org.example.support-hours`, a publisher and two names (`ru`, `en`).
+   Keep the ID stable. Use three numeric version components without a `v` prefix.
+2. In [ui.json](examples/service-status/ui.json), choose slots and a tone:
+   `info`, `success` or `warning`. Provide both translations. Messages allow
+   400 characters, names 64. Use plain text, not HTML or templates. Do not
+   include personal data or secrets.
+3. For a subscriber-only notice use `slots: ["cabinet.profile"]` and
+   `permissions: ["ui.cabinet.profile"]`. The operator pair is `admin.dashboard`
+   and `ui.admin.dashboard`. Both missing and unnecessary permissions fail.
+4. Validate, preview, build and validate the output. Bump the version for each
+   changed build. An existing different file is not overwritten. Operator
+   overrides take precedence over new defaults on compatible updates.
+
+## Troubleshooting
+
+Exit status `0` means success and `1` means rejection. For example, `GRANTS`
+at `manifest.json/permissions` lists the exact required permissions in `error.en`.
+In the simulator `UNSUPPORTED` means the host lacks a slot; `DENIED` means
+the operator has not granted access.
+
+| Code | Action |
+|---|---|
+| `MISSING`, `JSON`, `SIZE` | Check the regular file name, UTF-8 encoding and size |
+| `SCHEMA_*` | Look up the field in the [manifest schema](schemas/manifest.schema.json) or [UI schema](schemas/ui.schema.json) |
+| `PACKAGE` | Rebuild with the CLI rather than repacking by hand |
+| `CONFLICT`, `VERSION` | Bump the version; restoring the previous revision is a separate operation |
+| `IDENTITY` | Do not replace the ID or publisher during an update |
+
+Preview format: a stored ZIP with exactly `manifest.json` and `ui.json` at the
+root (8 KiB each, 18 KiB total archive limit). Other source files are not bundled.
+Use unique JSON keys: `JSON.parse` keeps the last value for duplicate keys.
+Use the pinned builder. Format validation and SHA-256 neither authenticate the
+publisher nor verify the message. This prototype is not a server-side upload
+handler for untrusted files.
+
+`npm test` covers the CLI and [installation model](src/preview.mjs), including
+failed upgrades, revoked permissions, rollback and settings retention. This
+contract exposes no HTTP API, events, outbound calls or executable modules.

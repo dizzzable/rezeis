@@ -1,6 +1,12 @@
 # Next Session Handoff — Rezeis Remediation
 
-Updated: 2026-12-13
+Updated: 2026-12-14
+
+## Extensions contract preview (2026-12-14)
+
+- `docs/architecture/extensions/` describes proposed P1; `extension-kit/` is standalone P0, not a runtime installer. No Studio, panel integration or deployment. Next: review slots and permissions before integrating.
+- Standalone checkout of the kit: offline npm ci with a populated cache, 6/6 tests, CLI build/validate/preview of a profile-only notice, 27 local links checked. No panel or cabinet CI run for this isolated kit.
+- References for the preview: https://ajv.js.org/api.html and https://github.com/101arrowz/fflate/blob/master/docs/interfaces/ZipOptions.md.
 
 ## Trivy alert #132 (2026-12-13)
 

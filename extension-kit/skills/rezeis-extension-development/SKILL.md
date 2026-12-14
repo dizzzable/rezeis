@@ -1,0 +1,29 @@
+---
+name: rezeis-extension-development
+description: Create and check bilingual declarative notice packages for Rezeis Extensions preview. Создание и проверка карточек Rezeis на двух языках.
+---
+
+## Контракт / Contract
+
+Use the standalone `extension-kit` directory as your working directory. The kit
+is sufficient; do not request access to panel sources, production data or tokens.
+Читайте `README.md` или `README.en.md`, `schemas/*.schema.json` и пример
+`examples/service-status`. Поля и места показа вне схем не поддерживаются.
+
+1. Identify the intended audience. Ask for missing factual content; never invent
+   maintenance times, payment promises or working service integrations.
+2. Run `npm ci --ignore-scripts` in the **kit**, not an extension. Use
+   `node src/cli.mjs create <new-directory>` once. Edit only the two JSON files
+   there. For an existing project preserve ID and publisher and bump the version.
+3. Localize the name and message into Russian and English. Select only the slots
+   requested by the owner. Each requires exactly `ui.` plus its slot name.
+4. Run `node src/cli.mjs validate <directory>` and `node src/cli.mjs preview <directory>`.
+   Inspect both locales and slot counts. Fix `error.path` at the source. Never
+   edit the validator or silently expand permissions to make a check pass.
+5. Run `node src/cli.mjs build <directory>`, then `node src/cli.mjs validate <file>`
+   on the resulting `.rzx`. Report the artifact, version, SHA-256, permissions,
+   checks and limitations in the owner's language.
+
+Это прототип. Не обещайте установку в действующей панели. Если задача требует
+данных подписчика, событий, API или выполнения кода, прямо назовите недостающую
+возможность. Не имитируйте автоматическую проверку состояния статическим текстом.

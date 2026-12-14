@@ -1,0 +1,17 @@
+# Rezeis Extensions · 1-preview.1
+
+> Offline authoring preview only. Только автономная проверка. No live installer or service API.
+
+## Guides / Инструкции
+
+- [Русский](README.md)
+- [English](README.en.md)
+- [AI workflow / Агент](skills/rezeis-extension-development/SKILL.md)
+
+## Contracts / Контракты
+
+- [Manifest](schemas/manifest.schema.json)
+- [Notice UI and settings](schemas/ui.schema.json)
+- [Example manifest](examples/service-status/manifest.json)
+- [Example UI](examples/service-status/ui.json)
+- [Lifecycle scenarios](test/kit.test.mjs)
