@@ -1,0 +1,67 @@
+{
+  "component": "notice",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Накопите 500 баллов.",
+      "en": "Reach 500 points."
+    }
+  },
+  "pointsGoal": {
+    "target": 500,
+    "below": {
+      "ru": "Выполняйте задания с наградой в баллах.",
+      "en": "Look for quests that reward points."
+    },
+    "reached": {
+      "ru": "Можно копить дальше или обменять баллы, когда обмен доступен.",
+      "en": "Keep saving or redeem points when exchange is available."
+    }
+  },
+  "page": {
+    "label": {
+      "ru": "Правила клуба",
+      "en": "Club rules"
+    },
+    "title": {
+      "ru": "Как работают баллы",
+      "en": "How points work"
+    },
+    "message": {
+      "ru": "Шкала показывает текущий баланс. После обмена баллов прогресс может уменьшиться.",
+      "en": "Progress reflects your current balance. Redeeming points can lower it."
+    },
+    "blocks": [
+      {
+        "type": "details",
+        "label": {
+          "ru": "Что будет на отметке 500?",
+          "en": "What happens at 500?"
+        },
+        "body": {
+          "ru": "Это личный ориентир. При достижении цели баллы останутся на счёте. Автоматической награды нет.",
+          "en": "This is a personal milestone. You keep your points when you reach it. There is no automatic reward."
+        }
+      },
+      {
+        "type": "details",
+        "label": {
+          "ru": "Почему нет кнопки?",
+          "en": "Why is a button missing?"
+        },
+        "body": {
+          "ru": "Кабинет показывает задания и обмен, когда они доступны вашему аккаунту.",
+          "en": "The cabinet shows quests and exchange options when they are available for your account."
+        }
+      }
+    ]
+  },
+  "actions": [
+    "quests",
+    "exchange",
+    "plans"
+  ]
+}

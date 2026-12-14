@@ -12,8 +12,11 @@ export function useLabels() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language.startsWith('ru') ? 'ru' : 'en'
   // Dashboard links can open directly, before the extensions route loads its dictionary.
-  const defaults = locale === 'ru' ? ru.extensions : en.extensions
-  return { locale, text: (key: Label) => t(`extensions.${key}`, { defaultValue: defaults[key] }) } as const
+  function translated(key: Label, language: 'ru' | 'en') {
+    const defaults = language === 'ru' ? ru.extensions : en.extensions
+    return t(`extensions.${key}`, { lng: language, defaultValue: defaults[key] })
+  }
+  return { locale, text: (key: Label) => translated(key, locale), translated } as const
 }
 
 export function errorLabel(error: unknown): Label {

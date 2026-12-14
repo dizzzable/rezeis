@@ -96,7 +96,7 @@ The settings poll exchanges `panel.extension-cards` (only when enabled) and
 caller declaration are required for `GET /api/internal/extensions/profile`.
 Reiwa exposes `GET /api/v1/me/extension-cards` only after sign-in. No subscriber
 identifier is sent for this read. Both responses use `Cache-Control: no-store`.
-The BFF projects `id`, `component`, `title`, `tone`, `message` and optional `blocks`, `page` and `pointsGoal`. It never
+The BFF projects `id`, `component`, `title`, `tone`, `message` and optional `blocks`, `page`, `pointsGoal` and `actions`. It never
 persists card content. Compatibility is not a delivery receipt.
 
 ## Блоки карточки / Card blocks
@@ -147,6 +147,32 @@ users, and returns the canonical account ID, current points and authorized insta
 IDs. The client matches both IDs before rendering. No shared promise, persistent
 storage or subscriber history is used for this read. Test the added per-profile load
 separately from the shared card query. No publisher callback or financial operation.
+
+## Переходы в кабинете / Cabinet actions
+
+Соберите [пример с кнопками](../../../extension-kit/examples/club-actions/ui.json).
+Проверьте порядок и оба языка в предпросмотре, затем выдайте права при активации.
+При смене прав сначала отключите старую версию. Все экземпляры API Reiwa и
+текущий клиент должны объявить `web.extension-actions` вместе с базовыми
+возможностями карточки. Если поддержка исчезнет, скрывается вся карточка с
+кнопками. Пакеты без действий продолжают работать.
+
+Reiwa renders the reviewed actions in order on the profile card and its page.
+Labels, paths and availability come from the host. A missing account ID, blocked
+account, unknown access policy or restricted mode hides all three controls.
+
+- `open.quests` reuses the built-in quest dialog without the dashboard balance
+  and exchange shortcut. Claiming a reward requires a separate user action.
+- `open.exchange` opens `/referrals/exchange` only when exchange is enabled and
+  an enabled option is available. The destination handles eligibility and confirmation.
+- `open.plans` opens `/plans` without a preselected plan. Purchase blocking
+  hides the link. A subscription limit still allows browsing the catalogue.
+
+Check the account on the signed-in cabinet. The profile fetches quest and exchange
+availability only for the corresponding buttons, with per-account query keys and
+60-second polling. The shared card response carries only action names. A revoked
+card disappears on the usual 30-second poll. Existing cabinet pages remain
+governed by their own access checks.
 
 ## Ограничения / Limitations
 

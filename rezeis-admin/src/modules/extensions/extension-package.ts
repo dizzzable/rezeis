@@ -9,8 +9,12 @@ import { validPng } from './extension-png';
 export const MAX_RZX_BYTES = 18 * 1024;
 const MAX_ENTRY_BYTES = 8192;
 const slot = z.enum(['admin.dashboard', 'cabinet.profile']);
-const grant = z.enum(['ui.admin.dashboard', 'ui.cabinet.profile', 'display.self.points']);
-export const grantsSchema = z.array(grant).max(2).refine(values => new Set(values).size === values.length);
+const action = z.enum(['quests', 'plans', 'exchange']);
+const grant = z.enum([
+  'ui.admin.dashboard', 'ui.cabinet.profile', 'display.self.points',
+  'open.quests', 'open.plans', 'open.exchange',
+]);
+export const grantsSchema = z.array(grant).max(5).refine(values => new Set(values).size === values.length);
 
 function localized(limit: number) {
   // JSON Schema counts Unicode code points. Postgres text cannot store NUL or lone surrogates.
@@ -53,6 +57,7 @@ const page = z.strictObject({
 }).optional();
 
 const uiSchema = z.strictObject({
+  actions: z.array(action).min(1).max(3).refine(values => new Set(values).size === values.length).optional(),
   pointsGoal: z.strictObject({
     target: z.int().min(1).max(1_000_000),
     below: localized(200),
@@ -114,10 +119,13 @@ export function inspectPackage(archive: Buffer) {
   if (!archive.equals(zipSync(entries, { level: 0, mtime: new Date(2000, 0, 1) }))) {
     invalid('package', 'PACKAGE');
   }
-  if ((ui.pointsGoal && (ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) ||
-      Boolean(ui.pointsGoal) !== manifest.permissions.includes('display.self.points') ||
-      manifest.permissions.length !== ui.slots.length + Number(!!ui.pointsGoal) ||
-      ui.slots.some(place => !manifest.permissions.includes(`ui.${place}`))) {
+  if ((ui.pointsGoal || ui.actions) && (ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) {
+    invalid('ui.json/slots', 'AUDIENCE');
+  }
+  const required = new Set(ui.slots.map(place => 'ui.' + place));
+  if (ui.pointsGoal) required.add('display.self.points');
+  for (const name of ui.actions ?? []) required.add('open.' + name);
+  if (manifest.permissions.length !== required.size || manifest.permissions.some(key => !required.has(key))) {
     invalid('manifest.json/permissions', 'GRANTS');
   }
   return {

@@ -68,6 +68,7 @@ export const HOSTED_CAPABILITY_SURFACES: Readonly<Record<ReiwaProcessSurface, re
 export const CABINET_CAPABILITY = {
   extensionCards: 'web.extension-cards',
   extensionPoints: 'web.extension-points',
+  extensionActions: 'web.extension-actions',
   /** «Докупка трафика до сброса» is shown with its reset end, in the panel's zone, with the <24 h warning. */
   addonResetEnd: 'web.addon-reset-end',
   /**
@@ -153,6 +154,16 @@ export interface CabinetCapabilityRow {
 }
 
 export const CABINET_CAPABILITY_REGISTRY: readonly CabinetCapabilityRow[] = [
+  {
+    id: CABINET_CAPABILITY.extensionActions,
+    surface: 'web',
+    since: '0.9.7.69',
+    kind: 'gate',
+    previewOnly: true,
+    operatorText: 'в профиле скрыты карточки с переходами в разделы кабинета',
+    operatorTextEn: 'profile cards with cabinet actions are hidden',
+    gatedIn: ['src/modules/extensions/extension-registry.service.ts'],
+  },
   {
     id: CABINET_CAPABILITY.extensionPoints,
     surface: 'web',

@@ -1,0 +1,19 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "1-preview.1",
+  "type": "declarative",
+  "id": "org.example.club-actions",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Клуб «Вершина»",
+    "en": "Summit Club"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "display.self.points",
+    "open.quests",
+    "open.exchange",
+    "open.plans"
+  ]
+}

@@ -24,6 +24,10 @@ is sufficient; do not request access to panel sources, production data or tokens
    audience is `cabinet.profile`, with both `ui.cabinet.profile` and `display.self.points`.
    Both outcomes are public. The host displays progress and owns all user data.
    Личная цель доступна только в профиле. Оба текста открыты, награды не начисляются.
+   For navigation see `examples/club-actions`. Use the profile slot alone. Supply
+   only the required action names in order and the matching open.quests,
+   open.plans or open.exchange permissions. Reiwa provides labels and targets.
+   Для каждой кнопки нужно отдельное разрешение. Адреса и подписи задаёт Reiwa.
    For an optional page use `examples/summit-club`. The app handles opening and
    copying the visible code. Check static PNGs with `node src/cli.mjs image <file>`.
    Для страницы проверьте подпись кнопки, обложку и её описание на обоих языках.

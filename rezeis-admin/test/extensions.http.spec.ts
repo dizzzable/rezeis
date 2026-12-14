@@ -21,6 +21,21 @@ import { RbacService } from '../src/modules/rbac/services/rbac.service';
 import { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-registry.service';
 import { noticeArchive } from './helpers/extension-fixture';
 
+it('accepts only unique built-in actions with matching profile permissions', () => {
+  const grant = ['ui.cabinet.profile', 'open.plans'];
+  const inspect = (actions: unknown, permissions = grant, slots = ['cabinet.profile']) =>
+    inspectPackage(noticeArchive(undefined, undefined, slots, permissions, undefined, undefined, undefined, actions));
+  assert.deepEqual(inspect(['plans']).ui.actions, ['plans']);
+  for (const actions of [undefined, [], ['plans', 'plans'], ['exchange'], ['quests'], ['https://example.org'],
+    ['/plans'], [{ type: 'plans', label: 'custom' }], ['plans', 'exchange', 'quests', 'plans']]) {
+    assert.throws(() => inspect(actions), /Invalid extension/);
+  }
+  assert.throws(() => inspect(['plans'], ['ui.cabinet.profile']), /Invalid extension/);
+  assert.throws(() => inspect(['plans'], ['ui.admin.dashboard', 'open.plans'], ['admin.dashboard']), /Invalid extension/);
+  assert.throws(() => inspect(['plans'], [...grant, 'ui.admin.dashboard'], ['admin.dashboard', 'cabinet.profile']),
+    /Invalid extension/);
+});
+
 it('pairs the points display grant with one profile-only goal and no other data bindings', () => {
   const below = { en: 'Keep going', ru: 'Продолжайте' };
   const goal = { target: 100, below, reached: below };

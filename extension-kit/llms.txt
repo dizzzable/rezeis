@@ -17,4 +17,5 @@
 - [Card blocks / Блоки карточки](examples/loyalty-demo/ui.json)
 - [Extension page / Страница расширения](examples/summit-club/ui.json)
 - [Personal goal / Личная цель](examples/personal-goal/ui.json)
+- [Profile actions / Кнопки профиля](examples/club-actions/ui.json)
 - [Lifecycle scenarios](test/kit.test.mjs)

@@ -1,21 +1,31 @@
 import { useMutation } from '@tanstack/react-query'
-import { CircleCheck, Coins, LayoutDashboard, Smartphone, TriangleAlert, Upload } from 'lucide-react'
+import { ArrowRight, CircleCheck, Coins, LayoutDashboard, Smartphone, TriangleAlert, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { extensionsApi, type Detail, type Review, type Settings } from './extensions-api'
 import { NoticeCard } from './notice-card'
 import { errorLabel, useLabels, useWrite } from './use-extensions'
 
+const permissionLabels = {
+  'ui.admin.dashboard': 'dashboard',
+  'ui.cabinet.profile': 'profile',
+  'display.self.points': 'personalPoints',
+  'open.quests': 'quests',
+  'open.plans': 'plans',
+  'open.exchange': 'exchange',
+} as const
+
 export function Messages({ pkg, settings, previous }: {
   pkg: Detail['current']; settings: Settings; previous?: Review['previousAudience']
 }) {
-  const { text } = useLabels()
+  const { text, translated } = useLabels()
   const content = previous ?? pkg.ui
   const { blocks, page } = content
+  const actions = previous ? undefined : pkg.ui.actions
   const goal = previous ? undefined : pkg.ui.pointsGoal
   return (
     <div className="grid min-w-0 gap-3">
-      {(blocks || page || goal) && (
+      {(blocks || page || goal || actions) && (
         <p className="text-xs text-muted-foreground">{text('packageBlocks')}</p>
       )}
       {(['ru', 'en'] as const).map(language => (
@@ -34,6 +44,15 @@ export function Messages({ pkg, settings, previous }: {
               ))}
             </dl>
           </div>}
+          {actions && (
+            <div className="flex flex-wrap gap-2 pt-1" lang={language}>
+              {actions.map(action => (
+                <Button key={action} type="button" disabled variant="outline" size="sm">
+                  {translated(action, language)}<ArrowRight aria-hidden />
+                </Button>
+              ))}
+            </div>
+          )}
         </div>
       ))}
     </div>
@@ -46,16 +65,16 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
     <section className="space-y-3 text-sm">
       <h3 className="font-semibold">{text('permissions')}</h3>
       {pkg.manifest.permissions.map(grant => {
-        const dashboard = grant === 'ui.admin.dashboard'
-        const points = grant === 'display.self.points'
-        const Icon = points ? Coins : dashboard ? LayoutDashboard : Smartphone
+        const Icon = grant.startsWith('open.') ? ArrowRight : grant === 'display.self.points' ? Coins
+          : grant === 'ui.admin.dashboard' ? LayoutDashboard : Smartphone
         return (
           <div key={grant} className="flex items-center gap-3">
             <Icon aria-hidden className="size-4 text-muted-foreground" />
-            <div>{text(points ? 'personalPoints' : dashboard ? 'dashboard' : 'profile')}<code className="block text-xs text-muted-foreground">{grant}</code></div>
+            <div>{text(permissionLabels[grant])}<code className="block text-xs text-muted-foreground">{grant}</code></div>
           </div>
         )
       })}
+      {pkg.ui.actions && <p className="text-xs text-muted-foreground">{text('actionScope')}</p>}
       <p className="text-xs text-muted-foreground">{text(pkg.ui.pointsGoal ? 'pointsScope' : 'restricted')}</p>
     </section>
   )

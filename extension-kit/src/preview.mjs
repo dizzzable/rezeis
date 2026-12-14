@@ -1,5 +1,11 @@
 import { checkSettings, ContractError, inspect, slots } from './contract.mjs';
 
+const labels = {
+  quests: { ru: 'Открыть задания', en: 'View quests' },
+  plans: { ru: 'Смотреть тарифы', en: 'View plans' },
+  exchange: { ru: 'К обмену баллов', en: 'View exchange options' },
+};
+
 function renderBlock(block, locale) {
   const { type } = block;
   if (type === 'list') return { type, items: block.items.map(item => item[locale]) };
@@ -93,6 +99,7 @@ export class Preview {
     };
     const goal = ui.pointsGoal;
     return ui.slots.map(slot => ({
+      ...(ui.actions && { actions: ui.actions.map(id => ({ id, label: labels[id][locale] })) }),
       ...(goal && { pointsGoal: {
         target: goal.target,
         examples: [

@@ -196,3 +196,29 @@ test('personal goals require an exact profile grant and preview both outcomes wi
     assert.throws(() => attempt(manifest.permissions, ui.slots, { ...ui.pointsGoal, ...change }));
   }
 });
+
+test('built-in profile actions use fixed labels, exact grants and no package-supplied routes', () => {
+  const folder = fileURLToPath(new URL('../examples/club-actions/', import.meta.url));
+  const bytes = build(folder);
+  const { manifest, ui } = inspect(bytes);
+  const demo = new Preview(bytes);
+  assert.throws(() => demo.enable({ ...policy, grants: manifest.permissions.slice(0, -1) }), issue('DENIED'));
+  const { simulation } = command('preview', folder);
+  assert.deepEqual(simulation.ru[0].actions.map(item => item.label),
+    ['Открыть задания', 'К обмену баллов', 'Смотреть тарифы']);
+  assert.deepEqual(simulation.en[0].actions.map(item => item.id), ui.actions);
+  const attempt = (actions, permissions = ['ui.cabinet.profile', 'open.plans'], slots = ui.slots) =>
+    generate((m, u) => {
+      m.permissions = permissions;
+      u.slots = slots;
+      u.actions = actions;
+    });
+  assert.deepEqual(inspect(attempt(['plans'])).ui.actions, ['plans']);
+  assert.throws(() => attempt(['plans'], ['ui.cabinet.profile']), issue('GRANTS'));
+  assert.throws(() => attempt(undefined), issue('GRANTS'));
+  assert.throws(() => attempt(['quests']), issue('GRANTS'));
+  assert.throws(() => attempt(['plans'], policy.grants, policy.supported), issue('AUDIENCE'));
+  for (const bad of [[], ['plans', 'plans'], ['buy'], ['/plans'], [{ id: 'plans', label: 'custom' }]]) {
+    assert.throws(() => attempt(bad));
+  }
+});

@@ -67,6 +67,13 @@ function checked(pkg: ExtensionPackage | null): NoticePackage {
   return parsed;
 }
 
+type ProfileSupport = { cards: boolean; points: boolean; actions: boolean };
+
+function supported(ui: NoticePackage['ui'], support: ProfileSupport): boolean {
+  return !ui.slots.includes('cabinet.profile') ||
+    (support.cards && (!ui.pointsGoal || support.points) && (!ui.actions || support.actions));
+}
+
 function checkGrants(pkg: NoticePackage, grants: string[]): void {
   if (pkg.manifest.permissions.length !== grants.length ||
       pkg.manifest.permissions.some(key => !grants.includes(key))) conflict('EXTENSION_GRANTS_REQUIRED');
@@ -83,12 +90,16 @@ export class ExtensionRegistryService {
   private async profileSupport() {
     const status = await this.peers.surfaceStatus('api');
     const cards = status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionCards);
-    return { cards, points: cards && status.view.can(CABINET_CAPABILITY.extensionPoints) };
+    return {
+      cards,
+      points: cards && status.view.can(CABINET_CAPABILITY.extensionPoints),
+      actions: cards && status.view.can(CABINET_CAPABILITY.extensionActions),
+    };
   }
 
   private async compatibility(pkg: NoticePackage) {
     const waiting = pkg.ui.slots.includes('cabinet.profile') &&
-      !(await this.profileSupport())[pkg.ui.pointsGoal ? 'points' : 'cards'];
+      !supported(pkg.ui, await this.profileSupport());
     return { ...pkg, unsupported: waiting ? ['cabinet.profile'] : [] };
   }
 
@@ -143,7 +154,7 @@ export class ExtensionRegistryService {
       try {
         const { manifest, ui } = checked(byId.get(row.id) ?? null);
         if (manifest.id !== row.extensionId || manifest.publisher !== row.publisher) conflict();
-        return { ...row, name: manifest.name, slots: ui.slots, waiting: ui.slots.includes('cabinet.profile') && !(ui.pointsGoal ? ready.points : ready.cards) };
+        return { ...row, name: manifest.name, slots: ui.slots, waiting: !supported(ui, ready) };
       } catch (error) {
         if (!(error instanceof HttpException)) throw error;
         return { ...row, name: null, slots: [] };
@@ -184,7 +195,11 @@ export class ExtensionRegistryService {
     if (caller?.surface !== 'api' || !caller.capabilities.includes(CABINET_CAPABILITY.extensionCards)) return [];
     const support = await this.profileSupport();
     if (!support.cards) return [];
-    return this.cards('ui.cabinet.profile', support.points && caller.capabilities.includes(CABINET_CAPABILITY.extensionPoints));
+    return this.cards('ui.cabinet.profile', {
+      cards: true,
+      points: support.points && caller.capabilities.includes(CABINET_CAPABILITY.extensionPoints),
+      actions: support.actions && caller.capabilities.includes(CABINET_CAPABILITY.extensionActions),
+    });
   }
 
   // This response is private. Recheck active grants independently of the shared card request.
@@ -202,7 +217,7 @@ export class ExtensionRegistryService {
     return user && { accountId: user.id, points: user.points, ids };
   }
 
-  private async cards(grant: 'ui.cabinet.profile' | 'ui.admin.dashboard', allowPoints = false) {
+  private async cards(grant: 'ui.cabinet.profile' | 'ui.admin.dashboard', support?: ProfileSupport) {
     const rows = await this.db.extensionInstallation.findMany({
       where: { enabled: true, removed: false, grants: { has: grant } },
       orderBy: { id: 'asc' }, take: 4,
@@ -215,10 +230,11 @@ export class ExtensionRegistryService {
         const pkg = checked(byId.get(row.id) ?? null);
         if (pkg.manifest.id !== row.extensionId || pkg.manifest.publisher !== row.publisher) conflict();
         checkGrants(pkg, row.grants);
-        if (pkg.ui.pointsGoal && !allowPoints) continue;
+        if (support && !supported(pkg.ui, support)) continue;
         const settings = validate(noticeSettings, row.settings ?? pkg.ui.defaults, 'settings');
         cards.push({
           id: row.id, component: pkg.ui.component, title: pkg.manifest.name, ...settings,
+          ...(pkg.ui.actions && { actions: pkg.ui.actions }),
           ...(pkg.ui.pointsGoal && { pointsGoal: pkg.ui.pointsGoal }),
           ...(pkg.ui.page && { page: pkg.ui.page }),
           ...(pkg.ui.blocks && { blocks: pkg.ui.blocks }),
@@ -296,7 +312,7 @@ export class ExtensionRegistryService {
           if (pkg.sha256 !== cmd.sha256) conflict();
           await this.authorize(pkg, cmd.grants);
           for (const grant of cmd.grants) {
-            if (grant === 'display.self.points') continue;
+            if (!grant.startsWith('ui.')) continue;
             if (await tx.extensionInstallation.count({ where: { enabled: true, grants: { has: grant } } }) >= 4) {
               conflict('EXTENSION_LIMIT');
             }

@@ -86,6 +86,29 @@ describe('Extensions pilot', () => {
     }])
   })
 
+  it('shows the exact navigation grants and previews inert host labels in package order', async () => {
+    const actions = ['plans', 'quests', 'exchange']
+    const permissions = ['ui.cabinet.profile', ...actions.map(action => 'open.' + action)]
+    vi.spyOn(api, 'get').mockResolvedValue({ data: {
+      ...row, current: { ...pkg, manifest: { ...manifest, permissions },
+        ui: { component: 'notice', slots: ['cabinet.profile'], actions } },
+    } })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { id, generation: 2 } })
+    renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
+    fireEvent.click(await screen.findByRole('button', { name: 'Grant and enable' }))
+    const modal = within(screen.getByRole('dialog'))
+    for (const grant of permissions) expect(modal.getByText(grant)).toBeInTheDocument()
+    const previews = modal.getAllByRole('button').filter(button => button.hasAttribute('disabled'))
+    expect(previews.map(button => button.textContent)).toEqual([
+      'Смотреть тарифы', 'Открыть задания', 'К обмену баллов', 'View plans', 'View quests', 'View exchange options',
+    ])
+    expect(post).not.toHaveBeenCalled()
+    fireEvent.click(modal.getByRole('button', { name: 'Grant and enable' }))
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith(
+      '/admin/extensions/installations/' + id + '/commands', expect.objectContaining({ grants: permissions }),
+    ))
+  })
+
   it('previews both goal outcomes and requires fresh explicit consent before activation', async () => {
     const permissions = ['ui.cabinet.profile', 'display.self.points']
     const pointsGoal = { target: 500, below: { ru: 'Ещё немного', en: 'Almost' }, reached: { ru: 'Готово', en: 'Done' } }

@@ -86,7 +86,7 @@ node src/cli.mjs preview examples/personal-goal
 node src/cli.mjs build examples/personal-goal
 ```
 
-- Set only `slots: ["cabinet.profile"]` in `ui.json`. The manifest must request
+- Set only `slots: ["cabinet.profile"]` in `ui.json`. Without actions, request
   exactly `ui.cabinet.profile` and `display.self.points`.
 - Set `pointsGoal.target` to an integer from 1 to 1,000,000. Provide `below` and
   `reached` in Russian and English, up to 200 characters each. At equality the
@@ -96,6 +96,30 @@ node src/cli.mjs build examples/personal-goal
   Reiwa shows each signed-in subscriber their own points. Neither message appears
   when the balance is unavailable. Publishers receive no data. Reaching the goal
   cannot credit or debit points or authorize a discount.
+
+## Profile actions
+
+[Summit Club with actions](examples/club-actions/ui.json) combines a goal and
+three buttons. You can also use buttons without a goal. Add `actions` at the
+root of `ui.json`. For example, for one button use `"actions": ["plans"]` with
+`["ui.cabinet.profile", "open.plans"]` in the manifest.
+
+| Action | Additional permission | Destination |
+| --- | --- | --- |
+| `quests` | `open.quests` | Quest dialog when the list has entries |
+| `exchange` | `open.exchange` | Exchange options when at least one is available |
+| `plans` | `open.plans` | Plan catalogue when purchases are allowed |
+
+Use only `cabinet.profile`. List one to three unique actions in display order.
+The card and its page share this list. Reiwa supplies the labels and destinations.
+Packages cannot provide URLs, pick a plan or execute a transaction. Preview shows
+all requested buttons. Their availability in Reiwa depends on access mode and
+the account. Keep the main message useful even when all buttons are hidden.
+
+```sh
+node src/cli.mjs preview examples/club-actions
+node src/cli.mjs build examples/club-actions
+```
 
 ## Extension page
 

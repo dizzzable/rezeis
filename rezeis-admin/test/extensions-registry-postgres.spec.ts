@@ -202,6 +202,53 @@ run('extensions registry on PostgreSQL', () => {
     }
   });
 
+  it('requires each action grant and hides only unsupported packages during a rolling update', async () => {
+    status.state = 'live';
+    const slots = ['cabinet.profile'];
+    const actions = ['plans', 'quests', 'exchange'];
+    const permissions = ['ui.cabinet.profile', 'display.self.points', ...actions.map(name => 'open.' + name)];
+    const goal = { target: 200, below: settings.message, reached: settings.message };
+    const key = prefix + '-actions';
+    const bytes = noticeArchive(key, '1.0.0', slots, permissions, undefined, undefined, goal, actions);
+    const plain = noticeArchive(prefix + '-basic', '1.0.0', slots);
+    const { id } = await registry.confirm(owner, bytes, await confirmation(bytes));
+    const basic = await registry.confirm(owner, plain, await confirmation(plain));
+    const { sha256 } = (await registry.detail(id)).current;
+    const activate = (grants: string[]) => registry.command(owner, id, {
+      requestId: randomUUID(), generation: 1, action: 'activate', sha256, grants,
+    });
+    const old = {
+      'x-reiwa-client': 'surface=api; version=0.9.7.69; instance=reiwa',
+      'x-reiwa-capabilities': 'web.extension-cards,web.extension-points',
+    };
+    const current = { ...old, 'x-reiwa-capabilities': old['x-reiwa-capabilities'] + ',web.extension-actions' };
+    const mixed = CabinetView.of(old['x-reiwa-capabilities'].split(','), 'mixed');
+    try {
+      status.view = mixed;
+      await assert.rejects(activate(permissions), ConflictException);
+      status.view = CabinetView.all();
+      await assert.rejects(activate(permissions.slice(0, -1)), ConflictException);
+      await activate(permissions);
+      await registry.command(owner, basic.id, {
+        requestId: randomUUID(), generation: 1, action: 'activate',
+        grants: ['ui.cabinet.profile'], sha256: (await registry.detail(basic.id)).current.sha256,
+      });
+      assert.deepEqual((await registry.profile(current)).find(card => card.id === id)?.actions, actions);
+      assert.deepEqual((await registry.profile(old)).map(card => card.id), [basic.id]);
+      assert.deepEqual(await registry.dashboard(), []);
+      status.view = mixed;
+      assert.deepEqual((await registry.profile(current)).map(card => card.id), [basic.id]);
+      assert.deepEqual((await registry.detail(id)).current.unsupported, slots);
+      const listed = (await registry.list()).find(row => row.id === id);
+      assert.ok(listed && 'waiting' in listed && listed.waiting);
+    } finally {
+      status.view = CabinetView.all();
+      for (const installation of [id, basic.id]) {
+        await registry.command(owner, installation, { requestId: randomUUID(), generation: 2, action: 'disable' });
+      }
+    }
+  });
+
   it('separates blocks by audience and keeps overrides across package updates', async () => {
     const key = prefix + '-blocks';
     const internal = [{ type: 'list', items: [settings.message] }];
