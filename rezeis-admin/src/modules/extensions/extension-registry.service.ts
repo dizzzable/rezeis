@@ -110,6 +110,7 @@ export class ExtensionRegistryService {
       grants: row?.grants ?? [],
       previousAudience: previous && !previous.ui.slots.includes('cabinet.profile') ? {
         title: previous.manifest.name,
+        ...(previous.ui.blocks && { blocks: previous.ui.blocks }),
         settings: row?.settings ?? previous.ui.defaults,
         enabled: row?.enabled,
       } : null,
@@ -127,11 +128,7 @@ export class ExtensionRegistryService {
       },
     });
     if (!rows.length) return [];
-    // Fetch only the current versions, not every archive in the version history.
-    const packages = await this.db.extensionPackage.findMany({
-      where: { OR: rows.map(row => ({ installationId: row.id, version: row.currentVersion })) },
-    });
-    const byId = new Map(packages.map(pkg => [pkg.installationId, pkg]));
+    const byId = await this.currentPackages(rows);
     const ready = await this.profileReady();
     return rows.map(row => {
       try {
@@ -143,6 +140,14 @@ export class ExtensionRegistryService {
         return { ...row, name: null, slots: [] };
       }
     });
+  }
+
+  private async currentPackages(rows: Pick<ExtensionInstallation, 'id' | 'currentVersion'>[]) {
+    // Fetch only the current versions, not every archive in the version history.
+    const packages = await this.db.extensionPackage.findMany({
+      where: { OR: rows.map(row => ({ installationId: row.id, version: row.currentVersion })) },
+    });
+    return new Map(packages.map(pkg => [pkg.installationId, pkg]));
   }
 
   private async current(db: Registry, row: ExtensionInstallation, version = row.currentVersion) {
@@ -177,13 +182,19 @@ export class ExtensionRegistryService {
       where: { enabled: true, removed: false, grants: { has: grant } },
       orderBy: { id: 'asc' }, take: 4,
     });
+    if (!rows.length) return [];
+    const byId = await this.currentPackages(rows);
     const cards = [];
     for (const row of rows) {
       try {
-        const pkg = await this.current(this.db, row);
+        const pkg = checked(byId.get(row.id) ?? null);
+        if (pkg.manifest.id !== row.extensionId || pkg.manifest.publisher !== row.publisher) conflict();
         checkGrants(pkg, row.grants);
         const settings = validate(noticeSettings, row.settings ?? pkg.ui.defaults, 'settings');
-        cards.push({ id: row.id, component: pkg.ui.component, title: pkg.manifest.name, ...settings });
+        cards.push({
+          id: row.id, component: pkg.ui.component, title: pkg.manifest.name, ...settings,
+          ...(pkg.ui.blocks && { blocks: pkg.ui.blocks }),
+        });
       } catch (error) {
         // A broken stored notice must not suppress the other dashboard notices.
         if (!(error instanceof HttpException)) throw error;

@@ -13,11 +13,24 @@ import { AdminSafeExceptionFilter } from '../src/common/filters/admin-safe-excep
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { AdminJwtAuthGuard } from '../src/modules/auth/guards/admin-jwt-auth.guard';
 import { AdminExtensionsController, ExtensionPreviewGuard } from '../src/modules/extensions/admin-extensions.controller';
-import { MAX_RZX_BYTES } from '../src/modules/extensions/extension-package';
+import { inspectPackage, MAX_RZX_BYTES } from '../src/modules/extensions/extension-package';
 import { ExtensionRegistryService } from '../src/modules/extensions/extension-registry.service';
 import { RbacService } from '../src/modules/rbac/services/rbac.service';
 import { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-registry.service';
 import { noticeArchive } from './helpers/extension-fixture';
+
+it('accepts localized display blocks only within the package limits', () => {
+  const title = { ru: 'Цель', en: 'Goal' };
+  const progress = { type: 'progress', label: title, percent: 0 };
+  const inspect = (blocks: unknown) => inspectPackage(noticeArchive(undefined, undefined, undefined, undefined, blocks));
+  const valid = [progress, { type: 'list', items: [title] },
+    { type: 'metric', label: title, value: title }, { type: 'details', label: title, body: title }];
+  assert.deepEqual(inspect(valid).ui.blocks, valid);
+  for (const bad of [[], [...valid, progress], [{ ...progress, percent: 101 }], [{ ...progress, percent: 0.3 }],
+    [{ ...progress, label: { en: 'Goal' } }], [{ ...progress, url: 'external' }], [{ type: 'script' }]]) {
+    assert.throws(() => inspect(bad), /Invalid extension/);
+  }
+});
 
 describe('extension preview HTTP contract', () => {
   let app: INestApplication;

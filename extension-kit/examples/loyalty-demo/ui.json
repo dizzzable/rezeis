@@ -1,0 +1,59 @@
+{
+  "component": "notice",
+  "slots": [
+    "admin.dashboard",
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Пример уровня «Серебро». Баллы и награды условные.",
+      "en": "Sample Silver tier. Points and rewards are illustrative."
+    }
+  },
+  "blocks": [
+    {
+      "type": "metric",
+      "label": {
+        "ru": "Баллы",
+        "en": "Points"
+      },
+      "value": {
+        "ru": "650 из 1 000",
+        "en": "650 of 1,000"
+      }
+    },
+    {
+      "type": "progress",
+      "label": {
+        "ru": "Прогресс до «Золота»",
+        "en": "Progress to Gold"
+      },
+      "percent": 65
+    },
+    {
+      "type": "list",
+      "items": [
+        {
+          "ru": "Поддержка без очереди",
+          "en": "Priority support"
+        },
+        {
+          "ru": "Дополнительное устройство",
+          "en": "One extra device"
+        }
+      ]
+    },
+    {
+      "type": "details",
+      "label": {
+        "ru": "Как перейти на следующий уровень?",
+        "en": "How do I reach the next tier?"
+      },
+      "body": {
+        "ru": "В этом примере до уровня «Золото» осталось набрать 350 баллов.",
+        "en": "In this example, 350 more points unlock Gold."
+      }
+    }
+  ]
+}

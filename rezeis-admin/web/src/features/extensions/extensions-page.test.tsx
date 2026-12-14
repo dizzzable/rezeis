@@ -80,9 +80,14 @@ describe('Extensions pilot', () => {
     vi.spyOn(api, 'get').mockResolvedValue({ data: [] })
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {
       ...pkg, manifest: { ...manifest, version: '2.0.0', permissions: ['ui.cabinet.profile'] },
-      ui: { component: 'notice', slots: ['cabinet.profile'] },
+      ui: { component: 'notice', slots: ['cabinet.profile'], blocks: [
+        { type: 'metric', label: name, value: { ru: 'Уровень', en: 'Tier' } },
+        { type: 'progress', label: name, percent: 65 },
+        { type: 'details', label: name, body: { ru: 'Подробнее', en: 'More' } },
+      ] },
       operation: 'update', review: 'review', installationId: id, currentVersion: '1.0.0',
-      previousAudience: { enabled: true, settings: effectiveSettings, title: name },
+      previousAudience: { enabled: true, settings: effectiveSettings, title: name,
+        blocks: [{ type: 'list', items: [{ ru: 'Сотрудники', en: 'Staff' }] }] },
       effectiveSettings: { tone: 'info', message: { ru: 'Публичный текст', en: 'Public notice' } },
     } })
     renderWithProviders(<ExtensionsPage />)
@@ -94,6 +99,10 @@ describe('Extensions pilot', () => {
     expect(await screen.findByText('Public notice')).toBeInTheDocument()
     expect(screen.getByText(message.ru)).toBeInTheDocument()
     expect(screen.getByText(message.en)).toBeInTheDocument()
+    expect(screen.getByText('Staff').closest('article')).toHaveTextContent(message.en)
+    expect(screen.getByText('Tier').closest('article')).toHaveTextContent('Public notice')
+    expect(screen.getByText('Подробнее').closest('details')).toHaveAttribute('open')
+    expect(screen.getAllByRole('progressbar')).toHaveLength(2)
     expect(screen.getByText('Публичный текст')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Update' })).toBeDisabled()
     expect(post).toHaveBeenCalledTimes(1)

@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "1-preview.1",
+  "type": "declarative",
+  "id": "org.example.loyalty-demo",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Программа лояльности · Демо",
+    "en": "Loyalty program · Demo"
+  },
+  "permissions": [
+    "ui.admin.dashboard",
+    "ui.cabinet.profile"
+  ]
+}

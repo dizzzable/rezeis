@@ -132,3 +132,20 @@ test('a rollback cannot restore a revoked permission or silently change a publis
     u.defaults = operator;
   }), policy), issue('CONFLICT'));
 });
+
+test('loyalty demo projects localized blocks and rejects malformed display data', () => {
+  const { simulation } = command('preview', join(example, '../loyalty-demo'));
+  assert.equal(simulation.ru[0].blocks[0].value, '650 из 1 000');
+  assert.equal(simulation.en[1].blocks[1].percent, 65);
+  assert.equal(simulation.en[1].blocks[2].items[0], 'Priority support');
+  assert.match(simulation.ru[1].blocks[3].body, /350/);
+  const label = { ru: 'Цель', en: 'Goal' };
+  const bar = { type: 'progress', percent: 100, label };
+  assert.throws(() => generate((_, ui) => { ui.blocks = [{ ...bar, percent: 101 }]; }),
+    error => error.issue?.path === 'ui.json/blocks/0/percent');
+  for (const blocks of [[], Array(5).fill(bar), [{ ...bar, percent: -1 }], [{ ...bar, percent: 1.5 }],
+    [{ ...bar, href: 'other' }], [{ type: 'details', label, body: { en: 'Missing' } }],
+    [{ type: 'list', items: Array(6).fill(label) }], [{ type: 'metric', label, value: { ...label, ru: 'я'.repeat(41) } }]]) {
+    assert.throws(() => generate((_, ui) => { ui.blocks = blocks; }), error => error.issue?.path.startsWith('ui.json/blocks'));
+  }
+});

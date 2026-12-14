@@ -50,6 +50,32 @@ directory or a built archive. Compare `sha256` for the same build.
    changed build. An existing different file is not overwritten. Operator
    overrides take precedence over new defaults on compatible updates.
 
+## Card blocks
+
+Build the [loyalty demo](examples/loyalty-demo/ui.json) for both placements.
+
+```sh
+node src/cli.mjs validate examples/loyalty-demo
+node src/cli.mjs preview examples/loyalty-demo
+node src/cli.mjs build examples/loyalty-demo
+```
+
+In `ui.json`, add an optional ordered array of 1–4 `blocks` next to `defaults`.
+Use `{"ru":"…","en":"…"}` for all text. Labels allow 64 characters per language.
+
+| type | Fields |
+|---|---|
+| `metric` | `label` and a `value` of up to 40 characters |
+| `progress` | `label` and an integer `percent` from 0 to 100 |
+| `list` | `items` with 1–5 entries of up to 100 characters each |
+| `details` | `label` and an expandable `body` of up to 400 characters |
+
+Keep the required message meaningful on its own. Basic notice clients show
+that message without the blocks. Operators can edit tone and message. Blocks
+follow the package during updates and rollbacks. Review both languages before
+enabling. All subscribers see identical values. The demo cannot read balances
+or award points. Omit `blocks` for a basic notice.
+
 ## Troubleshooting
 
 Exit status `0` means success and `1` means rejection. For example, `GRANTS`

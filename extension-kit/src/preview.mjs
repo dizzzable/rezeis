@@ -1,5 +1,14 @@
 import { checkSettings, ContractError, inspect, slots } from './contract.mjs';
 
+function renderBlock(block, locale) {
+  const { type } = block;
+  if (type === 'list') return { type, items: block.items.map(item => item[locale]) };
+  const label = block.label[locale];
+  if (type === 'metric') return { type, label, value: block.value[locale] };
+  if (type === 'progress') return { type, label, percent: block.percent };
+  return { type, label, body: block.body[locale] };
+}
+
 function compare(a, b) {
   const left = a.split('.').map(Number);
   const right = b.split('.').map(Number);
@@ -79,6 +88,7 @@ export class Preview {
     return ui.slots.map(slot => ({
       slot, component: ui.component, title: manifest.name[locale],
       tone: settings.tone, message: settings.message[locale],
+      ...(ui.blocks && { blocks: ui.blocks.map(block => renderBlock(block, locale)) }),
     }));
   }
 }

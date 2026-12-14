@@ -84,7 +84,8 @@ export const en = {
     copied: 'Copied',
     copyFailed: 'Could not copy to clipboard.',
     brief: 'Create a Rezeis 1-preview.1 notice using the Extension Kit and examples/operator-notes. Use admin.dashboard only, request only ui.admin.dashboard. Include Russian and English. Validate, preview and build the .rzx. My task: ',
-    limits: 'Packages can display plain text only. They cannot patch the panel, run scripts or change business rules.',
+    packageBlocks: 'The package defines the extra blocks. Updates can change them. Review the card in both languages.',
+    limits: 'Cards support text, metrics, progress bars, lists and expandable details. They cannot patch the panel, run scripts or change business rules.',
     source: 'Local file',
   },
 }

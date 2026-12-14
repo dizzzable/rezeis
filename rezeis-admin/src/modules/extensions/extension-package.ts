@@ -33,7 +33,16 @@ const manifestSchema = z.strictObject({
   permissions: grantsSchema,
 });
 
+const blockLabel = localized(64);
+const blocks = z.array(z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('metric'), label: blockLabel, value: localized(40) }),
+  z.strictObject({ type: z.literal('progress'), label: blockLabel, percent: z.int().min(0).max(100) }),
+  z.strictObject({ type: z.literal('list'), items: z.array(localized(100)).min(1).max(5) }),
+  z.strictObject({ type: z.literal('details'), label: blockLabel, body: localized(400) }),
+])).min(1).max(4).optional();
+
 const uiSchema = z.strictObject({
+  blocks,
   component: z.literal('notice'),
   slots: z.array(slot).min(1).max(2).refine(values => new Set(values).size === values.length),
   defaults: noticeSettings,

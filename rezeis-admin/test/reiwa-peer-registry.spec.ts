@@ -108,6 +108,25 @@ const AFTER_THE_CEILING = capabilityRowsHostedBy('api')
   .filter((row) => compareCabinetVersions(row.since, IMPLIED_CEILING_VERSION) > 0)
   .map((row) => row.id);
 
+describe('extension cards during a rolling API update', () => {
+  it('requires every live API to declare support, including after a rollback', async () => {
+    const { peers } = registry();
+    const id = CABINET_CAPABILITY.extensionCards;
+    const old = headers('surface=api; version=0.9.7.68; instance=blue', RESET_END);
+    const green = headers('surface=api; version=0.9.7.69; instance=green', id);
+    const blue = headers('surface=api; version=0.9.7.69; instance=blue', id);
+    const supported = async (now: number) => (await peers.surfaceStatus('api', now)).view.can(id);
+    await peers.observePoll('api', green, T0);
+    assert.equal(await supported(T0), true);
+    await peers.observePoll('api', old, T0 + MINUTE);
+    assert.equal(await supported(T0 + MINUTE), false);
+    await peers.observePoll('api', blue, T0 + 2 * MINUTE);
+    assert.equal(await supported(T0 + 2 * MINUTE), true);
+    await peers.observePoll('api', old, T0 + 3 * MINUTE);
+    assert.equal(await supported(T0 + 3 * MINUTE), false);
+  });
+});
+
 describe('a silent cabinet, placed by the evidence it leaves', () => {
   it('a poll without headers is 0.9.7.53 — which can show «до сброса»', async () => {
     const { peers, cache } = registry();

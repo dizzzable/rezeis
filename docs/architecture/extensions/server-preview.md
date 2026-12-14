@@ -96,8 +96,22 @@ The settings poll exchanges `panel.extension-cards` (only when enabled) and
 caller declaration are required for `GET /api/internal/extensions/profile`.
 Reiwa exposes `GET /api/v1/me/extension-cards` only after sign-in. No subscriber
 identifier is sent for this read. Both responses use `Cache-Control: no-store`.
-The BFF projects only `id`, `component`, `title`, `tone` and `message`. It never
+The BFF projects `id`, `component`, `title`, `tone`, `message` and optional `blocks`. It never
 persists card content. Compatibility is not a delivery receipt.
+
+## Блоки карточки / Card blocks
+
+[Программа лояльности](../../../extension-kit/examples/loyalty-demo/ui.json)
+показывает четыре блока. Владелец проверяет и раскрытые пояснения на двух
+языках. Пакет задаёт блоки, а оператор может изменить основной текст и тон.
+При смене аудитории панель раздельно показывает содержимое старой и новой
+версий. Показатели одинаковы для всех. Для проверки используйте тестовые данные.
+
+The [SDK](../../../extension-kit/README.en.md#card-blocks) describes the four
+block types. A basic notice client can show the required message alone.
+During a rolling API update the panel withholds all profile cards if any live
+API lacks `web.extension-cards`. Check the dashboard and profile after every
+update or rollback. The loyalty example uses fixed numbers and grants no rewards.
 
 ## Ограничения / Limitations
 

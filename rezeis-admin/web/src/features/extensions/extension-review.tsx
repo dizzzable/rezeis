@@ -6,16 +6,21 @@ import { extensionsApi, type Detail, type Review, type Settings } from './extens
 import { NoticeCard } from './notice-card'
 import { errorLabel, useLabels, useWrite } from './use-extensions'
 
-export function Messages({ pkg, settings, title = pkg.manifest.name }: {
-  pkg: Detail['current']; settings: Settings; title?: Detail['current']['manifest']['name']
+export function Messages({ pkg, settings, previous }: {
+  pkg: Detail['current']; settings: Settings; previous?: Review['previousAudience']
 }) {
   const { text } = useLabels()
+  const blocks = previous ? previous.blocks : pkg.ui.blocks
   return (
     <div className="grid min-w-0 gap-3">
+      {blocks && (
+        <p className="text-xs text-muted-foreground">{text('packageBlocks')}</p>
+      )}
       {(['ru', 'en'] as const).map(language => (
         <div key={language} className="min-w-0 space-y-1">
           <p className="text-xs text-muted-foreground">{text(language)}</p>
-          <NoticeCard {...settings} title={title} language={language} />
+          <NoticeCard {...settings} title={previous?.title ?? pkg.manifest.name} language={language}
+            blocks={blocks} />
         </div>
       ))}
     </div>
@@ -63,7 +68,7 @@ function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
       </div>
       {pkg.previousAudience && <>
         <p className="text-sm font-semibold">{text('internalBefore')}</p>
-        <Messages pkg={pkg} title={pkg.previousAudience.title} settings={pkg.previousAudience.settings} />
+        <Messages pkg={pkg} previous={pkg.previousAudience} settings={pkg.previousAudience.settings} />
       </>}
       {pkg.ui.slots.includes('cabinet.profile') && <p className="text-sm font-semibold">{text('publishHint')}</p>}
       <Messages pkg={pkg} settings={pkg.effectiveSettings} />
