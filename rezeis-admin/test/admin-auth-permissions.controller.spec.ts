@@ -4,11 +4,14 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { RequestMethod } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { GUARDS_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 
 import { IS_PUBLIC_KEY } from '../src/common/decorators/public.decorator';
 import { AdminJwtAuthGuard } from '../src/modules/auth/guards/admin-jwt-auth.guard';
+import type { CurrentAdminInterface } from '../src/modules/auth/interfaces/current-admin.interface';
 import { AdminAuthPermissionsController } from '../src/modules/rbac/controllers/admin-auth-permissions.controller';
+import type { RbacService } from '../src/modules/rbac/services/rbac.service';
 import {
   assertEveryRouteGuarded,
   assertRoute,
@@ -45,6 +48,19 @@ const BASE = 'admin/auth';
  * protection and is not.
  */
 describe('AdminAuthPermissionsController self-service surface', () => {
+  it('advertises extensions only to an eligible DEV with the preview enabled', async () => {
+    const flags = { REZEIS_EXTENSIONS_PREVIEW: false };
+    const controller = new AdminAuthPermissionsController(
+      { getEffectivePermissions: async () => [] } as unknown as RbacService, new ConfigService(flags),
+    );
+    const owner = { role: 'DEV', isActive: true, mustChangePassword: false } as CurrentAdminInterface;
+    assert.equal((await controller.getPermissions(owner)).extensionsPreview, undefined);
+    flags.REZEIS_EXTENSIONS_PREVIEW = true;
+    assert.equal((await controller.getPermissions(owner)).extensionsPreview, true);
+    assert.equal((await controller.getPermissions({ ...owner, role: 'ADMIN' })).extensionsPreview, undefined);
+    assert.equal((await controller.getPermissions({ ...owner, mustChangePassword: true })).extensionsPreview, undefined);
+  });
+
   it('is behind admin JWT only — authenticated, never public, and outside RbacGuard', () => {
     assert.equal(Reflect.getMetadata(PATH_METADATA, AdminAuthPermissionsController), BASE);
     assert.deepStrictEqual(

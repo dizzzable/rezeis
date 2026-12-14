@@ -1,0 +1,13 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "1-preview.1",
+  "type": "declarative",
+  "id": "org.example.operator-notes",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Памятка оператора",
+    "en": "Operator notes"
+  },
+  "permissions": ["ui.admin.dashboard"]
+}

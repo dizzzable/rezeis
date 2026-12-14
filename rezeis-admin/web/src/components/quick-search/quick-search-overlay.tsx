@@ -139,6 +139,7 @@ export function QuickSearchOverlay({ open, onClose }: QuickSearchOverlayProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const permissionsLoaded = usePermissionStore((s) => s.loaded);
+  const extensionsPreview = usePermissionStore((s) => s.extensionsPreview);
   const hasPermission = usePermissionStore((s) => s.hasPermission);
 
   // Everything downstream gates on the TRIMMED query, never on the raw input.
@@ -206,10 +207,10 @@ export function QuickSearchOverlay({ open, onClose }: QuickSearchOverlayProps) {
     if (engine === null || !ready || trimmedQuery.length < 2) return EMPTY_LOCAL_HITS;
     const hits = engine.module
       .queryIndex(engine.index, trimmedQuery, { limit: LOCAL_CANDIDATES })
-      .filter((hit) => canShowNavItem(hit.entry.target.nav, permissionsLoaded, hasPermission))
+      .filter((hit) => canShowNavItem(hit.entry.target.nav, permissionsLoaded, hasPermission, extensionsPreview))
       .slice(0, LOCAL_ROWS);
     return hits.length === 0 ? EMPTY_LOCAL_HITS : hits;
-  }, [engine, ready, trimmedQuery, permissionsLoaded, hasPermission]);
+  }, [engine, ready, trimmedQuery, permissionsLoaded, hasPermission, extensionsPreview]);
 
   const rows = useMemo<RowInterface[]>(
     () => [

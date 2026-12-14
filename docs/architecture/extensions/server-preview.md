@@ -11,7 +11,26 @@
 instance set `REZEIS_EXTENSIONS_PREVIEW=true` and restart the API. Requires an
 active `DEV` with `settings:edit` and no pending password reset. Never share
 panel credentials with extension authors. Turning the flag off hides every
-route without changing persisted state. There is no SPA or Reiwa renderer yet.
+route without changing persisted state. Only the panel dashboard renders notices.
+
+## Проверка в панели / Panel walkthrough
+
+После изменения флага обновите вкладку панели. В разделе **Система → Расширения**
+(`/extensions`) выберите «Установить из файла». Соберите [памятку оператора](../../../extension-kit/README.md)
+и выберите `.rzx`. Проверьте автора, права, контрольную сумму и оба текста.
+Установите без включения. Измените текст, сохраните черновик и отдельно
+нажмите «Разрешить и включить». Проверьте дашборд. Чтобы отредактировать
+текст, сначала отключите карточку. Обновление, откат и удаление — на вкладке «Версии».
+
+After changing the flag, reload the panel. In **System → Extensions** (`/extensions`)
+choose “Install from file”. Build [Operator notes](../../../extension-kit/README.en.md)
+and select its `.rzx`. Check the publisher, grants, digest and both messages.
+Install disabled, edit the draft, save and explicitly grant access. Check the
+dashboard. Disable before editing again. Use Versions for updates, rollback and removal.
+
+`GET /api/admin/auth/permissions` returns `extensionsPreview: true` only for an
+eligible operator. A missing flag hides navigation, search results and cards.
+The existing server guards still decide access on every operation.
 
 ## `/api/admin/extensions`
 
@@ -19,7 +38,7 @@ route without changing persisted state. There is no SPA or Reiwa renderer yet.
 |---|---|
 | `POST /inspect` | `multipart/form-data`, `file` (до 18 КиБ / up to 18 KiB). Проверка без записи / read-only inspection. |
 | `POST /installations` | Multipart: тот же `file`, `review` из проверки, `requestId` (UUID). Install disabled, update or restore the exact retained version. |
-| `GET /installations` | Реестр, включая отключённые и снятые с установки / registry including disabled and removed entries. |
+| `GET /installations` | Реестр с названиями и местами показа, включая снятые с установки / names and placements, including removed entries. |
 | `GET /installations/:id` | Текущие права, состояние, манифест и фактический текст / grants, state, parsed current version, effective settings. |
 | `POST /installations/:id/commands` | JSON: `requestId` (UUID), `generation` (integer), `action` и поля из таблицы ниже / action fields below. |
 | `GET /dashboard` | Только активные карточки для оператора, без архива / active operator notices, no archives. |

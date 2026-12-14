@@ -154,6 +154,7 @@ export const en = {
       gateways: 'Payment gateways',
       externalAuth: 'External auth',
       panelSettings: 'Panel settings',
+      extensions: 'Extensions',
       botConfig: 'Bot config',
       botMap: 'Bot map',
       remnawave: 'Remnawave',

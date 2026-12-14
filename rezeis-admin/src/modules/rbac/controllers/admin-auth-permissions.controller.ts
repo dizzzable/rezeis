@@ -1,4 +1,5 @@
 import { Controller, Get, UseGuards } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { CurrentAdmin } from '../../auth/decorators/current-admin.decorator';
@@ -8,6 +9,7 @@ import { AdminPermissionInterface } from '../interfaces/admin-permission.interfa
 import { RbacService } from '../services/rbac.service';
 
 interface AdminPermissionsResponse {
+  readonly extensionsPreview?: boolean;
   readonly permissions: readonly AdminPermissionInterface[];
   readonly mustChangePassword: boolean;
   readonly rbacRoleId: string | null;
@@ -28,7 +30,10 @@ interface AdminPermissionsResponse {
 @UseGuards(AdminJwtAuthGuard)
 @Controller('admin/auth')
 export class AdminAuthPermissionsController {
-  public constructor(private readonly rbacService: RbacService) {}
+  public constructor(
+    private readonly rbacService: RbacService,
+    private readonly config: ConfigService,
+  ) {}
 
   @Get('permissions')
   @ApiOperation({
@@ -45,6 +50,8 @@ export class AdminAuthPermissionsController {
     });
     return {
       permissions,
+      ...(currentAdmin.role === 'DEV' && currentAdmin.isActive && !currentAdmin.mustChangePassword &&
+        this.config.get('REZEIS_EXTENSIONS_PREVIEW') === true ? { extensionsPreview: true } : {}),
       mustChangePassword: currentAdmin.mustChangePassword,
       rbacRoleId: currentAdmin.rbacRoleId,
       role: currentAdmin.role,

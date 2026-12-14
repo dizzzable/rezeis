@@ -1,0 +1,47 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { isAxiosError } from 'axios'
+import { toast } from 'sonner'
+import { en } from '@/i18n/features/extensions.en'
+import { adminQueryKeys } from '@/lib/admin-query-keys'
+
+export type Label = keyof typeof en.extensions
+
+export function useLabels() {
+  const { t, i18n } = useTranslation()
+  const locale = i18n.language.startsWith('ru') ? 'ru' : 'en'
+  return { locale, text: (key: Label) => t(`extensions.${key}`, { defaultValue: en.extensions[key] }) } as const
+}
+
+export function errorLabel(error: unknown): Label {
+  if (!isAxiosError(error)) return 'failed'
+  const response = error.response
+  const code = response?.data?.code
+  if (code === 'EXTENSION_UNSUPPORTED') return 'unsupported'
+  if (code === 'EXTENSION_REVIEW_EXPIRED') return 'expired'
+  if (code === 'EXTENSION_LIMIT') return 'limited'
+  if (code === 'EXTENSION_GRANTS_REQUIRED' || response?.data?.issues?.[0]?.message === 'GRANTS') return 'grantError'
+  switch (response?.status) {
+    case 403: case 404: return 'denied'
+    case 413: return 'oversized'
+    case 409: return 'conflict'
+    case 400: case 422: return 'invalid'
+    default: return 'failed'
+  }
+}
+
+export function useWrite(onSaved: (id: string) => void) {
+  const client = useQueryClient()
+  const { text } = useLabels()
+  return useMutation({
+    mutationFn: (send: () => Promise<{ id: string; generation: number }>) => send(),
+    // Repeat the same request ID only if the response was lost.
+    retry: (count, error) => count === 0 && isAxiosError(error) && !error.response,
+    gcTime: 0,
+    onSuccess: async ({ id }) => {
+      await client.invalidateQueries({ queryKey: adminQueryKeys.extensions.all })
+      toast.success(text('saved'))
+      onSaved(id)
+    },
+  })
+}

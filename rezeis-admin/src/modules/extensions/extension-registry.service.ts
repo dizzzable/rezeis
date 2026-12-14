@@ -91,13 +91,29 @@ export class ExtensionRegistryService {
     };
   }
 
-  public list() {
-    return this.db.extensionInstallation.findMany({
+  public async list() {
+    const rows = await this.db.extensionInstallation.findMany({
       orderBy: { extensionId: 'asc' },
       select: {
         id: true, extensionId: true, publisher: true, generation: true, currentVersion: true,
         previousVersion: true, enabled: true, removed: true, updatedAt: true, grants: true,
       },
+    });
+    if (!rows.length) return [];
+    // Fetch only the current versions, not every archive in the version history.
+    const packages = await this.db.extensionPackage.findMany({
+      where: { OR: rows.map(row => ({ installationId: row.id, version: row.currentVersion })) },
+    });
+    const byId = new Map(packages.map(pkg => [pkg.installationId, pkg]));
+    return rows.map(row => {
+      try {
+        const { manifest, ui } = checked(byId.get(row.id) ?? null);
+        if (manifest.id !== row.extensionId || manifest.publisher !== row.publisher) conflict();
+        return { ...row, name: manifest.name, slots: ui.slots };
+      } catch (error) {
+        if (!(error instanceof HttpException)) throw error;
+        return { ...row, name: null, slots: [] };
+      }
     });
   }
 

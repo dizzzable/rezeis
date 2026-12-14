@@ -50,6 +50,9 @@ const RemnaWavePage = lazy(
   withFeatureBundle('remnawave', () => import('@/features/remnawave/remnawave-page')),
 );
 const AdminsPage = lazy(() => import('@/features/admins/admins-page'));
+const ExtensionsPage = lazy(
+  withFeatureBundle('extensions', () => import('@/features/extensions/extensions-page')),
+);
 const UsersPage = lazy(() => import('@/features/users/users-page'));
 const UserDetailPage = lazy(
   withFeatureBundle('userDetail', () => import('@/features/users/user-detail-page')),
@@ -234,6 +237,7 @@ export const routes: RouteObject[] = [
           { path: 'bot-map', element: withSuspense(<BotMapPage />) },
           { path: 'analytics', element: withSuspense(<AnalyticsPage />) },
           { path: 'admins', element: withSuspense(<AdminsPage />) },
+          { path: 'extensions', element: withSuspense(<ExtensionsPage />) },
           { path: 'admins/roles', element: <Navigate to="/admins#roles" replace /> },
           { path: 'appearance', element: <Navigate to="/settings/panel#appearance" replace /> },
           { path: 'branding', element: <Navigate to="/settings/panel#branding" replace /> },

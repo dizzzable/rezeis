@@ -1,0 +1,11 @@
+{
+  "component": "notice",
+  "slots": ["admin.dashboard"],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Перед завершением смены проверьте открытые обращения в поддержку.",
+      "en": "Check open support tickets before ending your shift."
+    }
+  }
+}

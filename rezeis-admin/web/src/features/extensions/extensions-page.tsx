@@ -1,0 +1,168 @@
+import { useRef, useState } from 'react'
+import { Navigate, useSearchParams } from 'react-router'
+import { useQuery } from '@tanstack/react-query'
+import { Activity, Blocks, Boxes, ChevronRight, CodeXml, Copy, PackageOpen, Search, Upload } from 'lucide-react'
+import { toast } from 'sonner'
+import { PageTitle } from '@/components/layout/page-title'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { usePermissionStore } from '@/features/rbac'
+import { adminQueryKeys } from '@/lib/admin-query-keys'
+import { copyTextToClipboard } from '@/lib/copy-to-clipboard'
+import { extensionsApi, type Summary } from './extensions-api'
+import { PackageDialog } from './extension-review'
+import { ExtensionSettings } from './extension-settings'
+import { useLabels } from './use-extensions'
+
+function status(row: Summary) {
+  if (!row.name) return 'broken'
+  if (row.removed) return 'removed'
+  if (row.enabled) return 'enabled'
+  return row.slots.includes('cabinet.profile') ? 'waiting' : 'disabled'
+}
+
+function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void }) {
+  const { text, locale } = useLabels()
+  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState('all')
+  const matches = rows.filter(row => (filter === 'all' || status(row) === filter) &&
+    [row.extensionId, row.name?.ru, row.name?.en].some(s => s?.toLowerCase().includes(search.trim().toLowerCase())))
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap justify-between gap-3">
+        <div className="relative w-full sm:max-w-sm">
+          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input type="search" className="pl-9" placeholder={text('search')} aria-label={text('search')}
+            value={search} onChange={e => setSearch(e.target.value)} />
+        </div>
+        <select className="h-10 rounded-md border bg-background px-3 text-sm" aria-label={text('filter')}
+          value={filter} onChange={e => setFilter(e.target.value)}>
+          {(['all', 'enabled', 'disabled', 'waiting', 'removed', 'broken'] as const).map(key =>
+            <option key={key} value={key}>{text(key)}</option>)}
+        </select>
+      </div>
+      <div className="divide-y overflow-hidden rounded-xl border bg-card">
+        <div className="hidden gap-3 px-4 py-3 text-xs text-muted-foreground lg:grid lg:grid-cols-[2fr_1fr_1fr_5rem_1rem]">
+          <span>{text('name')}</span><span>{text('placement')}</span><span>{text('status')}</span><span>{text('version')}</span>
+        </div>
+        {matches.map(row => (
+          <button key={row.id} className="grid w-full grid-cols-[1fr_auto] items-center gap-3 p-4 text-left text-sm hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring lg:grid-cols-[2fr_1fr_1fr_5rem_1rem]"
+            onClick={() => open(row.id)}>
+            <span className="col-span-2 flex min-w-0 items-center gap-3 lg:col-span-1">
+              <span className="rounded-xl border bg-muted/50 p-2.5"><Activity className="size-5" /></span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                <bdi className="font-semibold">{row.name?.[locale] ?? text('broken')}</bdi>
+                <code className="mt-1 block text-xs text-muted-foreground">{row.extensionId}</code>
+              </span>
+            </span>
+            <span className="text-muted-foreground">{!row.slots.length ? '—' :
+              text(row.slots.length === 2 ? 'both' : row.slots.includes('cabinet.profile') ? 'profile' : 'dashboard')}</span>
+            <span className="inline-flex w-fit items-center gap-2 rounded-md bg-muted px-2 py-1 text-xs">
+              <span className={row.enabled ? 'size-2 rounded-full bg-primary' : 'size-2 rounded-full border border-muted-foreground'} />
+              {text(status(row))}
+            </span>
+            <code className="text-xs">{row.currentVersion}</code>
+            <ChevronRight className="size-4 justify-self-end text-muted-foreground" />
+          </button>
+        ))}
+        {!matches.length && <p className="p-6 text-center text-sm">{text('noResults')}</p>}
+      </div>
+    </div>
+  )
+}
+
+function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
+  const { text } = useLabels()
+  async function copy() {
+    if (await copyTextToClipboard(text('brief'))) toast.success(text('copied'))
+    else toast.error(text('copyFailed'))
+  }
+  return (
+    <section className="space-y-4 rounded-xl border bg-card p-4 sm:p-5">
+      <div className="flex flex-wrap items-center gap-4">
+        <CodeXml className="size-5" aria-hidden />
+        <div className="min-w-0 flex-1 basis-60">
+          <h2 className="font-semibold">{text('kit')}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{text('kitHint')}</p>
+        </div>
+        <Button variant="outline" className="h-auto whitespace-normal" onClick={copy}><Copy />{text('copy')}</Button>
+      </div>
+      {expanded && <>
+        <p className="text-sm">{text('limits')}</p>
+        <pre className="overflow-auto rounded-lg border bg-background p-4 text-xs">{`cd extension-kit\nnpm ci --ignore-scripts\nnode src/cli.mjs build examples/operator-notes`}</pre>
+        <p className="rounded-lg bg-muted/50 p-4 text-sm">{text('brief')}</p>
+      </>}
+    </section>
+  )
+}
+
+function Workspace() {
+  const { text } = useLabels()
+  const [params, setParams] = useSearchParams()
+  const id = params.get('id') ?? ''
+  const [file, setFile] = useState<File>()
+  const input = useRef<HTMLInputElement>(null)
+  const list = useQuery({
+    queryKey: adminQueryKeys.extensions.list, queryFn: extensionsApi.list, enabled: !id,
+  })
+  const detail = useQuery({
+    queryKey: adminQueryKeys.extensions.detail(id), queryFn: () => extensionsApi.detail(id),
+    enabled: !!id, gcTime: 0,
+  })
+  const upload = () => input.current?.click()
+  const back = () => setParams({})
+  const query = id ? detail : list
+  return (
+    <div className="min-w-0 space-y-6">
+      <input ref={input} type="file" accept=".rzx" hidden aria-label={text('choose')}
+        onChange={e => { setFile(e.target.files?.[0]); e.target.value = '' }} />
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <PageTitle title={text('title')} icon={Blocks} />
+          {!id && <p className="mt-2 text-sm text-muted-foreground">{text('subtitle')}</p>}
+        </div>
+        {!id && <Button onClick={upload}><Upload />{text('upload')}</Button>}
+      </header>
+      {query.isError ? (
+        <div role="alert" className="space-y-3 rounded-xl border p-5">
+          <p>{text('loadError')}</p>
+          {id && <Button variant="ghost" onClick={back}>{text('back')}</Button>}
+          <Button variant="outline" onClick={() => void query.refetch()}>{text('retry')}</Button>
+        </div>
+      ) : query.isPending ? <Skeleton className="h-48" /> : id && detail.data ? (
+        <ExtensionSettings key={`${id}:${detail.data.generation}`} row={detail.data} upload={upload} back={back}
+          reload={() => void detail.refetch()} />
+      ) : (
+        <Tabs defaultValue="installed">
+          <TabsList className="flex-wrap">
+            <TabsTrigger value="installed" className="gap-2"><Boxes className="size-4" />{text('installed')}</TabsTrigger>
+            <TabsTrigger value="developers" className="gap-2"><CodeXml className="size-4" />{text('developers')}</TabsTrigger>
+          </TabsList>
+          <TabsContent value="installed" className="mt-5 space-y-5">
+            {list.data?.length ? <Registry rows={list.data} open={id => setParams({ id })} /> : (
+              <section className="space-y-4 rounded-xl border border-dashed bg-card px-5 py-12 text-center hover:border-primary"
+                onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); setFile(e.dataTransfer.files[0]) }}>
+                <PackageOpen className="mx-auto size-9 text-muted-foreground" />
+                <h2 className="text-lg font-semibold">{text('empty')}</h2>
+                <p className="text-sm text-muted-foreground">{text('drop')}</p>
+                <Button onClick={upload}>{text('choose')}</Button>
+                <p className="mx-auto max-w-md text-sm text-muted-foreground">{text('initial')}</p>
+              </section>
+            )}
+            <DeveloperKit />
+          </TabsContent>
+          <TabsContent value="developers" className="mt-5"><DeveloperKit expanded /></TabsContent>
+        </Tabs>
+      )}
+      {file && <PackageDialog file={file} expectedId={id} onCancel={() => setFile(undefined)}
+        onSaved={nextId => { setFile(undefined); setParams({ id: nextId }, { replace: !!id }) }} />}
+    </div>
+  )
+}
+
+export default function ExtensionsPage() {
+  const allowed = usePermissionStore(s => s.loaded && s.extensionsPreview)
+  return allowed ? <Workspace /> : <Navigate replace to="/" />
+}

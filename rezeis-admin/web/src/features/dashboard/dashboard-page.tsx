@@ -33,6 +33,8 @@ import { DashboardAttentionSection } from './dashboard-attention'
 import { DashboardTimelinesSection } from './dashboard-timelines'
 import { usePermissionStore } from '@/features/rbac/use-permission-store'
 import { activeLocale } from '@/lib/utils'
+import { extensionsApi } from '@/features/extensions/extensions-api'
+import { NoticeCard } from '@/features/extensions/notice-card'
 
 /**
  * Whether this operator gets the «Онлайн пользователей» card. Its data sits
@@ -109,6 +111,7 @@ function DashboardContent({
   return (
     <div className="space-y-6">
       <DashboardHeader summary={summary} />
+      <DashboardNotices />
       <AnimatedContent delay={0.1}>
         <DashboardKpiGrid summary={summary} />
       </AnimatedContent>
@@ -149,6 +152,24 @@ function DashboardContent({
       <AnimatedContent delay={0.35}>
         <DashboardTimelinesSection summary={summary} />
       </AnimatedContent>
+    </div>
+  )
+}
+
+function DashboardNotices() {
+  const enabled = usePermissionStore(s => s.loaded && s.extensionsPreview)
+  const notices = useQuery({
+    queryKey: adminQueryKeys.extensions.dashboard,
+    queryFn: extensionsApi.dashboard,
+    enabled,
+    gcTime: 0,
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
+  })
+  if (!enabled || notices.isError || !notices.data?.length) return null
+  return (
+    <div className="grid gap-3 lg:grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
+      {notices.data.map(notice => <NoticeCard key={notice.id} {...notice} />)}
     </div>
   )
 }

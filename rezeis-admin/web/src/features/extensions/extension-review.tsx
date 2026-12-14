@@ -1,0 +1,99 @@
+import { useMutation } from '@tanstack/react-query'
+import { CircleCheck, LayoutDashboard, Smartphone, TriangleAlert, Upload } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { extensionsApi, type Detail, type Review, type Settings } from './extensions-api'
+import { NoticeCard } from './notice-card'
+import { errorLabel, useLabels, useWrite } from './use-extensions'
+
+export function Messages({ pkg, settings }: { pkg: Detail['current']; settings: Settings }) {
+  const { text } = useLabels()
+  return (
+    <div className="grid min-w-0 gap-3">
+      {(['ru', 'en'] as const).map(language => (
+        <div key={language} className="min-w-0 space-y-1">
+          <p className="text-xs text-muted-foreground">{text(language)}</p>
+          <NoticeCard {...settings} title={pkg.manifest.name} language={language} />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function Permissions({ pkg }: { pkg: Detail['current'] }) {
+  const { text } = useLabels()
+  return (
+    <section className="space-y-3 text-sm">
+      <h3 className="font-semibold">{text('permissions')}</h3>
+      {pkg.manifest.permissions.map(grant => {
+        const dashboard = grant === 'ui.admin.dashboard'
+        const Icon = dashboard ? LayoutDashboard : Smartphone
+        return (
+          <div key={grant} className="flex items-center gap-3">
+            <Icon aria-hidden className="size-4 text-muted-foreground" />
+            <div>{text(dashboard ? 'dashboard' : 'profile')}<code className="block text-xs text-muted-foreground">{grant}</code></div>
+          </div>
+        )
+      })}
+      <p className="text-xs text-muted-foreground">{text('restricted')}</p>
+    </section>
+  )
+}
+
+function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
+  const { text, locale } = useLabels()
+  return (
+    <>
+      <div className="space-y-1 [overflow-wrap:anywhere]">
+        <h3 className="font-semibold">{pkg.manifest.name[locale]} · {pkg.currentVersion && `${pkg.currentVersion} → `}{pkg.manifest.version}</h3>
+        <code className="text-xs text-muted-foreground">{pkg.manifest.id}</code>
+        <p className="text-xs text-muted-foreground">{text('source')} · {file.name}</p>
+      </div>
+      <div className="rounded-lg border bg-muted/50 p-3 text-sm">
+        <p className="flex items-center gap-2 font-medium"><TriangleAlert className="size-4 shrink-0" /><bdi>{text('unverified')}: {pkg.manifest.publisher}</bdi></p>
+        <p className="mt-1">{text('caution')}</p>
+      </div>
+      <Permissions pkg={pkg} />
+      <div className="space-y-2 border-t pt-3 text-sm">
+        {pkg.unsupported.length ? <p className="font-semibold">{text('unsupported')}</p>
+          : <p className="flex items-center gap-2"><CircleCheck className="size-4" />{text('ready')}</p>}
+        <p className="break-all font-mono text-xs text-muted-foreground">SHA-256 <span className="block">{pkg.sha256}</span></p>
+      </div>
+      <Messages pkg={pkg} settings={pkg.effectiveSettings} />
+      {pkg.operation === 'update' && <p className="text-sm">{text('updating')}</p>}
+    </>
+  )
+}
+
+export function PackageDialog({ file, expectedId, onCancel, onSaved }: {
+  file: File; expectedId?: string; onCancel: () => void; onSaved: (id: string) => void
+}) {
+  const { text } = useLabels()
+  const save = useWrite(onSaved)
+  const inspect = useMutation({ mutationFn: extensionsApi.inspect, gcTime: 0 })
+  const pkg = inspect.data
+  const mismatch = pkg && expectedId && pkg.installationId !== expectedId
+  const error = inspect.error ?? save.error
+  const invalidFile = file.size > 18 * 1024 || !file.name.toLowerCase().endsWith('.rzx')
+  return (
+    <Dialog open onOpenChange={open => { if (!open && !save.isPending) onCancel() }}>
+      <DialogContent className="max-h-[92dvh] w-[95vw] max-w-xl grid-cols-[minmax(0,1fr)] overflow-y-auto rounded-xl p-4 sm:p-6">
+        <DialogHeader>
+          <DialogTitle>{text('review')}</DialogTitle>
+          <DialogDescription className="[overflow-wrap:anywhere]">{pkg ? text('subtitle') : file.name}</DialogDescription>
+        </DialogHeader>
+        {invalidFile ? <p role="alert">{text('oversized')}</p> : mismatch ? <p role="alert">{text('wrongId')}</p>
+          : pkg ? <PackageReview pkg={pkg} file={file} /> : <p className="text-sm">{text('initial')}</p>}
+        {error && <p role="alert" className="text-sm text-destructive">{text(errorLabel(error))}</p>}
+        <DialogFooter className="gap-2">
+          <Button variant="outline" disabled={save.isPending} onClick={onCancel}>{text('cancel')}</Button>
+          {!invalidFile && !mismatch && (pkg && !save.isError
+            ? <Button disabled={save.isPending} onClick={() => save.mutate(extensionsApi.confirm(file, pkg.review))}>{text(pkg.operation)}</Button>
+            : <Button disabled={inspect.isPending} onClick={() => { save.reset(); inspect.mutate(file) }}>
+              <Upload />{text(inspect.isPending ? 'checking' : error ? 'retry' : 'review')}
+            </Button>)}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

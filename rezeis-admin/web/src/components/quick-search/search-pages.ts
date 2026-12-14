@@ -123,6 +123,7 @@ export const SEARCH_KEY_TARGETS: Readonly<Record<string, string>> = {
   connectScreen: '/subpage-config',
   legalDocumentsPage: '/legal-documents',
   externalAuthPage: '/external-auth',
+  extensions: '/extensions',
   faqPage: '/faq',
   aiSupport: '/ai-support',
 

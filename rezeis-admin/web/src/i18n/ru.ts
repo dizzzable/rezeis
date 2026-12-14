@@ -162,6 +162,7 @@ export const ru = {
       gateways: 'Платёжные шлюзы',
       externalAuth: 'Внешняя авторизация',
       panelSettings: 'Настройки панели',
+      extensions: 'Расширения',
       botConfig: 'Бот',
       botMap: 'Карта бота',
       remnawave: 'Remnawave',

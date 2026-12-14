@@ -61,6 +61,7 @@ export function NavItems({ collapsed = false, onNavigate }: NavItemsProps) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [newGroupName, setNewGroupName] = useState('')
   const permissionsLoaded = usePermissionStore((s) => s.loaded)
+  const extensionsPreview = usePermissionStore((s) => s.extensionsPreview)
   const hasPermission = usePermissionStore((s) => s.hasPermission)
 
   // Use draft in edit mode, persisted otherwise
@@ -70,13 +71,12 @@ export function NavItems({ collapsed = false, onNavigate }: NavItemsProps) {
   const resolvedGroups = useMemo(
     () => {
       const groups = resolveNavOrder(effectiveGroups, groupKeyOrder)
-      if (!permissionsLoaded) return groups
       return groups.map((group) => ({
         ...group,
-        items: group.items.filter((item) => canShowNavItem(item, permissionsLoaded, hasPermission)),
+        items: group.items.filter((item) => canShowNavItem(item, permissionsLoaded, hasPermission, extensionsPreview)),
       }))
     },
-    [effectiveGroups, groupKeyOrder, hasPermission, permissionsLoaded],
+    [effectiveGroups, groupKeyOrder, hasPermission, permissionsLoaded, extensionsPreview],
   )
 
   // Initialize store with defaults if not yet set

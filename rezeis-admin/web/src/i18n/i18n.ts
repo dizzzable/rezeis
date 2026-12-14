@@ -120,6 +120,7 @@ export type I18nFeature =
   | 'platformSettings'
   | 'notifications'
   | 'dashboard'
+  | 'extensions'
   | 'remnawave'
   | 'payments'
   | 'twoFactor'
@@ -164,6 +165,10 @@ async function fetchFeatureBundle(
       return locale === 'ru'
         ? (await import('@/i18n/features/notifications.ru')).ru
         : (await import('@/i18n/features/notifications.en')).en;
+    case 'extensions':
+      return locale === 'ru'
+        ? (await import('@/i18n/features/extensions.ru')).ru
+        : (await import('@/i18n/features/extensions.en')).en;
     case 'dashboard':
       return locale === 'ru'
         ? (await import('@/i18n/features/dashboard.ru')).ru

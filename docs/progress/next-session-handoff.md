@@ -4,8 +4,8 @@ Updated: 2026-12-14
 
 ## Extensions contract preview (2026-12-14)
 
-- P1 server preview: `docs/architecture/extensions/server-preview.md`. Flag off, DEV only; stored notices, review, grants, lifecycle and audit. No Studio, SPA or Reiwa delivery. Profile activation must stay blocked until a compatible consumer exists.
-- UTC: Prisma generate, typechecks, lint (5 existing warnings), build, smoke (132 modules), npm test 12702/12702 (Windows System32 tar first), disposable PostgreSQL 17 migrate deploy, empty schema diff, 98 CI files 1053/1053, kit 6/6. Next: panel UI under the flag. No deployment.
+- P1 private panel pilot: `docs/architecture/extensions/server-preview.md`. Flag off, DEV only; `/extensions`, dashboard, SDK `examples/operator-notes`. No Studio, code patching or Reiwa delivery. Next: explicit capability, delivery and revocation before allowing profile activation.
+- UTC: Prisma generate, typechecks, lint (server 5 warnings; web 29), build, smoke (132 modules), npm test 12703/12703 (Windows System32 tar first), disposable PostgreSQL 17 migrate deploy, 98 CI files 1053/1053, kit 6/6. SPA 5654/5654, coverage and build graph passed. Edge RU desktop and EN mobile: real Nest extension controllers and PostgreSQL with fixture auth and surrounding APIs. Installed disabled, configured, activated, checked dashboard, disabled, updated, rolled back, removed, restored, checked flag off. No deployment.
 - Framework references (2026-12-14): https://docs.nestjs.com/http/file-upload, https://docs.nestjs.com/application/validation, https://www.prisma.io/docs/orm/v7/prisma-client/queries/transactions.
 - References for the preview: https://ajv.js.org/api.html and https://github.com/101arrowz/fflate/blob/master/docs/interfaces/ZipOptions.md.
 
@@ -64,7 +64,7 @@ These existed before this handoff. Do not overwrite or delete them unless explic
 
 ## Current Gate Snapshot
 
-Generated: 2026-12-13T15:13:42.861Z (checks not re-run; previous observed results preserved)
+Generated: 2026-12-14T12:07:49.274Z (checks not re-run; previous observed results preserved)
 
 Run these from `V:\REZEIS_ADMIN_RUID_USER\rezeis` or the listed subdirectory.
 
@@ -231,6 +231,8 @@ Historical P0.3 triage notes retained for context:
 - Docker/release metadata now aligns on `0.7.3`: Dockerfile accepts `APP_VERSION` and `GIT_SHA`, docker-publish passes package version and commit SHA as build args, health responses include `version` and non-sensitive `gitSha`, and README/docs image examples use unified `ghcr.io/dizzzable/rezeis` tags.
 
 ## Internet Research Used
+
+- Extensions SPA (2026-12-14): https://tanstack.com/query/latest/docs/framework/react/guides/invalidations-from-mutations — invalidate registry and dashboard after a successful write.
 
 - 2026-12-13: Mini App photo availability and privacy (`https://core.telegram.org/bots/webapps#webappuser`); Sharp input pixel limits and output metadata removal (`https://sharp.pixelplumbing.com/api-constructor/`, `https://sharp.pixelplumbing.com/api-output/`). Profile uploads use two private WebP variants. Telegram fallback is associated with the linked Telegram ID, not the web login.
 

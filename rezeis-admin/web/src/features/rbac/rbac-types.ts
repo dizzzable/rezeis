@@ -94,6 +94,7 @@ export interface RbacResourceCatalog {
 
 /** Response from `GET /admin/auth/permissions`. */
 export interface RbacEffectivePermissionsResponse {
+  extensionsPreview?: boolean;
   permissions: RbacPermission[];
   mustChangePassword: boolean;
   rbacRoleId: string | null;

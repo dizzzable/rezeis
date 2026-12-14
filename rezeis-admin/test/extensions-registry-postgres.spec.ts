@@ -57,6 +57,10 @@ run('extensions registry on PostgreSQL', () => {
     assert.deepEqual(one, two);
     assert.equal(one.generation, 1);
     assert.equal((await registry.detail(one.id)).enabled, false);
+    const listed = (await registry.list()).find(row => row.id === one.id);
+    assert.deepEqual(listed?.slots, ['admin.dashboard']);
+    assert.equal(listed?.name?.en, 'Service status');
+    assert.ok(listed && !('archive' in listed) && !('settings' in listed));
     await assert.rejects(registry.confirm(owner, bytes, { ...ticket, requestId: randomUUID() }), ConflictException);
     const edits = await Promise.allSettled([owner, other].map(actor => registry.command(actor, one.id, {
       generation: 1, requestId: randomUUID(), action: 'configure', settings,

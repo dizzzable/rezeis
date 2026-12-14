@@ -55,6 +55,8 @@ import { en as contestsEn } from './features/contests.en'
 import { ru as contestsRu } from './features/contests.ru'
 import { en as dashboardEn } from './features/dashboard.en'
 import { ru as dashboardRu } from './features/dashboard.ru'
+import { en as extensionsEn } from './features/extensions.en'
+import { ru as extensionsRu } from './features/extensions.ru'
 import { en as importsEn } from './features/imports.en'
 import { ru as importsRu } from './features/imports.ru'
 import { en as legalDocumentsEn } from './features/legalDocuments.en'
@@ -116,6 +118,7 @@ const PAIRS = [
   { name: 'features/broadcast.{en,ru}.ts', en: broadcastEn as unknown, ru: broadcastRu as unknown },
   { name: 'features/contests.{en,ru}.ts', en: contestsEn as unknown, ru: contestsRu as unknown },
   { name: 'features/dashboard.{en,ru}.ts', en: dashboardEn as unknown, ru: dashboardRu as unknown },
+  { name: 'features/extensions.{en,ru}.ts', en: extensionsEn as unknown, ru: extensionsRu as unknown },
   { name: 'features/imports.{en,ru}.ts', en: importsEn as unknown, ru: importsRu as unknown },
   { name: 'features/legalDocuments.{en,ru}.ts', en: legalDocumentsEn as unknown, ru: legalDocumentsRu as unknown },
   { name: 'features/notifications.{en,ru}.ts', en: notificationsEn as unknown, ru: notificationsRu as unknown },

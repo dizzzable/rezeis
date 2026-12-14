@@ -7,6 +7,7 @@
 import type { ElementType } from 'react';
 import {
   LayoutDashboard,
+  Blocks,
   Users,
   Package,
   CreditCard,
@@ -92,7 +93,9 @@ export function canShowNavItem(
   item: NavItem,
   permissionsLoaded: boolean,
   hasPermission: PermissionChecker,
+  extensionsPreview = false,
 ): boolean {
+  if (item.key === 'extensions' && !(permissionsLoaded && extensionsPreview)) return false;
   if (!permissionsLoaded || !item.requiredPermission) return true;
   const holds = (permission: NavPermission): boolean => hasPermission(permission.resource, permission.action);
   return holds(item.requiredPermission) || (item.alsoOpenedBy ?? []).some(holds);
@@ -247,6 +250,7 @@ export const navGroups: ReadonlyArray<NavGroup> = [
   {
     key: 'system',
     items: [
+      { key: 'extensions', path: '/extensions', icon: Blocks, requiredPermission: { resource: 'settings', action: 'edit' } },
       { key: 'panelSettings', path: '/settings/panel', icon: Settings },
       { key: 'admins', path: '/admins', icon: Shield },
       {

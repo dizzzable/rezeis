@@ -27,6 +27,7 @@ import type {
 } from './rbac-types';
 
 interface PermissionState {
+  extensionsPreview: boolean;
   /** True when the initial fetch (post-auth) has completed. */
   loaded: boolean;
   /** True while a fetch is in flight. */
@@ -83,6 +84,7 @@ function applyResponse(
     granted,
     mustChangePassword: response.mustChangePassword,
     role: response.role,
+    extensionsPreview: response.role === 'DEV' && response.extensionsPreview === true && !response.mustChangePassword,
     rbacRoleId: response.rbacRoleId,
     error: null,
   });
@@ -97,6 +99,7 @@ const INITIAL: Omit<
   'loadPermissions' | 'refreshPermissions' | 'reset' | 'hasPermission'
 > = {
   loaded: false,
+  extensionsPreview: false,
   loading: false,
   granted: new Set<string>(),
   mustChangePassword: false,

@@ -6,6 +6,12 @@
  * page adds filters or splits a tab into multiple requests.
  */
 export const adminQueryKeys = {
+  extensions: {
+    all: ['admin', 'extensions'] as const,
+    list: ['admin', 'extensions', 'list'] as const,
+    detail: (id: string) => ['admin', 'extensions', 'detail', id] as const,
+    dashboard: ['admin', 'extensions', 'dashboard'] as const,
+  },
   audit: {
     all: ['audit'] as const,
     facets: ['audit-facets'] as const,

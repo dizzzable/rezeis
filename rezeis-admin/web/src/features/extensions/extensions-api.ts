@@ -1,0 +1,79 @@
+import { z } from 'zod'
+import { api } from '@/lib/api'
+
+const base = '/admin/extensions'
+const localized = z.object({ ru: z.string(), en: z.string() })
+const settings = z.object({ tone: z.enum(['info', 'warning', 'success']), message: localized })
+const slots = z.array(z.enum(['admin.dashboard', 'cabinet.profile']))
+const grants = z.array(z.enum(['ui.admin.dashboard', 'ui.cabinet.profile']))
+const artifact = z.object({
+  manifest: z.object({
+    id: z.string(), version: z.string(), publisher: z.string(), name: localized, permissions: grants,
+  }),
+  ui: z.object({ slots, component: z.literal('notice') }),
+  sha256: z.hash('sha256'),
+  unsupported: slots,
+})
+const review = artifact.extend({
+  review: z.string(),
+  installationId: z.uuid().nullable(),
+  currentVersion: z.string().nullable(),
+  effectiveSettings: settings,
+  operation: z.enum(['install', 'update', 'restore']),
+})
+const installation = z.object({
+  id: z.uuid(), extensionId: z.string(), currentVersion: z.string(), previousVersion: z.string().nullable(),
+  enabled: z.boolean(), removed: z.boolean(), generation: z.int(), grants,
+})
+const summary = installation.extend({ name: localized.nullable(), slots })
+const detail = installation.extend({ current: artifact, effectiveSettings: settings })
+const receipt = z.object({ id: z.uuid(), generation: z.int() })
+const card = settings.extend({ id: z.uuid(), component: z.literal('notice'), title: localized })
+
+export type Settings = z.infer<typeof settings>
+export type Summary = z.infer<typeof summary>
+export type Detail = z.infer<typeof detail>
+export type Review = z.infer<typeof review>
+export type Notice = z.infer<typeof card>
+export type Action = 'disable' | 'uninstall' | 'rollback' | 'activate'
+type Command =
+  | { action: 'configure'; settings: Settings }
+  | { action: 'activate'; grants: Detail['grants']; sha256: string }
+  | { action: Exclude<Action, 'activate'> }
+
+// randomUUID requires a secure context; isolated HTTP panel installs still have getRandomValues.
+function requestId() {
+  if (crypto.randomUUID) return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 15) | 64
+  bytes[8] = (bytes[8] & 63) | 128
+  return Array.from(bytes, (n, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + n.toString(16).padStart(2, '0')).join('')
+}
+
+export const extensionsApi = {
+  async list() {
+    return z.array(summary).parse((await api.get(`${base}/installations`)).data)
+  },
+  async detail(id: string) {
+    return detail.parse((await api.get(`${base}/installations/${id}`)).data)
+  },
+  async dashboard() {
+    return z.array(card).max(4).parse((await api.get(`${base}/dashboard`)).data)
+  },
+  async inspect(file: File) {
+    const form = new FormData()
+    form.set('file', file)
+    return review.parse((await api.post(`${base}/inspect`, form)).data)
+  },
+  confirm(file: File, ticket: string) {
+    const form = new FormData()
+    form.set('file', file)
+    form.set('review', ticket)
+    form.set('requestId', requestId())
+    return async () => receipt.parse((await api.post(`${base}/installations`, form)).data)
+  },
+  command(row: Detail, command: Command) {
+    const body = { ...command, generation: row.generation, requestId: requestId() }
+    return async () => receipt.parse((await api.post(`${base}/installations/${row.id}/commands`, body)).data)
+  },
+}
