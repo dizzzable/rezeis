@@ -44,6 +44,7 @@ import { NOT_ANONYMIZED_USER } from '../utils/anonymized-user.util';
 
 /** What the caller settled on. Filters are the list page's, verbatim. */
 export interface UserExportQuery {
+  readonly headerFirst?: { bom: boolean };
   readonly where: Prisma.UserWhereInput;
   readonly columns: readonly UserExportColumn[];
   readonly limit: number;
@@ -363,7 +364,7 @@ export class UserExportService {
     });
 
     return {
-      csv: renderUserExportCsv(query.columns, rows),
+      csv: renderUserExportCsv(query.columns, rows, query.headerFirst),
       rowCount: rows.length,
       // `take` returns at most `limit`, so a full page is the signal that the
       // query had more to give. It over-reports by one page-exact export in

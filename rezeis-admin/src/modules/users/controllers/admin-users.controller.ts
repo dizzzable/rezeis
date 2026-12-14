@@ -188,7 +188,9 @@ export class AdminUsersController {
     }
 
     const limit = clampUserExportLimit(query.rowLimit);
+    const headerFirst = await this.extensions?.userCsvHeader();
     const result = await this.userExportService.exportCsv({
+      ...(headerFirst && { headerFirst }),
       where: buildUserListWhere(query, new Date(), await this.extensions?.userSearch(query.search)),
       columns,
       limit,
@@ -206,6 +208,7 @@ export class AdminUsersController {
         // worth reading a log for.
         metadata: {
           requestId: rm.requestId,
+          ...(headerFirst && { headerFirst }),
           rowCount: result.rowCount,
           limit,
           columns: columns.map((column) => column.id),

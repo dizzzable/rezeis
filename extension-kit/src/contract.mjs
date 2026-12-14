@@ -72,25 +72,39 @@ function validate(input) {
       (ui.defaults.passPercent !== undefined) !== module) {
     throw new ContractError('KIND', 'ui.json/component', 'Проверьте тип пакета и поля', 'Check package type and fields');
   }
-  if (ui.hotfix && new Set(ui.hotfix.rules.map(rule => rule.prefix)).size !== ui.hotfix.rules.length) {
+  if (ui.hotfix?.target === 'users.search' && new Set(ui.hotfix.rules.map(rule => rule.prefix)).size !== ui.hotfix.rules.length) {
     throw new ContractError('DUPLICATE', 'ui.json/hotfix/rules', 'Префиксы должны различаться', 'Use unique prefixes');
   }
-  if (ui.flow) {
+  const fields = ui.fields;
+  if (ui.defaults.values || (fields && (fix ||
+      ((fields.pageTitle || fields.pageMessage) && !ui.page) ||
+      (fields.pageCode && !ui.page?.code) ||
+      (fields.goal && !ui.pointsGoal) || (fields.scenario && !ui.flow)))) {
+    throw new ContractError('BINDING', 'ui.json/fields', 'Нет связанного поля', 'Field has no matching content');
+  }
+  const options = fields?.scenario?.options ?? [];
+  if (new Set(options.map(item => item.id)).size !== options.length) {
+    throw new ContractError('DUPLICATE', 'ui.json/fields/scenario/options',
+      'Идентификаторы сценариев должны различаться', 'Use unique route IDs');
+  }
+  function checkFlow(flow, path) {
     const reached = new Set([0]);
-    for (const [index, step] of ui.flow.entries()) {
-      if (!reached.has(index) || step.choices.some(c => c.next <= index || c.next > ui.flow.length)) {
-        throw new ContractError('FLOW', 'ui.json/flow/' + index,
+    for (const [index, step] of flow.entries()) {
+      if (!reached.has(index) || step.choices.some(c => c.next <= index || c.next > flow.length)) {
+        throw new ContractError('FLOW', path + '/' + index,
           'Все шаги должны быть достижимы, переходы только вперёд', 'Every step must be reachable and lead forward');
       }
       for (const choice of step.choices) reached.add(choice.next);
     }
   }
+  if (ui.flow) checkFlow(ui.flow, 'ui.json/flow');
+  options.forEach((item, index) => checkFlow(item.flow, 'ui.json/fields/scenario/options/' + index + '/flow'));
   const required = ui.slots.map(slot => `ui.${slot}`);
   if ((ui.pointsGoal || ui.actions) && (ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) {
     throw new ContractError('AUDIENCE', 'ui.json/slots',
       'Личные цели и кнопки доступны только в профиле', 'Personal goals and actions require a profile-only notice');
   }
-  if (ui.hotfix) required.push('fix.users.search');
+  if (ui.hotfix) required.push('fix.' + ui.hotfix.target);
   if (ui.flow) required.push('run.cabinet.flow');
   if (ui.pointsGoal) required.push('display.self.points');
   for (const action of ui.actions ?? []) required.push('open.' + action);

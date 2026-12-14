@@ -26,6 +26,7 @@ export function errorLabel(error: unknown): Label {
   if (code === 'EXTENSION_PANEL_VERSION') return 'incompatible'
   if (code === 'EXTENSION_FIX_OCCUPIED') return 'occupied'
   if (code === 'EXTENSION_DISABLE_FIRST') return 'fixUpdate'
+  if (code === 'EXTENSION_SETTINGS') return 'settingsMismatch'
   if (code === 'EXTENSION_KIND') return 'kindError'
   if (code === 'EXTENSION_UNSUPPORTED') return 'unsupported'
   if (code === 'EXTENSION_REVIEW_EXPIRED') return 'expired'

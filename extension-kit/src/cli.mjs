@@ -5,20 +5,32 @@ import { build, ContractError, inspect, maxPackage } from './contract.mjs';
 import { validPng } from './png.mjs';
 import { Preview, preview } from './preview.mjs';
 
+const templates = [
+  'service-status', 'operator-notes', 'support-hours', 'loyalty-demo', 'summit-club',
+  'personal-goal', 'club-actions', 'search-fix', 'csv-header', 'signal-station', 'station-modes', 'club-settings',
+];
+
 function run(command, target, ...extra) {
-  if (!target || (command === 'simulate' ? extra.length !== 1 : extra.length !== 0) ||
+  const invalidArgs = command === 'simulate' ? extra.length < 1 || extra.length > 2
+    : command === 'create' ? extra.length > 1 : extra.length !== 0;
+  if (!target || invalidArgs ||
       !['simulate', 'create', 'validate', 'build', 'preview', 'image'].includes(command)) {
     throw new ContractError('USAGE', 'args',
       'Укажите команду и путь, для simulate добавьте ввод', 'Specify a command and path, plus input for simulate');
   }
   const path = resolve(target);
   if (command === 'create') {
+    const template = extra[0] ?? 'service-status';
+    if (!templates.includes(template)) {
+      throw new ContractError('TEMPLATE', 'template',
+        'Выберите пример из списка ' + templates.join(', '), 'Choose one of ' + templates.join(', '));
+    }
     if (existsSync(path)) throw new ContractError('EXISTS', 'path', 'Выберите новую папку', 'Choose a new directory');
     mkdirSync(path);
     for (const file of ['manifest.json', 'ui.json']) {
-      copyFileSync(new URL(`../examples/service-status/${file}`, import.meta.url), join(path, file));
+      copyFileSync(new URL(`../examples/${template}/${file}`, import.meta.url), join(path, file));
     }
-    return { directory: path };
+    return { directory: path, template };
   }
 
   if (command === 'image') {
@@ -41,6 +53,7 @@ function run(command, target, ...extra) {
   if (command === 'simulate') {
     const policy = { grants: manifest.permissions, supported: ui.slots, panelVersion: ui.hotfix?.panelVersion };
     const demo = new Preview(bytes);
+    if (extra.length === 2) demo.configure({ ...ui.defaults, values: { scenario: extra[1] } });
     demo.enable(policy);
     if (!ui.hotfix && (!ui.flow || !/^(?:start|[0-3](?:,[0-3]){0,11})$/.test(extra[0]))) {
       throw new ContractError('INPUT', 'args',

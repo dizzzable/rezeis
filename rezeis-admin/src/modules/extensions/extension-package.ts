@@ -12,7 +12,7 @@ const slot = z.enum(['admin.dashboard', 'cabinet.profile']);
 const action = z.enum(['quests', 'plans', 'exchange']);
 const grant = z.enum([
   'ui.admin.dashboard', 'ui.cabinet.profile', 'display.self.points',
-  'open.quests', 'open.plans', 'open.exchange', 'fix.users.search', 'run.cabinet.flow',
+  'open.quests', 'open.plans', 'open.exchange', 'fix.users.search', 'fix.users.csv', 'run.cabinet.flow',
 ]);
 export const grantsSchema = z.array(grant).max(5).refine(values => new Set(values).size === values.length);
 
@@ -23,7 +23,17 @@ function localized(limit: number) {
   return z.strictObject({ ru: text, en: text });
 }
 
+const values = z.strictObject({
+  title: localized(64).optional(),
+  pageTitle: localized(64).optional(),
+  pageMessage: localized(400).optional(),
+  pageCode: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/).optional(),
+  goal: z.int().min(1).max(1_000_000).optional(),
+  scenario: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
+});
+
 export const noticeSettings = z.strictObject({
+  values: values.optional(),
   passPercent: z.int().min(1).max(100).optional(),
   tone: z.enum(['info', 'success', 'warning']),
   message: localized(400),
@@ -67,6 +77,12 @@ const searchFix = z.strictObject({
   })).min(1).max(8).refine(rows => new Set(rows.map(row => row.prefix)).size === rows.length),
 });
 
+const csvFix = z.strictObject({
+  target: z.literal('users.csv'),
+  panelVersion: searchFix.shape.panelVersion,
+  bom: z.boolean(),
+});
+
 const flow = z.array(z.strictObject({
   text: localized(200),
   choices: z.array(z.strictObject({
@@ -83,8 +99,24 @@ const flow = z.array(z.strictObject({
   }));
 });
 
+const fields = z.strictObject({
+  title: blockLabel.optional(),
+  pageTitle: blockLabel.optional(),
+  pageMessage: blockLabel.optional(),
+  pageCode: blockLabel.optional(),
+  goal: blockLabel.optional(),
+  scenario: z.strictObject({
+    label: blockLabel, base: blockLabel,
+    options: z.array(z.strictObject({
+      id: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
+      label: blockLabel, flow,
+    })).min(1).max(4).refine(items => new Set(items.map(item => item.id)).size === items.length),
+  }).optional(),
+}).refine(value => Object.keys(value).length > 0);
+
 const uiSchema = z.strictObject({
-  hotfix: searchFix.optional(),
+  fields: fields.optional(),
+  hotfix: z.discriminatedUnion('target', [searchFix, csvFix]).optional(),
   flow: flow.optional(),
   actions: z.array(action).min(1).max(3).refine(values => new Set(values).size === values.length).optional(),
   pointsGoal: z.strictObject({
@@ -160,8 +192,15 @@ export function inspectPackage(archive: Buffer) {
   if ((ui.pointsGoal || ui.actions) && (ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) {
     invalid('ui.json/slots', 'AUDIENCE');
   }
+  const controls = ui.fields;
+  if (ui.defaults.values || (controls && (fix ||
+      ((controls.pageTitle || controls.pageMessage) && !ui.page) ||
+      (controls.pageCode && !ui.page?.code) ||
+      (controls.goal && !ui.pointsGoal) || (controls.scenario && !ui.flow)))) {
+    invalid('ui.json/fields', 'BINDING');
+  }
   const required = new Set(ui.slots.map(place => 'ui.' + place));
-  if (ui.hotfix) required.add('fix.users.search');
+  if (ui.hotfix) required.add('fix.' + ui.hotfix.target);
   if (ui.flow) required.add('run.cabinet.flow');
   if (ui.pointsGoal) required.add('display.self.points');
   for (const name of ui.actions ?? []) required.add('open.' + name);

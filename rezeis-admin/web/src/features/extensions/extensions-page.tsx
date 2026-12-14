@@ -78,8 +78,28 @@ function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void 
 
 function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
   const { text } = useLabels()
+  const [template, setTemplate] = useState('station-modes')
+  const examples = {
+    'station-modes': text('gameTemplate'),
+    'club-settings': text('clubTemplate'),
+    'search-fix': text('fixSearch'),
+    'csv-header': text('fixCsv'),
+    'operator-notes': text('dashboard'),
+    'club-actions': text('actionTemplate'),
+  }
+  const commands = [
+    'cd extension-kit',
+    'npm ci --ignore-scripts',
+    'node src/cli.mjs create my-plugin ' + template,
+    'node src/cli.mjs validate my-plugin',
+    'node src/cli.mjs preview my-plugin',
+    ...(template === 'station-modes' ? ['node src/cli.mjs simulate my-plugin 0,1 ice'] : []),
+    ...(template === 'search-fix' ? ['node src/cli.mjs simulate my-plugin https://t.me/Example/'] : []),
+    'node src/cli.mjs build my-plugin',
+  ]
+  const brief = (expanded ? text('template') + ' · examples/' + template + '. ' : '') + text('brief')
   async function copy() {
-    if (await copyTextToClipboard(text('brief'))) toast.success(text('copied'))
+    if (await copyTextToClipboard(brief)) toast.success(text('copied'))
     else toast.error(text('copyFailed'))
   }
   return (
@@ -94,8 +114,16 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
       </div>
       {expanded && <>
         <p className="text-sm">{text('limits')}</p>
-        <pre className="overflow-auto rounded-lg border bg-background p-4 text-xs">{`cd extension-kit\nnpm ci --ignore-scripts\nnode src/cli.mjs build examples/operator-notes\nnode src/cli.mjs simulate examples/signal-station 1,0,1\nnode src/cli.mjs simulate examples/search-fix https://t.me/Example/`}</pre>
-        <p className="rounded-lg bg-muted/50 p-4 text-sm">{text('brief')}</p>
+        <label className="grid gap-2 text-sm font-medium">
+          {text('template')}
+          <select className="h-10 w-full min-w-0 rounded-md border bg-background px-3" value={template}
+            onChange={event => setTemplate(event.target.value)}>
+            {Object.entries(examples).map(([id, label]) => <option key={id} value={id}>{label} · {id}</option>)}
+          </select>
+        </label>
+        <p className="text-sm text-muted-foreground">{text('editProject')}</p>
+        <pre className="overflow-auto rounded-lg border bg-background p-4 text-xs">{commands.join('\n')}</pre>
+        <p className="rounded-lg bg-muted/50 p-4 text-sm">{brief}</p>
       </>}
     </section>
   )

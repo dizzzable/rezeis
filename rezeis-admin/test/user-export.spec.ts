@@ -466,3 +466,14 @@ describe('a value an operator would act on', () => {
     assert.equal(cell('subscription_traffic_limit_gb', limited), '200');
   });
 });
+
+it('the optional header-first format only removes the preamble and preserves the exact cells', () => {
+  const columns = resolveExportColumns(['username', 'email'], { allowElevated: false });
+  const rows = [ROW, { ...ROW, username: '=example', email: 'csv,quoted' }];
+  const native = renderUserExportCsv(columns, rows);
+  assert.ok(native.startsWith('\uFEFFsep=,\r\n'));
+  const body = native.slice('\uFEFFsep=,\r\n'.length);
+  assert.equal(renderUserExportCsv(columns, rows, { bom: true }), '\uFEFF' + body);
+  assert.equal(renderUserExportCsv(columns, rows, { bom: false }), body);
+  assert.ok(body.startsWith('username,email\r\n'));
+});

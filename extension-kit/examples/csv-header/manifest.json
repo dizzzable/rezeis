@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "1-preview.1",
+  "type": "hotfix",
+  "id": "org.example.csv-header",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "CSV для импорта",
+    "en": "Import-ready CSV"
+  },
+  "permissions": [
+    "fix.users.csv"
+  ]
+}

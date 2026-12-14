@@ -1,0 +1,16 @@
+{
+  "component": "hotfix",
+  "slots": [],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Выгружать список пользователей с названиями столбцов в первой строке без метки UTF-8.",
+      "en": "Start the user export with the column names and omit the UTF-8 byte order mark."
+    }
+  },
+  "hotfix": {
+    "target": "users.csv",
+    "panelVersion": "0.9.7.86",
+    "bom": false
+  }
+}

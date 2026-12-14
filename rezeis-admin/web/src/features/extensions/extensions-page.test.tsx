@@ -55,6 +55,17 @@ describe('Extensions pilot', () => {
     expect(canShowNavItem(nav, true, () => true, true)).toBe(true)
   })
 
+  it('provides template-specific commands for authors', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({ data: [] })
+    renderWithProviders(<ExtensionsPage />, { route: '/extensions' })
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Developers' }), { button: 0 })
+    const template = await screen.findByRole('combobox', { name: 'Starter project' })
+    expect(screen.getByText(/simulate my-plugin 0,1 ice/)).toBeInTheDocument()
+    fireEvent.change(template, { target: { value: 'csv-header' } })
+    expect(screen.getByText(/create my-plugin csv-header/)).toBeInTheDocument()
+    expect(screen.queryByText(/simulate my-plugin/)).toBeNull()
+  })
+
   it('uploads the reviewed bytes with their ticket and requires a separate grant confirmation', async () => {
     const file = new File(['demo'], 'notes.rzx')
     const post = vi.spyOn(api, 'post').mockResolvedValueOnce({ data: {
@@ -94,7 +105,12 @@ describe('Extensions pilot', () => {
     const get = vi.spyOn(api, 'get').mockResolvedValue({ data: { ...row, current } })
     const mounted = renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
     expect(await screen.findByText('t.me/Example/')).toBeInTheDocument()
-    expect(screen.queryByRole('textbox')).toBeNull()
+    const input = screen.getByRole('textbox', { name: 'Test search input' })
+    expect(screen.getAllByRole('textbox')).toHaveLength(1)
+    fireEvent.change(input, { target: { value: 't.me/Someone/' } })
+    expect(screen.getByText(/→ Someone/)).toBeInTheDocument()
+    fireEvent.change(input, { target: { value: 'other' } })
+    expect(screen.getByText('Built-in search')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Grant and enable' }))
     const modal = within(screen.getByRole('dialog'))
     expect(modal.getByRole('button', { name: 'Grant and enable' })).toBeDisabled()
@@ -105,6 +121,84 @@ describe('Extensions pilot', () => {
     renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
     expect(await screen.findByRole('alert')).toHaveTextContent('Fix inactive')
     expect(screen.getByRole('button', { name: 'Grant and enable' })).toBeDisabled()
+  })
+
+  it('changes the route in the draft and plays it locally before publishing', async () => {
+    const choices = [{ label: message, next: 1, score: 1 }, { label: name, next: 1, score: 0 }]
+    const scenario = {
+      label: { ru: 'Маршрут', en: 'Route' }, base: name,
+      options: [{ id: 'alternate', label: message, flow: [{ text: { ru: 'Иной путь', en: 'Other path' }, choices }] }],
+    }
+    const current = { ...pkg, manifest: { ...manifest, permissions: ['ui.cabinet.profile', 'run.cabinet.flow'] },
+      ui: { component: 'flow', slots: ['cabinet.profile'], flow: [{ text: name, choices }], fields: { scenario } } }
+    vi.spyOn(api, 'get').mockResolvedValue({ data: { ...row, current, effectiveSettings: { ...effectiveSettings, passPercent: 75 } } })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { id, generation: 2 } })
+    renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
+    const route = await screen.findByRole('combobox', { name: /Route/ })
+    fireEvent.change(route, { target: { value: 'alternate' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Test game' }))
+    expect(screen.getByText('Other path')).toBeInTheDocument()
+    expect(screen.getByText('1. Other path')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: message.en }))
+    expect(screen.getByText('Pass mark reached · 1/1')).toBeInTheDocument()
+    expect(post).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore package values' }))
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled()
+    expect(screen.queryByText('Other path')).toBeNull()
+    fireEvent.change(route, { target: { value: 'alternate' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith(
+      '/admin/extensions/installations/' + id + '/commands',
+      expect.objectContaining({ action: 'configure', settings: { ...effectiveSettings, passPercent: 75, values: { scenario: 'alternate' } } }),
+    ))
+  })
+
+  it('validates form inputs and previews the configured page and goal', async () => {
+    const fields = { title: name, pageMessage: message, pageCode: { ru: 'Код', en: 'Event code' }, goal: { ru: 'Цель', en: 'Points' } }
+    const current = { ...pkg, ui: { component: 'notice', slots: ['cabinet.profile'], page, fields,
+      pointsGoal: { target: 200, below: name, reached: message } } }
+    vi.spyOn(api, 'get').mockResolvedValue({ data: { ...row, current } })
+    renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
+    const goal = await screen.findByRole('spinbutton')
+    const save = screen.getByRole('button', { name: 'Save draft' })
+    fireEvent.change(goal, { target: { value: '0' } })
+    expect(save).toBeDisabled()
+    fireEvent.change(goal, { target: { value: '650' } })
+    expect(screen.getAllByText(/· 650/)).toHaveLength(2)
+    const code = screen.getByRole('textbox', { name: /Event code/ })
+    fireEvent.change(code, { target: { value: 'invalid code' } })
+    expect(save).toBeDisabled()
+    fireEvent.change(code, { target: { value: 'EVENT-26' } })
+    expect(screen.getAllByText('EVENT-26')).toHaveLength(2)
+    expect(save).toBeEnabled()
+  })
+
+  it('requires specific consent for header-first CSV and never shows search rules for this target', async () => {
+    const hotfix = { target: 'users.csv', panelVersion: '0.9.7.86', bom: false }
+    const current = { ...pkg, manifest: { ...manifest, permissions: ['fix.users.csv'] },
+      ui: { component: 'hotfix', slots: [], hotfix }, panelVersion: hotfix.panelVersion }
+    vi.spyOn(api, 'get').mockResolvedValue({ data: { ...row, current } })
+    renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
+    expect(await screen.findByText('username,email')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Grant and enable' }))
+    const modal = within(screen.getByRole('dialog'))
+    expect(modal.getByRole('button', { name: 'Grant and enable' })).toBeDisabled()
+    fireEvent.click(modal.getByRole('checkbox', { name: /user CSV header/ }))
+    expect(modal.getByRole('button', { name: 'Grant and enable' })).toBeEnabled()
+  })
+
+  it('flags an impossible pass mark and recalculates it in the draft', async () => {
+    const current = { ...pkg, manifest: { ...manifest, permissions: ['ui.cabinet.profile', 'run.cabinet.flow'] },
+      ui: { component: 'flow', slots: ['cabinet.profile'], flow: [
+        { text: name, choices: [{ label: message, next: 1, score: 0 }, { label: name, next: 1, score: 0 }] },
+        { text: name, choices: [{ label: message, next: 2, score: 1 }, { label: name, next: 2, score: 0 }] },
+      ] } }
+    vi.spyOn(api, 'get').mockResolvedValue({ data: { ...row, current, effectiveSettings: { ...effectiveSettings, passPercent: 51 } } })
+    renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
+    expect(await screen.findByText('No route reaches this pass mark.')).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '50' } })
+    expect(screen.queryByText('No route reaches this pass mark.')).toBeNull()
   })
 
   it('reviews all module choices and validates the operator threshold before saving', async () => {

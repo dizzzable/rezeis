@@ -25,7 +25,7 @@
       "minItems": 1,
       "maxItems": 5,
       "uniqueItems": true,
-      "items": { "enum": ["ui.admin.dashboard", "ui.cabinet.profile", "display.self.points", "open.quests", "open.plans", "open.exchange", "fix.users.search", "run.cabinet.flow"] }
+      "items": { "enum": ["ui.admin.dashboard", "ui.cabinet.profile", "display.self.points", "open.quests", "open.plans", "open.exchange", "fix.users.search", "fix.users.csv", "run.cabinet.flow"] }
     }
   },
   "definitions": {

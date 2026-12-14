@@ -212,13 +212,18 @@ const EXCEL_LOSES_DIGITS = /^\d{16,}$/;
  * username beginning with `=`, `+`, `-` or `@` is a formula to Excel, and it
  * runs when the operator opens the file. The customer chose that username.
  */
-export function renderCsv(header: readonly string[], rows: ReadonlyArray<readonly string[]>): string {
-  const lines: string[] = [EXCEL_SEPARATOR_HINT];
+export function renderCsv(
+  header: readonly string[],
+  rows: ReadonlyArray<readonly string[]>,
+  // Only the standard user export can explicitly opt into a header-first file.
+  headerFirst?: { bom: boolean },
+): string {
+  const lines: string[] = headerFirst ? [] : [EXCEL_SEPARATOR_HINT];
   lines.push(header.map(quote).join(','));
   for (const row of rows) {
     lines.push(row.map(quote).join(','));
   }
-  return `${BOM}${lines.join('\r\n')}`;
+  return `${headerFirst?.bom === false ? '' : BOM}${lines.join('\r\n')}`;
 }
 
 function quote(value: string): string {

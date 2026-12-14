@@ -224,6 +224,9 @@ run('extensions registry on PostgreSQL', () => {
     assert.ok((await registry.list()).find(row => row.id === legacy.id && 'incompatible' in row && row.incompatible));
     const { id } = await install(make(key));
     const otherFix = await install(make(key + '-second'));
+    const csv = await install(runtimeArchive('csv-header', key + '-csv', {
+      ui: { hotfix: { target: 'users.csv', panelVersion: PANEL_VERSION, bom: false } },
+    }));
     const user = await db.user.create({ data: { username: 'test_' + randomUUID().slice(0, 8) } });
     const search = 'https://t.me/' + user.username!.toUpperCase() + '/';
     const count = async (isBlocked = false) => db.user.count({
@@ -236,11 +239,18 @@ run('extensions registry on PostgreSQL', () => {
       const active = results[0].status === 'fulfilled' ? id : otherFix.id;
       assert.equal(await count(), 1);
       assert.equal(await count(true), 0);
+      assert.equal(await registry.userCsvHeader(), undefined);
+      await activate(csv.id);
+      assert.deepEqual(await registry.userCsvHeader(), { bom: false });
+      assert.equal(await count(), 1);
+      const retargeted = runtimeArchive('search-fix', key + '-csv', { manifest: { version: '2.0.0' } });
+      await assert.rejects(install(retargeted), ConflictException);
       assert.equal(await registry.userSearch('https://t.me/'), null);
       assert.equal(await registry.userSearch('https://t.me/x/y'), null);
       assert.equal(await registry.userSearch('ordinary text'), null);
       assert.deepEqual(await registry.dashboard(), []);
       flags.REZEIS_EXTENSIONS_PREVIEW = false;
+      assert.equal(await registry.userCsvHeader(), undefined);
       assert.equal(await count(), 0);
       flags.REZEIS_EXTENSIONS_PREVIEW = true;
       const upgrade = runtimeArchive('search-fix', active === id ? key : key + '-second', {
@@ -255,12 +265,73 @@ run('extensions registry on PostgreSQL', () => {
       assert.equal(await count(), 1);
       await registry.command(owner, active, { requestId: randomUUID(), generation: 2, action: 'disable' });
       assert.equal(await count(), 0);
+      assert.deepEqual(await registry.userCsvHeader(), { bom: false });
+      await registry.command(owner, csv.id, { requestId: randomUUID(), generation: 2, action: 'disable' });
+      assert.equal(await registry.userCsvHeader(), undefined);
     } finally {
       flags.REZEIS_EXTENSIONS_PREVIEW = true;
-      await db.extensionInstallation.updateMany({ where: { id: { in: [id, otherFix.id, legacy.id] } },
+      await db.extensionInstallation.updateMany({ where: { id: { in: [id, otherFix.id, legacy.id, csv.id] } },
         data: { enabled: false, grants: [] } });
       await db.user.delete({ where: { id: user.id } });
     }
+  });
+
+  it('uses only declared settings and keeps alternative routes private and revision-bound', async () => {
+    status.state = 'live';
+    status.view = CabinetView.all();
+    const key = prefix + '-routes';
+    const bytes = runtimeArchive('station-modes', key);
+    const { id } = await registry.confirm(owner, bytes, await confirmation(bytes));
+    const { current } = await registry.detail(id);
+    const headers = {
+      'x-reiwa-client': 'surface=api; version=0.9.7.69; instance=reiwa',
+      'x-reiwa-capabilities': 'web.extension-cards,web.extension-flows',
+    };
+    const command = (generation: number, action: string, extra = {}) => registry.command(owner, id,
+      { generation, action, requestId: randomUUID(), ...extra });
+    const configure = (generation: number, values: object) => command(generation, 'configure',
+      { settings: { ...current.ui.defaults, values } });
+    const title = { ru: 'Маршрут', en: 'Route' };
+    await assert.rejects(configure(1, { goal: 9 }), ConflictException);
+    await assert.rejects(configure(1, { scenario: 'unknown' }), ConflictException);
+    await configure(1, { title, scenario: 'ice' });
+    await command(2, 'activate', { grants: current.manifest.permissions, sha256: current.sha256 });
+    const [card] = await registry.profile(headers);
+    assert.deepEqual(card.title, title);
+    assert.ok(!('values' in card) && !('fields' in card) && !('flow' in card));
+    const play = (path: number[]) => registry.flow(headers, { id, revision: 3, path });
+    const first = await play([]);
+    assert.ok(first && 'text' in first && first.text?.en.includes('sleds'));
+    assert.deepEqual(await play([0, 1]), { done: true, score: 2, total: 2, passed: true });
+    await command(3, 'disable');
+    assert.equal(await play([0]), null);
+    const replacement = runtimeArchive('signal-station', key, { manifest: { version: '2.0.0' } });
+    await assert.rejects(registry.inspect(owner, replacement), ConflictException);
+    await command(4, 'configure', { settings: current.ui.defaults });
+    await registry.confirm(owner, replacement, await confirmation(replacement));
+    assert.equal((await registry.detail(id)).currentVersion, '2.0.0');
+  });
+
+  it('projects declared goal and page settings without exposing the operator form', async () => {
+    status.state = 'live';
+    status.view = CabinetView.all();
+    const bytes = runtimeArchive('club-settings', prefix + '-meeting');
+    const { id } = await registry.confirm(owner, bytes, await confirmation(bytes));
+    const { current } = await registry.detail(id);
+    const values = { goal: 750, pageTitle: { ru: 'Зима', en: 'Winter' },
+      pageMessage: { ru: 'В пятницу', en: 'On Friday' }, pageCode: 'WINTER' };
+    await registry.command(owner, id, { action: 'configure', generation: 1, requestId: randomUUID(),
+      settings: { ...current.ui.defaults, values } });
+    await registry.command(owner, id, { action: 'activate', generation: 2, requestId: randomUUID(),
+      grants: current.manifest.permissions, sha256: current.sha256 });
+    const [card] = await registry.profile({
+      'x-reiwa-client': 'surface=api; version=0.9.7.69; instance=reiwa',
+      'x-reiwa-capabilities': 'web.extension-cards,web.extension-points',
+    });
+    assert.equal(card.pointsGoal?.target, 750);
+    assert.deepEqual(card.page, { ...current.ui.page, title: values.pageTitle, message: values.pageMessage, code: 'WINTER' });
+    assert.ok(!('values' in card) && !('fields' in card));
+    await registry.command(owner, id, { action: 'disable', generation: 3, requestId: randomUUID() });
   });
 
   it('replays a module on the panel, rejects impossible choices and invalidates old runs', async () => {

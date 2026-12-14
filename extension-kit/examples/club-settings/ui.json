@@ -1,0 +1,61 @@
+{
+  "component": "notice",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Следите за прогрессом и узнайте о встречах клуба.",
+      "en": "Track your progress and find out about club events."
+    }
+  },
+  "pointsGoal": {
+    "target": 500,
+    "below": {
+      "ru": "Проверьте доступные задания. Они помогут набрать баллы до цели.",
+      "en": "Check available quests to earn points toward your goal."
+    },
+    "reached": {
+      "ru": "Вы достигли цели клуба!",
+      "en": "You reached the club goal!"
+    }
+  },
+  "page": {
+    "label": {
+      "ru": "Встреча клуба",
+      "en": "Club meetup"
+    },
+    "title": {
+      "ru": "Осенняя встреча",
+      "en": "Autumn meetup"
+    },
+    "message": {
+      "ru": "Назовите общий код клуба на встрече.",
+      "en": "Give the shared club code at the meetup."
+    },
+    "code": "CLUB-DEMO"
+  },
+  "fields": {
+    "title": {
+      "ru": "Название клуба",
+      "en": "Club name"
+    },
+    "goal": {
+      "ru": "Цель в баллах",
+      "en": "Points target"
+    },
+    "pageTitle": {
+      "ru": "Название встречи",
+      "en": "Event title"
+    },
+    "pageMessage": {
+      "ru": "Описание встречи",
+      "en": "Event details"
+    },
+    "pageCode": {
+      "ru": "Общий код встречи",
+      "en": "Shared event code"
+    }
+  }
+}

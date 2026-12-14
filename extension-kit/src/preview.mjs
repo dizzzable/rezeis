@@ -24,6 +24,52 @@ function compare(a, b) {
   return 0;
 }
 
+// Count paths by the state they reach. Even a 12-step graph with four choices per
+// step costs only a small table of (step, answered, score) states.
+export function routeStats(flow, passPercent) {
+  const states = Array.from({ length: flow.length + 1 }, () => new Map());
+  const stride = flow.length + 1;
+  states[0].set(0, 1);
+  for (const [step, { choices }] of flow.entries()) {
+    for (const [key, count] of states[step]) {
+      for (const choice of choices) {
+        const target = states[choice.next];
+        const nextKey = key + stride + choice.score;
+        target.set(nextKey, (target.get(nextKey) ?? 0) + count);
+      }
+    }
+  }
+  let paths = 0;
+  let wins = 0;
+  for (const [key, count] of states[flow.length]) {
+    const score = key % stride;
+    const total = Math.floor(key / stride);
+    paths += count;
+    if (100 * score >= passPercent * total) wins += count;
+  }
+  return { paths, wins };
+}
+
+function effective(pkg, settings = pkg.settings ?? pkg.ui.defaults) {
+  checkSettings(settings);
+  const fields = pkg.ui.fields;
+  const values = settings.values;
+  const option = fields?.scenario?.options.find(entry => entry.id === values?.scenario);
+  if (!!pkg.ui.flow !== (settings.passPercent !== undefined) ||
+      (values && (!fields || Object.keys(values).some(key => !Object.hasOwn(fields, key)))) ||
+      (values?.scenario !== undefined && !option)) {
+    throw new ContractError('SETTINGS', 'settings/values',
+      'Проверьте поля и выбранный сценарий', 'Check the fields and selected route');
+  }
+  const ui = structuredClone(pkg.ui);
+  if (option) ui.flow = option.flow;
+  if (values?.pageTitle) ui.page.title = values.pageTitle;
+  if (values?.pageMessage) ui.page.message = values.pageMessage;
+  if (values?.pageCode) ui.page.code = values.pageCode;
+  if (values?.goal !== undefined) ui.pointsGoal.target = values.goal;
+  return { ui, settings, title: values?.title ?? pkg.manifest.name };
+}
+
 // One in-memory installation, not a substitute for the panel's persistent authorization.
 export class Preview {
   #current;
@@ -57,8 +103,8 @@ export class Preview {
   }
 
   configure(settings) {
-    checkSettings(settings);
-    if (this.#current.ui.hotfix || !!this.#current.ui.flow !== (settings.passPercent !== undefined)) {
+    effective(this.#current, settings);
+    if (this.#current.ui.hotfix) {
       throw new ContractError('SETTINGS', 'settings', 'Проверьте настройки пакета', 'Check settings for this package');
     }
     this.#current.settings = structuredClone(settings);
@@ -71,9 +117,10 @@ export class Preview {
     if (this.#enabled && installed.ui.hotfix) {
       throw new ContractError('DISABLE', 'revision', 'Сначала отключите исправление', 'Disable the fix first');
     }
-    if (candidate.manifest.type !== installed.manifest.type || candidate.manifest.id !== installed.manifest.id ||
+    if (candidate.ui.hotfix?.target !== installed.ui.hotfix?.target ||
+        candidate.manifest.type !== installed.manifest.type || candidate.manifest.id !== installed.manifest.id ||
         candidate.manifest.publisher !== installed.manifest.publisher) {
-      throw new ContractError('IDENTITY', 'manifest.json', 'Другой ID или автор', 'Different ID or publisher');
+      throw new ContractError('IDENTITY', 'manifest.json', 'Другой ID, автор, тип или цель', 'Different ID, publisher, type or target');
     }
     if (compare(candidate.manifest.version, installed.manifest.version) <= 0) {
       throw new ContractError('VERSION', 'manifest.json/version', 'Нужна более новая версия', 'Expected a newer version');
@@ -83,8 +130,9 @@ export class Preview {
       throw new ContractError('CONFLICT', 'manifest.json/version', 'Версия уже занята', 'Version already used');
     }
     this.#check(candidate, policy);
-    this.#versions.set(candidate.manifest.version, candidate.sha256);
     candidate.settings = installed.settings;
+    effective(candidate);
+    this.#versions.set(candidate.manifest.version, candidate.sha256);
     this.#previous = installed;
     this.#current = candidate;
   }
@@ -95,15 +143,20 @@ export class Preview {
       throw new ContractError('DISABLE', 'revision', 'Сначала отключите исправление', 'Disable the fix first');
     }
     this.#check(this.#previous, policy);
+    this.#previous.settings = this.#current.settings;
+    effective(this.#previous);
     this.#current = this.#previous;
     this.#previous = undefined;
   }
 
   simulate(input, policy) {
     if (!this.#enabled) return null;
-    const { ui, settings = ui.defaults } = this.#current;
+    const { ui, settings } = effective(this.#current);
     if (ui.hotfix && policy?.panelVersion !== ui.hotfix.panelVersion) return null;
     this.#check(this.#current, policy);
+    if (ui.hotfix?.target === 'users.csv') {
+      return { bom: ui.hotfix.bom, firstLine: 'username,email' };
+    }
     if (ui.hotfix && typeof input === 'string') {
       for (const rule of ui.hotfix.rules) {
         const text = input.trim();
@@ -135,7 +188,7 @@ export class Preview {
   cards(locale, policy) {
     if (!this.#enabled) return [];
     this.#check(this.#current, policy);
-    const { ui, manifest, settings = ui.defaults } = this.#current;
+    const { ui, settings, title } = effective(this.#current);
     if (!['ru', 'en'].includes(locale)) throw new ContractError('LOCALE', 'locale', 'Нужен ru или en', 'Expected ru or en');
     const page = ui.page && {
       label: ui.page.label[locale], title: ui.page.title[locale], message: ui.page.message[locale],
@@ -157,7 +210,7 @@ export class Preview {
         ],
       } }),
       ...(page && { page }),
-      slot, component: ui.component, title: manifest.name[locale],
+      slot, component: ui.component, title: title[locale],
       tone: settings.tone, message: settings.message[locale],
       ...(ui.blocks && { blocks: ui.blocks.map(block => renderBlock(block, locale)) }),
     }));
@@ -170,11 +223,22 @@ export function preview(bytes) {
   const policy = { supported: slots, grants: manifest.permissions, panelVersion: ui.hotfix?.panelVersion };
   demo.enable(policy);
   if (ui.hotfix) {
+    if (ui.hotfix.target === 'users.csv') {
+      return { target: ui.hotfix.target, panelVersion: policy.panelVersion,
+        example: demo.simulate(null, policy), ...ui.defaults.message };
+    }
     const examples = ui.hotfix.rules.map(rule => {
       const input = rule.prefix + 'Example' + (rule.stripTrailingSlash ? '/' : '');
       return { input, result: demo.simulate(input, policy) };
     });
     return { target: ui.hotfix.target, panelVersion: policy.panelVersion, examples, ...ui.defaults.message };
   }
-  return { ru: demo.cards('ru', policy), en: demo.cards('en', policy) };
+  const routes = ui.flow && [
+    { id: null, ...routeStats(ui.flow, ui.defaults.passPercent) },
+    ...(ui.fields?.scenario?.options ?? []).map(({ id, flow }) => ({ id, ...routeStats(flow, ui.defaults.passPercent) })),
+  ];
+  return {
+    ...(ui.fields && { fields: ui.fields }), ...(routes && { routes }),
+    ru: demo.cards('ru', policy), en: demo.cards('en', policy),
+  };
 }

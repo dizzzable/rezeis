@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { unzipSync, zipSync } from 'fflate';
 import { build, inspect, maxPackage } from '../src/contract.mjs';
-import { Preview } from '../src/preview.mjs';
+import { Preview, routeStats } from '../src/preview.mjs';
 
 const example = fileURLToPath(new URL('../examples/service-status/', import.meta.url));
 const original = build(example);
@@ -278,4 +278,72 @@ test('built-in profile actions use fixed labels, exact grants and no package-sup
   for (const bad of [[], ['plans', 'plans'], ['buy'], ['/plans'], [{ id: 'plans', label: 'custom' }]]) {
     assert.throws(() => attempt(bad));
   }
+});
+
+test('CSV headers and search have distinct targets and exact grants', () => {
+  const { dir, policy, demo, change } = runtimeExample('csv-header');
+  assert.throws(() => demo.enable({ ...policy, grants: ['fix.users.search'] }), issue('DENIED'));
+  demo.enable(policy);
+  assert.deepEqual(demo.simulate(null, policy), { bom: false, firstLine: 'username,email' });
+  assert.equal(demo.simulate(null, { ...policy, panelVersion: '0.0.0.1' }), null);
+  assert.throws(() => change(m => { m.permissions = ['fix.users.search']; }), issue('GRANTS'));
+  assert.throws(() => change((_, u) => { u.fields = { title: u.defaults.message }; }));
+  assert.equal(command('preview', dir).simulation.example.bom, false);
+});
+
+test('scenario choices, validator and simulator agree, and updates cannot drop an override', () => {
+  const { dir, policy, change, demo, ui } = runtimeExample('station-modes');
+  const title = { ru: 'Квест', en: 'Mission' };
+  const draft = { ...ui.defaults, values: { scenario: 'ice', title } };
+  demo.configure(draft);
+  demo.enable(policy);
+  assert.match(demo.simulate([], policy).text.en, /sleds/);
+  assert.deepEqual(demo.simulate([0, 1], policy), { done: true, score: 2, total: 2, passed: true });
+  assert.equal(demo.cards('en', policy)[0].title, title.en);
+  assert.throws(() => demo.configure({ ...ui.defaults, values: { scenario: 'unknown' } }), issue('SETTINGS'));
+  assert.throws(() => change((_, u) => { u.fields.scenario.options.push(u.fields.scenario.options[0]); }), issue('DUPLICATE'));
+  assert.throws(() => change((_, u) => { u.fields.scenario.options[0].flow[1].choices[0].next = 1; }), issue('FLOW'));
+  const next = change((m, u) => { m.version = '1.0.1'; delete u.fields; });
+  demo.disable();
+  assert.throws(() => demo.update(next, policy), issue('SETTINGS'));
+  demo.configure(ui.defaults);
+  demo.update(next, policy);
+  demo.rollback(policy);
+  demo.enable(policy);
+  assert.match(demo.simulate([], policy).text.en, /beacon/);
+  assert.equal(command('simulate', dir, '0,1', 'ice').simulation.score, 2);
+  assert.equal(command('simulate', dir, 'start', 'other').error.code, 'SETTINGS');
+});
+
+test('only declared page and goal overrides are published', () => {
+  const { policy, change, demo, ui } = runtimeExample('club-settings');
+  const pageTitle = { ru: 'Новый сезон', en: 'New season' };
+  demo.configure({ ...ui.defaults, values: { pageTitle, goal: 850, pageCode: 'WINTER' } });
+  demo.enable(policy);
+  const [card] = demo.cards('en', policy);
+  assert.equal(card.pointsGoal.target, 850);
+  assert.equal(card.page.title, pageTitle.en);
+  assert.equal(card.page.code, 'WINTER');
+  assert.equal(card.values, undefined);
+  assert.throws(() => change((_, u) => { delete u.page.code; }), issue('BINDING'));
+  assert.throws(() => change((_, u) => { u.defaults.values = { goal: 15 }; }), issue('BINDING'));
+  for (const values of [{ goal: 0 }, { goal: 1.5 }, { pageCode: 'not valid' }, { title: { en: '' } }, { scenario: 'ice' }]) {
+    assert.throws(() => demo.configure({ ...ui.defaults, values }));
+  }
+});
+
+test('starts a new project from a named template and counts all distinct winning paths', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'rzx-routes-'));
+  const dir = join(tmp.path, 'new');
+  assert.equal(command('create', dir, 'unknown').error.code, 'TEMPLATE');
+  assert.equal(command('create', dir, 'station-modes').template, 'station-modes');
+  const result = command('preview', dir);
+  assert.deepEqual(result.simulation.routes, [
+    { id: null, paths: 8, wins: 1 }, { id: 'ice', paths: 4, wins: 1 },
+  ]);
+  assert.equal(command('create', dir, 'csv-header').error.code, 'EXISTS');
+  const flow = Array.from({ length: 12 }, (_, i) => ({
+    choices: [0, 0, 0, 1].map(score => ({ score, next: i + 1 })),
+  }));
+  assert.deepEqual(routeStats(flow, 100), { paths: 4 ** 12, wins: 1 });
 });

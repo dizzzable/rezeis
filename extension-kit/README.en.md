@@ -6,6 +6,62 @@ An isolated authoring prototype for `.rzx` packages. Build a notice, inspect the
 two localized views and simulate updates. **Released panels do not have an
 installer yet.** No changes are sent to Rezeis or Reiwa. The CLI is not on npm.
 
+## Start from a template
+
+After `npm ci --ignore-scripts`, use the name of any bundled example directory.
+For a game with two routes, run
+
+```sh
+node src/cli.mjs create my-plugin station-modes
+```
+
+Change the ID, name and publisher in `my-plugin/manifest.json`. Edit the copy
+and routes in `my-plugin/ui.json`, then run
+
+```sh
+node src/cli.mjs validate my-plugin
+node src/cli.mjs preview my-plugin
+node src/cli.mjs simulate my-plugin 0,1 ice
+node src/cli.mjs build my-plugin
+```
+
+The default template is `service-status`. The CLI refuses existing directories.
+The Developers tab in the panel offers starter commands and a copyable AI brief.
+
+### Operator form
+
+Declare one or more controls in `ui.fields` with Russian and English labels
+up to 64 characters each. Rezeis stores the typed overrides. These controls
+require no additional grants. Omit fields for hotfixes and never add `values`
+to `ui.defaults`.
+
+| Field | Editable value | Default source |
+|---|---|---|
+| `title` | Notice or tab title, 64 characters per language | `manifest.name` |
+| `pageTitle` | Page title, 64 characters per language | `page.title` |
+| `pageMessage` | Page body, 400 characters per language | `page.message` |
+| `pageCode` | Public code, 1–48 characters | `page.code` |
+| `goal` | Integer target from 1 to 1,000,000 points | `pointsGoal.target` |
+| `scenario` | Selected game route | `flow` |
+
+Each binding requires the corresponding content. [Club settings](examples/club-settings/ui.json)
+demonstrates all notice fields. Never include a private code. Changing the goal
+does not rewrite any explanatory copy.
+
+In [station-modes](examples/station-modes/ui.json), `fields.scenario` supplies
+a `label`, the main route name `base` and 1–4 additional `options`.
+Each option needs a stable unique `id`, a `label` and its own `flow`.
+All routes together must fit within the 8 KiB UI file limit.
+The `routes` output of `preview` counts all paths and winning paths at the
+default pass mark. Zero wins means the game cannot be won.
+Pass the option ID after the path to `simulate` or omit it for the main route.
+
+Disable the package before editing. Review the content, play a test game if
+applicable, save the draft and re-enable it. Updates and rollbacks retain
+settings. If a revision removes a selected route or field, use Restore package
+values and save the draft first. This resets only the custom fields. Tone,
+main message and pass mark remain unchanged.
+
 ## Two package types with behavior
 
 Use a local build with the installer, `REZEIS_EXTENSIONS_PREVIEW` enabled and a DEV account.
@@ -17,7 +73,7 @@ The offline simulator assumes the requested permissions and panel version. It ca
 
 [search-fix](examples/search-fix/) parses Telegram links in user search and CSV exports.
 Use `type: "hotfix"`, `component: "hotfix"`, `slots: []`, the sole grant `fix.users.search`
-and an exact four-part `hotfix.panelVersion`. The only target is `users.search`.
+and an exact four-part `hotfix.panelVersion`. This example targets `users.search`.
 The first matching rule wins. Use 1–8 unique literal prefixes. Removing a prefix and optionally
 one trailing slash must leave 1–128 ASCII letters, digits, hyphens or underscores.
 The result is an exact lookup by `username`, `referralCode` or `id`.
@@ -29,7 +85,15 @@ node src/cli.mjs simulate examples/search-fix https://t.me/Example/
 node src/cli.mjs build examples/search-fix
 ```
 
-Only one fix can apply to this target on the current version. Disable it before updating or rolling
+[csv-header](examples/csv-header/) handles consumers that expect column names
+on line one of the user CSV. Target `users.csv`, request only `fix.users.csv` and
+specify a boolean `bom` instead of rules. This omits the Excel `sep=,` hint.
+Setting `bom: false` also removes the UTF-8 byte order mark. The delimiter,
+cell encoding, columns and separate registration export remain unchanged.
+Run `node src/cli.mjs preview examples/csv-header` to check the output format.
+
+Both fixes can run together. Use a distinct ID for each target. Only one fix
+per target can apply on the current version. Disable it before updating or rolling
 back the package. A panel upgrade bypasses the rule. Downgrading the panel to the matching version
 can reactivate it. Disable the package once the panel ships a fix. Application files remain intact.
 

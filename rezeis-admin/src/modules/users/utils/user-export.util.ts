@@ -354,9 +354,11 @@ export function projectCell(column: UserExportColumn, row: UserExportRow): strin
 export function renderUserExportCsv(
   columns: readonly UserExportColumn[],
   rows: readonly UserExportRow[],
+  headerFirst?: { bom: boolean },
 ): string {
   return renderCsv(
     columns.map((column) => column.id),
     rows.map((row) => columns.map((column) => projectCell(column, row))),
+    headerFirst,
   );
 }

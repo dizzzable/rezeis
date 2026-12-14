@@ -5,6 +5,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { extensionsApi, type Action, type Detail } from './extensions-api'
+import { validValues } from './extension-values'
+import { PackageFields } from './package-fields'
 import { Messages, Permissions } from './extension-review'
 import { errorLabel, useLabels, useWrite } from './use-extensions'
 
@@ -18,11 +20,13 @@ export function ExtensionSettings({ row, back, upload, reload }: {
   const save = useWrite(() => { if (action === 'uninstall') back() })
   const { current: pkg, enabled, removed, effectiveSettings } = row
   const fix = pkg.ui.hotfix
+  const csv = fix?.target === 'users.csv'
   const incompatible = !!fix && fix.panelVersion !== pkg.panelVersion
   const publicNotice = enabled && (!!fix || pkg.ui.slots.includes('cabinet.profile'))
-  const dirty = draft.passPercent !== effectiveSettings.passPercent || draft.tone !== effectiveSettings.tone || draft.message.ru !== effectiveSettings.message.ru ||
+  const dirty = JSON.stringify(draft.values) !== JSON.stringify(effectiveSettings.values) ||
+    draft.passPercent !== effectiveSettings.passPercent || draft.tone !== effectiveSettings.tone || draft.message.ru !== effectiveSettings.message.ru ||
     draft.message.en !== effectiveSettings.message.en
-  const valid = (!pkg.ui.flow || (!!draft.passPercent && draft.passPercent >= 1 && draft.passPercent <= 100 && Number.isInteger(draft.passPercent))) &&
+  const valid = validValues(draft.values) && (!pkg.ui.flow || (!!draft.passPercent && draft.passPercent >= 1 && draft.passPercent <= 100 && Number.isInteger(draft.passPercent))) &&
     Object.values(draft.message).every(s => s.trim() && Array.from(s).length <= 400)
   const busy = save.isPending
   const failure = save.error && (
@@ -63,6 +67,7 @@ export function ExtensionSettings({ row, back, upload, reload }: {
           <TabsContent value="settings" className="mt-5 space-y-4">
             <div className="grid min-w-0 gap-4 xl:grid-cols-[1.25fr_1fr]">
               {fix ? <Permissions pkg={pkg} /> : <fieldset disabled={enabled || busy} className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-5">
+                <PackageFields pkg={pkg} draft={draft} change={setDraft} />
                 {pkg.ui.flow && <label className="grid gap-2 text-sm">
                   {text('passPercent')}
                   <input type="number" min={1} max={100} step={1} className="rounded-md border bg-background p-2"
@@ -125,14 +130,14 @@ export function ExtensionSettings({ row, back, upload, reload }: {
         <DialogContent className="max-h-[92dvh] w-[95vw] grid-cols-[minmax(0,1fr)] overflow-y-auto rounded-xl">
           <DialogHeader>
             <DialogTitle>{text(action)} · {action === 'rollback' ? row.previousVersion : row.currentVersion}</DialogTitle>
-            <DialogDescription>{text(action === 'activate' && fix ? 'fixScope' : action === 'activate' && pkg.ui.slots.includes('cabinet.profile') ? 'publishHint' : `${action}Hint`)}</DialogDescription>
+            <DialogDescription>{text(action === 'activate' && fix ? (csv ? 'csvScope' : 'fixScope') : action === 'activate' && pkg.ui.slots.includes('cabinet.profile') ? 'publishHint' : `${action}Hint`)}</DialogDescription>
           </DialogHeader>
           {action === 'activate' && <><Permissions pkg={pkg} /><Messages pkg={pkg} settings={effectiveSettings} /></>}
           {action === 'activate' && (pkg.ui.pointsGoal || fix) && (
             <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
               <input type="checkbox" className="mt-1" checked={consent} disabled={busy}
                 onChange={event => setConsent(event.target.checked)} />
-              {text(fix ? 'allowFix' : 'allowPoints')}
+              {text(fix ? (csv ? 'allowCsv' : 'allowFix') : 'allowPoints')}
             </label>
           )}
           {failure}

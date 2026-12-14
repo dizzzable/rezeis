@@ -25,7 +25,7 @@ it('rejects ambiguous targets, executable fields, mixed package types and invali
   const id = 'org.example.runtime';
   const { hotfix } = inspectPackage(runtimeArchive('search-fix', id)).ui;
   const { flow } = inspectPackage(runtimeArchive('signal-station', id)).ui;
-  assert.ok(hotfix && flow);
+  assert.ok(hotfix?.target === 'users.search' && flow);
   for (const change of [{ panelVersion: '*' }, { target: 'other' }, { script: 'custom' }, { rules: [] },
     { rules: [hotfix.rules[0], hotfix.rules[0]] }, { rules: [{ ...hotfix.rules[0], prefix: '' }] }]) {
     assert.throws(() => inspectPackage(runtimeArchive('search-fix', id, { ui: { hotfix: { ...hotfix, ...change } } })));
@@ -167,4 +167,20 @@ describe('extension preview HTTP contract', () => {
     assert.deepEqual(body.issues, [{ path: 'manifest.json/permissions', message: 'GRANTS' }]);
     assert.ok(!JSON.stringify(body).includes('org.example'));
   });
+});
+
+it('validates field bindings, alternative graphs and the exact grant for each fix', () => {
+  const id = 'org.example.fields';
+  const label = { ru: 'Тест', en: 'Test' };
+  const csv = inspectPackage(runtimeArchive('csv-header', id));
+  assert.equal(csv.ui.hotfix?.target, 'users.csv');
+  assert.throws(() => inspectPackage(runtimeArchive('csv-header', id, { manifest: { permissions: ['fix.users.search'] } })));
+  assert.throws(() => inspectPackage(runtimeArchive('csv-header', id, { ui: { fields: { title: label } } })));
+  const pkg = inspectPackage(runtimeArchive('station-modes', id));
+  const scenario = pkg.ui.fields!.scenario!;
+  for (const fields of [{ pageCode: label }, { goal: label }, { arbitrary: label }, {},
+    { scenario: { ...scenario, options: [...scenario.options, ...scenario.options] } },
+    { scenario: { ...scenario, options: [{ id: 'broken', label, flow: [] }] } }]) {
+    assert.throws(() => inspectPackage(runtimeArchive('station-modes', id, { ui: { fields } })));
+  }
 });

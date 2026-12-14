@@ -1,8 +1,9 @@
 import { useMutation } from '@tanstack/react-query'
-import { ArrowRight, CircleCheck, Coins, Gamepad2, LayoutDashboard, Search, Smartphone, TriangleAlert, Upload } from 'lucide-react'
+import { ArrowRight, CircleCheck, Coins, FileSpreadsheet, Gamepad2, LayoutDashboard, Search, Smartphone, TriangleAlert, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { extensionsApi, type Detail, type Review, type Settings } from './extensions-api'
+import { TestFlow, TestSearch } from './extension-test'
 import { NoticeCard } from './notice-card'
 import { errorLabel, useLabels, useWrite } from './use-extensions'
 
@@ -11,6 +12,7 @@ const permissionLabels = {
   'ui.cabinet.profile': 'profile',
   'display.self.points': 'personalPoints',
   'fix.users.search': 'fixSearch',
+  'fix.users.csv': 'fixCsv',
   'run.cabinet.flow': 'module',
   'open.quests': 'quests',
   'open.plans': 'plans',
@@ -20,31 +22,44 @@ const permissionLabels = {
 export function Messages({ pkg, settings, previous }: {
   pkg: Detail['current']; settings: Settings; previous?: Review['previousAudience']
 }) {
-  const { text, translated } = useLabels()
-  const { hotfix, flow } = pkg.ui
+  const { text, translated, locale } = useLabels()
+  const { hotfix, fields } = pkg.ui
+  const values = previous ? undefined : settings.values
+  const selected = fields?.scenario?.options.find(option => option.id === values?.scenario)
+  const flow = selected?.flow ?? pkg.ui.flow
+  const title = previous?.title ?? values?.title ?? pkg.manifest.name
   if (hotfix) return (
     <section className="space-y-3 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
-      <h3 className="font-semibold">{text('hotfix')} · {text('fixSearch')}</h3>
+      <h3 className="font-semibold">{text('hotfix')} · {text(hotfix.target === 'users.csv' ? 'fixCsv' : 'fixSearch')}</h3>
       <p>{text('requiredPanel')} <b>{hotfix.panelVersion}</b> · {text('runningPanel')} <b>{pkg.panelVersion}</b></p>
       {hotfix.panelVersion !== pkg.panelVersion && <p role="alert">{text('incompatible')}</p>}
       <p lang="ru">{settings.message.ru}</p>
       <p lang="en">{settings.message.en}</p>
-      <p className="text-xs text-muted-foreground">{text('fixRules')}</p>
-      {hotfix.rules.map(rule => (
-        <div key={rule.prefix} className="rounded-md bg-muted p-2">
-          <code dir="ltr">{rule.prefix}Example{rule.stripTrailingSlash ? '/' : ''}</code>
-          <span> → {text(rule.field)} </span><code>Example</code>
-          {rule.stripTrailingSlash && <p className="text-xs">{text('optionalSlash')}</p>}
-        </div>
-      ))}
+      {hotfix.target === 'users.csv' ? <div className="space-y-2 rounded-md bg-muted p-3">
+        <p>{text(hotfix.bom ? 'withBom' : 'noBom')}</p>
+        <code className="block" dir="ltr">username,email</code>
+      </div> : <>
+        <p className="text-xs text-muted-foreground">{text('fixRules')}</p>
+        {hotfix.rules.map(rule => (
+          <div key={rule.prefix} className="rounded-md bg-muted p-2">
+            <code dir="ltr">{rule.prefix}Example{rule.stripTrailingSlash ? '/' : ''}</code>
+            <span> → {text(rule.field)} </span><code>Example</code>
+            {rule.stripTrailingSlash && <p className="text-xs">{text('optionalSlash')}</p>}
+          </div>
+        ))}
+        <TestSearch rules={hotfix.rules} />
+      </>}
     </section>
   )
   if (flow) return (
     <section className="space-y-3 text-sm [overflow-wrap:anywhere]">
       <h3 className="font-medium">{text('module')} · {text('passMark')} {settings.passPercent}%</h3>
+      {fields?.scenario && <p><bdi>{fields.scenario.label[locale]}</bdi> · <bdi>{(selected?.label ?? fields.scenario.base)[locale]}</bdi></p>}
+      <TestFlow key={values?.scenario ?? ''} flow={flow} threshold={settings.passPercent ?? 100} />
       {(['ru', 'en'] as const).map(language => (
         <details key={language} className="rounded-lg border p-3">
           <summary className="cursor-pointer font-medium">{text(language)} · {text('steps')} {flow.length}</summary>
+          <p className="pt-2 font-medium" lang={language}>{title[language]}</p>
           <p className="py-2" lang={language}>{settings.message[language]}</p>
           {flow.map((step, index) => (
             <div key={index} className="space-y-1 border-t py-2">
@@ -59,9 +74,15 @@ export function Messages({ pkg, settings, previous }: {
     </section>
   )
   const content = previous ?? pkg.ui
-  const { blocks, page } = content
+  const { blocks } = content
+  const page = content.page && {
+    ...content.page,
+    title: values?.pageTitle ?? content.page.title,
+    message: values?.pageMessage ?? content.page.message,
+    code: values?.pageCode ?? content.page.code,
+  }
   const actions = previous ? undefined : pkg.ui.actions
-  const goal = previous ? undefined : pkg.ui.pointsGoal
+  const goal = previous || !pkg.ui.pointsGoal ? undefined : { ...pkg.ui.pointsGoal, target: values?.goal ?? pkg.ui.pointsGoal.target }
   return (
     <div className="grid min-w-0 gap-3">
       {(blocks || page || goal || actions) && (
@@ -70,7 +91,7 @@ export function Messages({ pkg, settings, previous }: {
       {(['ru', 'en'] as const).map(language => (
         <div key={language} className="min-w-0 space-y-1">
           <p className="text-xs text-muted-foreground">{text(language)}</p>
-          <NoticeCard {...settings} title={previous?.title ?? pkg.manifest.name} language={language}
+          <NoticeCard {...settings} title={title} language={language}
             blocks={blocks} page={page} />
           {goal && <div className="rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
             <p className="font-medium">{text('target')} · {goal.target}</p>
@@ -105,6 +126,7 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
       <h3 className="font-semibold">{text('permissions')}</h3>
       {pkg.manifest.permissions.map(grant => {
         const Icon = grant.startsWith('open.') ? ArrowRight : grant === 'display.self.points' ? Coins
+          : grant === 'fix.users.csv' ? FileSpreadsheet
           : grant === 'fix.users.search' ? Search : grant === 'run.cabinet.flow' ? Gamepad2
           : grant === 'ui.admin.dashboard' ? LayoutDashboard : Smartphone
         return (
@@ -115,7 +137,7 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
         )
       })}
       {pkg.ui.actions && <p className="text-xs text-muted-foreground">{text('actionScope')}</p>}
-      <p className="text-xs text-muted-foreground">{text(pkg.ui.hotfix ? 'fixScope' : pkg.ui.flow ? 'flowScope' : pkg.ui.pointsGoal ? 'pointsScope' : 'restricted')}</p>
+      <p className="text-xs text-muted-foreground">{text(pkg.ui.hotfix ? (pkg.ui.hotfix.target === 'users.csv' ? 'csvScope' : 'fixScope') : pkg.ui.flow ? 'flowScope' : pkg.ui.pointsGoal ? 'pointsScope' : 'restricted')}</p>
     </section>
   )
 }

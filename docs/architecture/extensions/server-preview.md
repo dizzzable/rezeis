@@ -215,6 +215,42 @@ the zero-based choices. A valid response contains one question and labels or the
 final score, total and verdict. Invalid paths and stale revisions return no step.
 Progress is temporary, with no history, prizes or writes to user accounts.
 
+## Поля формы и две независимые функции / Fields and independent fixes
+
+Выберите пример на вкладке «Разработчикам». В [station-modes](../../../extension-kit/examples/station-modes/)
+заданы два маршрута. Отключите пакет, выберите «Ледовая переправа», задайте название
+вкладки и нажмите «Пробная игра». Проверьте ответы «6 саней» и «3 часа». После
+сохранения и повторной активации откройте профиль. В кабинет передаётся только
+выбранное название и текущий вопрос. Проверку каждого ответа выполняет панель.
+[club-settings](../../../extension-kit/examples/club-settings/) позволяет менять цель,
+название клуба, заголовок, текст и общий код встречи. Полный список полей
+есть в [описании SDK](../../../extension-kit/README.md).
+
+Значения полей задаются через `configure.settings.values`. Сохранённое значение
+должно соответствовать полю из `ui.fields`. Перед удалением поля или выбранного
+маршрута сбросьте значения в настройках и сохраните черновик. Несовместимое
+обновление и откат отклоняются с `EXTENSION_SETTINGS`.
+
+Пакет [csv-header](../../../extension-kit/examples/csv-header/) с правом `fix.users.csv`
+может работать вместе с `fix.users.search`. В обычном экспорте пользователей первой
+строкой станут названия колонок. Параметр `bom` определяет, оставить ли метку UTF-8.
+Для каждой функции нужно отдельное подтверждение. Отдельная регистрационная
+выгрузка сохраняет штатный формат. В журнале экспорта записывается `headerFirst`.
+
+**English.** Use the Developers tab to choose a template. Disable station-modes,
+select Ice crossing, try the two answers (6 sleds and 3 hours), save and enable.
+Only the effective title and current step reach the cabinet. The panel replays
+the selected scenario. Club settings override the title, target, page and public code.
+Submit only declared controls via `configure.settings.values`. Reset the custom values
+and save before removing a referenced field or route. An incompatible update or
+rollback returns `EXTENSION_SETTINGS`.
+
+Search and CSV fixes have independent grants, consent and conflict checks. A fix
+keeps its target across revisions. Header-first CSV omits the Excel separator hint
+and optionally the UTF-8 BOM. Column selection, quoting, filtering and the separate
+registration export stay unchanged. Applied overrides are recorded as `headerFirst`
+in the export audit entry.
+
 ## Ограничения / Limitations
 
 - Пилот: 50 ID, включая сохранённые, до четырёх активных карточек на размещение.

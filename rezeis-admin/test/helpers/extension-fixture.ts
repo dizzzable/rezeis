@@ -25,7 +25,7 @@ export function noticeArchive(
 }
 
 export function runtimeArchive(
-  exampleName: 'search-fix' | 'signal-station',
+  exampleName: 'search-fix' | 'csv-header' | 'station-modes' | 'club-settings' | 'signal-station',
   id: string,
   change: { manifest?: object; ui?: object } = {},
 ): Buffer {

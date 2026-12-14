@@ -1,6 +1,6 @@
 ---
 name: rezeis-extension-development
-description: Create and check bilingual notices, game modules and search fixes for Rezeis Extensions preview. Создание и проверка карточек, игр и исправлений поиска Rezeis на двух языках.
+description: Create and check bilingual notices, game modules and version-specific fixes for Rezeis Extensions preview. Создание и проверка карточек, игр и временных исправлений Rezeis на двух языках.
 ---
 
 ## Контракт / Contract
@@ -10,11 +10,14 @@ is sufficient; do not request access to panel sources, production data or tokens
 Читайте `README.md` или `README.en.md`, `schemas/*.schema.json` и пример
 `examples/service-status`. Поля и места показа вне схем не поддерживаются.
 
-For a game copy both JSON files from examples/signal-station instead of creating a notice.
+Start a project with `node src/cli.mjs create <folder> <example>`.
+Use station-modes for game routes and club-settings for operator fields.
+For each game check the paths and wins in preview and simulate every route.
+Use csv-header for a header-first user CSV and request only fix.users.csv.
 For a temporary users.search fix use examples/search-fix and confirm the exact panel version.
 Test both matching and unmatched inputs with the simulate command. Use the README for grants.
 Для игры или временного исправления начните с соответствующего примера и проверьте
-обе ветви. Доступны только описанные правила поиска и сценарии без наград.
+обе ветви. Исправления поиска и формата CSV требуют разных ID и разрешений.
 
 1. Identify the intended audience. Ask for missing factual content; never invent
    maintenance times, payment promises or working service integrations.
