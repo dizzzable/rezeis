@@ -14,6 +14,7 @@
  * two. Rendering them as checkboxes is how a filter ends up silently excluding
  * everybody it was never asked about.
  */
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Filter, X } from 'lucide-react'
 
@@ -50,10 +51,11 @@ export function UsersFilterPanel({ filters, onChange }: UsersFilterPanelProps) {
   const active = countActiveFilters(filters)
   // Plans are only needed once the panel is open, and the list can be long on a
   // mature install — no reason to fetch it for everybody who opens Users.
-  const plansQuery = usePlans()
+  const [open, setOpen] = useState(false)
+  const plansQuery = usePlans(undefined, { enabled: open })
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="outline" size="icon" aria-label={t('usersPage.filters.open')}>
           <Filter className="h-4 w-4" />

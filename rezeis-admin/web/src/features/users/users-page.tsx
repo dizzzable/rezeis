@@ -115,27 +115,19 @@ interface UserListItem {
    * thing from one, and the operator picking which row to open first should
    * see that without clicking into every marked account.
    */
-  openReviewFlags: number
+  openReviewFlags?: number
   lastSeenAt: string | null
+  presence?: UserPresence
 }
 
 interface UserListResponse {
-  items: ReadonlyArray<{
-    id: string
-    telegramId: string | null
-    username: string | null
-    email: string | null
-    name: string
-    login: string | null
-    role: string
-    language: string
-    isBlocked: boolean
-    openReviewFlags: number
-    createdAt: string
-    lastSeenAt: string | null
-    presence?: UserPresence
-  }>
+  items: readonly UserListItem[]
   total: number
+}
+
+function listErrorStatus(error: unknown): number | undefined {
+  const err = error as { response?: { status?: number }; status?: number } | null
+  return err?.response?.status ?? err?.status
 }
 
 export default function UsersPage() {
@@ -271,12 +263,14 @@ interface UserListRowProps {
 
 const UserListRow = memo(function UserListRow({ user, isSelected, onSelect }: UserListRowProps) {
   const { t } = useTranslation()
+  const flags = user.openReviewFlags ?? 0
   return (
     <button
       type="button"
       onClick={() => onSelect(user.id)}
       className={cn(
         'flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left transition-colors',
+        '[content-visibility:auto] [contain-intrinsic-block-size:auto_2.25rem]',
         isSelected ? 'bg-primary/10 text-primary' : 'hover:bg-muted',
       )}
     >
@@ -286,19 +280,19 @@ const UserListRow = memo(function UserListRow({ user, isSelected, onSelect }: Us
           {user.role !== 'USER' && (
             <span className="shrink-0 text-[10px] text-muted-foreground">{user.role}</span>
           )}
-          {user.openReviewFlags > 0 && (
+          {flags > 0 && (
             // Amber and an outline icon, deliberately unlike the solid red dot
             // that means BLOCKED. This mark is a question for an operator, not
             // a verdict on the account, and two markers that look alike would
             // turn "somebody should look at this" into "this person is banned".
             <span
               className="shrink-0 inline-flex items-center gap-0.5 text-amber-500"
-              title={t('usersPage.reviewFlagged', { count: user.openReviewFlags })}
-              aria-label={t('usersPage.reviewFlagged', { count: user.openReviewFlags })}
+              title={t('usersPage.reviewFlagged', { count: flags })}
+              aria-label={t('usersPage.reviewFlagged', { count: flags })}
             >
               <Flag className="h-3 w-3" aria-hidden="true" />
-              {user.openReviewFlags > 1 && (
-                <span className="text-[10px] tabular-nums">{user.openReviewFlags}</span>
+              {flags > 1 && (
+                <span className="text-[10px] tabular-nums">{flags}</span>
               )}
             </span>
           )}
@@ -311,6 +305,22 @@ const UserListRow = memo(function UserListRow({ user, isSelected, onSelect }: Us
       </div>
     </button>
   )
+})
+
+// Keep previous pages out of React's reconciliation work as the operator types
+// or scrolls. A page's item references come straight from the query cache.
+const UserListRows = memo(function UserListRows({
+  items,
+  selectedId,
+  onSelect,
+}: {
+  items: readonly UserListItem[]
+  selectedId: string | null
+  onSelect: (id: string) => void
+}) {
+  return items.map((user) => (
+    <UserListRow key={user.id} user={user} isSelected={user.id === selectedId} onSelect={onSelect} />
+  ))
 })
 
 function UsersListTab() {
@@ -326,9 +336,11 @@ function UsersListTab() {
   const [filters, setFilters] = useState<UserFilters>(() =>
     filtersFromParams(new URLSearchParams(window.location.search)),
   )
+  const [accessDenied, setAccessDenied] = useState(false)
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null)
   const [showCreateUser, setShowCreateUser] = useState(false)
 
+  const queryClient = useQueryClient()
   const LIST_LIMIT = 100
 
   // Memoised so the query key is stable across renders that did not change a
@@ -342,6 +354,9 @@ function UsersListTab() {
     isLoading,
     isFetching,
     isError,
+    error,
+    refetch,
+    isFetchNextPageError,
     hasNextPage,
     fetchNextPage,
     isFetchingNextPage,
@@ -349,6 +364,7 @@ function UsersListTab() {
     // The filter object is part of the key, so changing a filter refetches
     // exactly as changing the search term does.
     queryKey: ['admin', 'users', 'list', searchQuery, filterParams],
+    enabled: !accessDenied,
     queryFn: async ({ pageParam, signal }): Promise<UserListResponse> => {
       const params: Record<string, string | number> = {
         limit: LIST_LIMIT,
@@ -359,8 +375,19 @@ function UsersListTab() {
       if (trimmed) {
         params.search = trimmed
       }
-      const res = await api.get('/admin/users', { params, signal })
-      return res.data as UserListResponse
+      const { data: page } = await api.get<UserListResponse>('/admin/users', { params, signal }).catch((failure: unknown) => {
+        // Removing the active cache entry alone would let a subsequent render
+        // fetch the first page again, even after a permission refusal.
+        const code = listErrorStatus(failure)
+        if (!signal.aborted && (code === 401 || code === 403)) setAccessDenied(true)
+        throw failure
+      })
+      // An inconsistent total would keep the observer requesting this offset.
+      // Reject before caching so a manual retry still targets this exact page.
+      if (page.items.length === 0 && pageParam < page.total) {
+        throw new Error('Empty user page before the reported end')
+      }
+      return page
     },
     // ── THE LIST SCROLLS TO EVERYBODY ────────────────────────────────────
     //
@@ -379,33 +406,19 @@ function UsersListTab() {
       const loaded = pages.reduce((sum, page) => sum + page.items.length, 0)
       return loaded < lastPage.total ? loaded : undefined
     },
-    placeholderData: (prev) => prev,
   })
 
-  const displayedUsers: UserListItem[] = useMemo(
-    () =>
-      (listData?.pages ?? [])
-        .flatMap((page) => page.items)
-        .map((u) => ({
-          id: u.id,
-          telegramId: u.telegramId,
-          username: u.username,
-          email: u.email,
-          name: u.name,
-          login: u.login,
-          role: u.role,
-          isBlocked: u.isBlocked,
-          // Defaulted rather than required, so the list still renders against a
-          // panel build that predates the field instead of showing NaN beside
-          // every name.
-          openReviewFlags: u.openReviewFlags ?? 0,
-          lastSeenAt: u.lastSeenAt,
-        })),
-    [listData?.pages],
-  )
+  const status = listErrorStatus(error)
+  useEffect(() => {
+    if (accessDenied) queryClient.removeQueries({ queryKey: ['admin', 'users', 'list'] })
+  }, [accessDenied, queryClient])
 
+  const shown = listData?.pages.reduce((n, page) => n + page.items.length, 0) ?? 0
   const total = listData?.pages.at(-1)?.total ?? 0
   const hasMore = hasNextPage === true
+  const temporary = !accessDenied && (status === undefined || status === 408 || status === 429 || status >= 500)
+  const listFailed = accessDenied || (isError && (shown === 0 || !temporary))
+  const canLoadMore = hasMore && !isFetching && !isError && !accessDenied
 
   // ── SCROLLING TO THE END LOADS THE NEXT PAGE ─────────────────────────────
   //
@@ -417,18 +430,22 @@ function UsersListTab() {
   const loadMoreRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     const node = loadMoreRef.current
-    if (node === null || typeof IntersectionObserver === 'undefined') return
+    if (!canLoadMore || node === null || typeof IntersectionObserver === 'undefined') return
+    let active = true
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting) && hasNextPage && !isFetchingNextPage) {
-          void fetchNextPage()
+        if (active && entries.some((entry) => entry.isIntersecting)) {
+          void fetchNextPage({ cancelRefetch: false })
         }
       },
       { rootMargin: '240px' },
     )
     observer.observe(node)
-    return () => observer.disconnect()
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+    return () => {
+      active = false
+      observer.disconnect()
+    }
+  }, [canLoadMore, fetchNextPage, shown])
 
   /**
    * The list follows the box.
@@ -489,8 +506,8 @@ function UsersListTab() {
   // On phones the two panes can't sit side-by-side, so we drill in: the list
   // is full-width until a user is picked, then the detail takes over with a
   // back affordance. On md+ both panes stay visible exactly as before.
-  const showList = !isMobile || !selectedUserId
-  const showDetail = !isMobile || Boolean(selectedUserId)
+  const showList = !isMobile || !selectedUserId || accessDenied
+  const showDetail = !isMobile || (Boolean(selectedUserId) && !accessDenied)
 
   return (
     <div
@@ -544,12 +561,17 @@ function UsersListTab() {
                 <Skeleton key={i} className="h-14 w-full" />
               ))}
             </div>
-          ) : isError ? (
+          ) : listFailed ? (
             <div className="flex flex-col items-center gap-2 py-16 text-muted-foreground">
               <UsersIcon className="h-8 w-8 opacity-30" />
-              <p className="px-6 text-center text-xs">{t('usersPage.listError')}</p>
+              <p role="alert" className="px-6 text-center text-xs">{t('usersPage.listError')}</p>
+              {temporary && (
+                <Button type="button" variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+                  {t('usersPage.listRetry', { defaultValue: 'Повторить' })}
+                </Button>
+              )}
             </div>
-          ) : displayedUsers.length === 0 ? (
+          ) : shown === 0 ? (
             <div className="flex flex-col items-center gap-2 py-16 text-muted-foreground">
               <UsersIcon className="h-8 w-8 opacity-30" />
               <p className="px-6 text-center text-xs">
@@ -563,38 +585,49 @@ function UsersListTab() {
             </div>
           ) : (
             <div className="space-y-0.5 p-2">
-              {displayedUsers.map((user) => (
-                <UserListRow
-                  key={user.id}
-                  user={user}
-                  isSelected={selectedUserId === user.id}
+              {listData?.pages.map((page, index) => (
+                <UserListRows
+                  key={String(listData.pageParams[index])}
+                  items={page.items}
+                  selectedId={selectedUserId && page.items.some((user) => user.id === selectedUserId) ? selectedUserId : null}
                   onSelect={handleSelectUser}
                 />
               ))}
-              {hasMore && <div ref={loadMoreRef} className="h-px" aria-hidden="true" />}
+              {hasMore && <div key={`more-${shown}`} ref={loadMoreRef} className="h-px [overflow-anchor:none]" aria-hidden="true" />}
             </div>
           )}
         </ScrollArea>
 
         {/* Footer counter */}
-        {!isError && displayedUsers.length > 0 && (
+        {!listFailed && shown > 0 && (
           <div className="flex items-center justify-between gap-2 border-t bg-card px-3 py-2 text-[11px] text-muted-foreground">
             <span>
-              {hasMore
-                ? t('usersPage.listFooter', { shown: displayedUsers.length, total })
+              {isError ? (
+                <span role="alert">
+                  {isFetchNextPageError
+                    ? t('usersPage.listMoreError', { defaultValue: 'Не удалось загрузить следующую страницу' })
+                    : t('usersPage.listRefreshError', { defaultValue: 'Не удалось обновить список. Показаны прежние данные' })}
+                </span>
+              ) : hasMore
+                ? t('usersPage.listFooter', { shown, total })
                 : t('usersPage.listFooterAll', { total })}
             </span>
-            {hasMore ? (
+            {hasMore || isError ? (
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 className="h-6 px-2 text-[11px]"
-                onClick={() => void fetchNextPage()}
-                disabled={isFetchingNextPage}
+                onClick={() => {
+                  if (isError && !isFetchNextPageError) void refetch()
+                  else void fetchNextPage({ cancelRefetch: false })
+                }}
+                disabled={isFetching}
               >
                 {isFetchingNextPage ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
+                ) : isError ? (
+                  t('usersPage.listRetry', { defaultValue: 'Повторить' })
                 ) : (
                   t('usersPage.listLoadMore', { defaultValue: 'Показать ещё' })
                 )}
@@ -613,7 +646,7 @@ function UsersListTab() {
           showDetail ? '' : 'hidden',
         )}
       >
-        {selectedUserId ? (
+        {selectedUserId && !accessDenied ? (
           <FadeIn key={selectedUserId}>
             {isMobile && (
               <div className="sticky top-0 z-10 flex items-center gap-2 border-b bg-background/80 px-3 py-2 backdrop-blur">

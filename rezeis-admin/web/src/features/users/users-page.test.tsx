@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
+import { useQueryClient } from '@tanstack/react-query'
+import * as presence from './user-presence-dot'
 import { api } from '@/lib/api'
-import { renderWithProviders } from '@/test/test-utils'
+import { installIntersectionObserver, renderWithProviders } from '@/test/test-utils'
 import UsersPage from './users-page'
 
 function userRow(index: number) {
@@ -39,6 +41,11 @@ describe('UsersPage accessibility', () => {
     expect(screen.getByRole('button', { name: /Users: Search/ })).toBeInTheDocument()
   })
 })
+
+function RefreshUsers() {
+  const client = useQueryClient()
+  return <button onClick={() => void client.invalidateQueries({ queryKey: ['admin', 'users', 'list'] })}>Refresh rows</button>
+}
 
 describe('UsersPage paging', () => {
   beforeEach(() => {
@@ -76,5 +83,87 @@ describe('UsersPage paging', () => {
         }),
       )
     })
+  })
+
+  it('fetches the plan list only when the filter panel opens', async () => {
+    const get = vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { items: [userRow(0)], total: 1 } })
+      .mockResolvedValueOnce({ data: [] })
+    renderWithProviders(<UsersPage />)
+    await screen.findByText('User 0')
+    expect(get).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/admin/plans', expect.anything()))
+  })
+
+  it.each(['unavailable', 'empty'])('keeps the first page after an %s response, then retries once at the same offset', async (failure) => {
+    const observer = installIntersectionObserver({ initiallyIntersecting: false })
+    try {
+      const first = Array.from({ length: 100 }, (_, index) => userRow(index))
+      const second = Array.from({ length: 100 }, (_, index) => userRow(index + 100))
+      const dots = vi.spyOn(presence, 'presenceDotClass')
+      const get = vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { items: first, total: 200 } })
+      if (failure === 'unavailable') get.mockRejectedValueOnce({ response: { status: 503 } })
+      else get.mockResolvedValueOnce({ data: { items: [], total: 200 } })
+      get.mockResolvedValueOnce({ data: { items: second, total: 200 } })
+
+      renderWithProviders(<UsersPage />)
+      const row = await screen.findByText('User 0')
+      dots.mockClear()
+      act(() => observer.report(() => true))
+      expect(await screen.findByRole('alert')).toHaveTextContent('next page')
+      act(() => observer.report(() => true))
+      expect(get).toHaveBeenCalledTimes(2)
+      expect(row).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      await screen.findByText('User 199')
+      expect(row).toBeInTheDocument()
+      expect(dots).toHaveBeenCalledTimes(100)
+      expect(screen.getAllByText(/^User \d+$/)).toHaveLength(200)
+      expect(get.mock.calls.map(([, config]) => config?.params)).toEqual([0, 100, 100].map((offset) => ({ limit: 100, offset })))
+    } finally {
+      observer.restore()
+    }
+  })
+
+  it.each([401, 403])('removes loaded users after losing access (%s)', async (status) => {
+    const get = vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { items: [userRow(0)], total: 2 } })
+      .mockRejectedValue({ response: { status } })
+    renderWithProviders(<UsersPage />)
+    await screen.findByText('User 0')
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load the user list')
+    expect(screen.queryByText('User 0')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+    await userEvent.type(screen.getByRole('textbox'), 'another{enter}')
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the existing page on a temporary refresh error and retries the refresh', async () => {
+    const get = vi.spyOn(api, 'get')
+      .mockResolvedValueOnce({ data: { items: [userRow(0)], total: 2 } })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ data: { items: [userRow(1)], total: 2 } })
+    renderWithProviders(<><RefreshUsers /><UsersPage /></>)
+    const row = await screen.findByText('User 0')
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh rows' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Showing previous results')
+    expect(row).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await screen.findByText('User 1')
+    expect(row).not.toBeInTheDocument()
+    expect(get.mock.calls.map(([, config]) => config?.params)).toEqual([0, 0, 0].map((offset) => ({ limit: 100, offset })))
+  })
+
+  it('never presents the previous rows as results of a pending search', async () => {
+    const get = vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { items: [userRow(0)], total: 2 } })
+      .mockImplementation(() => new Promise<never>(() => {}))
+    renderWithProviders(<UsersPage />)
+    await screen.findByText('User 0')
+    await userEvent.type(screen.getByRole('textbox'), 'another{enter}')
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/admin/users', expect.objectContaining({
+      params: expect.objectContaining({ search: 'another', offset: 0 }),
+    })))
+    expect(screen.queryByText('User 0')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument()
   })
 })
