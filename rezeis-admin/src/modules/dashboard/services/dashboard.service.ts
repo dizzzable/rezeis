@@ -128,6 +128,11 @@ const DASHBOARD_SUMMARY_TTL_SECONDS = 60;
  */
 @Injectable()
 export class DashboardService {
+  // Share the whole read (including the cache write) across concurrent polls
+  // in this process. Redis still owns freshness once the read settles.
+  private summaryInFlight?: Promise<DashboardSummaryInterface>;
+  private readonly periodsInFlight = new Map<DashboardPeriodMonths, Promise<DashboardPeriodSummaryInterface>>();
+
   public constructor(
     private readonly prismaService: PrismaService,
     private readonly cacheService: RawCacheService,
@@ -139,11 +144,14 @@ export class DashboardService {
   ) {}
 
   public async getSummary(): Promise<DashboardSummaryInterface> {
-    return this.cacheService.getOrSet<DashboardSummaryInterface>(
+    this.summaryInFlight ??= this.cacheService.getOrSet<DashboardSummaryInterface>(
       DASHBOARD_SUMMARY_CACHE_KEY,
       () => this.computeSummary(),
       DASHBOARD_SUMMARY_TTL_SECONDS,
-    );
+    ).finally(() => {
+      this.summaryInFlight = undefined;
+    });
+    return this.summaryInFlight;
   }
 
   /**
@@ -151,11 +159,18 @@ export class DashboardService {
    * N calendar months. Cached per window for as long as the summary is.
    */
   public async getPeriodSummary(months: DashboardPeriodMonths): Promise<DashboardPeriodSummaryInterface> {
-    return this.cacheService.getOrSet<DashboardPeriodSummaryInterface>(
+    const pending = this.periodsInFlight.get(months);
+    if (pending) return pending;
+
+    const read = this.cacheService.getOrSet<DashboardPeriodSummaryInterface>(
       `${DASHBOARD_PERIOD_CACHE_KEY_PREFIX}${months}`,
       () => this.computePeriodSummary(months),
       DASHBOARD_SUMMARY_TTL_SECONDS,
-    );
+    ).finally(() => {
+      this.periodsInFlight.delete(months);
+    });
+    this.periodsInFlight.set(months, read);
+    return read;
   }
 
   private async computePeriodSummary(months: DashboardPeriodMonths): Promise<DashboardPeriodSummaryInterface> {

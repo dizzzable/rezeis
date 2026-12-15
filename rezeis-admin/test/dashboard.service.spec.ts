@@ -15,7 +15,7 @@ import { validateSync } from 'class-validator';
 import { DashboardPeriodQueryDto } from '../src/modules/dashboard/dto/dashboard-period-query.dto';
 
 describe('DashboardService', () => {
-  it('aggregates the current bounded KPI summary and caches the result briefly', async () => {
+  it('aggregates the bounded KPI summary once for ten concurrent readers and caches it briefly', async () => {
     const calls: unknown[] = [];
     const service = new DashboardService(
       {
@@ -111,7 +111,11 @@ describe('DashboardService', () => {
       { getBaseCurrency: () => 'RUB' } as never,
     );
 
-    const result = await service.getSummary();
+    const [result, ...others] = await Promise.all(Array.from({ length: 10 }, () => service.getSummary()));
+    assert.ok(result);
+    for (const other of others) assert.equal(other, result);
+    assert.equal(calls.filter((call) => Array.isArray(call) && call[0] === 'cache.getOrSet').length, 1);
+    assert.equal(calls.filter((call) => Array.isArray(call) && call[0] === '$queryRaw').length, 1);
 
     assert.equal(result.users.total, 10);
     assert.equal(result.users.blocked, 2);
@@ -160,6 +164,60 @@ describe('DashboardService', () => {
       'fxRate.findMany',
       { where: { base: 'RUB' }, select: { quote: true, rate: true, source: true, fetchedAt: true } },
     ]);
+  });
+
+  it('shares reads only within one window and consults the cache again after completion', async () => {
+    const keys: string[] = [];
+    const service = new DashboardService(
+      {} as never,
+      {
+        getOrSet: async (key: string, _loader: unknown, ttl: number) => {
+          assert.equal(ttl, 60);
+          keys.push(key);
+          return { checkedAt: key };
+        },
+      } as never,
+      {} as never,
+    );
+    const read = () => Promise.all([
+      service.getSummary(),
+      service.getPeriodSummary(1),
+      service.getPeriodSummary(2),
+      service.getPeriodSummary(1),
+    ]);
+    const batch = ['dashboard:summary:v3', 'dashboard:period:v1:1', 'dashboard:period:v1:2'];
+    const results = await read();
+    assert.deepStrictEqual(results.map((item) => item.checkedAt), [...batch, batch[1]]);
+    assert.deepStrictEqual(keys, batch);
+    await read();
+    assert.deepStrictEqual(keys, [...batch, ...batch]);
+  });
+
+  it('releases failed reads for both the summary and the period so the next request can retry', async () => {
+    let calls = 0;
+    const failure = new Error('temporary cache error');
+    const service = new DashboardService(
+      {} as never,
+      {
+        getOrSet: async () => {
+          calls += 1;
+          if (calls <= 2) throw failure;
+          return { checkedAt: 'fresh' };
+        },
+      } as never,
+      {} as never,
+    );
+    const results = await Promise.allSettled([
+      service.getSummary(), service.getSummary(), service.getPeriodSummary(3), service.getPeriodSummary(3),
+    ]);
+    assert.equal(calls, 2);
+    for (const result of results) {
+      assert.equal(result.status, 'rejected');
+      assert.equal(result.reason, failure);
+    }
+    assert.equal((await service.getSummary()).checkedAt, 'fresh');
+    assert.equal((await service.getPeriodSummary(3)).checkedAt, 'fresh');
+    assert.equal(calls, 4);
   });
 });
 
