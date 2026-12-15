@@ -2492,6 +2492,9 @@ export const ru = {
     reset: 'Сбросить',
   },
   common: {
+    readDenied: 'Доступ к данным закрыт.',
+    readStale: 'Не удалось обновить данные. Показаны предыдущие значения.',
+    readFailed: 'Не удалось загрузить данные.',
     units: {
       b: 'Б',
       kb: 'КБ',
@@ -4895,6 +4898,9 @@ export const ru = {
     },
   },
   subscriptionsPage: {
+    prev: 'Назад',
+    next: 'Далее',
+    page: 'Страница {{page}}',
     title: 'Подписки',
     subtitle: 'Все VPN-подписки с синхронизацией Remnawave',
     refreshSubscriptions: 'Обновить подписки',

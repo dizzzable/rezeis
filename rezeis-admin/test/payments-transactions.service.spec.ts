@@ -684,7 +684,7 @@ function createService(input: {
   const transactionDatabase = {
     transaction: {
       findMany: async (args: Record<string, unknown>) => {
-        if (args.include) {
+        if (args.select && typeof args.select === 'object' && 'items' in args.select) {
           transactionListCalls.push(args);
           return listTransactions;
         }
@@ -912,7 +912,7 @@ function createStoredTransaction(input: {
     createdAt: new Date('2026-04-19T12:00:00.000Z'),
     updatedAt: new Date('2026-04-19T12:00:00.000Z'),
     user: input.user,
-    // What the list query's `include: { items: … }` makes Prisma return for a
+    // What the list query's `select: { items: … }` makes Prisma return for a
     // single-subscription payment.
     items: [],
   };

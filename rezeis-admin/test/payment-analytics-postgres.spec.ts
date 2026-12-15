@@ -7,6 +7,8 @@ import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { BusinessAnalyticsService } from '../src/modules/business-analytics/services/business-analytics.service';
 import type { FxRateService } from '../src/modules/fx/fx-rate.service';
+import { AdminSubscriptionsListService } from '../src/modules/subscriptions/services/admin-subscriptions-list.service';
+import { PaymentsTransactionsService } from '../src/modules/payments/services/payments-transactions.service';
 import { PaymentAnalyticsService } from '../src/modules/payment-analytics/services/payment-analytics.service';
 import type { SettingsService } from '../src/modules/settings/services/settings.service';
 import { readPlatformBranding } from '../src/modules/settings/utils/platform-branding.util';
@@ -158,6 +160,32 @@ run('payments analytics on PostgreSQL', () => {
   after(async () => {
     if (prisma === undefined) return;
     await prisma.$disconnect();
+  });
+
+  it('seeks in both directions across a timestamp tie, preserving list filters and total', async () => {
+    await onCleanSlate(async tx => {
+      const createdAt = daysAgo(1);
+      const userId = 'window-test';
+      await customer(tx, userId);
+      for (const id of ['a', 'b', 'c', 'd', 'e']) {
+        await pay(tx, { userId, id, createdAt, status: id === 'd' ? 'PENDING' : 'COMPLETED' });
+        await tx.subscription.create({ data: { id, userId, createdAt, isTrial: id !== 'd' } });
+      }
+      const payments = new PaymentsTransactionsService(tx as never, {} as never);
+      const subs = new AdminSubscriptionsListService(tx as never);
+      for (const read of [
+        (cursor?: string) => payments.listTransactions({ status: 'COMPLETED', limit: 2, cursor }),
+        (cursor?: string) => subs.list({ isTrial: 'true', limit: 2, cursor }),
+      ]) {
+        const first = await read();
+        assert.deepEqual(first.items.map(row => row.id), ['e', 'c']);
+        const next = await read('next|' + createdAt.toISOString() + '|c');
+        assert.equal(next.total, 4);
+        assert.deepEqual(next.items.map(row => row.id), ['b', 'a']);
+        assert.deepEqual(await read('prev|' + createdAt.toISOString() + '|b'), first);
+        await assert.rejects(read('next|bad|c'), /Invalid page cursor/);
+      }
+    });
   });
 
   it('files a checkout under the day it started, not the day its row was last written', async () => {

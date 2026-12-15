@@ -353,13 +353,30 @@ function TransactionsTab({
 }) {
   const { t } = useTranslation()
   const apiParams = filtersToApiParams(filters, PAGE_SIZE)
-
-  const { data, isLoading, isError, error } = useQuery<TransactionsList>({
-    queryKey: adminQueryKeys.payments.transactions.list(apiParams.toString()),
-    queryFn: async ({ signal }) =>
-      readTransactionsList(
-        (await api.get(`/admin/payments/transactions?${apiParams.toString()}`, { signal })).data,
-      ),
+  // Keep the address bookmarkable by page number. Only consecutive clicks have
+  // a known boundary. A different filter or a direct link uses the normal offset.
+  const seek = useRef<{ target: string; cursor: string; total: number } | null>(null)
+  const target = apiParams.toString()
+  const { data, isLoading, isError, error, isPlaceholderData } = useQuery<TransactionsList>({
+    // The logical page is also the cache the payment details sheet reads.
+    queryKey: adminQueryKeys.payments.transactions.list(target),
+    queryFn: async ({ signal }) => {
+      const read = async (params: string) => readTransactionsList(
+        (await api.get('/admin/payments/transactions?' + params, { signal })).data,
+      )
+      // A boundary is a one-use hint for a click. Polls and invalidations
+      // must re-read the numbered page, which may have shifted by then.
+      const hint = seek.current
+      seek.current = null
+      if (hint?.target === target) {
+        const adjacent = new URLSearchParams(target)
+        adjacent.delete('offset')
+        adjacent.set('cursor', hint.cursor)
+        const result = await read(adjacent.toString())
+        if (result.total === hint.total) return result
+      }
+      return read(target)
+    },
     placeholderData: keepPreviousData,
   })
 
@@ -374,6 +391,14 @@ function TransactionsTab({
   const page = pageIndex(filters)
   const currentPage = Number.isNaN(page) ? 0 : page
   const totalPages = Math.ceil(total / PAGE_SIZE)
+
+  function move(direction: 'next' | 'prev') {
+    const page = String(direction === 'next' ? currentPage + 2 : Math.max(1, currentPage))
+    const row = direction === 'next' ? items.at(-1) : items[0]
+    const target = filtersToApiParams({ ...filters, page }, PAGE_SIZE).toString()
+    seek.current = row && page !== '1' ? { target, total, cursor: [direction, row.createdAt, row.id].join('|') } : null
+    setFilters({ page })
+  }
 
   return (
     <div className="space-y-4 mt-4">
@@ -701,8 +726,8 @@ function TransactionsTab({
             <div className="flex items-center justify-between border-t px-4 py-3">
               <button
                 type="button"
-                disabled={currentPage === 0}
-                onClick={() => setFilters({ page: String(Math.max(1, currentPage)) })}
+                disabled={currentPage === 0 || isPlaceholderData}
+                onClick={() => move('prev')}
                 className="text-sm text-primary disabled:opacity-40"
               >
                 ← {t('paymentsPage.pagination.prev')}
@@ -712,8 +737,8 @@ function TransactionsTab({
               </span>
               <button
                 type="button"
-                disabled={currentPage >= totalPages - 1}
-                onClick={() => setFilters({ page: String(currentPage + 2) })}
+                disabled={currentPage >= totalPages - 1 || isPlaceholderData}
+                onClick={() => move('next')}
                 className="text-sm text-primary disabled:opacity-40"
               >
                 {t('paymentsPage.pagination.next')} →

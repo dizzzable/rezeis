@@ -208,4 +208,11 @@ export class ListTransactionsQueryDto {
   @IsInt()
   @Min(0)
   public offset?: number;
+
+  /** Optional adjacent page, encoded as next|ISO date|id or prev|ISO date|id. */
+  @IsOptional()
+  @IsString()
+  @MinLength(31)
+  @MaxLength(158)
+  public cursor?: string;
 }

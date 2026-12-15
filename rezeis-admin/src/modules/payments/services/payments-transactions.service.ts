@@ -12,6 +12,7 @@ import {
   TrialClaimStatus,
 } from '@prisma/client';
 
+import { listWindow } from '../../../common/prisma/list-window';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { readTrialSettings, TrialSettings } from '../../plans/utils/trial-settings.util';
 import {
@@ -121,22 +122,20 @@ export class PaymentsTransactionsService {
     }
 
     const limit = query.limit ?? 50;
-    const offset = query.offset ?? 0;
+    const { boundary, direction, skip } = listWindow(query.cursor, query.offset ?? 0);
 
     const [transactions, total] = await Promise.all([
       this.prismaService.transaction.findMany({
-        where,
-        include: {
-          user: { select: { id: true, telegramId: true, username: true, name: true, email: true } },
-          items: { select: { subscriptionId: true } },
-        },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        where: boundary ? { AND: [where, boundary] } : where,
+        select: LIST_SELECT,
+        orderBy: [{ createdAt: direction }, { id: direction }],
         take: limit,
-        skip: offset,
+        skip,
       }),
       this.prismaService.transaction.count({ where }),
     ]);
 
+    if (direction === 'asc') transactions.reverse();
     return {
       items: transactions.map(mapAdminPaymentTransactionListItem),
       total,
@@ -172,10 +171,7 @@ export class PaymentsTransactionsService {
       while (true) {
         const rows: ListedTransaction[] = await prisma.transaction.findMany({
           where: exportWhere,
-          include: {
-            user: { select: { id: true, telegramId: true, username: true, name: true, email: true } },
-            items: { select: { subscriptionId: true } },
-          },
+          select: LIST_SELECT,
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: pageSize,
           ...(cursor === null ? {} : { cursor: { id: cursor }, skip: 1 }),
@@ -860,7 +856,7 @@ function readDelayGrantMark(gatewayData: Prisma.JsonValue | null): { readonly da
 }
 
 function mapAdminPaymentTransaction(
-  transaction: Transaction,
+  transaction: Omit<ListedTransaction, 'user' | 'items'>,
   user?: { id: string; telegramId: bigint | null; username: string | null; name: string; email: string | null } | null,
 ): AdminPaymentTransactionInterface {
   return {
@@ -887,12 +883,16 @@ function mapAdminPaymentTransaction(
 }
 
 /** A list row as `listTransactions` and the CSV export read it: the transaction, its customer, its line items. */
-type ListedTransaction = Prisma.TransactionGetPayload<{
-  include: {
-    user: { select: { id: true; telegramId: true; username: true; name: true; email: true } };
-    items: { select: { subscriptionId: true } };
-  };
-}>;
+const LIST_SELECT = {
+  id: true, paymentId: true, userId: true, subscriptionId: true, status: true,
+  purchaseType: true, channel: true, gatewayType: true, currency: true, amount: true,
+  paymentAsset: true, gatewayId: true, planSnapshot: true, createdAt: true, updatedAt: true,
+  fulfilledAt: true, gatewayData: true,
+  user: { select: { id: true, telegramId: true, username: true, name: true, email: true } },
+  items: { select: { subscriptionId: true } },
+} satisfies Prisma.TransactionSelect;
+
+type ListedTransaction = Prisma.TransactionGetPayload<{ select: typeof LIST_SELECT }>;
 
 function mapAdminPaymentTransactionListItem(
   transaction: ListedTransaction,

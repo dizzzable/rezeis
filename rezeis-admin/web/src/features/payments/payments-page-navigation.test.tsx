@@ -62,6 +62,7 @@ const TRANSACTIONS: readonly FakeTransaction[] = [ALICE_PAYMENT, BOB_PAYMENT]
 const LIST_KEYS = new Set([
   'limit',
   'offset',
+  'cursor',
   'q',
   'userSearch',
   'userId',
@@ -112,7 +113,7 @@ function webhookEvent(paymentId: string, id: string, gatewayType = 'YOOKASSA') {
   }
 }
 
-function fakeServer(options: { readonly events?: Record<string, unknown[]> } = {}) {
+function fakeServer(options: { readonly total?: number; readonly cursorTotal?: number; readonly events?: Record<string, unknown[]> } = {}) {
   return vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
     const [route, query = ''] = path.split('?')
     const params = new URLSearchParams(query)
@@ -136,7 +137,7 @@ function fakeServer(options: { readonly events?: Record<string, unknown[]> } = {
             tx.lineItemSubscriptionIds.includes(subscriptionId)) &&
           (status === null || tx.status === status),
       )
-      return { data: { items: rows.map(wire), total: rows.length } }
+      return { data: { items: rows.map(wire), total: (params.has('cursor') ? options.cursorTotal : undefined) ?? options.total ?? rows.length } }
     }
     if (route === '/admin/payments/webhooks/events') {
       const paymentId = params.get('paymentId')
@@ -210,6 +211,44 @@ beforeEach(async () => {
 })
 
 describe('links into the Payments page', () => {
+  it('uses the row boundary for adjacent pages without leaking it to the address or a new filter', async () => {
+    const server = fakeServer({ total: 180 })
+    grant([PAYMENTS_VIEW])
+    const user = renderPage('/payments?page=2&userId=' + USER_ID)
+    await screen.findByText('@alice')
+    expect(listRequests(server).at(-1)?.get('offset')).toBe('50')
+    await user.click(screen.getByRole('button', { name: /→/ }))
+    await waitFor(() => expect(listRequests(server).at(-1)?.get('cursor')).toBe('next|' + wire(ALICE_PAYMENT).createdAt + '|' + ALICE_PAYMENT.id))
+    expect(listRequests(server).at(-1)?.has('offset')).toBe(false)
+    expect(address().searchParams.get('page')).toBe('3')
+    expect(address().searchParams.has('cursor')).toBe(false)
+    await user.click(await screen.findByRole('button', { name: 'Open payment ' + ALICE_PAYMENT.paymentId }))
+    await screen.findByRole('dialog')
+    expect(listRequests(server)).toHaveLength(2)
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await user.click(screen.getByRole('button', { name: 'Show payments of every client' }))
+    await waitFor(() => expect(listRequests(server).at(-1)?.has('cursor')).toBe(false))
+  })
+
+  it('falls back to the numbered page if the result count changed between clicks', async () => {
+    const server = fakeServer({ total: 101, cursorTotal: 100 })
+    grant([PAYMENTS_VIEW])
+    const user = renderPage('/payments')
+    await user.click(await screen.findByRole('button', { name: /→/ }))
+    await waitFor(() => expect(listRequests(server)).toHaveLength(3))
+    expect(listRequests(server)[1].has('cursor')).toBe(true)
+    expect(listRequests(server)[2].get('offset')).toBe('50')
+  })
+
+  it('seeks backwards from the first row when the preceding page is not cached', async () => {
+    const server = fakeServer({ total: 180 })
+    grant([PAYMENTS_VIEW])
+    const user = renderPage('/payments?page=3')
+    await user.click(await screen.findByRole('button', { name: /←/ }))
+    await waitFor(() => expect(listRequests(server).at(-1)?.get('cursor')).toBe('prev|' + wire(ALICE_PAYMENT).createdAt + '|' + ALICE_PAYMENT.id))
+  })
+
   it("opens on one client's payments from ?userId=, and says so above the list", async () => {
     const server = fakeServer()
     grant([PAYMENTS_VIEW])

@@ -2401,6 +2401,9 @@ export const en = {
     reset: 'Reset',
   },
   common: {
+    readDenied: 'You no longer have access to this data.',
+    readStale: 'Could not refresh data. Showing previous values.',
+    readFailed: 'Could not load data.',
     units: {
       b: 'B',
       kb: 'KB',
@@ -4764,6 +4767,9 @@ export const en = {
     },
   },
   subscriptionsPage: {
+    prev: 'Previous',
+    next: 'Next',
+    page: 'Page {{page}}',
     title: 'Subscriptions',
     subtitle: 'All VPN subscriptions with Remnawave sync',
     refreshSubscriptions: 'Refresh subscriptions',

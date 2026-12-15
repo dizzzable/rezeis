@@ -371,7 +371,11 @@ describe('PaymentsTransactionsService.listTransactions filters', () => {
       'cmfk2x9pq0009abcd1234efgh',
     ]);
     // …because the query asked for them, not because the stand-in volunteered them.
-    assert.deepStrictEqual(findManyCalls[0]?.include, {
+    assert.deepStrictEqual(findManyCalls[0]?.select, {
+      id: true, paymentId: true, userId: true, subscriptionId: true, status: true,
+      purchaseType: true, channel: true, gatewayType: true, currency: true, amount: true,
+      paymentAsset: true, gatewayId: true, planSnapshot: true, createdAt: true, updatedAt: true,
+      fulfilledAt: true, gatewayData: true,
       user: { select: { id: true, telegramId: true, username: true, name: true, email: true } },
       items: { select: { subscriptionId: true } },
     });

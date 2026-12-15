@@ -4,6 +4,9 @@ import {
   IsEnum,
   IsInt,
   IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
   Max,
   Min,
 } from 'class-validator';
@@ -31,4 +34,11 @@ export class ListSubscriptionsQueryDto {
   @Min(0)
   @Max(100_000)
   public offset?: number;
+
+  /** Optional adjacent page, encoded as next|ISO date|id or prev|ISO date|id. */
+  @IsOptional()
+  @IsString()
+  @MinLength(31)
+  @MaxLength(158)
+  public cursor?: string;
 }

@@ -1,6 +1,8 @@
+import { useReadAccess } from '@/lib/use-read-access'
+import { ReadProblem } from '@/components/ui/read-problem'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { CreditCard, RefreshCw, Filter, ExternalLink, Receipt } from 'lucide-react'
 
@@ -22,6 +24,7 @@ import { activeLocale } from '@/lib/utils'
 import { useHasPermission } from '@/features/rbac'
 import { subscriptionPaymentsHref } from '@/features/payments/payments-filters'
 
+const PAGE_SIZE = 50
 const STATUSES = ['ACTIVE', 'DISABLED', 'LIMITED', 'EXPIRED', 'DELETED']
 
 const STATUS_VARIANT: Record<string, 'default' | 'secondary' | 'destructive' | 'outline'> = {
@@ -34,6 +37,7 @@ const STATUS_VARIANT: Record<string, 'default' | 'secondary' | 'destructive' | '
 
 interface SubscriptionRow {
   readonly id: string | number
+  readonly createdAt: string
   readonly user?: { readonly id?: string; readonly name?: string | null } | null
   readonly userTelegramId?: string | number | bigint | null
   readonly status: string
@@ -96,26 +100,46 @@ export default function SubscriptionsPage() {
   const [statusFilter, setStatusFilter] = useState('__all__')
   const [trialOnly, setTrialOnly] = useState(false)
 
-  const queryParams = new URLSearchParams({ limit: '50' })
+  // A look-ahead row determines whether the next click can advance even
+  // if new subscriptions have moved the start of the list in the meantime.
+  const [anchors, setAnchors] = useState<string[]>([])
+  const cursor = anchors.at(-1)
+  const queryParams = new URLSearchParams({ limit: String(PAGE_SIZE + 1) })
+  if (cursor) queryParams.set('cursor', cursor)
   if (statusFilter && statusFilter !== '__all__') queryParams.set('status', statusFilter)
   if (trialOnly) queryParams.set('isTrial', 'true')
 
-  const { data, isLoading, refetch } = useQuery<SubscriptionsList>({
-    queryKey: adminQueryKeys.subscriptions.list({ statusFilter, trialOnly }),
+  const access = useReadAccess(adminQueryKeys.subscriptions.all)
+  const list = useQuery<SubscriptionsList>({
+    enabled: !access.denied,
+    queryKey: adminQueryKeys.subscriptions.list({ statusFilter, trialOnly, cursor }),
     queryFn: async ({ signal }) =>
-      (await api.get<SubscriptionsList>(`/admin/subscriptions?${queryParams}`, { signal })).data,
-    placeholderData: keepPreviousData,
+      (await access.read(api.get<SubscriptionsList>(`/admin/subscriptions?${queryParams}`, { signal }), signal)).data,
   })
 
-  const { data: stats } = useQuery({
+  const { data, isLoading, refetch } = list
+  const totals = useQuery({
+    enabled: !access.denied,
     queryKey: adminQueryKeys.subscriptions.stats,
-    queryFn: async () => (await api.get('/admin/subscriptions/stats')).data as {
+    queryFn: async ({ signal }) => (await access.read(api.get('/admin/subscriptions/stats', { signal }), signal)).data as {
       total: number;
       byStatus: Record<string, number>;
       trialCount: number;
       expiringIn7d: number;
     },
   })
+
+  if (access.denied) return <ReadProblem denied />
+  const stats = totals.data
+  const rows = data?.items.slice(0, PAGE_SIZE) ?? []
+  const last = rows.at(-1)
+  const next = last && data && data.items.length > PAGE_SIZE
+    ? ['next', last.createdAt, last.id].join('|')
+    : null
+  const retryFailed = () => {
+    if (list.isError) void refetch()
+    if (totals.isError) void totals.refetch()
+  }
 
   return (
     <div className="space-y-6">
@@ -142,6 +166,10 @@ export default function SubscriptionsPage() {
         </div>
       </FadeIn>
 
+      {(list.isError || totals.isError) && (
+        <ReadProblem stale={!!(list.isError && data?.items?.length || totals.isError && stats)}
+          busy={list.isFetching || totals.isFetching} retry={retryFailed} />
+      )}
       {/* Stats */}
       {stats && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -171,7 +199,7 @@ export default function SubscriptionsPage() {
       <div className="flex items-center gap-4 flex-wrap">
         <div className="flex items-center gap-2">
           <Filter className="h-4 w-4 text-muted-foreground" />
-          <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <Select value={statusFilter} onValueChange={value => { setAnchors([]); setStatusFilter(value) }}>
               <SelectTrigger className="w-36 h-9" aria-label={t('subscriptionsPage.table.status')}><SelectValue placeholder={t('subscriptionsPage.filters.allStatuses')} /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="__all__">{t('subscriptionsPage.filters.allStatuses')}</SelectItem>
@@ -180,11 +208,11 @@ export default function SubscriptionsPage() {
           </Select>
         </div>
         <div className="flex items-center gap-2">
-          <Switch id="trial-only" checked={trialOnly} onCheckedChange={setTrialOnly} />
+          <Switch id="trial-only" checked={trialOnly} onCheckedChange={value => { setAnchors([]); setTrialOnly(value) }} />
           <Label htmlFor="trial-only" className="text-sm">{t('subscriptionsPage.filters.trialOnly')}</Label>
         </div>
         {(statusFilter || trialOnly) && (
-          <Button variant="ghost" size="sm" onClick={() => { setStatusFilter(''); setTrialOnly(false) }}>
+          <Button variant="ghost" size="sm" onClick={() => { setAnchors([]); setStatusFilter('__all__'); setTrialOnly(false) }}>
             {t('subscriptionsPage.filters.clear')}
           </Button>
         )}
@@ -193,7 +221,7 @@ export default function SubscriptionsPage() {
       {/* Table */}
       <Card>
         <CardContent className="p-0">
-          {isLoading ? (
+          {list.isError && !data?.items?.length ? null : isLoading ? (
             <div className="p-6 space-y-3">{Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
           ) : !data?.items?.length ? (
             <div className="py-16 text-center text-muted-foreground">
@@ -215,7 +243,7 @@ export default function SubscriptionsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {data.items.map((sub) => {
+                {rows.map((sub) => {
                   const profilePath = userProfilePath(sub)
                   const openUser = () => {
                     if (profilePath) navigate(profilePath)
@@ -306,6 +334,21 @@ export default function SubscriptionsPage() {
                 })}
               </TableBody>
             </Table>
+          )}
+          {(cursor || next) && (
+            <div className="flex items-center justify-between gap-2 border-t px-4 py-3">
+              <Button variant="outline" size="sm" disabled={!cursor}
+                onClick={() => setAnchors(anchors.slice(0, -1))}>
+                {t('subscriptionsPage.prev', { defaultValue: 'Назад' })}
+              </Button>
+              <span className="text-sm text-muted-foreground" aria-live="polite">
+                {t('subscriptionsPage.page', { page: anchors.length + 1, defaultValue: 'Страница {{page}}' })}
+              </span>
+              <Button variant="outline" size="sm" disabled={!next || list.isFetching || list.isError}
+                onClick={() => { if (next) setAnchors([...anchors, next]) }}>
+                {t('subscriptionsPage.next', { defaultValue: 'Далее' })}
+              </Button>
+            </div>
           )}
         </CardContent>
       </Card>

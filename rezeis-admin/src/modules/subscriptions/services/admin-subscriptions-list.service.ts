@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma, SubscriptionStatus } from '@prisma/client';
 
+import { listWindow } from '../../../common/prisma/list-window';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { ListSubscriptionsQueryDto } from '../dto/list-subscriptions-query.dto';
 import {
@@ -15,12 +16,20 @@ const SUBSCRIPTION_USER_SELECT = {
   telegramId: true,
 } as const;
 
-const SUBSCRIPTION_INCLUDE = {
+const SUBSCRIPTION_SELECT = {
+  id: true,
+  status: true,
+  isTrial: true,
+  trafficLimit: true,
+  deviceLimit: true,
+  expiresAt: true,
+  createdAt: true,
+  planSnapshot: true,
   user: { select: SUBSCRIPTION_USER_SELECT },
 } as const;
 
 type SubscriptionRecord = Prisma.SubscriptionGetPayload<{
-  include: typeof SUBSCRIPTION_INCLUDE;
+  select: typeof SUBSCRIPTION_SELECT;
 }>;
 
 const DEFAULT_LIMIT = 50;
@@ -50,19 +59,20 @@ export class AdminSubscriptionsListService {
     }
 
     const limit = query.limit ?? DEFAULT_LIMIT;
-    const offset = query.offset ?? 0;
+    const { boundary, direction, skip } = listWindow(query.cursor, query.offset ?? 0);
 
     const [records, total] = await Promise.all([
       this.prismaService.subscription.findMany({
-        where,
-        include: SUBSCRIPTION_INCLUDE,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        where: boundary ? { AND: [where, boundary] } : where,
+        select: SUBSCRIPTION_SELECT,
+        orderBy: [{ createdAt: direction }, { id: direction }],
         take: limit,
-        skip: offset,
+        skip,
       }),
       this.prismaService.subscription.count({ where }),
     ]);
 
+    if (direction === 'asc') records.reverse();
     return {
       items: records.map(mapSubscription),
       total,

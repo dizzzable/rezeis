@@ -93,7 +93,7 @@ export const adminQueryKeys = {
   },
   subscriptions: {
     all: ['admin', 'subscriptions'] as const,
-    list: (filters: { readonly statusFilter: string; readonly trialOnly: boolean }) =>
+    list: (filters: { readonly statusFilter: string; readonly trialOnly: boolean; readonly cursor?: string }) =>
       ['admin', 'subscriptions', 'list', filters] as const,
     stats: ['admin', 'subscriptions', 'stats'] as const,
   },
