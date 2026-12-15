@@ -13,7 +13,7 @@
  *
  * Admin data is sensitive — API responses are intentionally NEVER cached.
  */
-import { precacheAndRoute, cleanupOutdatedCaches } from 'workbox-precaching'
+import { precache, addRoute as addPrecacheRoute, matchPrecache, cleanupOutdatedCaches } from 'workbox-precaching'
 import { registerRoute, Route, setCatchHandler } from 'workbox-routing'
 import { CacheFirst, NetworkFirst } from 'workbox-strategies'
 import { ExpirationPlugin } from 'workbox-expiration'
@@ -55,12 +55,12 @@ self.addEventListener('activate', (event) => {
 })
 
 // Application shell — Workbox injects the precache manifest here at build time.
-precacheAndRoute(self.__WB_MANIFEST)
+precache(self.__WB_MANIFEST)
 
 // Navigations: network-first (fresh shell when online, cached shell offline).
 registerRoute(
   new Route(
-    ({ request }) => request.mode === 'navigate',
+    ({ request, url, sameOrigin }) => sameOrigin && request.mode === 'navigate' && !isApi(url),
     new NetworkFirst({
       cacheName: NAV_CACHE,
       networkTimeoutSeconds: 5,
@@ -72,10 +72,19 @@ registerRoute(
   ),
 )
 
+// Register after navigations: Workbox also matches / to index.html. An
+// online launch must see the current document when old lazy chunks are gone.
+addPrecacheRoute()
+
+function isApi(url: URL): boolean {
+  return url.pathname === '/api' || url.pathname.startsWith('/api/')
+}
+
 // Immutable hashed static assets: cache-first (never documents).
 registerRoute(
   new Route(
-    ({ request, url }) => {
+    ({ request, url, sameOrigin }) => {
+      if (!sameOrigin || isApi(url)) return false
       if (request.mode === 'navigate' || request.destination === 'document') return false
       if (url.pathname.startsWith('/assets/')) return true
       return (
@@ -101,6 +110,12 @@ setCatchHandler(async ({ request }) => {
     const navCache = await caches.open(NAV_CACHE)
     const navHit = await navCache.match(request)
     if (navHit) return navHit
+    // First navigation may have happened before this worker was installed.
+    const path = new URL(request.url).pathname
+    if (path === '/' || path === '/sign-in') {
+      const shell = await matchPrecache('/index.html')
+      if (shell) return shell
+    }
     return new Response(
       '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Offline</title></head>' +
         '<body style="background:#09090b;color:#fafafa;font-family:system-ui;display:flex;height:100vh;align-items:center;justify-content:center;text-align:center"><div><h1>Offline</h1><p>Rezeis Admin is not available offline. Check your connection.</p></div></body></html>',

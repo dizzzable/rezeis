@@ -1,7 +1,7 @@
 /**
  * Deferred service-worker registration, and the reload it must not perform.
  *
- * The SW precaches ~7 MiB / ~300 entries. Registering at module eval
+ * The SW precaches the application shell. Registering at module eval
  * (`immediate: true` at import time) made that download race the
  * login-critical path — locale chunk, auth status, session probe — on
  * first visit. Under test:

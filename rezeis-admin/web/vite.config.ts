@@ -5,11 +5,15 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'path'
 import os from 'node:os'
+import { adminPrecache } from './scripts/admin-precache'
+
+const precache = adminPrecache()
 
 export default defineConfig({
   plugins: [
     tailwindcss(),
     react(),
+    precache.plugin,
     VitePWA({
       strategies: 'injectManifest',
       srcDir: 'src',
@@ -18,10 +22,13 @@ export default defineConfig({
       injectRegister: false,
       manifest: false, // own manifest.webmanifest in public/
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-        // Admin bundles (charts/three) exceed the 2 MiB default; raise the cap
-        // so the precache manifest isn't silently truncated.
-        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+        globPatterns: [
+          'index.html', 'manifest.webmanifest', '*.svg', 'icons/**/*.{ico,png,svg}',
+          'assets/**/*.{js,css}',
+          // First install starts after these two sign-in fonts have already loaded.
+          'assets/geist-{latin,cyrillic}-wght-normal-*.woff2',
+        ],
+        manifestTransforms: [precache.filter],
       },
       devOptions: {
         enabled: false,

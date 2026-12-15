@@ -7,8 +7,8 @@
  * TWO things are deliberately taken away from the plugin's defaults.
  *
  * 1. WHEN WE REGISTER — deferred to after `window` load + an idle period.
- *    The precache manifest is ~7 MiB across ~300 entries, and starting that
- *    download at module-eval time raced the login-critical requests (locale
+ *    Even a shell-only precache can compete with the login form. Starting
+ *    it at module-eval time raced the login-critical requests (locale
  *    chunk, auth status, session probe) for bandwidth on first visit —
  *    noticeable on mobile connections. Precaching only needs to happen
  *    eventually, not before first paint.
