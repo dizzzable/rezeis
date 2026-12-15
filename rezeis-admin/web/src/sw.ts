@@ -15,14 +15,26 @@
  */
 import { precache, addRoute as addPrecacheRoute, matchPrecache, cleanupOutdatedCaches } from 'workbox-precaching'
 import { registerRoute, Route, setCatchHandler } from 'workbox-routing'
-import { CacheFirst, NetworkFirst } from 'workbox-strategies'
+import { CacheFirst, NetworkFirst, NetworkOnly } from 'workbox-strategies'
 import { ExpirationPlugin } from 'workbox-expiration'
 import { CacheableResponsePlugin } from 'workbox-cacheable-response'
 
 declare let self: ServiceWorkerGlobalScope
 
 const STATIC_CACHE = 'rezeis-static-v1'
-const NAV_CACHE = 'rezeis-navigations-v1'
+
+// A previous worker may have stored HTML which names chunks that disappeared
+// when Workbox pruned the old precache. Only reuse pages for this index.html.
+const manifest = self.__WB_MANIFEST.filter((entry) => {
+  const url = new URL(typeof entry === 'string' ? entry : entry.url, self.location.origin)
+  return url.origin === self.location.origin && !isApi(url)
+})
+const index = manifest.find((entry) =>
+  typeof entry !== 'string' && new URL(entry.url, self.location.origin).pathname === '/index.html',
+)
+const NAV_CACHE = index && typeof index !== 'string' && index.revision
+  ? `rezeis-navigations-${index.revision}`
+  : null
 
 // Activate the new SW immediately on update.
 self.addEventListener('install', () => {
@@ -55,20 +67,22 @@ self.addEventListener('activate', (event) => {
 })
 
 // Application shell — Workbox injects the precache manifest here at build time.
-precache(self.__WB_MANIFEST)
+precache(manifest)
 
 // Navigations: network-first (fresh shell when online, cached shell offline).
 registerRoute(
   new Route(
     ({ request, url, sameOrigin }) => sameOrigin && request.mode === 'navigate' && !isApi(url),
-    new NetworkFirst({
-      cacheName: NAV_CACHE,
-      networkTimeoutSeconds: 5,
-      plugins: [
-        new CacheableResponsePlugin({ statuses: [0, 200] }),
-        new ExpirationPlugin({ maxEntries: 10, maxAgeSeconds: 24 * 60 * 60 }),
-      ],
-    }),
+    NAV_CACHE
+      ? new NetworkFirst({
+          cacheName: NAV_CACHE,
+          networkTimeoutSeconds: 5,
+          plugins: [
+            new CacheableResponsePlugin({ statuses: [200] }),
+            new ExpirationPlugin({ maxEntries: 10, maxAgeSeconds: 24 * 60 * 60 }),
+          ],
+        })
+      : new NetworkOnly({ networkTimeoutSeconds: 5 }),
   ),
 )
 
@@ -106,12 +120,11 @@ registerRoute(
 
 // Offline fallback for navigations when the network is down and nothing cached.
 setCatchHandler(async ({ request }) => {
-  if (request.mode === 'navigate') {
-    const navCache = await caches.open(NAV_CACHE)
-    const navHit = await navCache.match(request)
-    if (navHit) return navHit
-    // First navigation may have happened before this worker was installed.
-    const path = new URL(request.url).pathname
+  const url = new URL(request.url)
+  if (request.mode === 'navigate' && url.origin === self.location.origin && !isApi(url)) {
+    // NetworkFirst already tried its own cache. Never recover an HTML document
+    // from a previous build or bypass the navigation expiration policy here.
+    const path = url.pathname
     if (path === '/' || path === '/sign-in') {
       const shell = await matchPrecache('/index.html')
       if (shell) return shell
