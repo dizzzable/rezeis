@@ -2,7 +2,7 @@
 
 [Русский](README.md) · [Example](examples/service-status/) · [AI author guide](skills/rezeis-extension-development/SKILL.md)
 
-Build a `.rzx` package for Rezeis Admin v0.9.7.87 and Reiwa v0.9.7.69,
+Build a `.rzx` package for Rezeis Admin v0.9.7.88 and Reiwa v0.9.7.70,
 inspect both languages and simulate an update. The CLI runs locally and sends
 nothing to the panel. [Operator guide](https://rezeiwa.rest/en/docs/modules/how-to/extensions/).
 
@@ -113,7 +113,7 @@ main message and pass mark remain unchanged.
 
 On a test instance set `REZEIS_EXTENSIONS_PREVIEW=true` for the panel API.
 Open **System → Extensions** as DEV with `settings:edit`.
-All four hotfix packages at version 1.0.1 target Rezeis Admin 0.9.7.87.
+All four hotfix packages at version 1.0.2 target Rezeis Admin 0.9.7.88.
 Copy both JSON files from the relevant example and set your own ID, publisher and bilingual copy.
 The offline simulator assumes the requested permissions and panel version. It cannot verify a deployment.
 

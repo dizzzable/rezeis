@@ -50,10 +50,10 @@ GitHub Container Registry публикует образ при каждом push
 docker pull ghcr.io/dizzzable/rezeis:latest
 
 # Pin to a specific release
-docker pull ghcr.io/dizzzable/rezeis:v0.9.7.87
+docker pull ghcr.io/dizzzable/rezeis:v0.9.7.88
 ```
 
-Доступные теги: `latest` (последний выпуск — двигается только push'ем тега `v*`), `v0.9.7.87` (текущий тег релиза), `main` (текущая ветка `main`, ещё не выпуск), плюс `sha-<short>` для каждого собранного коммита. Для воспроизводимого развёртывания указывайте версию релиза, а не `latest`.
+Доступные теги: `latest` (последний выпуск — двигается только push'ем тега `v*`), `v0.9.7.88` (текущий тег релиза), `main` (текущая ветка `main`, ещё не выпуск), плюс `sha-<short>` для каждого собранного коммита. Для воспроизводимого развёртывания указывайте версию релиза, а не `latest`.
 
 ---
 
@@ -98,7 +98,7 @@ docker compose up -d
 
 **Обновление:**
 
-> Для [v0.9.7.87](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.87) сначала обновите панель и `rezeis-worker`. Проверьте миграцию `20261214010000_extension_registry` и готовность обоих сервисов, затем обновите [Reiwa](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.69).
+> В [Rezeis v0.9.7.88](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.88) ускорены отчёты и загрузка панели. После v0.9.7.87 новых миграций нет. Обновите панель и `rezeis-worker` вместе. Если применяли временные исправления для v0.9.7.87, отключите их и проверьте, нужны ли версии для v0.9.7.88. [Reiwa v0.9.7.70](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.70) можно обновить отдельно.
 
 Расширения выключены по умолчанию. На тестовом стенде задайте `REZEIS_EXTENSIONS_PREVIEW=true` в окружении API панели. Откройте **Система → Расширения** под DEV с правом `settings:edit`. Вкладки в профиле появятся после включения соответствующих пакетов. [Инструкция по расширениям](https://rezeiwa.rest/docs/modules/how-to/extensions/).
 
