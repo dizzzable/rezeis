@@ -10,7 +10,7 @@
  * the i18n bundle ships next to the page chunk on first open.
  */
 import { useTranslation } from 'react-i18next'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 
 import { BotMapShell } from './components/BotMapShell'
@@ -18,7 +18,6 @@ import { BOT_MAP_QUERY_KEY, fetchBotMap } from './bot-map-api'
 
 export default function BotMapPage() {
   const { t } = useTranslation()
-  const queryClient = useQueryClient()
   const { data, isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: BOT_MAP_QUERY_KEY,
     queryFn: fetchBotMap,
@@ -45,7 +44,6 @@ export default function BotMapPage() {
       payload={data}
       isFetching={isFetching}
       onRefresh={() => {
-        void queryClient.invalidateQueries({ queryKey: BOT_MAP_QUERY_KEY })
         void refetch()
       }}
     />

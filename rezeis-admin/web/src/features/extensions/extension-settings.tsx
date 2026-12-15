@@ -4,21 +4,36 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { extensionsApi, type Action, type Detail } from './extensions-api'
+import { extensionsApi, type Action, type Detail, type Settings } from './extensions-api'
 import { fixScope, validValues } from './extension-values'
 import { ComputeCard } from './compute-card'
 import { PackageFields } from './package-fields'
 import { Messages, Permissions } from './extension-review'
 import { errorLabel, useLabels, useWrite } from './use-extensions'
 
-export function ExtensionSettings({ row, back, upload, reload }: {
-  row: Detail; back: () => void; upload: () => void; reload: () => void
+export function ExtensionSettings({ row: latest, stale, back, upload, reload, onError }: {
+  onError: (error: unknown) => void
+  row: Detail; stale: boolean; back: () => void; upload: () => void; reload: () => void
 }) {
   const { text, locale } = useLabels()
-  const [draft, setDraft] = useState(row.effectiveSettings)
+  // A polling response may carry a different manifest. Keep a draft bound
+  // to the exact generation the operator saw until they explicitly discard it.
+  const [editing, setEditing] = useState<{ base: Detail; draft: Settings }>()
+  const row = editing?.base ?? latest
+  const draft = editing?.draft ?? row.effectiveSettings
+  const setDraft = (next: Settings) => setEditing({ base: row, draft: next })
+  const conflict = row.generation !== latest.generation
   const [consent, setConsent] = useState(false)
-  const [action, setAction] = useState<Action>()
-  const save = useWrite(() => { if (action === 'uninstall') back() })
+  const [confirmation, setConfirmation] = useState<{ action: Action; generation: number }>()
+  const action = confirmation?.generation === row.generation ? confirmation.action : undefined
+  function setAction(next?: Action) {
+    setConfirmation(next ? { action: next, generation: row.generation } : undefined)
+  }
+  const save = useWrite(() => {
+    setEditing(undefined)
+    setAction()
+    if (action === 'uninstall') back()
+  }, onError)
   const { current: pkg, enabled, removed, effectiveSettings } = row
   const fix = pkg.ui.hotfix
   const csv = fix?.target === 'users.csv'
@@ -37,7 +52,7 @@ export function ExtensionSettings({ row, back, upload, reload }: {
     draft.message.en !== effectiveSettings.message.en
   const valid = validParameters && validValues(draft.values) && (!pkg.ui.flow || (!!draft.passPercent && draft.passPercent >= 1 && draft.passPercent <= 100 && Number.isInteger(draft.passPercent))) &&
     Object.values(draft.message).every(s => s.trim() && Array.from(s).length <= 400)
-  const busy = save.isPending
+  const busy = save.isPending || stale || conflict
   const failure = save.error && (
     <div role="alert" className="space-y-2 text-sm text-destructive">
       <p>{text(errorLabel(save.error))}</p>
@@ -45,6 +60,7 @@ export function ExtensionSettings({ row, back, upload, reload }: {
     </div>
   )
   function confirm(selected: Action) {
+    if (busy) return
     save.mutate(extensionsApi.command(row, selected === 'activate'
       ? { action: selected, grants: pkg.manifest.permissions, sha256: pkg.sha256 }
       : { action: selected }))
@@ -52,7 +68,16 @@ export function ExtensionSettings({ row, back, upload, reload }: {
 
   return (
     <div className="space-y-5">
-      <Button variant="ghost" className="px-0" disabled={busy} onClick={back}><ArrowLeft />{text('back')}</Button>
+      <Button variant="ghost" className="px-0" disabled={save.isPending} onClick={back}><ArrowLeft />{text('back')}</Button>
+      {conflict && (
+        <div role="alert" className="space-y-2 rounded-xl border p-4 text-sm">
+          <p>{text('conflict')}</p>
+          <Button variant="outline" disabled={stale || save.isPending}
+            onClick={() => { setEditing(undefined); setAction(); save.reset() }}>
+            {text('discardAndReload')}
+          </Button>
+        </div>
+      )}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 [overflow-wrap:anywhere]">
           <h2 className="text-xl font-semibold"><bdi>{pkg.manifest.name[locale]}</bdi></h2>
@@ -65,7 +90,7 @@ export function ExtensionSettings({ row, back, upload, reload }: {
       {removed ? (
         <div className="space-y-4 rounded-xl border bg-card p-5">
           <p>{text('restoreHint')}</p>
-          <Button onClick={upload}><Upload />{text('choose')}</Button>
+          <Button disabled={busy} onClick={upload}><Upload />{text('choose')}</Button>
         </div>
       ) : (
         <Tabs defaultValue="settings">
@@ -157,7 +182,7 @@ export function ExtensionSettings({ row, back, upload, reload }: {
         </Tabs>
       )}
       {!action && failure}
-      {action && <Dialog open onOpenChange={open => { if (!open && !busy) { setAction(undefined); save.reset() } }}>
+      {action && !stale && !conflict && <Dialog open onOpenChange={open => { if (!open && !busy) { setAction(undefined); save.reset() } }}>
         <DialogContent className="max-h-[92dvh] w-[95vw] grid-cols-[minmax(0,1fr)] overflow-y-auto rounded-xl">
           <DialogHeader>
             <DialogTitle>{text(action)} · {action === 'rollback' ? row.previousVersion : row.currentVersion}</DialogTitle>

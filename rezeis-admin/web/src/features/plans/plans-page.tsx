@@ -1,6 +1,8 @@
+import { useReadAccess } from '@/lib/use-read-access'
+import { ReadProblem } from '@/components/ui/read-problem'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Pencil, Archive, ArchiveRestore, Trash2, Package, BarChart3, List, GripVertical, AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -44,7 +46,8 @@ import {
   updatePlan,
   useDeletedPlans,
   usePlanSquadPropagation,
-  usePlans,
+  plansListOptions,
+  fetchPlans,
   type Plan,
 } from './plans-api'
 import { isPlanAlreadyGone, planDeleteOutcomeOfError } from './plan-delete'
@@ -104,7 +107,13 @@ export default function PlansPage() {
   const [planToDelete, setPlanToDelete] = useState<Plan | null>(null)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
 
-  const { data: plans, isLoading } = usePlans()
+  const access = useReadAccess(plansQueryKeys.all)
+  const list = useQuery({
+    ...plansListOptions(),
+    enabled: !access.denied,
+    queryFn: ({ signal }) => access.read(fetchPlans(signal), signal),
+  })
+  const { data: plans, isLoading } = list
 
   const createMutation = useMutation({
     mutationFn: (data: PlanFormData) => api.post('/admin/plans', data),
@@ -280,6 +289,8 @@ export default function PlansPage() {
   const formatTraffic = (gb: number | null) =>
     gb === null ? t('plansPage.unlimited') : `${gb} GB`
 
+  if (access.denied) return <ReadProblem denied />
+
   return (
     <div className="space-y-6">
       <FadeIn>
@@ -312,7 +323,8 @@ export default function PlansPage() {
         </TabsList>
 
         <TabsContent value="list" className="space-y-4">
-          {isLoading ? (
+          {list.isError && <ReadProblem stale={!!plans?.length} busy={list.isFetching} retry={() => void list.refetch()} />}
+          {list.isError && !plans?.length ? null : isLoading ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 6 }).map((_, i) => (
             <Skeleton key={i} className="h-28 w-full rounded-lg" />

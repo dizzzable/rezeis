@@ -1,5 +1,6 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { configure, screen, waitFor } from '@testing-library/react'
+import { act, configure, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import api from '@/lib/api'
@@ -12,10 +13,7 @@ import {
   createConceptThemeModeVariants,
 } from './theme-presets'
 
-// WebReiwaPage mounts every tab's section tree at once (kept mounted so the
-// form/preview stay intact), so the first render is heavy — under the full
-// parallel suite it can take several seconds. Give the async queries room so
-// this file doesn't flake on findBy timeouts (the assertions are unchanged).
+// Allow headroom for the preview and gallery under parallel test load.
 configure({ asyncUtilTimeout: 20_000 })
 
 vi.mock('./branding-preview', () => ({
@@ -65,6 +63,82 @@ describe('WebReiwaPage branding settings', () => {
     vi.restoreAllMocks()
   })
 
+  it('keeps the editor closed until the initial read succeeds', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, 'get').mockRejectedValueOnce({ response: { status: 503 } })
+      .mockResolvedValue({ data: createBrandingPayload() })
+    const patch = vi.spyOn(api, 'patch')
+    renderWithProviders(<WebReiwaPage />)
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.queryByLabelText('Logo')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    await user.keyboard('{Enter}')
+    expect(patch).not.toHaveBeenCalled()
+    await user.click(retry)
+    await screen.findByRole('heading', { name: /WEB Reiwa/ })
+    expect(screen.getByLabelText('Logo')).toBeEnabled()
+  }, 30_000)
+
+  it('retains the local logo when a background read fails, refreshes other fields and blocks stale saves', async () => {
+    const user = userEvent.setup()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const refresh = () => act(async () => { await client.invalidateQueries({ queryKey: ['admin', 'branding'] }) })
+    let status = 200
+    let brandName = 'Initial'
+    vi.spyOn(api, 'get').mockImplementation(async path => {
+      if (path === '/admin/settings/branding' && status !== 200) throw { response: { status } }
+      return { data: { ...createBrandingPayload(), brandName } }
+    })
+    const patch = vi.spyOn(api, 'patch').mockImplementation(async (_url, body) => ({
+      data: { ...createBrandingPayload(), brandName, ...(body as object) },
+    }))
+    renderWithProviders(<QueryClientProvider client={client}><WebReiwaPage /></QueryClientProvider>)
+    const logo = await screen.findByLabelText('Logo')
+    const local = 'https://example.com/local.png'
+    fireEvent.change(logo, { target: { value: local } })
+    const save = screen.getByRole('button', { name: 'Save' })
+    expect(save).toBeEnabled()
+    status = 503
+    await refresh()
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(save).toBeDisabled()
+    await user.click(save)
+    await user.click(logo)
+    await user.keyboard('{Enter}')
+    expect(patch).not.toHaveBeenCalled()
+
+    status = 200
+    brandName = 'Refreshed'
+    await user.click(retry)
+    await screen.findByDisplayValue(brandName)
+    expect(screen.getByLabelText('Logo')).toHaveValue(local)
+    expect(save).toBeEnabled()
+    await user.click(save)
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/admin/settings/branding', { logoUrl: local }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled())
+    status = 403
+    await refresh()
+    await screen.findByText('You no longer have access to this data.')
+    expect(screen.queryByLabelText('Logo')).toBeNull()
+  }, 30_000)
+
+  it('reopens the hidden tab containing a validation failure without resetting the edit', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, 'get').mockResolvedValue({ data: createBrandingPayload() })
+    const patch = vi.spyOn(api, 'patch')
+    renderWithProviders(<WebReiwaPage />)
+    const colors = await screen.findByRole('tab', { name: 'Colors & layout' })
+    await user.click(colors)
+    const primary = screen.getByRole('textbox', { name: 'Primary' })
+    fireEvent.change(primary, { target: { value: 'invalid' } })
+    await user.click(screen.getByRole('tab', { name: 'Brand' }))
+    expect(colors).toHaveAttribute('aria-selected', 'false')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(colors).toHaveAttribute('aria-selected', 'true')
+    expect(primary).toHaveValue('invalid')
+    expect(patch).not.toHaveBeenCalled()
+  }, 30_000)
+
   it('blocks malformed branding image URLs before submit', async () => {
     const user = userEvent.setup()
     vi.spyOn(api, 'get').mockResolvedValue({ data: createBrandingPayload() })
@@ -112,6 +186,8 @@ describe('WebReiwaPage branding settings', () => {
 
     await screen.findByRole('heading', { name: /WEB Reiwa/ })
 
+    expect(screen.queryByLabelText('Primary color picker')).toBeNull()
+    await userEvent.click(screen.getByRole('tab', { name: 'Colors & layout' }))
     expect(screen.getByRole('textbox', { name: 'Primary' })).toHaveValue('#22c55e')
     expect(screen.getByLabelText('Primary color picker')).toHaveAttribute('type', 'color')
 }, 60_000)

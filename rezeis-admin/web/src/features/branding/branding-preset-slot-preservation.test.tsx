@@ -94,8 +94,7 @@ import {
   readBrandingSettings,
 } from '../../../../src/modules/settings/utils/branding-settings.util'
 
-// The page mounts every tab's section tree plus the live preview, so the first
-// render is heavy under the parallel suite. Same allowance as branding-page.
+// Match the async timeout for the preview in branding-page tests.
 configure({ asyncUtilTimeout: 20_000 })
 
 /** The operator's own artwork, from the live reproduction. */
@@ -283,6 +282,7 @@ describe('applying a preset over configured card positions', () => {
     const { user, patchSpy, container } = await renderPage()
 
     await user.click(screen.getByRole('button', { name: 'A Vital Link' }))
+    await user.click(screen.getByRole('tab', { name: 'Subscription card' }))
 
     expect(
       overrideModeButtons(),
@@ -359,6 +359,7 @@ describe('applying a preset over configured card positions', () => {
     // The brightness chooser only appears once a concept prepared the variants.
     await user.click(screen.getByRole('combobox', { name: 'Default mode' }))
     await user.click(screen.getByRole('option', { name: 'Light' }))
+    await user.click(screen.getByRole('tab', { name: 'Subscription card' }))
 
     expect(
       overrideModeButtons(),
@@ -391,6 +392,7 @@ describe('applying a preset over configured card positions', () => {
       .find((button) => button.hasAttribute('aria-pressed'))
     expect(themeTile).toBeDefined()
     await user.click(themeTile!)
+    await user.click(screen.getByRole('tab', { name: 'Subscription card' }))
 
     expect(overrideModeButtons()).toHaveLength(1)
     expect(

@@ -135,6 +135,7 @@ export const en = {
     invalid: 'Invalid package or settings. Check the format using the Extension Kit.',
     grantError: 'Check package permissions. Disable the extension before changing permissions.',
     oversized: 'Choose a .rzx package no larger than 18 KiB.',
+    discardAndReload: 'Discard edits and open the current version',
     conflict: 'The version or settings have changed. Reload and check the package ID, publisher and version.',
     expired: 'Review expired or file changed. Choose the file again.',
     limited: 'The pilot supports 50 retained extensions and up to four active extensions per placement.',

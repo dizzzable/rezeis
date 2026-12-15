@@ -196,12 +196,13 @@ function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
   )
 }
 
-export function PackageDialog({ file, expectedId, onCancel, onSaved }: {
+export function PackageDialog({ file, expectedId, onCancel, onSaved, onError }: {
+  onError: (error: unknown) => void
   file: File; expectedId?: string; onCancel: () => void; onSaved: (id: string) => void
 }) {
   const { text } = useLabels()
-  const save = useWrite(onSaved)
-  const inspect = useMutation({ mutationFn: extensionsApi.inspect, gcTime: 0 })
+  const save = useWrite(onSaved, onError)
+  const inspect = useMutation({ mutationFn: extensionsApi.inspect, onError, gcTime: 0 })
   const pkg = inspect.data
   const mismatch = pkg && expectedId && pkg.installationId !== expectedId
   const error = inspect.error ?? save.error

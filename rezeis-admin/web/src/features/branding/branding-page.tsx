@@ -10,6 +10,8 @@
  * Persists through `GET/PATCH /admin/settings/branding`, which feeds the reiwa
  * SPA via the internal `public-config` endpoint.
  */
+import { useReadAccess } from '@/lib/use-read-access'
+import { ReadProblem } from '@/components/ui/read-problem'
 
 import { useEffect, useMemo, useState } from "react";
 import { useForm, useWatch, Controller, type FieldPath, type Resolver, type UseFormReturn } from "react-hook-form";
@@ -275,10 +277,19 @@ function qrLogoErrorMessage(
 
 // ── Page ────────────────────────────────────────────────────────────────────
 
+const BRANDING_READ_KEY = ['admin', 'branding'] as const;
+
 export default function WebReiwaPage() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<BrandingTab>('brand');
+  const [tab, selectTab] = useState<BrandingTab>('brand');
+  // Defer each section until its first visit. Once opened it owns local
+  // controls, expanded rows and uploads that must survive future tab changes.
+  const [visited, setVisited] = useState<ReadonlySet<BrandingTab>>(() => new Set(['brand']));
+  function setTab(next: BrandingTab) {
+    setVisited((previous) => previous.has(next) ? previous : new Set([...previous, next]));
+    selectTab(next);
+  }
   // When the last save succeeded: the cabinet's report on what it took of it
   // arrives within seconds, and the notice asks for it again from here.
   const [savedAt, setSavedAt] = useState<number | null>(null);
@@ -299,11 +310,15 @@ export default function WebReiwaPage() {
     [validationMessages],
   );
 
-  const { data: branding, isLoading } = useQuery({
-    queryKey: ["admin", "branding"],
-    queryFn: fetchBranding,
+  const access = useReadAccess(BRANDING_READ_KEY);
+  const settings = useQuery({
+    enabled: !access.denied,
+    queryKey: BRANDING_READ_KEY,
+    queryFn: ({ signal }) => access.read(fetchBranding(), signal),
     staleTime: 60_000,
   });
+
+  const { data: branding, isLoading } = settings;
 
   const form = useForm<BrandingFormDraft, unknown, BrandingFormData>({
     resolver: zodResolver(brandingSchema) as Resolver<BrandingFormDraft, unknown, BrandingFormData>,
@@ -330,29 +345,34 @@ export default function WebReiwaPage() {
 
   useEffect(() => {
     if (branding) {
-      form.reset(branding);
+      // A retry can refresh other settings while the operator still has unsaved edits.
+      form.reset(branding, { keepDirtyValues: true });
     }
   }, [branding, form]);
 
   const mutation = useMutation({
     mutationFn: updateBranding,
     onSuccess: (data) => {
-      queryClient.setQueryData(["admin", "branding"], data);
+      queryClient.setQueryData(BRANDING_READ_KEY, data);
       form.reset(data);
       toast.success(t('brandingPage.saved'));
       setSavedAt(Date.now());
     },
-    onError: () => toast.error(t('brandingPage.saveFailed')),
+    onError: (error) => {
+      access.onError(error);
+      toast.error(t('brandingPage.saveFailed'));
+    },
   });
 
   const onSubmit = (): void => {
+    if (!branding || settings.isError || access.denied || mutation.isPending) return;
     form.clearErrors();
     const values = form.getValues();
     const result = createBrandingDirtyPatch({
       values,
       dirtyFields: getBrandingChangedFields(
         values,
-        branding ?? createInitialBrandingDraft(),
+        branding,
       ),
       schema: brandingSchema,
     });
@@ -1044,12 +1064,17 @@ export default function WebReiwaPage() {
     watchedValues.cardPattern,
   ]);
 
+  if (access.denied) return <ReadProblem denied />;
   if (isLoading) {
     return (
       <div className="flex h-64 items-center justify-center">
         <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
       </div>
     );
+  }
+
+  if (!branding) {
+    return <ReadProblem busy={settings.isFetching} retry={() => void settings.refetch()} />;
   }
 
   /** Visibility gate for a tab's sections (kept mounted so the form/preview stay intact). */
@@ -1081,7 +1106,7 @@ export default function WebReiwaPage() {
           <Button
             size="sm"
             onClick={onSubmit}
-            disabled={mutation.isPending || !form.formState.isDirty}
+            disabled={settings.isError || mutation.isPending || !form.formState.isDirty}
           >
             <Save className="mr-2 h-4 w-4" />
             {mutation.isPending ? t('brandingPage.saving') : t('brandingPage.save')}
@@ -1092,6 +1117,8 @@ export default function WebReiwaPage() {
       {/* Which Reiwa the panel talks to, and what does not work while it is
           older than the panel — above the cabinet's report on the last save. */}
       <CabinetCompatNotice />
+
+      {settings.isError && <ReadProblem stale busy={settings.isFetching} retry={() => void settings.refetch()} />}
 
       <BrandingDeliveryNotice
         savedAt={savedAt}
@@ -1515,7 +1542,7 @@ export default function WebReiwaPage() {
           </div>
 
           {/* ── Colors & layout tab ───────────────────────────────────── */}
-          <div className={gate('colors')}>
+          {visited.has('colors') && <div className={gate('colors')}>
             <Card>
               <CardHeader>
                 <CardTitle>{t('brandingPage.sections.colors.title')}</CardTitle>
@@ -1738,10 +1765,10 @@ export default function WebReiwaPage() {
                 </div>
               </CardContent>
             </Card>
-          </div>
+          </div>}
 
           {/* ── Subscription card tab ─────────────────────────────────── */}
-          <div className={gate('card')}>
+          {visited.has('card') && <div className={gate('card')}>
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
@@ -2227,10 +2254,10 @@ export default function WebReiwaPage() {
                 />
               )}
             />
-          </div>
+          </div>}
 
           {/* ── App background tab ────────────────────────────────────── */}
-          <div className={gate('appbg')}>
+          {visited.has('appbg') && <div className={gate('appbg')}>
             <Controller
               name="appBackground"
               control={form.control}
@@ -2256,10 +2283,10 @@ export default function WebReiwaPage() {
                 />
               )}
             />
-          </div>
+          </div>}
 
           {/* ── Menu icons tab ────────────────────────────────────────── */}
-          <div className={gate('icons')}>
+          {visited.has('icons') && <div className={gate('icons')}>
             <Controller
               name="iconColorMode"
               control={form.control}
@@ -2277,7 +2304,7 @@ export default function WebReiwaPage() {
               decor={watchedValues.iconDecor ?? {}}
               onChange={(next) => form.setValue("iconDecor", next, { shouldDirty: true })}
             />
-          </div>
+          </div>}
 
           {/* ── Tariff cards tab ──────────────────────────────────────── */}
           {/* Kept mounted like the rest of this tab — `gate()` hides it with a
@@ -2295,7 +2322,7 @@ export default function WebReiwaPage() {
               either: `BrandingPreview` already holds the `usePlans()`
               subscription on every tab. Compare the `card` tab above, which
               keeps its stateful section mounted and gates only the renderer. */}
-          <div className={gate('planCards')}>
+          {visited.has('planCards') && <div className={gate('planCards')}>
             <Controller
               name="planCardStyles"
               control={form.control}
@@ -2311,10 +2338,10 @@ export default function WebReiwaPage() {
                 />
               )}
             />
-          </div>
+          </div>}
 
           {/* ── Servers tab ───────────────────────────────────────────── */}
-          <div className={gate('servers')}>
+          {visited.has('servers') && <div className={gate('servers')}>
             <Controller
               name="serversGlobe"
               control={form.control}
@@ -2333,10 +2360,10 @@ export default function WebReiwaPage() {
                 )
               }
             />
-          </div>
+          </div>}
 
           {/* ── QR codes tab ──────────────────────────────────────────── */}
-          <div className={gate('qr')}>
+          {visited.has('qr') && <div className={gate('qr')}>
             <Controller
               name="qrStyle"
               control={form.control}
@@ -2366,10 +2393,10 @@ export default function WebReiwaPage() {
                 )
               }
             />
-          </div>
+          </div>}
 
           {/* ── Navigation tab ────────────────────────────────────────── */}
-          <div className={gate('nav')}>
+          {visited.has('nav') && <div className={gate('nav')}>
             {tab === 'nav' && (
               <Card className="mb-4">
                 <CardHeader>
@@ -2415,7 +2442,7 @@ export default function WebReiwaPage() {
                 )
               }
             />
-          </div>
+          </div>}
         </div>
 
         <div className="lg:sticky lg:top-6 lg:self-start">

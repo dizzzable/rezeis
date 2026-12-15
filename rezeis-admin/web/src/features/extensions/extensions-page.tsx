@@ -1,3 +1,5 @@
+import { useReadAccess } from '@/lib/use-read-access'
+import { ReadProblem } from '@/components/ui/read-problem'
 import { useRef, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
@@ -141,18 +143,25 @@ function Workspace() {
   const id = params.get('id') ?? ''
   const [file, setFile] = useState<File>()
   const input = useRef<HTMLInputElement>(null)
+  // ExtensionPreviewGuard also returns 404 when preview is switched off.
+  const access = useReadAccess(adminQueryKeys.extensions.all, { denyMissing: true })
   const list = useQuery({
-    queryKey: adminQueryKeys.extensions.list, queryFn: extensionsApi.list, enabled: !id,
+    queryKey: adminQueryKeys.extensions.list,
+    queryFn: ({ signal }) => access.read(extensionsApi.list(), signal),
+    enabled: !id && !access.denied,
     refetchInterval: 30_000,
   })
   const detail = useQuery({
-    queryKey: adminQueryKeys.extensions.detail(id), queryFn: () => extensionsApi.detail(id),
-    enabled: !!id, gcTime: 0,
+    queryKey: adminQueryKeys.extensions.detail(id),
+    queryFn: ({ signal }) => access.read(extensionsApi.detail(id), signal),
+    enabled: !!id && !access.denied, gcTime: 0,
     refetchInterval: 30_000,
   })
   const upload = () => input.current?.click()
   const back = () => setParams({})
   const query = id ? detail : list
+  if (access.denied) return <ReadProblem denied />
+  const stale = !!id && !!detail.data && detail.isError
   return (
     <div className="min-w-0 space-y-6">
       <input ref={input} type="file" accept=".rzx" hidden aria-label={text('choose')}
@@ -164,14 +173,15 @@ function Workspace() {
         </div>
         {!id && <Button onClick={upload}><Upload />{text('upload')}</Button>}
       </header>
-      {query.isError ? (
+      {stale && <ReadProblem stale busy={detail.isFetching} retry={() => void detail.refetch()} />}
+      {query.isError && !stale ? (
         <div role="alert" className="space-y-3 rounded-xl border p-5">
           <p>{text('loadError')}</p>
           {id && <Button variant="ghost" onClick={back}>{text('back')}</Button>}
           <Button variant="outline" onClick={() => void query.refetch()}>{text('retry')}</Button>
         </div>
       ) : query.isPending ? <Skeleton className="h-48" /> : id && detail.data ? (
-        <ExtensionSettings key={`${id}:${detail.data.generation}`} row={detail.data} upload={upload} back={back}
+        <ExtensionSettings key={id} row={detail.data} stale={stale} onError={access.onError} upload={upload} back={back}
           reload={() => void detail.refetch()} />
       ) : (
         <Tabs defaultValue="installed">
@@ -195,7 +205,7 @@ function Workspace() {
           <TabsContent value="developers" className="mt-5"><DeveloperKit expanded /></TabsContent>
         </Tabs>
       )}
-      {file && <PackageDialog file={file} expectedId={id} onCancel={() => setFile(undefined)}
+      {file && !query.isError && <PackageDialog file={file} expectedId={id} onError={access.onError} onCancel={() => setFile(undefined)}
         onSaved={nextId => { setFile(undefined); setParams({ id: nextId }, { replace: !!id }) }} />}
     </div>
   )

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { adminQueryKeys } from '@/lib/admin-query-keys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithProviders } from '@/test/test-utils'
 import { api } from '@/lib/api'
 import { usePermissionStore } from '@/features/rbac'
@@ -40,6 +40,56 @@ describe('Extensions pilot', () => {
     cleanup()
     vi.restoreAllMocks()
     usePermissionStore.getState().reset()
+  })
+
+  it('keeps unsaved settings on 503, requires explicit conflict resolution and clears the draft on 403', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const key = adminQueryKeys.extensions.detail(id)
+    const refresh = () => act(async () => { await client.invalidateQueries({ queryKey: key }) })
+    vi.spyOn(api, 'get').mockResolvedValueOnce({ data: row })
+      .mockRejectedValueOnce({ response: { status: 503 } })
+      .mockResolvedValueOnce({ data: row })
+      .mockResolvedValueOnce({ data: { ...row, generation: 2, effectiveSettings: {
+        ...effectiveSettings, message: { ...message, ru: 'New generation' },
+      } } })
+      .mockRejectedValueOnce({ response: { status: 403 } })
+    renderWithProviders(<QueryClientProvider client={client}><ExtensionsPage /></QueryClientProvider>,
+      { route: '/extensions?id=' + id })
+
+    const input = await screen.findByDisplayValue(message.ru)
+    const save = screen.getByRole('button', { name: 'Save draft' })
+    fireEvent.change(input, { target: { value: 'Local changes' } })
+    expect(save).toBeEnabled()
+    await refresh()
+    const warning = await screen.findByRole('alert')
+    expect(input).toHaveValue('Local changes')
+    expect(save).toBeDisabled()
+    fireEvent.click(within(warning).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(save).toBeEnabled())
+    expect(screen.getByDisplayValue('Local changes')).toBe(input)
+
+    await refresh()
+    const discard = await screen.findByRole('button', { name: 'Discard edits and open the current version' })
+    expect(save).toBeDisabled()
+    expect(screen.getByDisplayValue('Local changes')).toBe(input)
+    fireEvent.click(discard)
+    expect(screen.getByDisplayValue('New generation')).toBeInTheDocument()
+    fireEvent.change(input, { target: { value: 'Private draft' } })
+    await refresh()
+    await screen.findByText('You no longer have access to this data.')
+    expect(screen.queryByDisplayValue('Private draft')).toBeNull()
+    expect(client.getQueryData(key)).toBeUndefined()
+  })
+
+  it.each([403, 404])('closes the editor when a command loses access (%s)', async status => {
+    vi.spyOn(api, 'get').mockResolvedValue({ data: row })
+    vi.spyOn(api, 'post').mockRejectedValue({ response: { status } })
+    renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
+    const input = await screen.findByDisplayValue(message.ru)
+    fireEvent.change(input, { target: { value: 'Private draft' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await screen.findByText('You no longer have access to this data.')
+    expect(screen.queryByDisplayValue('Private draft')).toBeNull()
   })
 
   it('hides the route and entry when the server omits the preview', async () => {

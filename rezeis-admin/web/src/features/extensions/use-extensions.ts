@@ -41,7 +41,7 @@ export function errorLabel(error: unknown): Label {
   }
 }
 
-export function useWrite(onSaved: (id: string) => void) {
+export function useWrite(onSaved: (id: string) => void, onError: (error: unknown) => void) {
   const client = useQueryClient()
   const { text } = useLabels()
   return useMutation({
@@ -49,6 +49,7 @@ export function useWrite(onSaved: (id: string) => void) {
     // Repeat the same request ID only if the response was lost.
     retry: (count, error) => count === 0 && isAxiosError(error) && !error.response,
     gcTime: 0,
+    onError: error => onError(error),
     onSuccess: async ({ id }) => {
       await client.invalidateQueries({ queryKey: adminQueryKeys.extensions.all })
       toast.success(text('saved'))

@@ -100,8 +100,7 @@ import {
   createConceptThemePresetVisualPatch,
 } from './theme-presets'
 
-// The page mounts every tab's section tree at once, so the first render is heavy
-// under the parallel suite. Same allowance as the sibling branding suites.
+// Same allowance as the sibling branding suites under parallel load.
 configure({ asyncUtilTimeout: 20_000 })
 
 /** Radix's Select trigger needs these; jsdom ships none of them. */
@@ -227,6 +226,7 @@ describe('selecting a brightness in the panel', () => {
 
   it("leaves the operator's typography and geometry exactly as they were", async () => {
     const { user, patchSpy } = await renderPage()
+    await user.click(screen.getByRole('tab', { name: 'Colors & layout' }))
 
     expect(
       screen.getByRole('combobox', { name: 'Font Family' }),
@@ -234,7 +234,9 @@ describe('selecting a brightness in the panel', () => {
         'actually being preserved',
     ).toHaveTextContent(OPERATOR_FONT.label)
 
+    await user.click(screen.getByRole('tab', { name: 'Brand' }))
     await selectLightBrightness(user)
+    await user.click(screen.getByRole('tab', { name: 'Colors & layout' }))
 
     expect(
       screen.getByRole('combobox', { name: 'Font Family' }),
@@ -266,8 +268,10 @@ describe('selecting a brightness in the panel', () => {
 
   it('keeps a hand-picked app background, in the root and in both snapshots', async () => {
     const { user, patchSpy } = await renderPage()
+    await user.click(screen.getByRole('tab', { name: 'App background' }))
 
     await user.click(screen.getByRole('button', { name: 'Set app background' }))
+    await user.click(screen.getByRole('tab', { name: 'Brand' }))
     await selectLightBrightness(user)
 
     const payload = await submitPatch(user, patchSpy)

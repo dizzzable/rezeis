@@ -1,3 +1,5 @@
+import { useReadAccess } from '@/lib/use-read-access'
+import { ReadProblem } from '@/components/ui/read-problem'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -475,14 +477,17 @@ export default function BroadcastPage() {
   const canResumeBroadcasts = useHasPermission('broadcasts', 'run')
   const [recipientsId, setRecipientsId] = useState<string | null>(null)
 
-  const { data, isLoading, refetch } = useQuery<ReadonlyArray<BroadcastRow>>({
+  const access = useReadAccess(adminQueryKeys.broadcast.all)
+  const list = useQuery<ReadonlyArray<BroadcastRow>>({
+    enabled: !access.denied,
     queryKey: adminQueryKeys.broadcast.all,
     queryFn: async ({ signal }) =>
-      expectArray<BroadcastRow>((await api.get('/admin/broadcast/drafts', { signal })).data),
+      expectArray<BroadcastRow>((await access.read(api.get('/admin/broadcast/drafts', { signal }), signal)).data),
     refetchInterval: 10_000,
     refetchIntervalInBackground: false,
   })
 
+  const { data, isLoading, refetch } = list
   const cancelMutation = useMutation({
     mutationFn: (id: string) => api.post(`/admin/broadcast/${id}/cancel`),
     onSuccess: () => {
@@ -583,6 +588,8 @@ export default function BroadcastPage() {
     },
   })
 
+  if (access.denied) return <ReadProblem denied />
+
   const stats = data?.reduce(
     (acc: { total: number; completed: number; processing: number }, b) => {
       acc.total++
@@ -591,7 +598,7 @@ export default function BroadcastPage() {
       return acc
     },
     { total: 0, completed: 0, processing: 0 },
-  ) ?? { total: 0, completed: 0, processing: 0 }
+  )
 
   return (
     <div className="space-y-6">
@@ -617,7 +624,10 @@ export default function BroadcastPage() {
         </div>
       </FadeIn>
 
+      {list.isError && <ReadProblem stale={!!data?.length} busy={list.isFetching} retry={() => void refetch()} />}
+
       {/* Stats */}
+      {stats && (!list.isError || data?.length) ? (
       <div className="grid grid-cols-3 gap-4">
         {[
           { label: t('broadcastPage.stats.total'), value: stats.total, icon: Megaphone },
@@ -637,11 +647,12 @@ export default function BroadcastPage() {
           </Card>
         ))}
       </div>
+      ) : null}
 
       {/* Table */}
       <Card>
         <CardContent className="p-0">
-          {isLoading ? (
+          {list.isError && !data?.length ? null : isLoading ? (
             <div className="p-6 space-y-3">{Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
           ) : !data?.length ? (
             <div className="py-16 text-center text-muted-foreground">

@@ -386,11 +386,42 @@ describe('asset upload', () => {
     )
 }, 60_000)
 
+  it('finishes a watermark upload after leaving its tab and saves the returned URL', async () => {
+    const user = userEvent.setup()
+    const url = '/uploads/branding/mark.svg'
+    vi.spyOn(api, 'get').mockResolvedValue({ data: createBrandingPayload() })
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    const post = vi.spyOn(api, 'post').mockImplementation(async () => {
+      await pending
+      return { data: { url } }
+    })
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: createBrandingPayload() })
+    renderWithProviders(<WebReiwaPage />)
+    const tab = await screen.findByRole('tab', { name: 'Subscription card' })
+    await user.click(tab)
+    const zone = document.querySelector<HTMLElement>('[data-branding-asset-dropzone="cardLogoUrl"]')!
+    const file = new File(['<svg />'], 'mark.svg', { type: 'image/svg+xml' })
+    fireEvent.drop(zone, { dataTransfer: { files: [file] } })
+    await waitFor(() => expect(post).toHaveBeenCalledOnce())
+    await user.click(screen.getByRole('tab', { name: 'Brand' }))
+    expect(tab).toHaveAttribute('aria-selected', 'false')
+    finish()
+    await screen.findByDisplayValue(url)
+    await user.click(tab)
+    expect(screen.getByDisplayValue(url)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(patch).toHaveBeenCalledWith(
+      '/admin/settings/branding', expect.objectContaining({ cardLogoUrl: url }),
+    ))
+  }, 60_000)
+
   it('offers a drop target for the card watermark, which had no uploader at all', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({ data: createBrandingPayload() })
 
     renderWithProviders(<WebReiwaPage />)
     await screen.findByRole('heading', { name: /WEB Reiwa/ })
+    await userEvent.click(screen.getByRole('tab', { name: 'Subscription card' }))
 
     expect(
       document.querySelector('[data-branding-asset-dropzone="cardLogoUrl"]'),
@@ -411,6 +442,7 @@ describe('card watermark style', () => {
 
     renderWithProviders(<WebReiwaPage />)
     await screen.findByRole('heading', { name: /WEB Reiwa/ })
+    await userEvent.click(screen.getByRole('tab', { name: 'Subscription card' }))
 
     expect(readSliderValue('Watermark size')).toBe('150%')
     expect(readSliderValue('Presence')).toBe('30%')
