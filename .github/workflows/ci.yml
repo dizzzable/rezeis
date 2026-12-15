@@ -25,7 +25,7 @@ jobs:
           cache: npm
           cache-dependency-path: rezeis-admin/package-lock.json
 
-      - run: npm ci
+      - run: npm ci --prefer-offline
       - run: npm run prisma:generate
       - run: npm run typecheck
 
@@ -53,8 +53,8 @@ jobs:
       - run: npm run build
       - run: npm run smoke:boot
 
-  web-quality:
-    name: Web quality
+  web-build:
+    name: Web typecheck, lint and build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -68,7 +68,7 @@ jobs:
           cache: npm
           cache-dependency-path: rezeis-admin/web/package-lock.json
 
-      - run: npm ci
+      - run: npm ci --prefer-offline
       # `typecheck` compiles `tsconfig.app.json`, the PRODUCTION project. It
       # excludes tests on purpose: the Docker frontend stage is `COPY web/ .`
       # and nothing else, so anything this project compiles must live under
@@ -78,14 +78,6 @@ jobs:
       # run from shipping an image that cannot build.
       - run: npm run typecheck
       - run: npm run typecheck:test
-      - run: npm test
-      # Coverage is a separate step on purpose: `npm test` above stays the
-      # behaviour authority and its failures read as test failures; this step
-      # adds the coverage gate and fails when coverage drops under the
-      # thresholds declared in vite.config.ts (`test.coverage.thresholds`, v8
-      # provider). It reruns the suite with instrumentation, so it costs a
-      # second pass of the job's longest step.
-      - run: npm run test:coverage
       - run: npm run lint
       - run: npm run build
       # Assert facts about the EMITTED graph in `dist/`, which only exists
@@ -108,9 +100,89 @@ jobs:
       # ceiling.
       - run: npm run check:build-graph
 
-  backend-tests:
-    name: Backend tests
+  web-test-shard:
+    name: Web tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    outputs:
+      count: ${{ strategy.job-total }}
+    defaults:
+      run:
+        working-directory: rezeis-admin/web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: rezeis-admin/web/package-lock.json
+      - run: npm ci --prefer-offline
+      # Keep the uninstrumented run. Coverage is checked across all files
+      # together below, never against a partial set of tests.
+      - run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - name: Collect V8 coverage
+        env:
+          VITEST_COVERAGE_SHARD: '1'
+        run: >-
+          npm run test:coverage --
+          --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          --reporter=default --reporter=blob
+          --outputFile.blob=vitest-results/shard-${{ matrix.shard }}.json
+          --coverage.reporter=text-summary
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-coverage-${{ matrix.shard }}
+          path: rezeis-admin/web/vitest-results/shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  web-quality:
+    name: Web quality
+    needs: [web-build, web-test-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require build checks and every test shard
+        run: |
+          test "${{ needs.web-build.result }}" = success
+          test "${{ needs.web-test-shard.result }}" = success
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: rezeis-admin/web/package-lock.json
+      - run: npm ci --prefer-offline
+        working-directory: rezeis-admin/web
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: web-coverage-*
+          path: rezeis-admin/web/vitest-results
+          merge-multiple: true
+      # Vitest accepts a partial set of blobs. Require every expected file
+      # before enforcing the normal global thresholds from vite.config.ts.
+      - name: Merge reports and check coverage
+        working-directory: rezeis-admin/web
+        env:
+          SHARDS: ${{ needs.web-test-shard.outputs.count }}
+        run: |
+          test "$SHARDS" -gt 0
+          for ((i=1; i<=SHARDS; i++)); do
+            test -s "vitest-results/shard-$i.json"
+          done
+          npm run test:coverage -- --merge-reports=vitest-results
+
+  backend-test-shard:
+    name: Backend tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: rezeis-admin
@@ -123,29 +195,32 @@ jobs:
           cache: npm
           cache-dependency-path: rezeis-admin/package-lock.json
 
-      - run: npm ci
+      - run: npm ci --prefer-offline
       - run: npm run prisma:generate
-      # `npm test` registers ts-node in TRANSPILE-ONLY mode, and that is the
-      # difference between a five-minute job and a twenty-five-minute one.
-      #
-      # Node's test runner spawns a process per spec file — around 340 of them
-      # — and a type-checking ts-node made every one of those processes compile
-      # and CHECK the whole graph it imports, from scratch. Measured on the
-      # full suite: 335s with checking, 76s without, same 5526 tests passing.
-      #
-      # Nothing is lost, because the check was redundant here rather than
-      # unique: `backend-quality` runs `npm run typecheck:test`, which compiles
-      # `tsconfig.test.json` — every file under `test/`, including the ones no
-      # spec imports, which the run-time check never reached at all. That job
-      # is the type authority for the suite; this one is the behaviour
-      # authority. Doing both in both places bought nothing and cost twenty
-      # minutes a push.
-      - name: Run backend test suite
-        run: npm test
+      # Keep the loader and full glob from npm test. Node partitions the sorted
+      # file list using one-based shard numbers. backend-quality checks types.
+      - name: Run backend test shard
+        run: node --require ts-node/register/transpile-only --test --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "test/**/*.spec.ts"
 
-  postgres-concurrency:
-    name: PostgreSQL concurrency
+  # Keep the existing required check and fail it if any shard did not pass.
+  backend-tests:
+    name: Backend tests
+    needs: backend-test-shard
+    if: always()
     runs-on: ubuntu-latest
+    steps:
+      - name: Require all backend test shards to pass
+        run: test "${{ needs.backend-test-shard.result }}" = success
+
+  # Each shard gets a fresh PostgreSQL service, its own migrations and the
+  # same explicit spec list. Only separate databases can run in parallel.
+  postgres-concurrency-shard:
+    name: PostgreSQL concurrency (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     services:
       postgres:
         image: postgres:17-alpine
@@ -171,7 +246,7 @@ jobs:
           node-version: '26'
           cache: npm
           cache-dependency-path: rezeis-admin/package-lock.json
-      - run: npm ci
+      - run: npm ci --prefer-offline
       - run: npm run prisma:generate
       - run: npx prisma migrate deploy
       # `pg_dump`/`psql` must not be OLDER than the server they talk to:
@@ -201,8 +276,10 @@ jobs:
       # same 14 files give 6 failures and one aborted file, and pass 161/161
       # serially. Node defaults to cores-1 files at once, so CI four vCPUs made
       # it rare rather than impossible — this makes the job deterministic.
-      - run: >-
+      - name: Run PostgreSQL test shard
+        run: >-
           node --require ts-node/register/transpile-only --test --test-concurrency=1
+          --test-shard=${{ matrix.shard }}/${{ strategy.job-total }}
           test/add-on-entitlement-postgres-concurrency.spec.ts
           test/subscription-index-migration.spec.ts
           test/points-wallet-postgres.spec.ts
@@ -303,3 +380,13 @@ jobs:
           test/operator-add-on-grant-postgres.spec.ts
           test/quest-repeat-cooldown-postgres.spec.ts
           test/extensions-registry-postgres.spec.ts
+
+  # Keep the required check stable even if a shard fails or is skipped.
+  postgres-concurrency:
+    name: PostgreSQL concurrency
+    needs: postgres-concurrency-shard
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both PostgreSQL shards to pass
+        run: test "${{ needs.postgres-concurrency-shard.result }}" = success

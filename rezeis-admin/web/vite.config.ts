@@ -435,7 +435,9 @@ export default defineConfig({
     testTimeout: 15000,
     coverage: {
       provider: 'v8',
-      thresholds: {
+      // Individual CI shards supply V8 data. Only the merge sees the whole
+      // suite and applies the same thresholds as a local coverage run.
+      thresholds: process.env.VITEST_COVERAGE_SHARD === '1' ? undefined : {
         lines: 60,
         branches: 60,
         functions: 60,
