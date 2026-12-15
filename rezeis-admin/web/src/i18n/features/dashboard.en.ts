@@ -111,6 +111,9 @@ export const en = {
     title: 'Dashboard',
     snapshotAt: 'Snapshot taken at {{time}}',
     errorTitle: 'Dashboard summary unavailable',
+    refreshFailed: 'Could not refresh the summary. Showing data as of {{time}}.',
+    retrySummary: 'Retry refresh',
+    loadCharts: 'Load charts',
     errorDescription: 'Unable to load dashboard summary.',
     loading: 'Loading dashboard…',
     severities: {

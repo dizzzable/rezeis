@@ -111,6 +111,9 @@ export const ru = {
     title: 'Дашборд',
     snapshotAt: 'Снимок сделан в {{time}}',
     errorTitle: 'Сводка дашборда недоступна',
+    refreshFailed: 'Не удалось обновить сводку. Показаны данные на {{time}}.',
+    retrySummary: 'Повторить обновление',
+    loadCharts: 'Загрузить графики',
     errorDescription: 'Не удалось загрузить сводку дашборда.',
     loading: 'Загрузка дашборда…',
     severities: {

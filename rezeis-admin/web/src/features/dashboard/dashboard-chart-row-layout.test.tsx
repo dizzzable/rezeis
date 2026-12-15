@@ -20,12 +20,12 @@
  * depends on. The chart's own ceiling is held in
  * `dashboard-online-trend-layout.test.tsx`.
  */
-import { screen } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { usePermissionStore } from '@/features/rbac/use-permission-store'
 import { loadFeatureBundle } from '@/i18n/i18n'
-import { renderWithProviders } from '@/test/test-utils'
+import { installIntersectionObserver, renderWithProviders } from '@/test/test-utils'
 import { dashboardApi, type DashboardSummaryInterface } from './dashboard-api'
 import DashboardPage from './dashboard-page'
 
@@ -48,8 +48,8 @@ const SUMMARY: DashboardSummaryInterface = {
   users: { total: 42, blocked: 3, recentRegistered7d: 5 },
   subscriptions: { active: 11, limited: 2, expired: 7, expiring7d: 8 },
   transactions: { completed: 9, pending: 4, failed: 1, grossVolume: '125.50' },
-  operations: { broadcastDrafts: 6, importDryRunAvailable: true },
-  financeOps: {
+      operations: { broadcastDrafts: 6, importDryRunAvailable: true },
+      financeOps: {
     refundRequests: 2,
     executedRefunds: 1,
     correctionNotes: 3,
@@ -67,16 +67,56 @@ beforeAll(async () => {
   await loadFeatureBundle('dashboard')
 })
 
+let viewport: ReturnType<typeof installIntersectionObserver>
+
 beforeEach(() => {
+  viewport = installIntersectionObserver()
   vi.spyOn(dashboardApi, 'getSummary').mockResolvedValue(SUMMARY)
-  grant('remnawave:view')
+  grant('dashboard:view', 'remnawave:view')
 })
 
 afterEach(() => {
-  usePermissionStore.getState().reset()
+  vi.unstubAllGlobals()
+  viewport.restore()
+  vi.restoreAllMocks()
+  act(() => usePermissionStore.getState().reset())
 })
 
 describe('the dashboard chart row', () => {
+  it('mounts the chart cells once near the viewport and keeps them mounted on scroll', async () => {
+    viewport.restore()
+    viewport = installIntersectionObserver({ initiallyIntersecting: false })
+    renderWithProviders(<DashboardPage />)
+    const trigger = await screen.findByText('Load charts')
+    const row = trigger.parentElement
+    expect(viewport.observed).toContain(row)
+    expect(row).toHaveClass('xl:grid-cols-2')
+    expect(screen.queryByTestId('online-trend')).toBeNull()
+    expect(screen.queryByTestId('subscription-chart')).toBeNull()
+
+    act(() => viewport.report(node => node === row))
+    const trend = await screen.findByTestId('online-trend')
+    expect(await screen.findByTestId('subscription-chart')).toBeInTheDocument()
+    expect(viewport.observed).not.toContain(row)
+    act(() => viewport.report(() => false))
+    expect(screen.getByTestId('online-trend')).toBe(trend)
+  })
+
+  it('can reveal the charts without scrolling', async () => {
+    viewport.restore()
+    viewport = installIntersectionObserver({ initiallyIntersecting: false })
+    renderWithProviders(<DashboardPage />)
+    fireEvent.click(await screen.findByText('Load charts'))
+    expect(await screen.findByTestId('subscription-chart')).toBeInTheDocument()
+  })
+
+  it('loads the charts directly without IntersectionObserver', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    renderWithProviders(<DashboardPage />)
+    expect(await screen.findByTestId('online-trend')).toBeInTheDocument()
+    expect(await screen.findByTestId('subscription-chart')).toBeInTheDocument()
+  })
+
   it('puts the online trend beside the subscription card only from xl', async () => {
     renderWithProviders(<DashboardPage />)
     const trend = await screen.findByTestId('online-trend')

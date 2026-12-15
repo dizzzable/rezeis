@@ -1,10 +1,11 @@
-import { Suspense, type JSX } from 'react'
+import { Suspense, useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Loader2, LayoutDashboard } from 'lucide-react'
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PageTitle } from '@/components/layout/page-title'
 import { AnimatedContent } from '@/components/effects/AnimatedContent'
@@ -50,7 +51,35 @@ function useCanViewOnline(): boolean {
 export default function DashboardPage(): JSX.Element {
   const [params] = useSearchParams()
   const pageId = params.get('extensionPage')
-  return pageId === null ? <DashboardHome /> : <DashboardNotices pageId={pageId} />
+  const canView = usePermissionStore((s) => s.loaded && s.hasPermission('dashboard', 'view'))
+  if (pageId !== null) return <DashboardNotices pageId={pageId} />
+  return canView ? <DashboardHome /> : <DashboardUnavailable />
+}
+
+function DashboardUnavailable(): JSX.Element {
+  const { t } = useTranslation()
+  return (
+    <Alert variant="destructive" className="max-w-3xl">
+      <AlertTriangle className="h-4 w-4" />
+      <AlertTitle>{t('dashboardPage.errorTitle')}</AlertTitle>
+      <AlertDescription>{t('dashboardPage.errorDescription')}</AlertDescription>
+    </Alert>
+  )
+}
+
+// Only a temporary failure may leave the last snapshot on screen. Discard
+// the cached answer on a refusal too, so a later network error cannot revive it.
+async function readSummary(): Promise<DashboardSummaryInterface | null> {
+  try {
+    return await dashboardApi.getSummary()
+  } catch (error) {
+    const failure = error as { response?: { status?: number }; status?: number } | null
+    const status = failure?.response?.status ?? failure?.status
+    if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+      return null
+    }
+    throw error
+  }
 }
 
 function DashboardHome(): JSX.Element {
@@ -58,7 +87,7 @@ function DashboardHome(): JSX.Element {
 
   const summaryQuery = useQuery({
     queryKey: adminQueryKeys.dashboard.summary,
-    queryFn: () => dashboardApi.getSummary(),
+    queryFn: readSummary,
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   })
@@ -81,15 +110,7 @@ function DashboardHome(): JSX.Element {
     return <DashboardLoadingState />
   }
 
-  if (summaryQuery.isError || !summaryQuery.data) {
-    return (
-      <Alert variant="destructive" className="max-w-3xl">
-        <AlertTriangle className="h-4 w-4" />
-        <AlertTitle>{t('dashboardPage.errorTitle')}</AlertTitle>
-        <AlertDescription>{t('dashboardPage.errorDescription')}</AlertDescription>
-      </Alert>
-    )
-  }
+  if (!summaryQuery.data) return <DashboardUnavailable />
 
   return (
     <DashboardContent
@@ -98,27 +119,48 @@ function DashboardHome(): JSX.Element {
       healthLoading={healthQuery.isLoading}
       reiwaHealth={reiwaHealthQuery.data ?? null}
       reiwaHealthLoading={reiwaHealthQuery.isLoading}
-    />
+    >
+      {(summaryQuery.isRefetchError || summaryQuery.isPaused) && (
+        <Alert role="status" className="flex flex-wrap items-center justify-between gap-2">
+          <AlertDescription>
+            {t('dashboardPage.refreshFailed', {
+              defaultValue: 'Could not refresh the summary. Showing data as of {{time}}.',
+              time: new Date(summaryQuery.data.checkedAt).toLocaleString(activeLocale()),
+            })}
+          </AlertDescription>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={summaryQuery.isFetching || summaryQuery.isPaused}
+            onClick={() => void summaryQuery.refetch({ cancelRefetch: false })}
+          >
+            {t('dashboardPage.retrySummary', { defaultValue: 'Retry refresh' })}
+          </Button>
+        </Alert>
+      )}
+    </DashboardContent>
   )
 }
 
 function DashboardContent({
+  children,
   summary,
   health,
   healthLoading,
   reiwaHealth,
   reiwaHealthLoading,
 }: {
+  readonly children: ReactNode
   readonly summary: DashboardSummaryInterface
   readonly health: SystemHealthResponse | null
   readonly healthLoading: boolean
   readonly reiwaHealth: SystemHealthResponse | null
   readonly reiwaHealthLoading: boolean
 }): JSX.Element {
-  const canViewOnline = useCanViewOnline()
   return (
     <div className="space-y-6">
-      <DashboardHeader summary={summary} />
+      <DashboardHeader summary={summary}>{children}</DashboardHeader>
       <DashboardNotices />
       <AnimatedContent delay={0.1}>
         <DashboardKpiGrid summary={summary} />
@@ -127,21 +169,7 @@ function DashboardContent({
         <DashboardQuickActions />
       </AnimatedContent>
       <AnimatedContent delay={0.2}>
-        {/* SIDE BY SIDE ONLY FROM `xl`. In a narrower half the subscription card
-            stacks its rings, legends under them, and grows to about 1000 px;
-            the row stretches the trend card to match, and its chart went
-            862–902 px tall at 1024–1256 px with the sidebar open. Below `xl`
-            the two stack at full width, as they already did below `lg`. */}
-        <div className="grid gap-4 xl:grid-cols-2">
-          {canViewOnline ? (
-            <Suspense fallback={<Skeleton className="h-72 w-full" />}>
-              <DashboardOnlineTrend />
-            </Suspense>
-          ) : null}
-          <Suspense fallback={<Skeleton className={canViewOnline ? 'h-72 w-full' : 'h-72 w-full xl:col-span-2'} />}>
-            <DashboardSubscriptionChart summary={summary} className={canViewOnline ? undefined : 'xl:col-span-2'} />
-          </Suspense>
-        </div>
+        <DashboardCharts summary={summary} />
       </AnimatedContent>
       <AnimatedContent delay={0.25}>
         <div className="grid gap-4 lg:grid-cols-2">
@@ -160,6 +188,60 @@ function DashboardContent({
       <AnimatedContent delay={0.35}>
         <DashboardTimelinesSection summary={summary} />
       </AnimatedContent>
+    </div>
+  )
+}
+
+function DashboardCharts({ summary }: { readonly summary: DashboardSummaryInterface }): JSX.Element {
+  const { t } = useTranslation()
+  const canViewOnline = useCanViewOnline()
+  const row = useRef<HTMLDivElement>(null)
+  const [ready, setReady] = useState(() => typeof IntersectionObserver !== 'function')
+
+  // Start loading just before the charts scroll into view. Once mounted they
+  // keep their selected range, live queries and animation state on scroll.
+  useEffect(() => {
+    if (ready || !row.current) return
+    const show = () => setReady(true)
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) show()
+    }, { rootMargin: '96px 0px' })
+    observer.observe(row.current)
+    window.addEventListener('beforeprint', show)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('beforeprint', show)
+    }
+  }, [ready])
+
+  const onlineLoading = <Skeleton aria-hidden className="h-72 w-full" />
+  const subscriptionsLoading = (
+    <Skeleton aria-hidden className={canViewOnline ? 'h-72 w-full' : 'h-72 w-full xl:col-span-2'} />
+  )
+  // Only from xl can the subscription rings sit beside the trend without
+  // stretching the latter to the height of the stacked legends.
+  return (
+    <div ref={row} className="grid gap-4 xl:grid-cols-2">
+      {ready ? (
+        <>
+          {canViewOnline && (
+            <Suspense fallback={onlineLoading}>
+              <DashboardOnlineTrend />
+            </Suspense>
+          )}
+          <Suspense fallback={subscriptionsLoading}>
+            <DashboardSubscriptionChart summary={summary} className={canViewOnline ? undefined : 'xl:col-span-2'} />
+          </Suspense>
+        </>
+      ) : (
+        <>
+          <button type="button" className="sr-only focus:not-sr-only" onClick={() => setReady(true)}>
+            {t('dashboardPage.loadCharts', { defaultValue: 'Load charts' })}
+          </button>
+          {canViewOnline && onlineLoading}
+          {subscriptionsLoading}
+        </>
+      )}
     </div>
   )
 }
@@ -191,14 +273,19 @@ function DashboardNotices({ pageId }: { pageId?: string }) {
   )
 }
 
-function DashboardHeader({ summary }: { readonly summary: DashboardSummaryInterface }): JSX.Element {
+function DashboardHeader({ summary, children }: {
+  readonly summary: DashboardSummaryInterface
+  readonly children: ReactNode
+}): JSX.Element {
   const { t } = useTranslation()
   return (
     <div className="flex flex-col gap-1">
       <PageTitle title={t('dashboardPage.title')} icon={LayoutDashboard} />
-      <p className="text-sm text-muted-foreground">
-        {t('dashboardPage.snapshotAt', { time: new Date(summary.checkedAt).toLocaleString(activeLocale()) })}
-      </p>
+      {children || (
+        <p className="text-sm text-muted-foreground">
+          {t('dashboardPage.snapshotAt', { time: new Date(summary.checkedAt).toLocaleString(activeLocale()) })}
+        </p>
+      )}
     </div>
   )
 }
