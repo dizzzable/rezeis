@@ -410,6 +410,28 @@ export function GatewayIcon({ gatewayType }: { readonly gatewayType: string }): 
 
 // ── The period switch ────────────────────────────────────────────────────────
 
+/**
+ * One persistent thumb per switch. Its grid cell follows the pressed button,
+ * including its translated width. A shared layoutId leaves a projection stack
+ * behind in Motion's document-wide map each time the page unmounts.
+ */
+export function PeriodIndicator({ index, animate }: { readonly index: number; readonly animate: boolean }): JSX.Element | null {
+  if (index < 0) return null
+  const style = { gridRow: 1, gridColumn: index + 1 }
+  const className = 'pointer-events-none h-7 rounded-[5px] bg-background shadow-sm'
+  return animate ? (
+    <motion.span
+      layout
+      aria-hidden="true"
+      className={className}
+      style={style}
+      transition={{ type: 'spring', bounce: 0.15, duration: 0.35 }}
+    />
+  ) : (
+    <span aria-hidden="true" className={className} style={style} />
+  )
+}
+
 /** «7 дней / 30 дней / 90 дней / Год», as a segmented control. */
 export function PeriodSwitch({
   value,
@@ -423,21 +445,22 @@ export function PeriodSwitch({
   readonly animate: boolean
 }): JSX.Element {
   const { t } = useTranslation()
-  const thumbId = useId()
   return (
     <div
       role="group"
       aria-label={t('analyticsPage.periods.label')}
       aria-busy={busy || undefined}
-      className="inline-flex h-8 items-center rounded-md border bg-muted/50 p-0.5"
+      className="inline-grid h-8 content-center items-center rounded-md border bg-muted/50 p-0.5"
       data-analytics-periods=""
     >
-      {ANALYTICS_PERIODS.map((days) => {
+      <PeriodIndicator index={ANALYTICS_PERIODS.findIndex((item) => item === value)} animate={animate} />
+      {ANALYTICS_PERIODS.map((days, index) => {
         const selected = days === value
         return (
           <button
             key={days}
             type="button"
+            style={{ gridRow: 1, gridColumn: index + 1 }}
             aria-pressed={selected}
             onClick={() => onChange(days)}
             className={cn(
@@ -445,18 +468,6 @@ export function PeriodSwitch({
               selected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
             )}
           >
-            {selected ? (
-              animate ? (
-                <motion.span
-                  layoutId={thumbId}
-                  aria-hidden="true"
-                  className="absolute inset-0 rounded-[5px] bg-background shadow-sm"
-                  transition={{ type: 'spring', bounce: 0.15, duration: 0.35 }}
-                />
-              ) : (
-                <span aria-hidden="true" className="absolute inset-0 rounded-[5px] bg-background shadow-sm" />
-              )
-            ) : null}
             <span className="relative">{days === 365 ? t('analyticsPage.periods.year') : t('analyticsPage.periods.days', { count: days })}</span>
           </button>
         )

@@ -17,7 +17,7 @@ import { usePermissionStore } from '@/features/rbac/use-permission-store'
 import { useAppearanceStore } from '@/lib/theme/appearance-store'
 import { installIntersectionObserver, renderWithProviders, type IntersectionObserverHarness } from '@/test/test-utils'
 
-import { StackSegment } from './analytics-chart-kit'
+import { PeriodSwitch, StackSegment } from './analytics-chart-kit'
 import {
   COHORTS,
   installNewCardMocks,
@@ -157,6 +157,27 @@ async function openTab(name: string): Promise<void> {
 }
 
 describe('the period buttons', () => {
+  it('moves one persistent thumb per switch, independently of other charts', () => {
+    const switches = (first: number) => (
+      <>
+        <PeriodSwitch value={first} animate busy={false} onChange={vi.fn()} />
+        <PeriodSwitch value={30} animate busy={false} onChange={vi.fn()} />
+      </>
+    )
+    const { container, rerender } = render(switches(7))
+    const thumbs = () => container.querySelectorAll<HTMLElement>('[data-analytics-periods] > span[aria-hidden]')
+    expect(thumbs()).toHaveLength(2)
+    const [first, second] = Array.from(thumbs())
+    expect(first.style.gridColumn).toBe('1')
+    expect(second.style.gridColumn).toBe('2')
+
+    rerender(switches(365))
+    expect(thumbs()[0]).toBe(first)
+    expect(thumbs()[1]).toBe(second)
+    expect(first.style.gridColumn).toBe('4')
+    expect(second.style.gridColumn).toBe('2')
+  })
+
   it('read «7 дней / 30 дней / 90 дней / Год» and change the period of the overview', async () => {
     const user = userEvent.setup()
     renderWithProviders(<AnalyticsPage />)

@@ -332,9 +332,14 @@ describe('the window switch', () => {
     expect(figure('Peak in 24 h')).toEqual({ value: count(1234), caption: `yesterday at ${clock(ago(20 * HOUR))}` })
     expect(rangeButton('24 h')).toHaveAttribute('aria-pressed', 'true')
     expect(rangeButton('7 days')).toHaveAttribute('aria-pressed', 'false')
+    const thumb = () => rangeButton('24 h').parentElement?.querySelector<HTMLElement>(':scope > span[aria-hidden]')
+    const indicator = thumb()
+    expect(indicator?.style.gridColumn).toBe('1')
 
     await user.click(rangeButton('7 days'))
 
+    expect(thumb()).toBe(indicator)
+    expect(indicator?.style.gridColumn).toBe('2')
     expect(getOverview).toHaveBeenLastCalledWith('7d')
     expect(rangeButton('7 days')).toHaveAttribute('aria-pressed', 'true')
     expect(client.getQueryCache().find({ queryKey: onlineCardKeys.overview('24h'), exact: true })).toBeDefined()
@@ -858,7 +863,7 @@ describe('motion', () => {
     expect(recorded.areas.every((area) => area.isAnimationActive === true)).toBe(true)
     expect(document.querySelector('[data-live-dot]')).toHaveClass('motion-safe:animate-pulse')
     // Anti-vacuity for the still cards: here the thumb and the sides ARE the motion library's.
-    expect(document.querySelector('[data-range="24h"] [data-motion-element]')).not.toBeNull()
+    expect(rangeButton('24 h').parentElement?.querySelector(':scope > [data-motion-element]')).toBeTruthy()
     expect(document.querySelector('[data-online-view][data-motion-element]')).not.toBeNull()
 
     // The chart side eases out before the other comes in: in the very commit of

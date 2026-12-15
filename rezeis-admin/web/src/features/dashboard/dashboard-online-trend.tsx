@@ -49,7 +49,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { TooltipCard } from '@/features/analytics/analytics-chart-kit'
+import { PeriodIndicator, TooltipCard } from '@/features/analytics/analytics-chart-kit'
 import {
   AXIS_LINE,
   AXIS_TICK,
@@ -216,20 +216,21 @@ function RangeSwitch({
   readonly onChange: (range: OnlineRange) => void
 }): JSX.Element {
   const { t } = useTranslation()
-  const thumbId = useId()
   return (
     <div
       role="group"
       aria-label={t('dashboardPage.onlineTrend.rangeLabel')}
       aria-busy={busy || undefined}
-      className="inline-flex h-8 items-center rounded-md border bg-muted/50 p-0.5"
+      className="inline-grid h-8 content-center items-center rounded-md border bg-muted/50 p-0.5"
     >
-      {ONLINE_RANGES.map((option) => {
+      <PeriodIndicator index={ONLINE_RANGES.findIndex((item) => item === value)} animate={animate} />
+      {ONLINE_RANGES.map((option, index) => {
         const selected = option === value
         return (
           <button
             key={option}
             type="button"
+            style={{ gridRow: 1, gridColumn: index + 1 }}
             aria-pressed={selected}
             data-range={option}
             onClick={() => onChange(option)}
@@ -238,18 +239,6 @@ function RangeSwitch({
               selected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
             )}
           >
-            {selected ? (
-              animate ? (
-                <motion.span
-                  layoutId={thumbId}
-                  aria-hidden="true"
-                  className="absolute inset-0 rounded-[5px] bg-background shadow-sm"
-                  transition={{ type: 'spring', bounce: 0.15, duration: 0.35 }}
-                />
-              ) : (
-                <span aria-hidden="true" className="absolute inset-0 rounded-[5px] bg-background shadow-sm" />
-              )
-            ) : null}
             <span className="relative">{t(`dashboardPage.onlineTrend.range.${option}`)}</span>
           </button>
         )
