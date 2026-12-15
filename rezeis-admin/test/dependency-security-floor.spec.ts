@@ -89,6 +89,29 @@ const FLOORS: readonly Floor[] = [
   },
 ];
 
+// Affected intervals from the web npm audit on 2026-12-15. Check the
+// underlying packages, including nested copies, not every parent named by
+// npm. Several fixes cross a major boundary. In particular Workbox 7.4.1
+// requests glob 11, so a lockfile refresh must keep its scoped override.
+// Each row holds the package, first affected version and first fixed version.
+const WEB_SECURITY_RANGES = [
+  ['cross-spawn', '7.0.0', '7.1.1'],
+  ['follow-redirects', '1.16.0', '1.16.2'],
+  ['i18next', '0.0.0', '26.3.4'],
+  ['react-router', '8.0.0', '8.5.1'],
+  ['ws', '8.0.0', '8.23.0'],
+  ['zod', '0.0.0', '4.6.6'],
+  ['@vitest/mocker', '2.1.0', '4.1.12'],
+  ['brace-expansion', '4.0.0', '5.0.12'],
+  ['fast-uri', '3.0.0', '3.1.9'],
+  ['glob', '0.0.0', '14.0.6'],
+  ['minimatch', '7.0.0', '11.0.8'],
+  ['serialize-javascript', '0.0.0', '7.1.3'],
+  ['terser', '5.0.0', '5.51.3'],
+  ['undici', '7.0.0', '7.30.1'],
+  ['vite', '8.0.0', '8.1.6'],
+] as const;
+
 const LOCKFILES: readonly string[] = ['package-lock.json', 'web/package-lock.json'];
 const MANIFESTS: readonly string[] = ['package.json', 'web/package.json'];
 
@@ -179,6 +202,17 @@ describe('dependency security floor', () => {
         }
       });
     }
+  }
+
+  for (const [name, first, fixed] of WEB_SECURITY_RANGES) {
+    it(`web/package-lock.json: excludes ${name} >=${first} <${fixed}`, () => {
+      for (const entry of collectInstalled('web/package-lock.json', name)) {
+        assert.ok(
+          compareVersions(entry.version, first) < 0 || compareVersions(entry.version, fixed) >= 0,
+          `${entry.path} resolves to ${entry.version} in the affected range [${first}, ${fixed})`,
+        );
+      }
+    });
   }
 
   it('the override walk reaches nested entries and lets $references through', () => {
