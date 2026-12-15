@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PaymentGatewayType, PaymentWebhookLifecycleStatus } from '@prisma/client';
 
+import { ConcurrentReads } from '../../../common/utils/concurrent-reads';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { readFxSnapshot } from '../../business-analytics/utils/analytics-money.util';
 import { partnerBalanceSql, type PartnerBalanceRow } from '../../business-analytics/utils/analytics-overview.util';
@@ -93,6 +94,7 @@ interface ReconciliationRow {
  */
 @Injectable()
 export class PaymentAnalyticsService {
+  private readonly providerReads = new ConcurrentReads<number, PaymentProvidersReportInterface>();
   public constructor(
     private readonly prismaService: PrismaService,
     /**
@@ -119,7 +121,11 @@ export class PaymentAnalyticsService {
   //  Level 1 — Provider performance
   // ───────────────────────────────────────────────────────────────────────
 
-  public async getProviderReport(daysRaw: number): Promise<PaymentProvidersReportInterface> {
+  public getProviderReport(daysRaw: number): Promise<PaymentProvidersReportInterface> {
+    return this.providerReads.run(daysRaw, () => this.readProviderReport(daysRaw));
+  }
+
+  private async readProviderReport(daysRaw: number): Promise<PaymentProvidersReportInterface> {
     const now = new Date();
     const window = planAnalyticsWindow(clampDays(daysRaw, 30), now, await this.readZone());
     const prisma = this.prismaService;

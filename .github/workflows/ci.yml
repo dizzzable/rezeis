@@ -233,6 +233,8 @@ jobs:
           test/imported-payments-backfill-postgres.spec.ts
           test/moy-nalog-receipt-race-postgres.spec.ts
           test/payment-analytics-postgres.spec.ts
+          test/add-ons-stats.service.spec.ts
+          test/plans-stats.service.spec.ts
           test/dashboard-revenue-postgres.spec.ts
           test/refund-revival-postgres.spec.ts
           test/refunded-days-withdrawal-postgres.spec.ts

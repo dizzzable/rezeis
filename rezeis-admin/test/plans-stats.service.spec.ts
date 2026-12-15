@@ -3,9 +3,10 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { Prisma } from '@prisma/client';
+import { Currency, Prisma } from '@prisma/client';
 
-import { PlansStatsService } from '../src/modules/plans/services/plans-stats.service';
+import { purchaseStatsDatabase } from './purchase-stats-database';
+import { PlansStatsQueryInput, PlansStatsService } from '../src/modules/plans/services/plans-stats.service';
 
 /**
  * Golden-output coverage for PlansStatsService.getStats. Pins the exact
@@ -18,8 +19,8 @@ import { PlansStatsService } from '../src/modules/plans/services/plans-stats.ser
 interface Row {
   userId: string;
   amount: string;
-  currency: string;
-  planSnapshot: unknown;
+  currency: Currency;
+  planSnapshot: Prisma.InputJsonValue;
   createdAt: Date;
   user: { name: string; username: string | null; telegramId: bigint | null };
 }
@@ -51,21 +52,28 @@ const DATASET: Row[] = [
   },
 ];
 
-function makeService(rows: Row[], captureWhere?: (w: unknown) => void): PlansStatsService {
-  const prisma = {
-    transaction: {
-      findMany: async (args: { where: unknown }) => {
-        captureWhere?.(args.where);
-        return rows.map((r) => ({ ...r, amount: new Prisma.Decimal(r.amount) }));
-      },
-    },
-  };
-  return new PlansStatsService(prisma as never);
+const url = process.env.TEST_DATABASE_URL;
+const run = url ? describe : describe.skip;
+const withPurchases = purchaseStatsDatabase(url);
+
+function report(rows: Row[], input: PlansStatsQueryInput = {}) {
+  return withPurchases(async tx => {
+    for (const row of rows) {
+      await tx.user.upsert({
+        where: { id: row.userId }, create: { id: row.userId, ...row.user }, update: {},
+      });
+      await tx.transaction.create({ data: {
+        userId: row.userId, createdAt: row.createdAt, amount: row.amount, currency: row.currency,
+        planSnapshot: row.planSnapshot, purchaseType: 'NEW', status: 'COMPLETED', gatewayType: 'YOOKASSA',
+      } });
+    }
+    return new PlansStatsService(tx as never).getStats(input);
+  });
 }
 
-describe('PlansStatsService.getStats (golden)', () => {
+run('PlansStatsService.getStats (golden)', () => {
   it('produces the exact aggregation for the fixed dataset', async () => {
-    const result = await makeService(DATASET).getStats({});
+    const result = await report(DATASET);
 
     assert.equal(result.totals.purchases, 3);
     assert.equal(result.totals.uniqueBuyers, 2);
@@ -96,20 +104,29 @@ describe('PlansStatsService.getStats (golden)', () => {
     assert.equal(result.topBuyers[1].telegramId, '222');
   });
 
-  it('planId filter yields only the matching plan and pushes a JSON-path filter into the DB where', async () => {
-    let capturedWhere: Record<string, unknown> | null = null;
-    const result = await makeService(DATASET, (w) => {
-      capturedWhere = w as Record<string, unknown>;
-    }).getStats({ planId: 'planA' });
-
-    // Output: only Plan A rows aggregate (JS filter remains the authority).
+  it('planId filter yields only the matching plan', async () => {
+    const result = await report(DATASET, { planId: 'planA' });
     assert.equal(result.totals.purchases, 2);
     assert.equal(result.byPlan.length, 1);
     assert.equal(result.byPlan[0].planId, 'planA');
     assert.deepEqual(result.totals.revenueByCurrency, { RUB: '150.00' });
+  });
 
-    // Perf: a JSON-path pre-filter is now pushed to the DB query.
-    assert.ok(capturedWhere !== null);
-    assert.ok('planSnapshot' in (capturedWhere as Record<string, unknown>));
+  it('handles malformed snapshots, UTC boundaries, renamed plans and rounding per purchase', async () => {
+    const time = new Date('2026-01-02T00:00:00.000Z');
+    const base = { ...DATASET[0], amount: '0.005', createdAt: time };
+    const rows = [
+      DATASET[0], base,
+      { ...base, createdAt: new Date(+time + 1), planSnapshot: { plan: { id: 'planA', name: 'Renamed' } } },
+      { ...base, planSnapshot: { plan: { id: 17 } } },
+      { ...base, planSnapshot: [] },
+      { ...base, createdAt: new Date(+time + 2) },
+    ];
+    const result = await report(rows, { from: time, to: new Date(+time + 1) });
+    assert.deepEqual(result.timeline, [{ bucket: '2026-01-02', purchases: 4, revenueByCurrency: { RUB: '0.04' } }]);
+    assert.equal(result.byPlan.find(x => x.planId === 'planA')?.planName, 'Plan A');
+    assert.equal(result.byPlan.find(x => x.planName === 'Unknown')?.purchases, 2);
+    assert.equal(result.totals.uniqueBuyers, 1);
+    assert.deepEqual((await report(rows, { planId: '17' })).byPlan, []);
   });
 });

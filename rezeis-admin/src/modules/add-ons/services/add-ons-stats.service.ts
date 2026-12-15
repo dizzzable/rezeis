@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { purchaseStatsSql, purchaseSummary, PurchaseSummaryRow } from '../../../common/prisma/purchase-stats';
+import { ConcurrentReads } from '../../../common/utils/concurrent-reads';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 
 export interface AddOnsStatsQueryInput {
@@ -100,13 +102,6 @@ function emptyDeliveryBreakdown(): Record<AddOnDeliveryClass, number> {
   };
 }
 
-/** The part a completed purchase names, or `UNPARTED` (see `AddOnsStatsPartClass`). */
-function classifyPart(snapshot: unknown): AddOnsStatsPartClass {
-  if (snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)) return 'UNPARTED';
-  const part = (snapshot as Record<string, unknown>)['targetPart'];
-  return part === 'secondary' ? 'SECONDARY' : part === 'primary' ? 'PRIMARY' : 'UNPARTED';
-}
-
 function emptyPartBreakdown(): Record<AddOnsStatsPartClass, { purchases: number; revenueByCurrency: Record<string, string> }> {
   return {
     UNPARTED: { purchases: 0, revenueByCurrency: {} },
@@ -115,162 +110,59 @@ function emptyPartBreakdown(): Record<AddOnsStatsPartClass, { purchases: number;
   };
 }
 
-function addRevenue(
-  target: Record<string, string>,
-  currency: string,
-  amount: Prisma.Decimal,
-): void {
-  const previous = target[currency] ?? '0';
-  const sum = new Prisma.Decimal(previous).add(amount);
-  target[currency] = sum.toFixed(2);
+interface AddOnsRow extends PurchaseSummaryRow {
+  readonly parts: (AddOnsStatsPartLineInterface & { readonly part: AddOnsStatsPartClass })[] | null;
+  readonly deliveries: { readonly state: string | null; readonly purchases: number }[] | null;
 }
 
 @Injectable()
 export class AddOnsStatsService {
+  private readonly reads = new ConcurrentReads<string, AddOnsStatsResultInterface>();
+
   public constructor(private readonly prismaService: PrismaService) {}
 
-  public async getStats(input: AddOnsStatsQueryInput): Promise<AddOnsStatsResultInterface> {
-    const where: Prisma.TransactionWhereInput = {
-      status: 'COMPLETED',
-      purchaseType: 'ADDITIONAL',
-    };
-    if (input.from || input.to) {
-      where.createdAt = {};
-      if (input.from) where.createdAt.gte = input.from;
-      if (input.to) where.createdAt.lte = input.to;
-    }
+  public getStats(input: AddOnsStatsQueryInput): Promise<AddOnsStatsResultInterface> {
+    return this.reads.run(JSON.stringify([input.from, input.to]), () => this.readStats(input));
+  }
 
-    const rows = await this.prismaService.transaction.findMany({
-      where,
-      select: {
-        id: true,
-        userId: true,
-        amount: true,
-        currency: true,
-        createdAt: true,
-        // The checkout's own record of the part it was for.
-        planSnapshot: true,
-        user: {
-          select: {
-            name: true,
-            username: true,
-            telegramId: true,
-          },
-        },
-      },
-      orderBy: { createdAt: 'asc' },
-    });
-
-    const totalsRevenue: Record<string, string> = {};
-    const buyerSet = new Set<string>();
+  private async readStats(input: AddOnsStatsQueryInput): Promise<AddOnsStatsResultInterface> {
+    const dimensions = Prisma.sql`CASE t.plan_snapshot ->> 'targetPart'
+      WHEN 'primary' THEN 'PRIMARY'
+      WHEN 'secondary' THEN 'SECONDARY'
+      ELSE 'UNPARTED' END AS part`;
+    // Count each checkout once even when the ledger has several source lines.
+    // Resolve ties deterministically, using the last created line for a purchase.
+    const breakdown = Prisma.sql`
+      (SELECT jsonb_agg(jsonb_build_object(
+        'part', part, 'purchases', n, 'revenueByCurrency', amounts
+      )) FROM (
+        SELECT part, sum(n) AS n, jsonb_object_agg(currency, revenue) AS amounts
+        FROM (SELECT part, currency, count(*) AS n, sum(amount)::text AS revenue
+              FROM purchases GROUP BY part, currency) by_currency
+        GROUP BY part
+      ) by_part) AS parts,
+      (SELECT jsonb_agg(jsonb_build_object('state', state, 'purchases', n))
+       FROM (
+         SELECT state, count(*) AS n
+         FROM purchases p LEFT JOIN (
+           SELECT DISTINCT ON (line.source_transaction_id) line.source_transaction_id, line.state
+           FROM add_on_entitlements line
+           JOIN purchases selected ON selected.id = line.source_transaction_id
+           ORDER BY line.source_transaction_id, line.created_at DESC, line.id DESC
+         ) e ON e.source_transaction_id = p.id
+         GROUP BY state
+       ) by_state) AS deliveries`;
+    const [row] = await this.prismaService.$queryRaw<AddOnsRow[]>(
+      purchaseStatsSql(input, Prisma.sql`t.purchase_type = 'ADDITIONAL'`, dimensions, breakdown),
+    );
     const partBreakdown = emptyPartBreakdown();
-
-    const buyerMap = new Map<
-      string,
-      {
-        readonly userId: string;
-        readonly displayName: string;
-        readonly username: string | null;
-        readonly telegramId: string | null;
-        purchases: number;
-        readonly revenue: Record<string, string>;
-      }
-    >();
-
-    const timelineMap = new Map<
-      string,
-      {
-        readonly bucket: string;
-        purchases: number;
-        readonly revenue: Record<string, string>;
-      }
-    >();
-
-    for (const row of rows) {
-      addRevenue(totalsRevenue, row.currency, row.amount);
-      buyerSet.add(row.userId);
-
-      const partLine = partBreakdown[classifyPart(row.planSnapshot)];
-      partLine.purchases += 1;
-      addRevenue(partLine.revenueByCurrency, row.currency, row.amount);
-
-      let buyerEntry = buyerMap.get(row.userId);
-      if (!buyerEntry) {
-        const fallbackName =
-          (row.user.name && row.user.name.length > 0 ? row.user.name : null) ??
-          row.user.username ??
-          (row.user.telegramId ? `tg:${row.user.telegramId.toString()}` : row.userId);
-        buyerEntry = {
-          userId: row.userId,
-          displayName: fallbackName,
-          username: row.user.username,
-          telegramId: row.user.telegramId ? row.user.telegramId.toString() : null,
-          purchases: 0,
-          revenue: {},
-        };
-        buyerMap.set(row.userId, buyerEntry);
-      }
-      buyerEntry.purchases += 1;
-      addRevenue(buyerEntry.revenue, row.currency, row.amount);
-
-      const isoDay = row.createdAt.toISOString().slice(0, 10);
-      let timelineEntry = timelineMap.get(isoDay);
-      if (!timelineEntry) {
-        timelineEntry = { bucket: isoDay, purchases: 0, revenue: {} };
-        timelineMap.set(isoDay, timelineEntry);
-      }
-      timelineEntry.purchases += 1;
-      addRevenue(timelineEntry.revenue, row.currency, row.amount);
+    for (const { part, purchases, revenueByCurrency } of row.parts ?? []) {
+      partBreakdown[part] = { purchases, revenueByCurrency };
     }
-
-    const topBuyers = Array.from(buyerMap.values())
-      .map((entry) => ({
-        userId: entry.userId,
-        displayName: entry.displayName,
-        username: entry.username,
-        telegramId: entry.telegramId,
-        purchases: entry.purchases,
-        revenueByCurrency: entry.revenue,
-      }))
-      .sort((a, b) => b.purchases - a.purchases)
-      .slice(0, 10);
-
-    const timeline = Array.from(timelineMap.values())
-      .map((entry) => ({
-        bucket: entry.bucket,
-        purchases: entry.purchases,
-        revenueByCurrency: entry.revenue,
-      }))
-      .sort((a, b) => (a.bucket < b.bucket ? -1 : a.bucket > b.bucket ? 1 : 0));
-
-    // Classify each completed purchase by its linked entitlement (source line).
     const deliveryBreakdown = emptyDeliveryBreakdown();
-    const txIds = rows.map((row) => row.id);
-    const entitlements =
-      txIds.length > 0
-        ? await this.prismaService.addOnEntitlement.findMany({
-            where: { sourceTransactionId: { in: txIds } },
-            select: { sourceTransactionId: true, state: true },
-          })
-        : [];
-    const stateByTxId = new Map<string, string>();
-    for (const entitlement of entitlements) {
-      stateByTxId.set(entitlement.sourceTransactionId, entitlement.state);
+    for (const { state, purchases } of row.deliveries ?? []) {
+      deliveryBreakdown[classifyDelivery(state ?? undefined)] += purchases;
     }
-    for (const row of rows) {
-      deliveryBreakdown[classifyDelivery(stateByTxId.get(row.id))] += 1;
-    }
-
-    return {
-      totals: {
-        purchases: rows.length,
-        uniqueBuyers: buyerSet.size,
-        revenueByCurrency: totalsRevenue,
-      },
-      topBuyers,
-      timeline,
-      partBreakdown,
-      deliveryBreakdown,
-    };
+    return { ...purchaseSummary(row), partBreakdown, deliveryBreakdown };
   }
 }

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
+import { ConcurrentReads } from '../../../common/utils/concurrent-reads';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { NOT_ANONYMIZED_USER } from '../../users/utils/anonymized-user.util';
 import { FxRateService } from '../../fx/fx-rate.service';
@@ -151,6 +152,8 @@ const EMPTY_FUNNEL: FunnelRow = { registered: 0, activated: 0, paid: 0, repeat: 
  */
 @Injectable()
 export class BusinessAnalyticsService {
+  private readonly advancedReads = new ConcurrentReads<number, AdvancedAnalyticsReportInterface>();
+  private readonly revenueReads = new ConcurrentReads<number, RevenueReportInterface>();
   public constructor(
     private readonly prismaService: PrismaService,
     /**
@@ -194,7 +197,11 @@ export class BusinessAnalyticsService {
 
   // ── «Обзор» ────────────────────────────────────────────────────────────
 
-  public async getAdvancedReport(daysRaw: number): Promise<AdvancedAnalyticsReportInterface> {
+  public getAdvancedReport(daysRaw: number): Promise<AdvancedAnalyticsReportInterface> {
+    return this.advancedReads.run(daysRaw, () => this.readAdvancedReport(daysRaw));
+  }
+
+  private async readAdvancedReport(daysRaw: number): Promise<AdvancedAnalyticsReportInterface> {
     const window = planAnalyticsWindow(daysRaw, new Date(), await this.readZone());
     const prisma = this.prismaService;
     const [payments, payers, newUsers, snapshot, activeSeries, funnel, providers, partnerBalance, totalUsers, fx] =
@@ -231,7 +238,11 @@ export class BusinessAnalyticsService {
 
   // ── «Выручка» ──────────────────────────────────────────────────────────
 
-  public async getRevenueReport(daysRaw: number): Promise<RevenueReportInterface> {
+  public getRevenueReport(daysRaw: number): Promise<RevenueReportInterface> {
+    return this.revenueReads.run(daysRaw, () => this.readRevenueReport(daysRaw));
+  }
+
+  private async readRevenueReport(daysRaw: number): Promise<RevenueReportInterface> {
     const window = planAnalyticsWindow(daysRaw, new Date(), await this.readZone());
     const prisma = this.prismaService;
     const [slices, plans, gateways, partnerBalance, viewCurrencies, fx] = await Promise.all([

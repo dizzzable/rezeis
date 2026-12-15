@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { Prisma } from '@prisma/client';
+import { AddOnEntitlementState, Prisma } from '@prisma/client';
 
-import { AddOnsStatsService } from '../src/modules/add-ons/services/add-ons-stats.service';
+import { purchaseStatsDatabase } from './purchase-stats-database';
+import { AddOnsStatsQueryInput, AddOnsStatsService } from '../src/modules/add-ons/services/add-ons-stats.service';
 
-function txRow(id: string, overrides: Record<string, unknown> = {}) {
+function txRow(id: string, overrides: { planSnapshot?: Prisma.InputJsonValue | null } = {}) {
   return {
     id,
     userId: `user-${id}`,
@@ -17,18 +18,44 @@ function txRow(id: string, overrides: Record<string, unknown> = {}) {
   };
 }
 
-function build(rows: Array<Record<string, unknown>>, entitlements: Array<{ sourceTransactionId: string; state: string }>) {
-  const prisma = {
-    transaction: { findMany: async () => rows },
-    addOnEntitlement: { findMany: async () => entitlements },
+const url = process.env.TEST_DATABASE_URL;
+const run = url ? describe : describe.skip;
+const withPurchases = purchaseStatsDatabase(url);
+
+function build(
+  rows: ReturnType<typeof txRow>[],
+  entitlements: Array<{ sourceTransactionId: string; state: AddOnEntitlementState }>,
+) {
+  return {
+    getStats: (input: AddOnsStatsQueryInput) => withPurchases(async tx => {
+      for (const row of rows) {
+        await tx.user.create({ data: { id: row.userId, name: row.user.name } });
+        await tx.transaction.create({ data: {
+          id: row.id, userId: row.userId, amount: row.amount, currency: 'USD', createdAt: row.createdAt,
+          status: 'COMPLETED', gatewayType: 'YOOKASSA', purchaseType: 'ADDITIONAL',
+          planSnapshot: row.planSnapshot === null ? Prisma.JsonNull : row.planSnapshot,
+        } });
+      }
+      for (const [index, e] of entitlements.entries()) {
+        const at = new Date('2026-01-01T00:00:00Z');
+        const subscription = await tx.subscription.create({ data: { userId: 'user-' + e.sourceTransactionId } });
+        const term = await tx.subscriptionTerm.create({ data: { subscriptionId: subscription.id, startsAt: at, generation: 1 } });
+        await tx.addOnEntitlement.create({ data: {
+          ...e, sourceLineKey: 'line-' + index, termId: term.id, subscriptionId: subscription.id,
+          catalogRevision: 1, receiptName: 'Test', type: 'EXTRA_TRAFFIC', valuePerUnit: 1, totalValue: 1n,
+          lifetime: 'UNTIL_SUBSCRIPTION_END', unitAmount: '2.50', totalAmount: '2.50', currency: 'USD',
+          purchasedAt: at, scheduledActivationAt: at, createdAt: new Date(at.valueOf() + index),
+        } });
+      }
+      return new AddOnsStatsService(tx as never).getStats(input);
+    }),
   };
-  return new AddOnsStatsService(prisma as never);
 }
 
-describe('AddOnsStatsService deliveryBreakdown (T-012)', () => {
+run('AddOnsStatsService deliveryBreakdown (T-012)', () => {
   it('classifies each purchase by its linked entitlement state', async () => {
     const rows = [txRow('t1'), txRow('t2'), txRow('t3'), txRow('t4'), txRow('t5'), txRow('t6')];
-    const entitlements = [
+    const entitlements: Parameters<typeof build>[1] = [
       { sourceTransactionId: 't1', state: 'PENDING_ACTIVATION' },
       { sourceTransactionId: 't2', state: 'ACTIVE' },
       { sourceTransactionId: 't3', state: 'EXPIRED' },
@@ -46,6 +73,16 @@ describe('AddOnsStatsService deliveryBreakdown (T-012)', () => {
       REVERSED: 1,
       REMEDIATION_REQUIRED: 1,
     });
+  });
+
+  it('counts a multi-line purchase once using its final line', async () => {
+    const result = await build([txRow('tx')], [
+      { sourceTransactionId: 'tx', state: 'ACTIVE' },
+      { sourceTransactionId: 'tx', state: 'REVERSED' },
+    ]).getStats({});
+    assert.equal(result.deliveryBreakdown.REVERSED, 1);
+    assert.equal(result.deliveryBreakdown.ACTIVE, 0);
+    assert.equal(result.totals.purchases, 1);
   });
 
   it('maps EXPIRING to the EXPIRED bucket', async () => {
@@ -68,8 +105,8 @@ describe('AddOnsStatsService deliveryBreakdown (T-012)', () => {
   });
 });
 
-describe('AddOnsStatsService partBreakdown (the owner, 29.11)', () => {
-  it('splits purchases by the part the checkout was for, and counts the unpatted ones apart', async () => {
+run('AddOnsStatsService partBreakdown (the owner, 29.11)', () => {
+  it('splits purchases by the part the checkout was for, and counts the unparted ones apart', async () => {
     const rows = [
       // The part is the checkout's own record, in the payment's snapshot.
       txRow('t1', { planSnapshot: { targetPart: 'secondary' } }),
