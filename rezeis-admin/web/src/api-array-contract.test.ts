@@ -85,7 +85,7 @@
  *
  * Point 9 is the one that can open by itself, so it is asserted rather than
  * listed: `useSuspenseQuery`, `useSuspenseInfiniteQuery`, `fetchQuery`,
- * `ensureQueryData`, `prefetchQuery` and router `loader:` are all absent from
+ * `ensureQueryData` and router `loader:` are all absent from
  * this tree today, and Rule B understands none of them. If one appears, the
  * rule acquires a blind spot with no other symptom — so their absence is a
  * test, not a comment.
@@ -640,7 +640,32 @@ function createScanner(program: ts.Program, root: string) {
     return rows
   }
 
-  return { rel, scanProducers, scanConsumers }
+  // A prefetch writes to another component's cache, with no local data
+  // binding. Require validation at the producer even without a visible
+  // dereference. Reject unresolved calls, spreads and indirect aliases.
+  function unsafePrefetches(sf: ts.SourceFile): string[] {
+    const found: string[] = []
+    function visit(n: ts.Node): void {
+      if ((ts.isIdentifier(n) || ts.isStringLiteral(n)) && n.text === 'prefetchQuery') {
+        const access = n.parent
+        if (ts.isMethodSignature(access) || ts.isPropertySignature(access)) return
+        const call = ts.isPropertyAccessExpression(access) && access.name === n ? access.parent : null
+        const options = call && ts.isCallExpression(call) && call.expression === access ? optionsLiteralOf(call) : null
+        const fields = options?.properties.filter(p => p.name?.getText() === 'queryFn')
+        const declared = fields?.length === 1 && !options?.properties.some(ts.isSpreadAssignment)
+          ? fnFromProp(fields[0]) : null
+        const endpoint = declared && endpointFnOf(declared)
+        if (!endpoint || validatorsIn(endpoint).length === 0) {
+          found.push(rel(sf.fileName) + ':' + lineOf(n) + ': unresolved or unvalidated prefetchQuery')
+        }
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
+    return found
+  }
+
+  return { rel, scanProducers, scanConsumers, unsafePrefetches }
 }
 
 // ── the real program ────────────────────────────────────────────────────────
@@ -723,16 +748,17 @@ describe('array-endpoint contract', () => {
   })
 
   /**
-   * Rule B understands `useQuery` and `useInfiniteQuery` and nothing else.
-   * The suspense hooks, the imperative `queryClient.*` fetches and router
+   * Rule B follows query hooks and independently checks prefetch producers.
+   * The suspense hooks, the other imperative `queryClient.*` fetches and router
    * loaders all reach a component by a path this scanner does not walk. They
    * are absent today; if one appears, the rule silently stops covering that
    * call site. Better to fail here and make someone teach the rule about it.
    */
   it('no fetch path exists that Rule B cannot see', () => {
-    const unseen = /\b(useSuspenseQuery|useSuspenseInfiniteQuery|fetchQuery|ensureQueryData|prefetchQuery)\b/
+    const unseen = /\b(useSuspenseQuery|useSuspenseInfiniteQuery|fetchQuery|ensureQueryData)\b/
     const found: string[] = []
     for (const sf of appFiles) {
+      if (sf.text.includes('prefetchQuery')) found.push(...scanner.unsafePrefetches(sf))
       const match = unseen.exec(sf.text)
       if (match) found.push(`${scanner.rel(sf.fileName)}: ${match[1]}`)
       if (/^\s*loader:\s/m.test(sf.text) && scanner.rel(sf.fileName).includes('router')) {
@@ -812,6 +838,24 @@ function scanFixture(source: string): Producer[] {
 }
 
 describe('array-endpoint contract — detector self-tests', () => {
+  it('requires a validated producer even when prefetching has no local consumer', () => {
+    const fixture = fixtureProgram({ '/fx/subject.ts': `
+      import { api, expectArray } from './api'
+      declare const client: { prefetchQuery(options: unknown): void }
+      async function checked() { return expectArray((await api.get('/plans')).data) }
+      async function raw() { return (await api.get('/plans')).data }
+      function options() { return { queryFn: checked } }
+      client.prefetchQuery(options())
+      client.prefetchQuery({ queryFn: raw })
+      client.prefetchQuery({})
+      const alias = client.prefetchQuery
+    ` })
+    const sf = fixture.getSourceFile('/fx/subject.ts')!
+    expect(fixture.getSemanticDiagnostics(sf)).toEqual([])
+    const failures = createScanner(fixture, '/fx').unsafePrefetches(sf)
+    expect(failures.map(s => s.split(':')[1])).toEqual(['8', '9', '10'])
+  })
+
   it('flags a raw api.get<T[]>-and-return', () => {
     const found = scanFixture(`
       export async function listThings(): Promise<number[]> {

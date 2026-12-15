@@ -13,10 +13,8 @@
  *
  *   1. At boot, when the first screen WILL be the shell. There must be a stored
  *      session and the first route must sit under the shell. `main.tsx` asks
- *      right before the first render, and that render is what starts the
- *      session check, so the two downloads overlap. Not earlier: until then the
- *      locale dictionary has the bandwidth to itself, and the first paint
- *      waits for it.
+ *      while the locale and profile are loading. Rendering still waits for
+ *      the dictionary, session check and permissions.
  *   2. On the sign-in form, on intent: the operator's first focus of, or input
  *      into, a field; a pointer down anywhere on the card («Войти», the passkey
  *      and provider buttons); a browser autofill of the fields. Never on mount:

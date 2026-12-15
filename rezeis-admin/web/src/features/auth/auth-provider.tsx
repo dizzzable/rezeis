@@ -8,7 +8,8 @@ import { logClientDiagnostic } from '@/lib/client-logger'
 import { readTokenExpiryMs } from '@/lib/session-expiry'
 import { usePermissionStore } from '@/features/rbac'
 import { useAuthStore } from '@/stores/auth-store'
-import { getMeApi, type AdminProfile } from './auth-api'
+import type { AdminProfile } from './auth-api'
+import { adminProfileQuery } from './admin-profile-query'
 
 interface AuthContextValue {
   isAuthenticated: boolean
@@ -40,11 +41,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const token = useAuthStore((state) => state.token)
 
   const { data: admin, isLoading: isQueryLoading, error: authError, refetch: refetchAdmin } = useQuery<AdminProfile>({
-    queryKey: ['auth-me'],
-    queryFn: getMeApi,
+    ...adminProfileQuery(),
     enabled: token.length > 0,
-    retry: false,
-    staleTime: 5 * 60 * 1000,
+    // If the boot probe failed before the dictionary arrived, surface that
+    // same error with the normal retry action instead of silently probing twice.
+    retryOnMount: false,
   })
 
   // Permission store mirrors `/admin/auth/permissions`. We keep it in sync
@@ -115,10 +116,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [loadPermissions, t])
 
   useEffect(() => {
-    if (admin && !permissionsLoaded) {
+    // A late dictionary changes the translated toast callback. After an
+    // error only the operator's retry action should start another request.
+    if (admin && !permissionsLoaded && !permissionsError) {
       loadPermissions().catch(handlePermissionLoadFailure)
     }
-  }, [admin, permissionsLoaded, loadPermissions, handlePermissionLoadFailure])
+  }, [admin, permissionsLoaded, permissionsError, loadPermissions, handlePermissionLoadFailure])
 
   const retrySession = useCallback(() => {
     if (admin && !permissionsLoaded) {

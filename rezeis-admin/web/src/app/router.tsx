@@ -11,8 +11,10 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { withFeatureBundle } from '@/i18n/i18n';
-import { lazyWithChunkRecovery as lazy } from '@/lib/lazy-chunk';
-import { browserReportsOffline } from '@/lib/idle-prefetch';
+import { lazyWithChunkRecovery as lazy, lazyWithPreload } from '@/lib/lazy-chunk';
+import { adminProfileQuery } from '@/features/auth/admin-profile-query';
+import { queryClient } from '@/lib/query-client';
+import { browserReportsOffline, saveDataRequested } from '@/lib/idle-prefetch';
 import { useAuthStore } from '@/stores/auth-store';
 
 /**
@@ -43,7 +45,7 @@ function RouteErrorBoundary({ children }: { readonly children: React.ReactNode }
 const AdminShell = adminShell.Component;
 const SignInPage = lazy(() => import('@/features/auth/sign-in-page'));
 const ForcePasswordChangePage = lazy(() => import('@/features/auth/force-password-change-page'));
-const DashboardPage = lazy(
+const dashboard = lazyWithPreload(
   withFeatureBundle('dashboard', () => import('@/features/dashboard/dashboard-page')),
 );
 const RemnaWavePage = lazy(
@@ -53,7 +55,9 @@ const AdminsPage = lazy(() => import('@/features/admins/admins-page'));
 const ExtensionsPage = lazy(
   withFeatureBundle('extensions', () => import('@/features/extensions/extensions-page')),
 );
-const UsersPage = lazy(() => import('@/features/users/users-page'));
+const DashboardPage = dashboard.Component;
+const users = lazyWithPreload(() => import('@/features/users/users-page'));
+const UsersPage = users.Component;
 const UserDetailPage = lazy(
   withFeatureBundle('userDetail', () => import('@/features/users/user-detail-page')),
 );
@@ -291,12 +295,8 @@ export const router = createBrowserRouter(routes);
 /**
  * Start fetching the admin shell now if this tab's first screen will be it.
  *
- * Called once by `main.tsx`, right before the first render, so the download
- * runs in parallel with the session check that render starts. On 0.9.7.70 the
- * shell was part of the entry and was already there when the check finished.
- * This keeps it that way without putting it back on /sign-in. `router.state`
- * already holds the first URL's matches: routes here have no loaders, so
- * nothing is pending at creation.
+ * The shell and the matched page are code only. Only AuthProvider can
+ * unlock the workspace after the profile and permissions are verified.
  */
 export function warmAdminShellForFirstScreen(): void {
   const warm = shouldWarmAdminShellAtBoot({
@@ -304,5 +304,16 @@ export function warmAdminShellForFirstScreen(): void {
     routeIds: router.state.matches.map((match) => match.route.id),
     offline: browserReportsOffline(),
   });
-  if (warm) void adminShell.preload();
+  if (!warm) return;
+  void queryClient.prefetchQuery(adminProfileQuery());
+  // Axios and the locale import dispatch from microtasks. Let both go first
+  // on connections with a small socket pool, then warm only this route's code.
+  window.setTimeout(() => {
+    if (!useAuthStore.getState().token || browserReportsOffline()) return;
+    void adminShell.preload();
+    if (saveDataRequested()) return;
+    const route = router.state.matches.at(-1)?.route;
+    if (route?.index) void dashboard.preload();
+    if (route?.path === 'users') void users.preload();
+  }, 0);
 }

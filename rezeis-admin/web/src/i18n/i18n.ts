@@ -63,7 +63,14 @@ void i18n.use(initReactI18next).init({
 // the dynamically-imported locale chunk lands, which is visible on slower
 // mobile/iOS networks. Subsequent changeLanguage() calls load lazily via the
 // languageChanged handler below.
-export const i18nReady: Promise<void> = loadLocale(initialLocale);
+export const i18nReady: Promise<void> = loadLocale(initialLocale).catch(async (error: unknown) => {
+  // A single missing chunk should not leave the operator reading raw keys.
+  // Keep the selected locale for feature bundles and the next visit.
+  const fallback = initialLocale === 'ru' ? 'en' : 'ru';
+  console.warn('[i18n] initial dictionary unavailable, trying', fallback, error);
+  await loadLocale(fallback);
+  i18n.options.fallbackLng = fallback;
+});
 
 /**
  * Resolves once the core dictionary of `locale` is in the store, loading it
@@ -82,7 +89,9 @@ export function coreDictionaryReady(locale: string): Promise<void> {
 
 i18n.on('languageChanged', (lng: string): void => {
   if (lng === 'ru' || lng === 'en') {
-    void loadLocale(lng);
+    void loadLocale(lng).catch((error: unknown) => {
+      console.warn('[i18n] dictionary unavailable', lng, error);
+    });
     // Re-hydrate any feature bundles that have been loaded for the
     // previous language so the user sees translated keys immediately
     // after switching the UI language.

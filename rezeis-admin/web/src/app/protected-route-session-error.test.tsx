@@ -25,7 +25,7 @@
  * permission probe run, the 401 interceptor runs; only the transport
  * underneath axios is replaced.
  */
-import { render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { createInstance, type i18n as I18nInstance } from 'i18next'
@@ -43,6 +43,7 @@ import { en } from '@/i18n/en'
 import { ru } from '@/i18n/ru'
 import { useAuthStore } from '@/stores/auth-store'
 import { usePermissionStore } from '@/features/rbac'
+import { adminProfileQuery } from '@/features/auth/admin-profile-query'
 import { AuthProvider } from '@/features/auth/auth-provider'
 import ProtectedRoute from './protected-route'
 
@@ -187,12 +188,15 @@ function buildI18n(lng: 'en' | 'ru'): I18nInstance {
   return instance
 }
 
-function renderGate(lng: 'en' | 'ru' = 'ru') {
-  const client = new QueryClient({
+function renderGate(
+  lng: 'en' | 'ru' = 'ru',
+  client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  })
+  }),
+  instance = buildI18n(lng),
+) {
   return render(
-    <I18nextProvider i18n={buildI18n(lng)}>
+    <I18nextProvider i18n={instance}>
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/']}>
           <AuthProvider>
@@ -223,10 +227,54 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // Unmount before clearing permissions so the previous provider cannot
+  // request them again after the test adapter has been removed.
+  cleanup()
   api.defaults.adapter = originalAdapter
   useAuthStore.setState({ token: '' })
   usePermissionStore.getState().reset()
   vi.clearAllMocks()
+})
+
+describe('session check started before the first render', () => {
+  it('reuses the boot profile and still verifies permissions', async () => {
+    const client = new QueryClient()
+    meReply = { kind: 'ok', data: ADMIN }
+    await client.prefetchQuery(adminProfileQuery())
+    const calls = vi.fn(adapter)
+    api.defaults.adapter = calls
+    renderGate('ru', client)
+    expect(await screen.findByText('workspace', {}, { timeout: FIND_TIMEOUT_MS })).toBeInTheDocument()
+    expect(calls.mock.calls.map(([config]) => config.url)).toEqual(['/admin/auth/permissions'])
+  })
+
+  it('does not repeat a denied permission request on translation changes, but allows a manual retry', async () => {
+    const instance = buildI18n('ru')
+    const requests = vi.fn(adapter)
+    api.defaults.adapter = requests
+    meReply = { kind: 'ok', data: ADMIN }
+    permissionsReply = { kind: 'status', status: 403, body: { ...BLOCKED_IP_BODY } }
+    renderGate('ru', new QueryClient(), instance)
+    await screen.findByText(BLOCKED_IP_BODY.message, {}, { timeout: FIND_TIMEOUT_MS })
+    const permissions = () => requests.mock.calls.filter(([config]) => config.url === '/admin/auth/permissions').length
+    await act(async () => { await instance.changeLanguage('en') })
+    expect(permissions()).toBe(1)
+    expect(screen.queryByText('workspace')).not.toBeInTheDocument()
+    permissionsReply = { kind: 'ok', data: { role: 'ADMIN', permissions: [] } }
+    fireEvent.click(screen.getByRole('button', { name: instance.t('auth.sessionCheckRetry') }))
+    expect(await screen.findByText('workspace', {}, { timeout: FIND_TIMEOUT_MS })).toBeInTheDocument()
+    expect(permissions()).toBe(2)
+  })
+
+  it('keeps a denied boot request locked without an automatic second probe', async () => {
+    const client = new QueryClient()
+    await client.prefetchQuery(adminProfileQuery())
+    const calls = vi.fn(adapter)
+    api.defaults.adapter = calls
+    renderGate('ru', client)
+    expect(await screen.findByText(BLOCKED_IP_BODY.message, {}, { timeout: FIND_TIMEOUT_MS })).toBeInTheDocument()
+    expect(calls).not.toHaveBeenCalled()
+  })
 })
 
 describe('the locked-workspace card names the reason the session probe failed', () => {

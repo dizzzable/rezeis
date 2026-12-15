@@ -3,7 +3,7 @@
  *
  * The shell is lazy so that /sign-in does not download it (`app/router.tsx`).
  * Lazy alone would add a round trip after the session check, so a tab whose
- * first screen IS the shell starts fetching it right before the first render,
+ * first screen IS the shell starts fetching it while the dictionary loads,
  * alongside the session check (`main.tsx` → `warmAdminShellForFirstScreen`).
  * These tests pin the one decision that matters: which first screens warm and
  * which do not. A wrong "yes" puts the shell back on /sign-in; a wrong "no"
@@ -76,8 +76,13 @@ describe('warmAdminShellForFirstScreen', () => {
     useAuthStore.setState({ token })
     const loader = await import('./admin-shell-loader')
     const preload = vi.spyOn(loader.adminShell, 'preload').mockResolvedValue(undefined)
+    const { queryClient } = await import('@/lib/query-client')
+    const probe = vi.spyOn(queryClient, 'prefetchQuery').mockResolvedValue(undefined)
     const { warmAdminShellForFirstScreen } = await import('./router')
     warmAdminShellForFirstScreen()
+    expect(preload).not.toHaveBeenCalled()
+    await new Promise(resolve => window.setTimeout(resolve, 0))
+    expect(probe).toHaveBeenCalledTimes(preload.mock.calls.length)
     return preload
   }
 
