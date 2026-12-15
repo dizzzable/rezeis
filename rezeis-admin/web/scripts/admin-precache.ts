@@ -8,8 +8,16 @@ type Chunk = {
   viteMetadata?: { importedCss: ReadonlySet<string> }
 }
 
-// Follow static edges from the entry and the sign-in and language chunks.
-// A dynamic feature import should cost nothing until its screen is opened.
+// The delayed registration runs on every launch, including offline reloads.
+// Its Workbox client is itself a dynamic import, so both need to be roots.
+// Keep the two out of the initial script graph and cache them at install time.
+function isShellModule(id: string): boolean {
+  const path = id.replaceAll('\\', '/')
+  return path.endsWith('/@vite-plugin-pwa/virtual:pwa-register')
+    || path.includes('/node_modules/workbox-window/')
+    || /\/src\/(features\/auth\/sign-in-page\.tsx|i18n\/(ru|en)\.ts)$/.test(path)
+}
+
 export function shellFiles(chunks: readonly Chunk[]): Set<string> {
   const byName = new Map(chunks.map(chunk => [chunk.fileName, chunk]))
   const files = new Set<string>()
@@ -23,9 +31,7 @@ export function shellFiles(chunks: readonly Chunk[]): Set<string> {
     }
   }
   for (const chunk of chunks) {
-    if (chunk.isEntry || chunk.moduleIds.some(id =>
-      /\/src\/(features\/auth\/sign-in-page\.tsx|i18n\/(ru|en)\.ts)$/.test(id.replaceAll('\\', '/'))
-    )) visit(chunk)
+    if (chunk.isEntry || chunk.moduleIds.some(isShellModule)) visit(chunk)
   }
   return files
 }
