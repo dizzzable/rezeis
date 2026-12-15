@@ -51,10 +51,17 @@ export function scheduleInboxRefresh(queryClient: QueryClient): void {
 }
 
 /** Drops a booked refresh — for when the socket goes away with the session. */
-export function cancelInboxRefresh(): void {
-  if (booked === null) return
+export function cancelInboxRefresh(): boolean {
+  if (booked === null) return false
   clearTimeout(booked)
   booked = null
+  return true
+}
+
+/** A missed event window is reconciled immediately, once per reconnect. */
+export function refreshInboxNow(queryClient: QueryClient): void {
+  cancelInboxRefresh()
+  refresh(queryClient)
 }
 
 /**

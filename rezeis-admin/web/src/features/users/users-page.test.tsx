@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 
 import { useQueryClient } from '@tanstack/react-query'
 import * as presence from './user-presence-dot'
+import { usePermissionStore } from '@/features/rbac/use-permission-store'
 import { api } from '@/lib/api'
 import { installIntersectionObserver, renderWithProviders } from '@/test/test-utils'
 import UsersPage from './users-page'
@@ -136,6 +137,25 @@ describe('UsersPage paging', () => {
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
     await userEvent.type(screen.getByRole('textbox'), 'another{enter}')
     expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops the list when view access is revoked during an outstanding next page', async () => {
+    const get = vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { items: [userRow(0)], total: 2 } })
+      .mockImplementation(() => new Promise<never>(() => {}))
+    usePermissionStore.setState({ loaded: true, role: 'ADMIN', granted: new Set(['users:view']) })
+    try {
+      renderWithProviders(<UsersPage />)
+      await screen.findByText('User 0')
+      await userEvent.click(screen.getByRole('button', { name: 'Show more' }))
+      const signal = get.mock.calls[1]?.[1]?.signal
+      expect(signal?.aborted).toBe(false)
+      act(() => usePermissionStore.setState({ granted: new Set<string>() }))
+      expect(screen.queryByText('User 0')).toBeNull()
+      expect(signal?.aborted).toBe(true)
+      expect(get).toHaveBeenCalledTimes(2)
+    } finally {
+      act(() => usePermissionStore.getState().reset())
+    }
   })
 
   it('keeps the existing page on a temporary refresh error and retries the refresh', async () => {

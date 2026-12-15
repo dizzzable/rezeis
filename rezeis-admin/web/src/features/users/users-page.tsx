@@ -27,6 +27,8 @@ import { Search, Users as UsersIcon, Plus, Loader2, ListChecks, ArrowLeft, Downl
 import { api } from '@/lib/api'
 import { toast } from 'sonner'
 import { PermissionGate } from '@/features/rbac'
+import { usePermissionStore } from '@/features/rbac/use-permission-store'
+import { createUserPageReader, UserListShift } from './user-page-reader'
 import { downloadCsv } from '@/features/partners/csv-download'
 import { UserExportDialog } from './user-export-dialog'
 import { UsersFilterPanel } from './users-filter-panel'
@@ -124,6 +126,8 @@ interface UserListResponse {
   items: readonly UserListItem[]
   total: number
 }
+
+const readUserPage = createUserPageReader<UserListItem>()
 
 function listErrorStatus(error: unknown): number | undefined {
   const err = error as { response?: { status?: number }; status?: number } | null
@@ -336,12 +340,13 @@ function UsersListTab() {
   const [filters, setFilters] = useState<UserFilters>(() =>
     filtersFromParams(new URLSearchParams(window.location.search)),
   )
-  const [accessDenied, setAccessDenied] = useState(false)
+  const [refused, setAccessDenied] = useState(false)
+  const permissionLost = usePermissionStore((s) => s.loaded && !s.hasPermission('users', 'view'))
+  const accessDenied = refused || permissionLost
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null)
   const [showCreateUser, setShowCreateUser] = useState(false)
 
   const queryClient = useQueryClient()
-  const LIST_LIMIT = 100
 
   // Memoised so the query key is stable across renders that did not change a
   // filter — otherwise every keystroke in the search box would look like a
@@ -365,29 +370,21 @@ function UsersListTab() {
     // exactly as changing the search term does.
     queryKey: ['admin', 'users', 'list', searchQuery, filterParams],
     enabled: !accessDenied,
-    queryFn: async ({ pageParam, signal }): Promise<UserListResponse> => {
-      const params: Record<string, string | number> = {
-        limit: LIST_LIMIT,
-        offset: pageParam,
-        ...filterParams,
-      }
-      const trimmed = searchQuery.trim()
-      if (trimmed) {
-        params.search = trimmed
-      }
-      const { data: page } = await api.get<UserListResponse>('/admin/users', { params, signal }).catch((failure: unknown) => {
-        // Removing the active cache entry alone would let a subsequent render
-        // fetch the first page again, even after a permission refusal.
-        const code = listErrorStatus(failure)
-        if (!signal.aborted && (code === 401 || code === 403)) setAccessDenied(true)
-        throw failure
+    queryFn: async ({ pageParam, signal, queryKey }): Promise<UserListResponse> => {
+      const previous = queryClient.getQueryData<{ pages: UserListResponse[] }>(queryKey)
+      return readUserPage(pageParam, signal, previous?.pages ?? [], async limit => {
+        const params: Record<string, string | number> = { limit, offset: pageParam, ...filterParams }
+        const trimmed = searchQuery.trim()
+        if (trimmed) params.search = trimmed
+        try {
+          const { data } = await api.get<UserListResponse>('/admin/users', { params, signal })
+          return data
+        } catch (failure) {
+          const code = listErrorStatus(failure)
+          if (!signal.aborted && (code === 401 || code === 403)) setAccessDenied(true)
+          throw failure
+        }
       })
-      // An inconsistent total would keep the observer requesting this offset.
-      // Reject before caching so a manual retry still targets this exact page.
-      if (page.items.length === 0 && pageParam < page.total) {
-        throw new Error('Empty user page before the reported end')
-      }
-      return page
     },
     // ── THE LIST SCROLLS TO EVERYBODY ────────────────────────────────────
     //
@@ -619,7 +616,7 @@ function UsersListTab() {
                 size="sm"
                 className="h-6 px-2 text-[11px]"
                 onClick={() => {
-                  if (isError && !isFetchNextPageError) void refetch()
+                  if (isError && (!isFetchNextPageError || error instanceof UserListShift)) void refetch()
                   else void fetchNextPage({ cancelRefetch: false })
                 }}
                 disabled={isFetching}

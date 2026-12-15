@@ -109,6 +109,13 @@ const TYPE_TO_QUERY_KEYS: Record<string, readonly InvalidationKey[]> = {
  */
 const ALWAYS_INVALIDATE: readonly InvalidationKey[] = [adminQueryKeys.audit.all]
 
+// A transport gap may hide any event. Only the affected families should
+// refresh, never unrelated forms, session probes or other application data.
+export const realtimeRecoveryKeys = [
+  ...new Map([...Object.values(TYPE_TO_QUERY_KEYS).flat(), ...ALWAYS_INVALIDATE]
+    .map(key => [JSON.stringify(key), key])).values(),
+]
+
 export function getRealtimeInvalidationKeys(event: Pick<RealtimeEvent, 'type'>): readonly InvalidationKey[] {
   return [...(TYPE_TO_QUERY_KEYS[event.type] ?? []), ...ALWAYS_INVALIDATE]
 }

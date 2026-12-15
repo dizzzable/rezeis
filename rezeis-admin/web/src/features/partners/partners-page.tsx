@@ -20,7 +20,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { FadeIn, StaggerList } from '@/lib/motion'
 import { useTabSync } from '@/lib/use-tab-sync'
 import { HUB_TABS } from '@/components/layout/admin-nav-config'
-import { useRealtimeUpdates } from '@/lib/realtime/use-realtime-updates'
+import { useRealtimeEvent } from '@/lib/realtime/use-realtime-updates'
 
 import {
   formatKopecks,
@@ -61,27 +61,23 @@ export default function PartnersPage() {
   // page open. The global hook (mounted in `<AdminShell>`) only surfaces
   // WARNING/ERROR; we hook a page-local handler for partner-program
   // INFO events that operators care about.
-  useRealtimeUpdates({
-    showToasts: false,
-    topics: ['PARTNER'],
-    onEvent: (event) => {
-      if (event.type === 'partner.earning') {
-        const earning =
-          typeof event.metadata?.earning === 'number' ? event.metadata.earning : null
-        if (earning !== null) {
-          toast.success(
-            t('partnersPage.realtime.earning', {
-              amount: formatKopecksCompact(earning),
-            }),
-            { description: event.message },
-          )
-        }
-      } else if (event.type === 'partner.withdrawal_requested') {
-        toast.info(t('partnersPage.realtime.withdrawalRequested'), {
-          description: event.message,
-        })
+  useRealtimeEvent('PARTNER', (event) => {
+    if (event.type === 'partner.earning') {
+      const earning =
+        typeof event.metadata?.earning === 'number' ? event.metadata.earning : null
+      if (earning !== null) {
+        toast.success(
+          t('partnersPage.realtime.earning', {
+            amount: formatKopecksCompact(earning),
+          }),
+          { description: event.message },
+        )
       }
-    },
+    } else if (event.type === 'partner.withdrawal_requested') {
+      toast.info(t('partnersPage.realtime.withdrawalRequested'), {
+        description: event.message,
+      })
+    }
   })
 
   async function handleExportPartners() {
