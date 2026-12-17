@@ -185,7 +185,10 @@ export class InternalContestsController {
           { status: ContestStatus.DRAWN, winners: { some: { userId } } },
           ...(everybodysResults
             ? [
-                { status: ContestStatus.DRAWN, drawnAt: { gte: recent } },
+                { status: ContestStatus.DRAWN, drawnAt: { gte: recent }, OR: [
+                  { replayOptions: { equals: Prisma.DbNull } },
+                  { replayOptions: { path: ['audience'], equals: 'ALL' } },
+                ] },
                 { status: ContestStatus.CANCELLED, updatedAt: { gte: recent }, entries: { some: { userId } } },
               ]
             : []),
@@ -210,6 +213,7 @@ export class InternalContestsController {
         ticketsPerPurchase: true,
         ticketsPerReferral: true,
         maxTicketsPerUser: true,
+        maxEntries: true,
         channelChatId: true,
         channelJoinUrl: true,
         drawSeed: true,
@@ -298,10 +302,17 @@ export class InternalContestsController {
       const replay = !ranked && row.status === ContestStatus.DRAWN ? readReplay(row.replayOptions) : null;
       if (replay && replay.audience === 'ENTRANTS' && !entry) continue;
       const viewed = seen.has(row.id);
-      const spend = !iconOnly && row.spendTickets && row.status === ContestStatus.ACTIVE
+      const closed: EntryRefusal | null = readClosedReason(row, now) ??
+        (!eligible.has(row.id) ? 'NOT_ELIGIBLE'
+          : ranked ? 'AUTOMATIC'
+          : !entry && row.maxEntries !== null && row._count.entries >= row.maxEntries ? 'FULL'
+          : row.channelChatId !== null && person.telegramId === null ? 'NEEDS_TELEGRAM'
+          : null);
+      const canPreview = entry !== null || closed === null;
+      const spend = !iconOnly && canPreview && row.spendTickets && row.status === ContestStatus.ACTIVE
         ? (await spendBalances(this.prismaService, row, [userId], true)).get(userId)
         : undefined;
-      const hasTickets = !iconOnly && (!!row.spendTickets || row.ticketsPerPurchase > 0 || row.ticketsPerReferral > 0);
+      const hasTickets = !iconOnly && canPreview && (!!row.spendTickets || row.ticketsPerPurchase > 0 || row.ticketsPerReferral > 0);
       const myTickets = !hasTickets
         ? 1
         : entry?.tickets != null
@@ -349,20 +360,10 @@ export class InternalContestsController {
                 })),
                 total: board.total,
                 mine: board.mine,
-                toPrize: row.status === ContestStatus.ACTIVE ? board.toPrize : null,
+                toPrize: closed === 'AUTOMATIC' ? board.toPrize : null,
               },
         entered: entry !== null,
-        closed:
-          readClosedReason(row, now) ??
-          (row.status !== ContestStatus.ACTIVE
-            ? null
-            : !eligible.has(row.id)
-              ? 'NOT_ELIGIBLE'
-              : ranked
-                ? 'AUTOMATIC'
-                : row.channelChatId !== null && person.telegramId === null
-                  ? 'NEEDS_TELEGRAM'
-                  : null),
+        closed,
         myResult:
           win === null
             ? null
@@ -389,7 +390,7 @@ export class InternalContestsController {
         seed: row.status === ContestStatus.DRAWN ? row.drawSeed : null,
         winners: row.status === ContestStatus.DRAWN && everybodysResults ? (winnersOf.get(row.id) ?? []) : null,
         drawnEntries: row.status === ContestStatus.DRAWN ? row.drawnEntries : null,
-        drawnTickets: row.status === ContestStatus.DRAWN ? row.drawnTickets : null,
+        drawnTickets: row.status === ContestStatus.DRAWN && entry && row.showOdds ? row.drawnTickets : null,
       });
     }
     return views;
@@ -491,9 +492,9 @@ export class InternalContestsController {
   private async resolveUser(userRef: string): Promise<{ readonly id: string; readonly telegramId: bigint | null }> {
     const user = await this.prismaService.user.findUnique({
       where: buildUserReferenceWhere(userRef),
-      select: { id: true, telegramId: true },
+      select: { id: true, telegramId: true, isBlocked: true },
     });
-    if (user === null) throw new NotFoundException('User not found');
+    if (user === null || user.isBlocked) throw new NotFoundException('User not found');
     return user;
   }
 }

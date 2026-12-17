@@ -1,5 +1,7 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import {
+  Currency,
+  ContestMetric,
   PaymentGatewayType,
   Prisma,
   PurchaseType,
@@ -19,6 +21,8 @@ export type SpendRules = {
 };
 type Frozen = SpendRules & { currency: string; rates: Record<string, string> };
 type Window = {
+  ticketsPerPurchase?: number;
+  metric?: ContestMetric | null;
   startAt: Date;
   endAt: Date;
   ticketsPerReferral: number;
@@ -144,10 +148,12 @@ export function netPayment(p: Payment): Prisma.Decimal {
   // Its callback adds the operation to the shared ledger without clearing the request.
   const unresolved =
     /^(PENDING|MANUAL_CONTROL)$/i.test(String(g.refundProviderStatus ?? '')) &&
+    !(typeof g.refundId === 'string' && g.refundDeclinedId === g.refundId) &&
     !readRefundLedger(g).some((item) => item.refundId === g.refundId);
   if (
     unresolved ||
     (pending && !['DECLINED', 'SUPERSEDED'].includes(pending.phase)) ||
+    g.manualRefundRecordedAt ||
     g.refundReversedAt ||
     g.refundReversalClaimedAt ||
     g.refundPurchaseCanceledAt ||
@@ -268,22 +274,97 @@ async function lockReceipts(
       AND status = 'COMPLETED' ORDER BY id FOR SHARE`);
 }
 
+type Period = Pick<Window, 'startAt' | 'endAt'>;
+type Bucket = { amount: Prisma.Decimal; reachedAt: Date; complete: number };
+
+// Use the same notion of a paid receipt for flat bonuses, volume rankings,
+// the draw and held prizes. Keep a single aggregate per currency and user.
+export async function paymentTotals(
+  db: Prisma.TransactionClient,
+  period: Period,
+  users: string[] | null,
+  lock = false,
+) {
+  const sums = new Map<string, Map<Currency, Bucket>>();
+  let after: string | undefined;
+  for (;;) {
+    const where: Prisma.TransactionWhereInput = {
+      ...(users ? { userId: { in: users } } : {}),
+      fulfilledAt: { gte: period.startAt, lt: period.endAt },
+      status: TransactionStatus.COMPLETED, amount: { gt: 0 },
+      gatewayType: { notIn: [PaymentGatewayType.PARTNER_BALANCE, PaymentGatewayType.OPERATOR_GRANT] },
+    };
+    // Lock just this page and re-read after waiting for any concurrent refund.
+    const page = await db.transaction.findMany({
+      where: { ...where, ...(after ? { id: { gt: after } } : {}) },
+      orderBy: { id: 'asc' }, take: 1000, select,
+    });
+    if (!page.length) break;
+    let receipts = page;
+    if (lock) {
+      const ids = page.map(row => row.id);
+      await db.$queryRaw(Prisma.sql`SELECT id FROM transactions WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR SHARE`);
+      receipts = await db.transaction.findMany({ where: { ...where, id: { in: ids } }, select });
+    }
+    for (const payment of receipts) {
+      const net = netPayment(payment);
+      if (!payment.fulfilledAt || !net.gt(0)) continue;
+      const byCurrency = sums.get(payment.userId) ?? new Map<Currency, Bucket>();
+      const bucket = byCurrency.get(payment.currency) ?? {
+        amount: new Prisma.Decimal(0), reachedAt: payment.fulfilledAt, complete: 0,
+      };
+      bucket.amount = bucket.amount.plus(net);
+      if (payment.fulfilledAt > bucket.reachedAt) bucket.reachedAt = payment.fulfilledAt;
+      if (net.eq(payment.amount)) bucket.complete++;
+      byCurrency.set(payment.currency, bucket);
+      sums.set(payment.userId, byCurrency);
+    }
+    if (page.length < 1000) break;
+    after = page[page.length - 1]!.id;
+  }
+  return sums;
+}
+
+type FlatRules = Period & Pick<Window, 'maxTicketsPerUser' | 'ticketsPerReferral'> & { ticketsPerPurchase: number };
+export async function flatTickets(db: Prisma.TransactionClient, rules: FlatRules, ids: readonly string[], lock = false) {
+  const tickets = new Map<string, number>();
+  const cap = rules.maxTicketsPerUser ?? Infinity;
+  for (const id of ids) tickets.set(id, 1);
+  if (!rules.ticketsPerPurchase && !rules.ticketsPerReferral) return tickets;
+  for (let offset = 0; offset < ids.length; offset += 500) {
+    const users = ids.slice(offset, offset + 500);
+    if (rules.ticketsPerPurchase) {
+      for (const [user, sums] of await paymentTotals(db, rules, users, lock)) {
+        const paid = [...sums.values()].reduce((sum, item) => sum + item.complete, 0);
+        tickets.set(user, Math.min(cap, 1 + paid * rules.ticketsPerPurchase));
+      }
+    }
+    if (rules.ticketsPerReferral) {
+      for (const friend of await eligibleSpendReferrals(db, rules, users, lock)) {
+        const id = friend.referrerId;
+        tickets.set(id, Math.min(cap, tickets.get(id)! + rules.ticketsPerReferral));
+      }
+    }
+  }
+  return tickets;
+}
+
 // Use the very same qualifying payment for the operator's review and the draw.
 export async function eligibleSpendReferrals(
   db: Prisma.TransactionClient,
   contest: Pick<Window, 'startAt' | 'endAt'>,
-  users: string[],
+  users: string[] | null,
   lock = false,
 ) {
   const window = { gte: contest.startAt, lt: contest.endAt };
   const friends = await db.referral.findMany({
     where: {
-      referrerId: { in: users },
+      ...(users ? { referrerId: { in: users } } : {}),
       qualifiedAt: window,
       level: 1,
       qualifiedTransactionId: { not: null },
     },
-    select: { referrerId: true, referredId: true, qualifiedTransactionId: true },
+    select: { referrerId: true, referredId: true, qualifiedTransactionId: true, qualifiedAt: true },
   });
   const paid = new Map<string, string>();
   for (let start = 0; start < friends.length; start += 1000) {
@@ -373,6 +454,8 @@ export async function spendBalances(
 }
 
 export const spendSelect = {
+  ticketsPerPurchase: true,
+  metric: true,
   spendTickets: true,
   startAt: true,
   endAt: true,
@@ -387,14 +470,56 @@ export async function reducedTickets(
   ids: string[],
   lock = false,
 ): Promise<Set<string>> {
-  if (!contest.spendTickets || !ids.length) return new Set();
+  if (!ids.length) return new Set();
+  const blocked = new Set<string>();
+  if (lock) {
+    await db.$queryRaw(Prisma.sql`SELECT id FROM users WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`);
+  }
+  for (const user of await db.user.findMany({ where: { id: { in: ids }, isBlocked: true }, select: { id: true } })) {
+    blocked.add(user.id);
+  }
+  if (contest.metric) {
+    if (contest.metric === ContestMetric.REFERRALS_PAID) {
+      const counts = new Map<string, number>();
+      for (const { referrerId } of await eligibleSpendReferrals(db, contest, ids, lock)) {
+        counts.set(referrerId, (counts.get(referrerId) ?? 0) + 1);
+      }
+      const winners = await db.contestWinner.findMany({
+        where: { contestId, userId: { in: ids } }, select: { userId: true, score: true },
+      });
+      for (const w of winners) if ((counts.get(w.userId) ?? 0) < Number(w.score)) blocked.add(w.userId);
+    } else if (contest.metric === ContestMetric.PAYMENTS_SUM) {
+      const totals = await paymentTotals(db, contest, ids, lock);
+      const winners = await db.contestWinner.findMany({
+        where: { contestId, userId: { in: ids } }, select: { userId: true, prizeSnapshot: true },
+      });
+      // Compare net amounts in their original currencies. A subsequent FX change
+      // must not put a valid prize on hold. Historical draws had no such snapshot.
+      for (const w of winners) {
+        const original = (w.prizeSnapshot as Prisma.JsonObject)?.payments;
+        if (!original || typeof original !== 'object' || Array.isArray(original)) continue;
+        for (const [currency, value] of Object.entries(original)) {
+          const net = totals.get(w.userId)?.get(currency as Currency)?.amount;
+          if (!net || typeof value !== 'string' || net.lt(value)) blocked.add(w.userId);
+        }
+      }
+    }
+    return blocked;
+  }
+  if (!contest.spendTickets && !contest.ticketsPerPurchase && !contest.ticketsPerReferral) return blocked;
   const rows = await db.contestEntry.findMany({
     where: { contestId, userId: { in: ids } },
     select: { userId: true, tickets: true },
   });
   const drawn = new Map(rows.map((r) => [r.userId, r.tickets]));
-  const live = await spendBalances(db, contest, ids, false, lock);
-  return new Set(ids.filter((id) => !drawn.get(id) || (live.get(id)?.count ?? 0) < drawn.get(id)!));
+  const live = contest.spendTickets
+    ? new Map([...(await spendBalances(db, contest, ids, false, lock))].map(([id,b]) => [id, b.count]))
+    : await flatTickets(db, { ...contest, ticketsPerPurchase: contest.ticketsPerPurchase ?? 0 }, ids, lock);
+  for (const id of ids) {
+    const original = drawn.get(id);
+    if (!original || (live.get(id) ?? 0) < original) blocked.add(id);
+  }
+  return blocked;
 }
 
 export async function verifyPrize(

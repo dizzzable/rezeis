@@ -98,7 +98,7 @@ const WINNER_SELECT = {
   heldForReview: true,
   score: true,
   contest: { select: { title: true, ...spendSelect } },
-  user: { select: { id: true, name: true, username: true, telegramId: true, email: true, language: true } },
+  user: { select: { id: true, isBlocked: true, name: true, username: true, telegramId: true, email: true, language: true } },
 } as const;
 
 type WinnerRow = Prisma.ContestWinnerGetPayload<{ select: typeof WINNER_SELECT }>;
@@ -153,7 +153,9 @@ export class ContestWinnerService {
   private async withTicketChecks(rows: WinnerRow[]): Promise<ContestWinnerRow[]> {
     const groups = new Map<string, WinnerRow[]>();
     for (const row of rows) {
-      if (!row.contest.spendTickets) continue;
+      const c = row.contest;
+      if (!c.spendTickets && !c.ticketsPerPurchase && !c.ticketsPerReferral &&
+          c.metric !== ContestMetric.PAYMENTS_SUM && c.metric !== ContestMetric.REFERRALS_PAID) continue;
       const group = groups.get(row.contestId) ?? [];
       group.push(row);
       groups.set(row.contestId, group);
@@ -164,7 +166,7 @@ export class ContestWinnerService {
       const reduced = await reducedTickets(this.prismaService, group[0]!.contest, contestId, ids);
       for (const row of group) if (reduced.has(row.user.id)) blocked.add(row.id);
     }
-    return rows.map((row) => blocked.has(row.id) ? { ...toRow(row), ticketsReduced: true } : toRow(row));
+    return rows.map((row) => row.user.isBlocked || blocked.has(row.id) ? { ...toRow(row), ticketsReduced: true } : toRow(row));
   }
 
   /** The hints for every winner of one contest, in a handful of queries rather than a few per winner. */
@@ -197,12 +199,7 @@ export class ContestWinnerService {
     const addresses = new Map<string, Set<string>>();
     const blocked = new Set<string>();
     if (countsFriends) {
-      const referrals = contest.spendTickets
-        ? await eligibleSpendReferrals(this.prismaService, contest, [...winnerIds])
-        : await this.prismaService.referral.findMany({
-            where: { referrerId: { in: [...winnerIds] }, level: 1, qualifiedAt: { gte: contest.startAt, lte: contest.endAt } },
-            select: { referrerId: true, referredId: true },
-          });
+      const referrals = await eligibleSpendReferrals(this.prismaService, contest, [...winnerIds]);
       for (const row of referrals) friendsOf.set(row.referrerId, [...(friendsOf.get(row.referrerId) ?? []), row.referredId]);
       const everybody = [...new Set([...winnerIds, ...referrals.map((row) => row.referredId)])];
       const [deviceRows, addressRows, blockedRows] = await Promise.all([
@@ -304,7 +301,7 @@ export class ContestWinnerService {
           select: { id: true },
         });
         const claimed = await tx.contestWinner.updateMany({
-          where: { id: winner.id, manualTicketId: null },
+          where: { id: winner.id, manualTicketId: null, status: WheelSpinStatus.PENDING },
           data: { manualTicketId: ticket.id },
         });
         if (claimed.count !== 1) throw new TicketRaceLost();
@@ -416,7 +413,7 @@ export class ContestWinnerService {
         where: { id: input.winnerId },
         select: { userId: true, contestId: true, place: true, prizeSnapshot: true, contest: { select: spendSelect } },
       });
-      if (winner.contest?.spendTickets) await verifyPrize(tx, winner.contest, winner.contestId, winner.userId);
+      await verifyPrize(tx, winner.contest, winner.contestId, winner.userId);
       const result = await payout.payOut(tx, {
         userId: winner.userId,
         prize: readPrizeSpec(winner.prizeSnapshot),
@@ -534,7 +531,7 @@ export class ContestWinnerService {
     if (winner.status !== WheelSpinStatus.PENDING) return { settled: false, reason: 'NOT_PENDING' };
 
     // Do not open a new conversation promising a prize we already know is blocked.
-    if (input.status === WheelSpinStatus.SETTLED && !winner.manualTicketId && winner.contest?.spendTickets) {
+    if (input.status === WheelSpinStatus.SETTLED && !winner.manualTicketId) {
       const reduced = await reducedTickets(this.prismaService, winner.contest, winner.contestId, [winner.user.id]);
       if (reduced.size) throw new ConflictException('CONTEST_TICKETS_REDUCED');
     }
@@ -551,7 +548,7 @@ export class ContestWinnerService {
       where: { id: winner.id, status: WheelSpinStatus.PENDING },
       data: { status: input.status, settledAt: new Date(), settledBy: input.adminId, settlementNote: input.note },
     });
-    const written = input.status === WheelSpinStatus.SETTLED && winner.contest?.spendTickets
+    const written = input.status === WheelSpinStatus.SETTLED
       ? await this.prismaService.$transaction(async tx => {
           await verifyPrize(tx, winner.contest, winner.contestId, winner.user.id);
           return write(tx);

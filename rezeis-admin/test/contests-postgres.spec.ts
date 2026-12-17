@@ -407,6 +407,53 @@ run('contests on PostgreSQL', () => {
     assert.equal(await prisma.contestEntry.count({ where: { contestId: created.id } }), 1, 'one row, whatever they tap');
   });
 
+  it('does not advertise a payment preview after the entry cap and never leaks hidden totals', async () => {
+    const {id} = await contests.create(input({ maxEntries:1, ticketsPerPurchase:2, showOdds:false }),'admin');
+    createdContests.push(id);
+    await contests.publish(id);
+    const user=await createCabinetUser('in-cap');
+    const outside=await createCabinetUser('outside-cap');
+    await enter(id,user);
+    const cabinet = new InternalContestsController(prisma, contests);
+    const view = async (viewer: string) => (await cabinet.list(viewer,'all')).find(row=>row.id===id);
+    assert.equal((await view(outside))?.closed,'FULL');
+    assert.equal((await view(outside))?.tickets,null);
+    assert.equal((await view(user))?.tickets?.mine,1);
+    await prisma.contest.update({where:{id},data:{endAt:new Date(Date.now()-1000)}});
+    await contests.draw({contestId:id});
+    assert.equal((await view(user))?.drawnTickets,null);
+    assert.equal((await view(outside))?.drawnTickets,null);
+  });
+
+  it('serializes simultaneous entries for a single remaining place', async () => {
+    const { id } = await contests.create(input({ maxEntries: 1 }), 'admin');
+    createdContests.push(id);
+    await contests.publish(id);
+    const ids = await Promise.all(['last-slot-a', 'last-slot-b'].map(name => createUser(name)));
+    const replies = await Promise.all(ids.map(userId => contests.enter({ contestId: id, userId })));
+    assert.equal(replies.filter(r => r.entered).length, 1);
+    assert.equal(replies.filter(r => r.reason === 'FULL').length, 1);
+    assert.equal(await prisma.contestEntry.count({where:{contestId:id}}),1);
+  });
+
+  it('does not release a pending award while a winning account is blocked', async () => {
+    const contestId=await endedContest({prizeDelivery:ContestPrizeDelivery.REVIEW});
+    const userId=await createCabinetUser('block-before-release');
+    await enter(contestId,userId);
+    await contests.draw({contestId});
+    const [winner]=await winners.listForContest(contestId);
+    assert.ok(winner);
+    await prisma.user.update({where:{id:userId},data:{isBlocked:true}});
+    const guarded = new ContestWinnerService(prisma, new SupportTicketsService(prisma), notifications,
+      new PrizePayoutService(new SpinWalletService(), new RewardGrantService(new PointsWalletService())));
+    await assert.rejects(guarded.issue({winnerId:winner.id,adminId:'operator',note:null}),/CONTEST_TICKETS_REDUCED/);
+    assert.equal((await winners.findOne(winner.id)).ticketsReduced,true);
+    const api=new InternalContestsController(prisma,contests);
+    await assert.rejects(api.list(userId,'all'),/User not found/);
+    await prisma.user.update({where:{id:userId},data:{isBlocked:false}});
+    assert.equal((await guarded.issue({winnerId:winner.id,adminId:'operator',note:null})).settled,true);
+  });
+
   it('refuses a person outside the audience', async () => {
     // Only people with an active subscription — this user has none.
     const created = await contests.create(input({ audienceFilter: { subscription: ['ACTIVE'] } }), 'admin-test');
@@ -628,8 +675,10 @@ run('contests on PostgreSQL', () => {
     const friend = await createUser('ref-friend');
     await enter(contestId, host);
     const { startAt } = await prisma.contest.findUniqueOrThrow({ where: { id: contestId }, select: { startAt: true } });
+    const qualifiedAt = new Date(startAt.getTime() + 60_000);
+    const receipt = await pay(friend, TransactionStatus.COMPLETED, qualifiedAt);
     await prisma.referral.create({
-      data: { referrerId: host, referredId: friend, level: 1, qualifiedAt: new Date(startAt.getTime() + 60_000) },
+      data: { referrerId: host, referredId: friend, level: 1, qualifiedAt, qualifiedTransactionId:receipt.id },
     });
 
     const result = await contests.draw({ contestId, random: () => 0 });
@@ -637,7 +686,32 @@ run('contests on PostgreSQL', () => {
     assert.equal(result.drawn && result.tickets, 3, 'one for entering and five for the friend, held at three');
   });
 
-  it('asks for the channel: no Telegram, not a member, or an old cabinet is refused; an unanswerable Telegram is not', async () => {
+  it('rejects blocked entrants and verifies classic paid bonuses at draw and delivery',async()=>{
+    const contestId=await endedContest({ticketsPerPurchase:2,prizeDelivery:ContestPrizeDelivery.REVIEW});
+    const user=await createUser('fixed-verified');
+    const blocked=await createUser('blocked-after-entry');
+    await enter(contestId,blocked);
+    await enter(contestId,user);
+    await prisma.user.update({where:{id:blocked},data:{isBlocked:true}});
+    const paidAt=new Date(Date.now()-30*60_000);
+    const paid=await pay(user,TransactionStatus.COMPLETED,paidAt);
+    for(const patch of [{gatewayData:{refundedAmountTotal:'1.00'}},{gatewayType:PaymentGatewayType.PARTNER_BALANCE},{gatewayData:{providerStatus:'DISPUTED'}},{fulfilledAt:null}]){
+      const other=await pay(user,TransactionStatus.COMPLETED,paidAt);
+      await prisma.transaction.update({where:{id:other.id},data:patch});
+    }
+    const result=await contests.draw({contestId,random:()=>0});
+    assert.ok(result.drawn);
+    assert.equal(result.entrants,1);
+    assert.equal(result.tickets,3);
+    const [winner]=await winners.listForContest(contestId);
+    assert.equal(winner?.winner.id,user);
+    await prisma.transaction.update({where:{id:paid.id},data:{status:TransactionStatus.REFUNDED}});
+    const guarded = new ContestWinnerService(prisma, new SupportTicketsService(prisma), notifications,
+      new PrizePayoutService(new SpinWalletService(), new RewardGrantService(new PointsWalletService())));
+    await assert.rejects(guarded.issue({winnerId:winner.id,adminId:'operator',note:null}),/CONTEST_TICKETS_REDUCED/);
+  });
+
+  it('asks for the channel: no Telegram, not a member, or an old cabinet is refused; an unavailable Telegram can be retried', async () => {
     const created = await contests.create(
       input({ channel: { chatId: '@contest_news', joinUrl: 'https://t.me/contest_news' } }),
       'admin-test',
@@ -669,9 +743,10 @@ run('contests on PostgreSQL', () => {
       reason: null,
     });
     assert.deepEqual(await contests.enter({ contestId, userId: unknown, channelMember: null }), {
-      entered: true,
-      reason: null,
+      entered: false,
+      reason: 'CHANNEL_UNAVAILABLE',
     });
+    assert.equal((await contests.enter({ contestId, userId: unknown, channelMember: true })).entered, true);
   });
 
   it('hands the cabinet the channel to ask Telegram about', async () => {
@@ -820,8 +895,8 @@ run('contests on PostgreSQL', () => {
   });
 });
 
-async function pay(userId: string, status: TransactionStatus, createdAt: Date): Promise<void> {
-  await prisma.transaction.create({
+async function pay(userId: string, status: TransactionStatus, createdAt: Date) {
+  return prisma.transaction.create({
     data: {
       userId,
       status,

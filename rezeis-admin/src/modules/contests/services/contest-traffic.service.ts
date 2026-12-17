@@ -81,14 +81,19 @@ export class ContestTrafficService {
     const contests = due.filter(
       (contest) =>
         contest.trafficReadAt === null ||
-        contest.trafficReadAt.getTime() <= now.getTime() - READ_EVERY_MS ||
-        (contest.endAt.getTime() <= now.getTime() && contest.trafficReadAt.getTime() < contest.endAt.getTime()),
+        (contest.endAt <= now
+          ? contest.trafficReadAt < contest.endAt
+          : contest.trafficReadAt.getTime() <= now.getTime() - READ_EVERY_MS),
     );
     if (contests.length === 0) return 0;
 
     const bulk = await this.remnawave.strictGetAllPanelUsers();
     if (bulk.kind !== 'ok') {
       this.logger.warn(`Traffic leaderboards not read: ${describeStrictOutcome(bulk)}`);
+      return 0;
+    }
+    if (!bulk.value.complete) {
+      this.logger.warn('Traffic leaderboards not updated: Remnawave returned an incomplete user list');
       return 0;
     }
     const owners = await this.owners();
@@ -109,26 +114,39 @@ export class ContestTrafficService {
       readings.push({ remnawaveId: user.uuid, bytes: BigInt(Math.trunc(bytes)), owner });
     }
 
+    let recorded = 0;
     for (const contest of contests) {
       try {
-        await this.record(contest, readings, now);
+        // Claim the reading and write its counters atomically. A slower worker
+        // must never replace a newer snapshot or change an already drawn board.
+        const written = await this.prismaService.$transaction(async tx => {
+          const claim = await tx.contest.updateMany({
+            where: { id: contest.id, status: ContestStatus.ACTIVE, endAt: contest.endAt, trafficReadAt: contest.trafficReadAt },
+            data: { trafficReadAt: now },
+          });
+          if (claim.count !== 1) return false;
+          await this.record(tx, contest, readings, now);
+          return true;
+        }, { timeout: 60_000 });
+        if (written) recorded++;
       } catch (error: unknown) {
         this.logger.warn(
           `Traffic for contest ${contest.id} not recorded: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     }
-    return contests.length;
+    return recorded;
   }
 
   private async record(
-    contest: { readonly id: string; readonly startAt: Date },
+    tx: Prisma.TransactionClient,
+    contest: { readonly id: string; readonly startAt: Date; readonly endAt: Date },
     readings: readonly { readonly remnawaveId: string; readonly bytes: bigint; readonly owner: Owner }[],
     now: Date,
   ): Promise<void> {
     const known = new Map(
       (
-        await this.prismaService.contestTrafficCounter.findMany({
+        await tx.contestTrafficCounter.findMany({
           where: { contestId: contest.id },
           select: { id: true, remnawaveId: true, startBytes: true, lastBytes: true },
         })
@@ -138,6 +156,7 @@ export class ContestTrafficService {
     const fresh: Prisma.ContestTrafficCounterCreateManyInput[] = [];
     const moved: { id: string; startBytes: bigint; lastBytes: bigint }[] = [];
     for (const reading of readings) {
+      if (reading.owner.createdAt >= contest.endAt) continue;
       const counter = known.get(reading.remnawaveId);
       if (counter === undefined) {
         const startBytes = reading.owner.createdAt.getTime() > contest.startAt.getTime() ? 0n : reading.bytes;
@@ -164,7 +183,7 @@ export class ContestTrafficService {
     }
 
     for (let start = 0; start < fresh.length; start += 5_000) {
-      await this.prismaService.contestTrafficCounter.createMany({
+      await tx.contestTrafficCounter.createMany({
         data: fresh.slice(start, start + 5_000),
         skipDuplicates: true,
       });
@@ -173,7 +192,7 @@ export class ContestTrafficService {
     // busy panel moves thousands of counters.
     for (let start = 0; start < moved.length; start += 5_000) {
       const chunk = moved.slice(start, start + 5_000);
-      await this.prismaService.$executeRaw`
+      await tx.$executeRaw`
         UPDATE "contest_traffic_counters" AS c
            SET "start_bytes" = m."start_bytes",
                "last_bytes"  = m."last_bytes",
@@ -185,10 +204,6 @@ export class ContestTrafficService {
           ) AS m
          WHERE c."id" = m."id"`;
     }
-    await this.prismaService.contest.updateMany({
-      where: { id: contest.id, status: ContestStatus.ACTIVE },
-      data: { trafficReadAt: now },
-    });
   }
 
   /**

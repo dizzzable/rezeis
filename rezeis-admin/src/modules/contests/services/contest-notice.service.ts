@@ -300,8 +300,8 @@ export class ContestNoticeService {
     const entries = await this.prismaService.contestEntry.findMany({
       where: {
         contestId: contest.id,
-        ...(ranked ? { rank: { lte: told } } : {}),
-        user: { contestNotices: { none: { contestId: contest.id, kind: ContestNoticeKind.RESULT } } },
+        ...(ranked ? { rank: { lte: told } } : { tickets: { gt: 0 } }),
+        user: { isBlocked: false, contestNotices: { none: { contestId: contest.id, kind: ContestNoticeKind.RESULT } } },
       },
       orderBy: { id: 'asc' },
       take: BATCH,

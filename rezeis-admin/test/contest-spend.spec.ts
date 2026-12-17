@@ -91,6 +91,7 @@ it('ignores unverifiable, disputed and fully refunded receipts and partner credi
       { providerStatus: 'REFUNDED' },
       { refundProviderStatus: 'MANUAL_CONTROL', refundedAmountTotal: '0.00' },
       { refundProviderStatus: 'pending', refundedAmountTotal: '0.00' },
+      { manualRefundRecordedAt: 'date' },
       { refundReversedAt: 'date' },
       { paymentNeedsManualReview: true },
       { refundedAmountTotal: '-1' },
@@ -113,6 +114,13 @@ it('resumes net scoring after the pending refund appears once in the ledger', ()
   };
   assert.equal(scorePayments(rules, [pay('400', { gatewayData })], 0, null).count, 2);
 });
+it('restores a declined request only for the matching refund and retains earlier deductions', () => {
+  const request = { refundId:'current', refundedAmountTotal:'100.00', refundProviderStatus:'MANUAL_CONTROL' };
+  const scored = (refundDeclinedId: string) => scorePayments(rules, [pay('400', { gatewayData:{ ...request, refundDeclinedId } })], 0, null);
+  assert.equal(scored('unrelated').count,0);
+  assert.equal(scored('current').count,3);
+});
+
 it('applies the operator filter to the amount, progress and private history', () => {
   const renewal = { ...rules, purchases: [PurchaseType.RENEW] };
   const receipts = [pay('950'), pay('300', { purchaseType: PurchaseType.ADDITIONAL })];

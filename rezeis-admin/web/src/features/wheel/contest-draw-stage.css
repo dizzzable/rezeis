@@ -1,21 +1,35 @@
 .contest-stage {
-  --cd-text: #f5f7fe;
-  --cd-line: #273144;
-  --cd-sub: #a8b7ce;
+  --cd-text: var(--foreground);
+  --cd-line: var(--border);
+  --cd-sub: color-mix(in srgb, var(--muted-foreground) 50%, var(--foreground));
+  /* Ticket paper and slices are always light, even on a dark stage. */
   --cd-ink: #111927;
-  --cd-mint: #81f2cd;
-  --cd-gold: #ffdb79;
+  --cd-accent: color-mix(in srgb, var(--primary) 25%, var(--foreground));
+  --cd-gold: color-mix(in srgb, var(--chart-3) 36%, var(--foreground));
+  --cd-panel: color-mix(in srgb, var(--foreground) 4%, var(--background));
+  --cd-button: var(--primary);
+  --cd-radius: clamp(0px, var(--radius), 22px);
+  border-radius: var(--cd-radius);
   width: min(96vw, 1280px);
   max-width: none;
   height: min(95dvh, 860px);
   display: flex;
   flex-direction: column;
-  background: #0c101a;
+  background: var(--background);
   color: var(--cd-text);
   overflow: auto;
   gap: 0;
   padding: 0;
   border-color: var(--cd-line);
+  color-scheme: light;
+}
+@supports (color: rgb(from white b g r)) {
+  .contest-stage {
+    /* Keep the preset hue, but increase separation from its button text. */
+    --cd-button: color-mix(in srgb, var(--primary) 79%, rgb(from var(--primary-foreground) calc(255 - r) calc(255 - g) calc(255 - b)));
+  }
+}
+.dark .contest-stage {
   color-scheme: dark;
 }
 .contest-stage.cd-big {
@@ -32,7 +46,7 @@
   cursor: default;
 }
 .contest-stage :is(button, select):focus-visible {
-  outline: 2px solid var(--cd-mint);
+  outline: 2px solid var(--cd-accent);
   outline-offset: 2px;
 }
 .contest-stage > button {
@@ -58,7 +72,8 @@
   gap: 10px;
 }
 .cd-bar {
-  background: #101520;
+  background: var(--cd-panel);
+  color: var(--foreground);
   min-height: 70px;
   padding: 8px 68px 8px 24px;
   border-bottom: 1px solid var(--cd-line);
@@ -74,9 +89,9 @@
   white-space: nowrap;
 }
 .cd-toggle {
-  border-radius: 14px;
+  border-radius: calc(var(--cd-radius) * 1.4);
   padding: 4px;
-  background: #080d16;
+  background: var(--cd-panel);
   gap: 3px;
 }
 .cd-bar button,
@@ -84,7 +99,7 @@
 .cd-actions button,
 .cd-people button,
 .cd-message button {
-  border-radius: 10px;
+  border-radius: var(--cd-radius);
   justify-content: center;
   min-height: 38px;
   padding: 0 16px;
@@ -96,12 +111,15 @@
 .cd-bar button:hover,
 .cd-message button,
 .cd-timing select {
-  color: var(--cd-text);
-  background: #283447;
+  color: var(--accent-foreground);
+  background: var(--accent);
 }
-.cd-bar button[aria-pressed='true'] svg,
+.cd-bar button[aria-pressed='true'] {
+  color: var(--primary-foreground);
+  background: var(--cd-button);
+}
 .cd-people button {
-  color: var(--cd-mint);
+  color: var(--cd-accent);
 }
 .cd-tools button {
   padding: 10px;
@@ -121,10 +139,10 @@
   min-width: 0;
   text-align: center;
   padding: clamp(12px, 2.4vh, 24px) 0 16px;
-  background: radial-gradient(ellipse at center, #22213d, transparent 71%);
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--chart-1) 13%, transparent), transparent 71%);
 }
 .cd-won {
-  background: radial-gradient(ellipse at center, #372b22, transparent 72%);
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--chart-3) 14%, transparent), transparent 72%);
 }
 .cd-heading {
   padding: 0 16px;
@@ -133,7 +151,7 @@
 .cd-heading > div {
   text-transform: uppercase;
   letter-spacing: 0.14em;
-  color: var(--cd-mint);
+  color: var(--cd-accent);
   font-size: 13px;
   font-weight: 700;
 }
@@ -171,17 +189,17 @@
 .cd-actions button.cd-start {
   min-height: 50px;
   min-width: min(100%, 290px);
-  background: var(--cd-mint);
-  color: #0a1a1b;
+  background: var(--cd-button);
+  color: var(--primary-foreground);
   font-size: 17px;
-  border-radius: 16px;
+  border-radius: calc(var(--cd-radius) * 1.6);
 }
 .cd-actions button.cd-start:disabled {
-  background: #223045;
-  color: var(--cd-text);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
 }
 .cd-actions button:hover {
-  filter: brightness(1.09);
+  box-shadow: 0 0 0 2px var(--cd-line);
 }
 .cd-timing {
   font-size: 12px;
@@ -208,8 +226,8 @@
   width: min(90cqw, 87cqh);
   aspect-ratio: 1;
   border-radius: 50%;
-  background: #151a2b;
-  border: 4px solid #48516d;
+  background: var(--cd-panel);
+  border: 4px solid color-mix(in srgb, var(--foreground) 30%, var(--card));
   box-shadow: 0 16px 42px #030610b0;
   container-type: inline-size;
 }
@@ -219,11 +237,11 @@
   position: absolute;
   inset: 1.4%;
   border-radius: 50%;
-  background: repeating-conic-gradient(#8291b0 0 0.7deg, transparent 0.7deg 3.6deg);
+  background: repeating-conic-gradient(var(--cd-sub) 0 0.7deg, transparent 0.7deg 3.6deg);
   mask: radial-gradient(transparent 68.8%, black 69%);
 }
 .cd-wheel:after {
-  background: repeating-conic-gradient(#f5f7ff 0 1.4deg, transparent 1.4deg 18deg);
+  background: repeating-conic-gradient(var(--cd-text) 0 1.4deg, transparent 1.4deg 18deg);
   mask: radial-gradient(transparent 68%, black 68.2%);
 }
 .cd-disk {
@@ -268,10 +286,11 @@
   justify-items: center;
   gap: 1cqw;
   border-radius: 50%;
-  border: 1cqw solid #101324;
-  background: linear-gradient(#273147, #111526);
+  border: 1cqw solid var(--background);
+  color: var(--foreground);
+  background: var(--cd-panel);
   box-shadow:
-    inset 0 0 0 2px #515f7c,
+    inset 0 0 0 2px var(--cd-line),
     0 6px 21px #11192b99;
   font-size: 4cqw;
   font-weight: 700;
@@ -292,7 +311,7 @@
   transform: translateX(-50%);
   width: 9%;
   height: 8%;
-  background: radial-gradient(circle at 50% 30%, #363240 11%, #fff5d6 13%);
+  background: radial-gradient(circle at 50% 30%, var(--background) 11%, var(--foreground) 13%);
   clip-path: polygon(0 0, 100% 0, 50% 100%);
   z-index: 2;
 }
@@ -332,8 +351,8 @@
   font-size: min(27cqw, 48cqh);
   height: 1.94em;
   background:
-    repeating-linear-gradient(to right, #62718c 0 2px, transparent 2px 12px) center 4%/90% 6px no-repeat,
-    repeating-linear-gradient(to right, #62718c 0 2px, transparent 2px 12px) center 96%/90% 6px no-repeat;
+    repeating-linear-gradient(to right, var(--cd-sub) 0 2px, transparent 2px 12px) center 4%/90% 6px no-repeat,
+    repeating-linear-gradient(to right, var(--cd-sub) 0 2px, transparent 2px 12px) center 96%/90% 6px no-repeat;
   mask: linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent);
 }
 .cd-track .cd-pointer {
@@ -398,7 +417,7 @@
   width: 0.11em;
   height: 0.11em;
   border-radius: 50%;
-  background: #131929;
+  background: var(--background);
 }
 .cd-slip:after {
   left: auto;
@@ -495,7 +514,9 @@
   }
 }
 .cd-body aside {
-  background: #111723;
+  background: var(--cd-panel);
+  color: var(--foreground);
+  --cd-sub: color-mix(in srgb, var(--muted-foreground) 45%, var(--foreground));
   border-left: 1px solid var(--cd-line);
   padding: 20px 24px;
   min-height: 0;
@@ -529,6 +550,9 @@
   overflow: hidden;
   white-space: nowrap;
 }
+.cd-row > span:last-child {
+  color: color-mix(in srgb, var(--cd-text) 85%, var(--runner, var(--cd-text)));
+}
 .cd-row b {
   display: grid;
   place-items: center;
@@ -541,9 +565,9 @@
 }
 .cd-hit {
   color: var(--cd-gold);
-  background: #ffdc7515;
+  background: color-mix(in srgb, var(--chart-3) 8%, transparent);
   border-radius: 8px;
-  outline: 1px solid #ffdc7540;
+  outline: 1px solid color-mix(in srgb, var(--chart-3) 40%, transparent);
 }
 .cd-column {
   border-bottom: 1px solid var(--cd-line);

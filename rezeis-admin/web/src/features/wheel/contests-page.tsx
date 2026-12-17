@@ -1784,7 +1784,7 @@ function WinnersDialog({ contest, onClose }: { readonly contest: Contest | null;
         setSettling(null)
         setNote('')
         toast.error(t('contestsPage.spend.reduced', {
-          defaultValue: 'После розыгрыша билетов стало меньше. Проверьте возвраты и статус приза.',
+          defaultValue: 'Выдача заблокирована. Проверьте статус аккаунта, оплаты и возвраты победителя.',
         }))
       } else toast.error(message)
       queryClient.invalidateQueries({ queryKey: ['admin', 'contests'] })
@@ -1846,7 +1846,7 @@ function WinnersDialog({ contest, onClose }: { readonly contest: Contest | null;
                     <div className="text-xs text-amber-600 dark:text-amber-400">{t('contestsPage.winnersExtra.held')}</div>
                   ) : null}
                   {winner.ticketsReduced && <p className="text-xs text-destructive">
-                    {t('contestsPage.spend.reduced', { defaultValue: 'После розыгрыша билетов стало меньше. Проверьте возвраты и статус приза.' })}
+                    {t('contestsPage.spend.reduced', { defaultValue: 'Выдача заблокирована. Проверьте статус аккаунта, оплаты и возвраты победителя.' })}
                   </p>}
                   {winner.signals ? <WinnerSignalsLine signals={winner.signals} /> : null}
                 </div>

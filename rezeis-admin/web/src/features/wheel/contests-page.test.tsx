@@ -351,7 +351,7 @@ describe('ContestsPage', () => {
     expect(signals).toHaveTextContent('same device: 9')
     expect(signals).toHaveTextContent('same IP: 11')
     expect(signals).not.toHaveTextContent('blocked')
-    expect(screen.getByText('Ticket count dropped after the draw. Check refunds and prize status.')).toBeInTheDocument()
+    expect(screen.getByText('Delivery blocked. Check the winner’s account, payments and refunds.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Hand over' })).toBeDisabled()
     expect(screen.getByText('Waiting for a check: “Hand over” credits the prize')).toBeInTheDocument()
   })

@@ -101,7 +101,7 @@ const fx = {
 
 let panelUsers: Array<{ uuid: string; panelId: number | null; userTraffic: { lifetimeUsedTrafficBytes: number | null } }> = [];
 const remnawave = {
-  strictGetAllPanelUsers: async () => ({ kind: 'ok', value: { users: panelUsers }, detectedVersion: null }),
+  strictGetAllPanelUsers: async () => ({ kind: 'ok', value: { users: panelUsers, total: panelUsers.length, complete: true }, detectedVersion: null }),
 } as unknown as RemnawaveApiService;
 
 let seq = 0;
@@ -166,7 +166,8 @@ async function january(overrides: Partial<ContestInput> = {}, explicit?: { start
 
 async function friendWhoPaid(referrerId: string, qualifiedAt: Date): Promise<void> {
   const friend = await createUser('friend');
-  await prisma.referral.create({ data: { referrerId, referredId: friend, level: 1, qualifiedAt } });
+  const receipt = await pay(friend, 100, qualifiedAt);
+  await prisma.referral.create({ data: { referrerId, referredId: friend, level: 1, qualifiedAt, qualifiedTransactionId: receipt.id } });
 }
 
 async function earn(userId: string, delta: number, source: PointsLedgerSource, createdAt: Date): Promise<void> {
@@ -181,12 +182,13 @@ async function pay(
   amount: number,
   createdAt: Date,
   extra: { status?: TransactionStatus; gatewayType?: PaymentGatewayType; currency?: Currency } = {},
-): Promise<void> {
-  await prisma.transaction.create({
+) {
+  return prisma.transaction.create({
     data: {
       userId,
       status: extra.status ?? TransactionStatus.COMPLETED,
       createdAt,
+      fulfilledAt: createdAt,
       purchaseType: PurchaseType.NEW,
       gatewayType: extra.gatewayType ?? PaymentGatewayType.YOOKASSA,
       currency: extra.currency ?? Currency.RUB,
@@ -300,6 +302,44 @@ run('leaderboards on PostgreSQL', () => {
 
     assert.equal(result.drawn && result.winners, 1);
     assert.equal(result.drawn && result.entrants, 2, 'both are on the board, one wins');
+  });
+
+  it('ranks only net fulfilled payments before cutoff and rechecks the winner before issue', async () => {
+    const contestId = await january({metric:ContestMetric.PAYMENTS_SUM,prizeDelivery:ContestPrizeDelivery.REVIEW});
+    const user = await createUser('receipt-audit');
+    const net = await pay(user, 500, inJanuary(5));
+    const dispute = await pay(user, 1000, inJanuary(6));
+    const late = await pay(user, 1000, inJanuary(7));
+    await prisma.transaction.update({where:{id:net.id},data:{gatewayData:{refundedAmountTotal:'300.25'}}});
+    await prisma.transaction.update({where:{id:dispute.id},data:{gatewayData:{providerStatus:'CHARGEBACK'}}});
+    await prisma.transaction.update({where:{id:late.id},data:{fulfilledAt:monthEnd()}});
+    await contests.draw({contestId});
+    const [winner] = await winners.listForContest(contestId);
+    assert.equal(winner?.score,19975);
+    assert.ok(!winner.ticketsReduced);
+    await prisma.transaction.update({where:{id:net.id},data:{gatewayData:{refundedAmountTotal:'301.00'}}});
+    assert.equal((await winners.findOne(winner.id)).ticketsReduced,true);
+    await assert.rejects(winners.issue({winnerId:winner.id,adminId:'operator',note:null}), /CONTEST_TICKETS_REDUCED/);
+    assert.equal(await points(user),0);
+  });
+
+  it('does not count a disputed, missing or unrelated receipt in a referral leaderboard',async()=>{
+    const contestId=await january({prizeDelivery:ContestPrizeDelivery.REVIEW});
+    const user=await createUser('ref-audit');
+    const friend=await createUser('friend-audit');
+    const bad=await createUser('disputed-audit');
+    const qualifiedAt=inJanuary(4);
+    const valid=await pay(friend,100,qualifiedAt);
+    const disputed=await pay(bad,100,qualifiedAt);
+    await prisma.transaction.update({where:{id:disputed.id},data:{gatewayData:{providerStatus:'DISPUTED'}}});
+    for(const [referredId,qualifiedTransactionId] of [[friend,valid.id],[bad,disputed.id],[await createUser('no-receipt'),null],[await createUser('wrong-owner'),(await pay(user,100,qualifiedAt)).id]] as const){
+      await prisma.referral.create({data:{referrerId:user,referredId,level:1,qualifiedAt,qualifiedTransactionId}});
+    }
+    await contests.draw({contestId});
+    const [winner]=await winners.listForContest(contestId);
+    assert.equal(winner?.score,1);
+    await prisma.transaction.update({where:{id:valid.id},data:{status:TransactionStatus.REFUNDED}});
+    await assert.rejects(winners.issue({winnerId:winner.id,adminId:'operator',note:null}), /CONTEST_TICKETS_REDUCED/);
   });
 
   it('ranks payments in the base currency — not a refund, not the partner balance, not an unpriced currency', async () => {
@@ -539,7 +579,18 @@ run('leaderboards on PostgreSQL', () => {
     const early = await contests.draw({ contestId, now: new Date(monthEnd().getTime() + 5 * 60_000) });
     assert.deepEqual(early, { drawn: false, reason: 'AWAITING_TRAFFIC' }, 'the end waits for a reading after it');
 
-    await traffic.readDue(new Date(monthEnd().getTime() + 5 * 60_000));
+    const cutoff = new Date(monthEnd().getTime() + 5 * 60_000);
+    const incomplete = new ContestTrafficService(prisma, {
+      strictGetAllPanelUsers: async () => ({kind:'ok',value:{users:panelUsers.slice(0,1),total:2,complete:false}}),
+    } as unknown as RemnawaveApiService);
+    assert.equal(await incomplete.readDue(cutoff),0);
+    assert.equal((await contests.draw({contestId,now:cutoff})).drawn,false);
+    const reads = await Promise.all([traffic.readDue(cutoff),traffic.readDue(cutoff)]);
+    assert.equal(reads[0]+reads[1],1);
+    const finalRead = await prisma.contest.findUniqueOrThrow({where:{id:contestId}, select:{trafficReadAt:true}});
+    await traffic.readDue(new Date(monthEnd().getTime() + 2 * 60 * 60_000));
+    const afterRetry = await prisma.contest.findUniqueOrThrow({where:{id:contestId}, select:{trafficReadAt:true}});
+    assert.deepEqual(afterRetry,finalRead,'the first closing traffic reading stays fixed');
     const result = await contests.draw({ contestId, now: new Date(monthEnd().getTime() + 6 * 60_000) });
 
     assert.equal(result.drawn, true);
@@ -620,7 +671,9 @@ run('leaderboards on PostgreSQL', () => {
     for (let i = 0; i < 3; i += 1) {
       const friend = await createUser(`twin-${i}`);
       friends.push(friend);
-      await prisma.referral.create({ data: { referrerId: winner, referredId: friend, level: 1, qualifiedAt: inJanuary(4 + i) } });
+      const qualifiedAt = inJanuary(4 + i);
+      const receipt = await pay(friend, 100, qualifiedAt);
+      await prisma.referral.create({ data: { referrerId: winner, referredId: friend, level: 1, qualifiedAt, qualifiedTransactionId: receipt.id } });
     }
     const device = `${prefix}-device`;
     for (const id of [winner, friends[0] as string, friends[1] as string]) {

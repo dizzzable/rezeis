@@ -2,19 +2,21 @@ import { Injectable, Logger } from '@nestjs/common';
 import {
   BroadcastAudience,
   ContestMetric,
-  PaymentGatewayType,
+
   PointsLedgerSource,
   Prisma,
-  TransactionStatus,
+
 } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { buildAudienceWhere, normalizeAudienceFilter } from '../../broadcast/utils/broadcast-audience.util';
+import { eligibleSpendReferrals, paymentTotals } from '../contest-spend';
 import { FxRateService } from '../../fx/fx-rate.service';
 
 /** One person's place-worthy number, before places are handed out. */
 export interface Standing {
   readonly userId: string;
+  readonly payments?: Record<string, string>;
   /** In the metric's own unit: friends, minor units of the base currency, bytes, points. */
   readonly score: bigint;
   /** When the score got where it is. On a tie, earlier ranks higher. */
@@ -81,36 +83,79 @@ export class ContestStandingsService {
     return this.fx.getBaseCurrency();
   }
 
+  /** Resolve each FX rate once before taking any contest or receipt locks. */
+  public async paymentRates(period: Pick<RankedContest, 'startAt' | 'endAt'>): Promise<Map<string, number>> {
+    const currencies = await this.prismaService.transaction.groupBy({
+      by: ['currency'],
+      where: { status: 'COMPLETED', fulfilledAt: { gte: period.startAt, lt: period.endAt }, amount: { gt: 0 },
+        gatewayType: { notIn: ['PARTNER_BALANCE', 'OPERATOR_GRANT'] } },
+    });
+    const rates = new Map<string, number>();
+    for (const { currency } of currencies) {
+      const converted = await this.fx.toBaseMinor(1, currency);
+      if (converted && converted.rate > 0) rates.set(currency, converted.rate);
+    }
+    return rates;
+  }
+
   /** Best first: the score, then who got there first, then the id. */
-  public async rank(contest: RankedContest, now = new Date()): Promise<readonly Standing[]> {
+  public async rank(contest: RankedContest, now = new Date(), tx?: Prisma.TransactionClient, rates?: Map<string,number>): Promise<readonly Standing[]> {
     if (contest.metric === null) return [];
-    const until = contest.endAt.getTime() < now.getTime() ? contest.endAt : now;
-    const window = { gte: contest.startAt, lte: until };
+    const until = contest.endAt <= now ? contest.endAt : new Date(now.getTime() + 1);
+    const period = { startAt: contest.startAt, endAt: until };
+    const window = { gte: period.startAt, lt: period.endAt };
+    const totals = new Map<string, Record<string, string>>();
 
     let scores: Map<string, { score: bigint; reachedAt: Date }>;
     switch (contest.metric) {
       case ContestMetric.REFERRALS_PAID:
-        scores = await this.referrals(window);
+        scores = new Map();
+        for (const row of await eligibleSpendReferrals(tx ?? this.prismaService, period, null, !!tx)) {
+          add(scores, row.referrerId, 1n, row.qualifiedAt!);
+        }
         break;
       case ContestMetric.PAYMENTS_SUM:
-        scores = await this.payments(contest.id, window);
+        scores = new Map();
+        {
+          const quotes = rates ?? await this.paymentRates(period);
+          const sums = await paymentTotals(tx ?? this.prismaService, period, null, !!tx);
+          const unpriced = new Set<string>();
+          for (const [userId, currencies] of sums) {
+            const amounts: Record<string, string> = {};
+            for (const [currency, value] of currencies) {
+              const rate = quotes.get(currency);
+              if (!rate) {
+                unpriced.add(currency);
+                continue;
+              }
+              amounts[currency] = value.amount.toFixed();
+              const minor = value.amount.times(rate).times(100).toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP);
+              add(scores, userId, BigInt(minor.toFixed(0)), value.reachedAt);
+            }
+            totals.set(userId, amounts);
+          }
+          if (unpriced.size) this.logger.warn(`Contest ${contest.id}: no rate for ${[...unpriced].join(', ')}`);
+        }
         break;
       case ContestMetric.POINTS_EARNED:
-        scores = await this.points(window);
+        scores = await this.points(window, tx);
         break;
       case ContestMetric.TRAFFIC:
-        scores = await this.traffic(contest.id);
+        scores = await this.traffic(contest.id, tx);
         break;
     }
 
     const scored = [...scores].filter(([, value]) => value.score > 0n);
     const allowed = await this.inAudience(
       contest.audienceFilter,
-      scored.map(([userId]) => userId),
+      scored.map(([userId]) => userId), tx,
     );
     const standings = scored
       .filter(([userId]) => allowed.has(userId))
-      .map(([userId, value]) => ({ userId, score: value.score, reachedAt: value.reachedAt }));
+      .map(([userId, value]) => ({
+        userId, score: value.score, reachedAt: value.reachedAt,
+        ...(totals.has(userId) ? { payments: totals.get(userId)! } : {}),
+      }));
     standings.sort(compareStandings);
     return standings;
   }
@@ -118,7 +163,8 @@ export class ContestStandingsService {
   /** The same, at most a minute old: what the cabinet and the panel show while it runs. */
   public async live(contest: RankedContest, now = new Date()): Promise<readonly Standing[]> {
     const cached = this.cache.get(contest.id);
-    if (cached !== undefined && now.getTime() - cached.at < LIVE_TTL_MS) return cached.standings;
+    if (cached !== undefined && now.getTime() - cached.at < LIVE_TTL_MS &&
+        (cached.at >= contest.endAt.getTime()) === (now >= contest.endAt)) return cached.standings;
     const standings = await this.rank(contest, now);
     this.cache.set(contest.id, { at: now.getTime(), standings });
     // Contests end; their entries must not outlive them here.
@@ -130,65 +176,8 @@ export class ContestStandingsService {
     return standings;
   }
 
-  /** Direct referrals whose first payment fell inside the window — a sign-up alone is free to fake. */
-  private async referrals(window: Prisma.DateTimeFilter): Promise<Map<string, { score: bigint; reachedAt: Date }>> {
-    const rows = await this.prismaService.referral.groupBy({
-      by: ['referrerId'],
-      where: { level: 1, qualifiedAt: window },
-      _count: { _all: true },
-      _max: { qualifiedAt: true },
-    });
-    const out = new Map<string, { score: bigint; reachedAt: Date }>();
-    for (const row of rows) {
-      out.set(row.referrerId, { score: BigInt(row._count._all), reachedAt: row._max.qualifiedAt ?? new Date(0) });
-    }
-    return out;
-  }
-
-  /**
-   * Completed payments of more than nothing, in minor units of the base
-   * currency. A payment from the partner balance is left out: that money
-   * came in once already, as the payments it was earned on.
-   *
-   * A currency with no known rate is left out too, and said so in the log —
-   * adding it at the wrong rate, or at zero, would put the wrong person first.
-   */
-  private async payments(
-    contestId: string,
-    window: Prisma.DateTimeFilter,
-  ): Promise<Map<string, { score: bigint; reachedAt: Date }>> {
-    const rows = await this.prismaService.transaction.groupBy({
-      by: ['userId', 'currency'],
-      where: {
-        status: TransactionStatus.COMPLETED,
-        amount: { gt: 0 },
-        createdAt: window,
-        gatewayType: { not: PaymentGatewayType.PARTNER_BALANCE },
-      },
-      _sum: { amount: true },
-      _max: { createdAt: true },
-    });
-    const out = new Map<string, { score: bigint; reachedAt: Date }>();
-    const unpriced = new Set<string>();
-    for (const row of rows) {
-      if (row._sum.amount === null) continue;
-      const converted = await this.fx.toBaseMinor(row._sum.amount, row.currency);
-      if (converted === null) {
-        unpriced.add(row.currency);
-        continue;
-      }
-      add(out, row.userId, BigInt(converted.amountBaseMinor), row._max.createdAt ?? new Date(0));
-    }
-    if (unpriced.size > 0) {
-      this.logger.warn(
-        `Contest ${contestId}: payments in ${[...unpriced].join(', ')} left out of the leaderboard — no exchange rate`,
-      );
-    }
-    return out;
-  }
-
-  private async points(window: Prisma.DateTimeFilter): Promise<Map<string, { score: bigint; reachedAt: Date }>> {
-    const rows = await this.prismaService.pointsLedgerEntry.groupBy({
+  private async points(window: Prisma.DateTimeFilter, db: Prisma.TransactionClient = this.prismaService): Promise<Map<string, { score: bigint; reachedAt: Date }>> {
+    const rows = await db.pointsLedgerEntry.groupBy({
       by: ['userId'],
       where: { source: { in: [...EARNED_POINTS_SOURCES] }, createdAt: window },
       _sum: { delta: true },
@@ -202,8 +191,8 @@ export class ContestStandingsService {
   }
 
   /** What the counters have seen each subscription use, summed per person. */
-  private async traffic(contestId: string): Promise<Map<string, { score: bigint; reachedAt: Date }>> {
-    const rows = await this.prismaService.contestTrafficCounter.findMany({
+  private async traffic(contestId: string, db: Prisma.TransactionClient = this.prismaService): Promise<Map<string, { score: bigint; reachedAt: Date }>> {
+    const rows = await db.contestTrafficCounter.findMany({
       where: { contestId },
       select: { userId: true, startBytes: true, lastBytes: true, updatedAt: true },
     });
@@ -216,14 +205,14 @@ export class ContestStandingsService {
     return out;
   }
 
-  private async inAudience(audienceFilter: Prisma.JsonValue | null, userIds: readonly string[]): Promise<Set<string>> {
+  private async inAudience(audienceFilter: Prisma.JsonValue | null, userIds: readonly string[], db: Prisma.TransactionClient = this.prismaService): Promise<Set<string>> {
     const allowed = new Set<string>();
     if (userIds.length === 0) return allowed;
     const filter = normalizeAudienceFilter(audienceFilter);
     const audience = filter === null ? {} : buildAudienceWhere(BroadcastAudience.ALL, filter);
     for (let start = 0; start < userIds.length; start += AUDIENCE_CHUNK) {
       const chunk = userIds.slice(start, start + AUDIENCE_CHUNK);
-      const rows = await this.prismaService.user.findMany({
+      const rows = await db.user.findMany({
         where: { AND: [{ id: { in: chunk } }, { isBlocked: false }, audience] },
         select: { id: true },
       });

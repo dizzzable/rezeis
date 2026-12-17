@@ -52,6 +52,7 @@ function panelUser(panelId: number, username: string, lifetimeGb: number, extra:
 function harness(subscriptions: readonly Row[], users: readonly Row[], known: readonly Row[] = []) {
   const created: Row[] = [];
   const prisma = {
+    $transaction: async (run: (tx: unknown) => Promise<unknown>) => run(prisma),
     contest: {
       findMany: async () => [{ id: 'contest-1', startAt: new Date('2026-11-01T00:00:00.000Z'), endAt: new Date('2026-12-01T00:00:00.000Z'), trafficReadAt: null }],
       updateMany: async () => ({ count: 1 }),

@@ -88,7 +88,7 @@ export const en = {
       hint: 'Only fulfilled payments during the contest count. Refunds are deducted. Rates are fixed at publication. Payments without a rate are excluded.',
       review: 'Review before issuing prizes is recommended. A drop in ticket count blocks delivery. Prizes already delivered are not automatically revoked.',
       invalid: 'Check the limit, bonuses and tiers. Numbers and prices must increase. Use up to two decimal places.',
-      reduced: 'Ticket count dropped after the draw. Check refunds and prize status.',
+      reduced: 'Delivery blocked. Check the winner’s account, payments and refunds.',
     },
     form: {
       descriptionRu: 'Description (RU)',
@@ -126,7 +126,7 @@ export const en = {
       inactiveDaysPlaceholder: 'e.g. 30',
       channel: 'Channel subscription',
       channelHint:
-        'With a channel set, the cabinet asks Telegram whether the person is subscribed before taking the entry. The bot must be an admin of the channel. An account without Telegram cannot enter. Checked once, on entry.',
+        'With a channel set, the cabinet asks Telegram whether the person is subscribed before taking the entry. The bot must be an admin of the channel. An account without Telegram cannot enter. Checked on entry. If Telegram is unavailable, the user can try again later.',
       channelLink: 'Channel link',
       channelLinkPlaceholder: 'https://t.me/…',
       channelId: 'Channel ID',

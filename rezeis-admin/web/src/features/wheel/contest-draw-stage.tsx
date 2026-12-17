@@ -400,7 +400,7 @@ export default function DrawStage({
                       {winner === r && <Trophy />}
                     </span>
                     <span>{r.tickets}</span>
-                    <span style={{ color: r.color }}>{odds(r.tickets, round.total)}</span>
+                    <span style={style({'--runner':r.color})}>{odds(r.tickets, round.total)}</span>
                   </div>
                 ))}
                 {visible < round.rows.length && (

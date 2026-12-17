@@ -6,7 +6,6 @@ import {
   ContestPrizeDelivery,
   ContestStatus,
   Prisma,
-  TransactionStatus,
   WheelSectorKind,
   WheelSpinStatus,
 } from '@prisma/client';
@@ -22,7 +21,7 @@ import { addCalendarMonth, safeZone } from '../contest-calendar.util';
 import { drawWeightedWinners, hashDrawSeed, newDrawSeed, seededRandom } from '../contest-draw.util';
 import { readReplay, replayFrames } from '../contest-replay';
 import { maskPublicName } from '../contest-public-name.util';
-import { parseSpend, freezeSpend, spendBalances } from '../contest-spend';
+import { parseSpend, freezeSpend, spendBalances, flatTickets } from '../contest-spend';
 import { ContestStandingsService, type Standing } from './contest-standings.service';
 
 /** The most places one contest hands out, ranges included. */
@@ -523,11 +522,8 @@ export class ContestService {
    * as an error page.
    *
    * `channelMember` is the cabinet's answer from Telegram — this side has no
-   * bot token. `true` and `false` are Telegram's; `null` means it could not
-   * be asked (an outage, a bot that is not an admin of the channel) and lets
-   * the person in, the same rule «Канал обязателен» follows; ABSENT means a
-   * cabinet that does not know about channels at all, and refuses — a
-   * condition the operator set is not waived by an old image.
+   * bot token. A channel-gated giveaway requires a positive membership check.
+   * If Telegram could not be reached the viewer may retry without losing a slot.
    */
   public async enter(input: {
     readonly contestId: string;
@@ -577,10 +573,8 @@ export class ContestService {
       if (input.channelMember === undefined || input.channelMember === false) {
         return { entered: false, reason: 'CHANNEL_REQUIRED' };
       }
-      if (input.channelMember === null) {
-        this.logger.warn(
-          `Contest ${input.contestId}: channel membership of user ${input.userId} could not be checked; let in`,
-        );
+      if (input.channelMember !== true) {
+        return { entered: false, reason: 'CHANNEL_UNAVAILABLE' };
       }
     }
 
@@ -591,6 +585,8 @@ export class ContestService {
         const current = await tx.contest.findUniqueOrThrow({
           where: { id: input.contestId }, select: { status: true, startAt: true, endAt: true },
         });
+        const person = await tx.user.findUnique({ where: { id: input.userId }, select: { isBlocked: true } });
+        if (!person || person.isBlocked) return { entered: false, reason: 'NOT_ELIGIBLE' as const };
         const reason = readClosedReason(current, input.now ?? new Date());
         if (reason) return { entered: false, reason };
         if (contest.maxEntries !== null) {
@@ -644,7 +640,6 @@ export class ContestService {
     if (terms.status !== ContestStatus.ACTIVE) return { drawn: false, reason: 'NOT_ACTIVE' };
     if (terms.endAt.getTime() > now.getTime()) return { drawn: false, reason: 'NOT_OVER' };
 
-    let ranked: readonly Standing[] | null = null;
     if (terms.kind === ContestKind.LEADERBOARD) {
       if (terms.metric === ContestMetric.TRAFFIC && !(terms.trafficReadAt !== null && terms.trafficReadAt >= terms.endAt)) {
         // The last reading has to come after the end, or the last hours of
@@ -654,12 +649,14 @@ export class ContestService {
         throw new Error('Remnawave не отдаёт трафик: без замера после окончания итоги рейтинга не подвести');
       }
       if (this.standings === undefined) throw new Error('Leaderboard standings are not wired');
-      ranked = await this.standings.rank({ id: input.contestId, ...terms }, now);
     }
+    const rates = terms.metric === ContestMetric.PAYMENTS_SUM ? await this.standings!.paymentRates(terms) : undefined;
     const zone = terms.repeatMonthly ? await this.readZone() : 'UTC';
 
     const result = await this.prismaService.$transaction(
       async (tx): Promise<DrawResult> => {
+        // All finishers see the same deadline and only one can start selecting winners.
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM contests WHERE id = ${input.contestId} FOR UPDATE`);
         const contest = await tx.contest.findUnique({
           where: { id: input.contestId },
           select: TERMS_SELECT,
@@ -669,6 +666,9 @@ export class ContestService {
         if (contest.status !== ContestStatus.ACTIVE) return { drawn: false, reason: 'NOT_ACTIVE' };
         if (contest.endAt.getTime() > now.getTime()) return { drawn: false, reason: 'NOT_OVER' };
 
+        const ranked = contest.kind === ContestKind.LEADERBOARD
+          ? await this.standings!.rank({ id: input.contestId, ...contest }, now, tx, rates)
+          : null;
         const places = expandPlaces(contest.prizes);
         const winningTickets: number[] = [];
         let picked: { readonly userId: string; readonly score: bigint | null }[];
@@ -683,7 +683,6 @@ export class ContestService {
           picked = qualified.slice(0, places.length).map((row) => ({ userId: row.userId, score: row.score }));
           entrants = ranked.length;
         } else {
-          await tx.$queryRaw(Prisma.sql`SELECT id FROM contests WHERE id = ${input.contestId} FOR UPDATE`);
           const entries = await tx.contestEntry.findMany({
             where: { contestId: input.contestId },
             select: { userId: true },
@@ -750,6 +749,7 @@ export class ContestService {
             prize: places[index] as PrizeRow,
             place: index + 1,
             score: winner.score,
+            payments: ranked?.[index]?.payments,
             winningTicket: winningTickets[index] ?? null,
             delivery: contest.prizeDelivery,
           });
@@ -838,9 +838,9 @@ export class ContestService {
   /** A shared, short-lived estimate for cabinet requests. Never used to award prizes. */
   private readonly oddsCache = new Map<string, { until: number; total: Promise<number> }>();
 
-  public async ticketTotal(contest: ContestTicketRules & { id: string; startAt: Date; endAt: Date }): Promise<number> {
+  public async ticketTotal(contest: ContestTicketRules & { id: string; startAt: Date; endAt: Date; _count: { entries: number } }): Promise<number> {
     const now = Date.now();
-    const key = contest.id + ':' + contest.endAt.getTime() + ':' + (now >= contest.endAt.getTime());
+    const key = contest.id + ':' + contest._count.entries + ':' + contest.endAt.getTime() + ':' + (now >= contest.endAt.getTime());
     for (const [id, cached] of this.oddsCache) if (cached.until <= now) this.oddsCache.delete(id);
     const cached = this.oddsCache.get(key);
     if (cached) return cached.total;
@@ -903,7 +903,7 @@ export class ContestService {
   public async listDue(now = new Date(), batch = 20): Promise<readonly string[]> {
     const rows = await this.prismaService.contest.findMany({
       where: { status: ContestStatus.ACTIVE, manualDraw: false, endAt: { lte: now } },
-      orderBy: { endAt: 'asc' },
+      orderBy: [{ drawErrorAt: { sort: 'asc', nulls: 'first' } }, { endAt: 'asc' }],
       take: batch,
       select: { id: true },
     });
@@ -1151,10 +1151,14 @@ export class ContestService {
       readonly place: number;
       readonly score: bigint | null;
       readonly winningTicket: number | null;
+      readonly payments?: Record<string, string>;
       readonly delivery: ContestPrizeDelivery;
     },
   ): Promise<string | null> {
     const { prize } = input;
+    const person = await tx.$queryRaw<{ is_blocked: boolean }[]>(Prisma.sql`
+      SELECT is_blocked FROM users WHERE id = ${input.userId} FOR UPDATE`);
+    if (!person.length || person[0]?.is_blocked) throw new ConflictException('CONTEST_WINNER_BLOCKED');
     const held = input.delivery !== ContestPrizeDelivery.AUTO && prize.kind !== WheelSectorKind.MANUAL;
     // The winner row is written first so the payout has an id to hang the
     // journal rows and a claimed key on. Its status is corrected right after,
@@ -1171,6 +1175,7 @@ export class ContestService {
         // later, and the place it was won at is the one that counts.
         prizeSnapshot: {
           id: prize.id,
+          ...(input.payments ? { payments: input.payments } : {}),
           ...(input.winningTicket !== null ? { winningTicket: input.winningTicket } : {}),
           place: input.place,
           kind: prize.kind,
@@ -1276,6 +1281,7 @@ export type EntryRefusal =
   | 'FULL'
   /** The contest needs a channel subscription and Telegram says there is none. */
   | 'CHANNEL_REQUIRED'
+  | 'CHANNEL_UNAVAILABLE'
   /** The contest needs a channel subscription and the account has no Telegram to check. */
   | 'NEEDS_TELEGRAM'
   /** A leaderboard: there is nothing to enter, everybody in the audience counts. */
@@ -1326,43 +1332,20 @@ export async function countTickets(
   userIds: readonly string[],
   lock = false,
 ): Promise<ReadonlyMap<string, number>> {
-  if (contest.spendTickets != null) {
-    const balances = await spendBalances(db, { ...contest, spendTickets: contest.spendTickets }, userIds, false, lock);
-    return new Map([...balances].map(([id, balance]) => [id, balance.count]));
-  }
-  const tickets = new Map<string, number>(userIds.map((userId) => [userId, 1]));
-  if (userIds.length === 0 || (contest.ticketsPerPurchase <= 0 && contest.ticketsPerReferral <= 0)) {
-    return tickets;
-  }
-  const window = { gte: contest.startAt, lt: contest.endAt };
   const ids = [...new Set(userIds)];
-
-  if (contest.ticketsPerPurchase > 0) {
-    const purchases = await db.transaction.groupBy({
-      by: ['userId'],
-      where: {
-        userId: { in: ids }, status: TransactionStatus.COMPLETED, amount: { gt: 0 },
-        OR: [{ fulfilledAt: window }, { fulfilledAt: null, createdAt: window, updatedAt: { lt: contest.endAt } }],
-      },
-      _count: { _all: true },
+  const allowed: string[] = [];
+  for (let i = 0; i < ids.length; i += 1000) {
+    const users = await db.user.findMany({
+      where: { id: { in: ids.slice(i, i + 1000) }, isBlocked: false }, select: { id: true },
     });
-    for (const row of purchases) {
-      tickets.set(row.userId, (tickets.get(row.userId) ?? 1) + row._count._all * contest.ticketsPerPurchase);
-    }
+    for (const user of users) allowed.push(user.id);
   }
-  if (contest.ticketsPerReferral > 0) {
-    const friends = await db.referral.groupBy({
-      by: ['referrerId'],
-      where: { referrerId: { in: ids }, level: 1, qualifiedAt: window },
-      _count: { _all: true },
-    });
-    for (const row of friends) {
-      tickets.set(row.referrerId, (tickets.get(row.referrerId) ?? 1) + row._count._all * contest.ticketsPerReferral);
-    }
-  }
-  if (contest.maxTicketsPerUser !== null) {
-    const ceiling = Math.max(1, contest.maxTicketsPerUser);
-    for (const [userId, count] of tickets) tickets.set(userId, Math.min(count, ceiling));
+  const tickets = new Map(ids.map(id => [id, 0]));
+  if (contest.spendTickets != null) {
+    const balances = await spendBalances(db, { ...contest, spendTickets: contest.spendTickets }, allowed, false, lock);
+    for (const [id, balance] of balances) tickets.set(id, balance.count);
+  } else {
+    for (const [id, count] of await flatTickets(db, contest, allowed, lock)) tickets.set(id, count);
   }
   return tickets;
 }
