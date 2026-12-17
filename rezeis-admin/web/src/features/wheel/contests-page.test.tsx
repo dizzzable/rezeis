@@ -125,6 +125,34 @@ describe('ContestsPage', () => {
     vi.restoreAllMocks()
   })
 
+  it('saves progressive per-payment tickets in minor units, recommends review and blocks invalid thresholds', async () => {
+    serve([])
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: contest({ status: 'DRAFT' }) })
+    const user = userEvent.setup()
+    renderWithProviders(<ContestsPage />)
+    await user.click(await screen.findByRole('button', { name: 'New contest' }))
+    const form = within(await screen.findByRole('dialog'))
+    await user.type(form.getByLabelText('Title (RU)'), 'Winter')
+    await user.click(form.getByRole('checkbox', { name: 'Tickets for amount paid' }))
+    expect(form.queryByLabelText('For each payment')).toBeNull()
+    await user.click(form.getByRole('checkbox', { name: 'Add-ons' }))
+    await user.click(form.getByRole('button', { name: 'Per payment' }))
+    await user.click(form.getByRole('button', { name: '+ Add tier' }))
+    const price = form.getAllByLabelText('Amount per ticket')[1]!
+    await user.clear(price)
+    await user.type(price, '50')
+    const save = form.getByRole('button', { name: 'Save' })
+    expect(save).toBeDisabled()
+    await user.clear(price)
+    await user.type(price, '200,50')
+    await user.click(save)
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/contests', expect.anything()))
+    expect(created(post)).toMatchObject({
+      ticketsPerPurchase: 0, prizeDelivery: 'REVIEW',
+      spendTickets: { mode: 'PAYMENT', entry: 0, purchases: ['NEW', 'RENEW', 'UPGRADE'], tiers: [{ from: 1, priceMinor: 10000 }, { from: 11, priceMinor: 20050 }] },
+    })
+  })
+
   it('sends who may enter, the channel, the tickets, the announcement and English copy', async () => {
     serve([])
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: contest({ status: 'DRAFT' }) })
@@ -292,6 +320,7 @@ describe('ContestsPage', () => {
               ticketId: null,
               instructions: '',
               heldForReview: true,
+              ticketsReduced: true,
               score: 12,
               signals: { accountAgeDays: 3, reviewFlags: 0, friends: { counted: 12, sharedDevice: 9, sharedIp: 11, blocked: 0 } },
               winner: { id: 'u1', name: 'Иван', username: null, telegramId: '111', email: null },
@@ -311,6 +340,8 @@ describe('ContestsPage', () => {
     expect(signals).toHaveTextContent('same device: 9')
     expect(signals).toHaveTextContent('same IP: 11')
     expect(signals).not.toHaveTextContent('blocked')
+    expect(screen.getByText('Ticket count dropped after the draw. Check refunds and prize status.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Hand over' })).toBeDisabled()
     expect(screen.getByText('Waiting for a check: “Hand over” credits the prize')).toBeInTheDocument()
   })
 

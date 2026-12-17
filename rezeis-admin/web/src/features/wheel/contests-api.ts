@@ -45,7 +45,15 @@ export interface ContestChannel {
   readonly joinUrl: string
 }
 
+export interface SpendRules {
+  purchases: ('NEW' | 'RENEW' | 'UPGRADE' | 'ADDITIONAL')[]
+  mode: 'TOTAL' | 'PAYMENT'
+  entry: 0 | 1
+  tiers: { from: number; priceMinor: number }[]
+}
+
 export interface Contest {
+  readonly spendTickets?: SpendRules | null
   readonly id: string
   readonly title: LocalizedText
   readonly description: LocalizedText
@@ -98,6 +106,7 @@ export interface Contest {
 }
 
 export interface ContestPayload {
+  readonly spendTickets?: SpendRules | null
   readonly title: LocalizedText
   readonly description?: LocalizedText
   readonly startAt: string
@@ -150,6 +159,7 @@ export interface ContestEntrantsPage {
 }
 
 export interface ContestWinner {
+  readonly ticketsReduced?: boolean
   readonly id: string
   readonly contestId: string
   readonly contestTitle: LocalizedText

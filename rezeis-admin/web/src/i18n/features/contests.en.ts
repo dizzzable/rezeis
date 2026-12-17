@@ -4,6 +4,28 @@
  */
 export const en = {
   contestsPage: {
+    spend: {
+      eligible: 'Eligible purchases',
+      NEW: 'New subscriptions',
+      RENEW: 'Renewals',
+      UPGRADE: 'Plan changes',
+      ADDITIONAL: 'Add-ons',
+      label: 'Tickets for amount paid',
+      total: 'Across the contest',
+      each: 'Per payment',
+      totalHint: 'The remainder carries over to the next payment.',
+      eachHint: 'Each payment drops its remainder. The price tier carries over.',
+      entry: 'Give one ticket on entry',
+      tiers: 'One row sets a flat price. Add tiers for increasing prices. Enter amounts in the panel’s base currency.',
+      from: 'From ticket #',
+      price: 'Amount per ticket',
+      remove: 'Remove tier',
+      add: '+ Add tier',
+      hint: 'Only fulfilled payments during the contest count. Refunds are deducted. Rates are fixed at publication. Payments without a rate are excluded. The limit includes all sources and cannot exceed 10,000.',
+      review: 'Review before issuing prizes is recommended. A drop in ticket count blocks delivery. Prizes already delivered are not automatically revoked.',
+      invalid: 'Check the limit, bonuses and tiers. Numbers and prices must increase. Use up to two decimal places.',
+      reduced: 'Ticket count dropped after the draw. Check refunds and prize status.',
+    },
     form: {
       descriptionRu: 'Description (RU)',
       descriptionEn: 'Description (EN)',

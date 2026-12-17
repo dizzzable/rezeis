@@ -184,6 +184,85 @@ run('contests on PostgreSQL', () => {
     await prisma.$disconnect();
   });
 
+  it('spend draw: exclusion at zero, refund before draw, chargeback before issue and immutable draw', async () => {
+    const userId = await createCabinetUser('spend');
+    const empty = await createUser('no-spend');
+    const draft = input({ spendTickets: { mode: 'TOTAL', entry: 0, purchases: [PurchaseType.RENEW], tiers: [{ from: 1, priceMinor: 10000 }] },
+      prizeDelivery: ContestPrizeDelivery.REVIEW });
+    const created = await contests.create(draft, 'admin');
+    createdContests.push(created.id);
+    const contestId = created.id;
+    await contests.publish(contestId);
+    await enter(contestId, userId);
+    await enter(contestId, empty);
+    const paid = await prisma.transaction.create({ data: {
+      userId, status: TransactionStatus.COMPLETED, amount: 350, currency: Currency.RUB,
+      purchaseType: PurchaseType.RENEW, gatewayType: PaymentGatewayType.PLATEGA, fulfilledAt: new Date(Date.now() - 15000),
+    } });
+    try {
+      const cabinet = new InternalContestsController(prisma, contests);
+      const mine = async () => (await cabinet.list(userId)).find(c => c.id === contestId)?.tickets;
+      assert.equal((await mine())?.mine, 3);
+      const icon = (await cabinet.list(userId, 'all', 'icon')).find(c => c.id === contestId);
+      assert.equal(icon?.entered, true);
+      assert.equal(icon?.tickets, null);
+      await prisma.transaction.update({ where: { id: paid.id }, data: { purchaseType: PurchaseType.ADDITIONAL } });
+      assert.equal((await mine())?.mine, 0);
+      await prisma.transaction.update({ where: { id: paid.id }, data: { purchaseType: PurchaseType.RENEW } });
+      await prisma.transaction.update({ where: { id: paid.id }, data: { gatewayData: { refundedAmountTotal: '170.00' } } });
+      assert.equal((await mine())?.mine, 1);
+      assert.equal((await mine())?.spend?.next, 2000);
+      await prisma.contest.update({ where: { id: contestId }, data: { endAt: new Date(Date.now() - 1000) } });
+      await contests.draw({ contestId, random: () => 0 });
+      const result = await contests.get(contestId);
+      assert.deepEqual([result.drawnEntries, result.drawnTickets, result.winners], [1, 1, 1]);
+      const entrants = await contests.listEntrants(contestId, { take: 10, skip: 0 });
+      assert.equal(entrants.rows.find(row => row.userId === empty)?.tickets, 0);
+      await prisma.transaction.update({ where: { id: paid.id }, data: { status: TransactionStatus.REFUNDED } });
+      const [winner] = await winners.listForContest(contestId);
+      assert.equal(winner?.winner.id, userId);
+      assert.equal(winner?.ticketsReduced, true);
+      assert.equal((await winners.listPending()).find(row => row.id === winner!.id)?.ticketsReduced, true);
+      assert.equal((await winners.findOne(winner!.id)).ticketsReduced, true);
+      const guarded = new ContestWinnerService(prisma, new SupportTicketsService(prisma), notifications,
+        new PrizePayoutService(new SpinWalletService(), new RewardGrantService(new PointsWalletService())));
+      await assert.rejects(guarded.issue({ winnerId: winner!.id, adminId: 'admin', note: null }), /CONTEST_TICKETS_REDUCED/);
+      assert.equal((await winners.findOne(winner!.id)).heldForReview, true);
+      assert.equal((await contests.get(contestId)).drawnTickets, 1);
+    } finally {
+      await prisma.transaction.delete({ where: { id: paid.id } });
+    }
+  });
+
+  it('withdraws direct referral tickets on a partial refund and never exposes the friend’s receipts', async () => {
+    const host = await createCabinetUser('spend-host');
+    const friend = await createUser('spend-friend');
+    const terms = { mode: 'PAYMENT', entry: 0, tiers: [{ from: 1, priceMinor: 10000 }] };
+    const created = await contests.create(input({ ticketsPerReferral: 3, spendTickets: terms }), 'admin');
+    createdContests.push(created.id);
+    await contests.publish(created.id);
+    await enter(created.id, host);
+    const paid = await prisma.transaction.create({ data: {
+      userId: friend, status: TransactionStatus.COMPLETED, amount: 150, currency: Currency.RUB,
+      purchaseType: PurchaseType.NEW, gatewayType: PaymentGatewayType.PLATEGA, fulfilledAt: new Date(),
+    } });
+    try {
+      await prisma.referral.create({ data: {
+        referrerId: host, referredId: friend, qualifiedAt: new Date(), qualifiedTransactionId: paid.id,
+      } });
+      const cabinet = new InternalContestsController(prisma, contests);
+      const mine = async () => (await cabinet.list(host)).find(c => c.id === created.id)?.tickets;
+      assert.equal((await mine())?.mine, 3);
+      assert.deepEqual((await mine())?.spend?.history, []);
+      await prisma.transaction.update({ where: { id: paid.id }, data: { gatewayData: {
+        providerStatus: 'PARTIALLY_REFUNDED', refundedAmountTotal: '1.00',
+      } } });
+      assert.equal((await mine())?.mine, 0);
+    } finally {
+      await prisma.transaction.delete({ where: { id: paid.id } });
+    }
+  });
+
   it('refuses to publish a contest nobody could win', async () => {
     const created = await contests.create(input({ prizes: [] }), 'admin-test');
     createdContests.push(created.id);

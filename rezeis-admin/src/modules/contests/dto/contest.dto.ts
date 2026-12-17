@@ -9,6 +9,7 @@ import {
   IsEnum,
   IsInt,
   IsOptional,
+  IsObject,
   IsString,
   Max,
   MaxLength,
@@ -173,6 +174,11 @@ export class ContestDto {
   @Min(0)
   @Max(MAX_TICKETS_PER_ACTION)
   public ticketsPerPurchase?: number;
+
+  @ApiPropertyOptional({ type: Object })
+  @IsOptional()
+  @IsObject()
+  public spendTickets?: Record<string, unknown> | null;
 
   @ApiPropertyOptional({ minimum: 0, maximum: MAX_TICKETS_PER_ACTION, description: 'Доп. билетов за каждого приглашённого, оплатившего в период конкурса. 0 — выключено.' })
   @IsOptional()

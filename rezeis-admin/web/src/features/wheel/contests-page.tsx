@@ -20,6 +20,8 @@ import {
   X,
 } from 'lucide-react'
 
+import { SpendFields } from './contest-spend-fields'
+import { parseSpendDraft, spendDraft, spendValid, type SpendDraft } from './contest-spend-draft'
 import { getErrorMessage } from '@/lib/http-errors'
 import {
   AlertDialog,
@@ -158,6 +160,7 @@ interface Draft {
   inactiveDays: string
   channelLink: string
   channelId: string
+  spend: SpendDraft | null
   ticketsPerPurchase: string
   ticketsPerReferral: string
   maxTicketsPerUser: string
@@ -212,6 +215,7 @@ function emptyDraft(): Draft {
     inactiveDays: '',
     channelLink: '',
     channelId: '',
+    spend: null,
     ticketsPerPurchase: '0',
     ticketsPerReferral: '0',
     maxTicketsPerUser: '',
@@ -285,6 +289,7 @@ function toDraft(contest: Contest): Draft {
     // A public channel is checked by its @username, which the link already
     // carries; only a numeric id is something the operator typed.
     channelId: chatId.startsWith('-100') ? chatId : '',
+    spend: contest.spendTickets ? spendDraft(contest.spendTickets) : null,
     ticketsPerPurchase: String(contest.ticketsPerPurchase ?? 0),
     ticketsPerReferral: String(contest.ticketsPerReferral ?? 0),
     maxTicketsPerUser: contest.maxTicketsPerUser == null ? '' : String(contest.maxTicketsPerUser),
@@ -360,7 +365,8 @@ function toPayload(draft: Draft): ContestPayload {
     maxEntries: readCount(draft.maxEntries, null),
     announce: draft.announce,
     remind: draft.remind,
-    ticketsPerPurchase: Math.max(0, readCount(draft.ticketsPerPurchase, 0) ?? 0),
+    ...(!ranked && draft.spend ? { spendTickets: parseSpendDraft(draft.spend) } : {}),
+    ticketsPerPurchase: draft.spend ? 0 : Math.max(0, readCount(draft.ticketsPerPurchase, 0) ?? 0),
     ticketsPerReferral: Math.max(0, readCount(draft.ticketsPerReferral, 0) ?? 0),
     maxTicketsPerUser: maxTickets !== null && maxTickets >= 1 ? maxTickets : null,
     channelLink: draft.channelLink.trim() === '' ? null : draft.channelLink.trim(),
@@ -564,6 +570,28 @@ export default function ContestsPage() {
                           {t('contestsPage.prizesCount', { count: contest.places ?? contest.prizes.length })}
                         </div>
                         <ContestBadges contest={contest} />
+                      {contest.spendTickets && (
+                        <details className="mt-1 text-xs text-muted-foreground">
+                          <summary className="cursor-pointer">
+                            {contest.spendTickets.mode === 'TOTAL'
+                              ? t('contestsPage.spend.total', { defaultValue: 'За весь период' })
+                              : t('contestsPage.spend.each', { defaultValue: 'За каждый платёж' })}
+                          </summary>
+                          <p>
+                            {contest.spendTickets.purchases.map(kind => t(`contestsPage.spend.${kind}`, {
+                              defaultValue: { NEW: 'Новые подписки', RENEW: 'Продления', UPGRADE: 'Смена тарифа', ADDITIONAL: 'Дополнительные услуги' }[kind],
+                            })).join(', ')}
+                          </p>
+                          {contest.spendTickets.tiers.map(tier => (
+                            <p key={tier.from}>
+                              {t('contestsPage.spend.from', { defaultValue: 'С билета №' })} {tier.from} — {tier.priceMinor / 100} {contest.currency}
+                            </p>
+                          ))}
+                          {!!contest.spendTickets.entry && <p>{t('contestsPage.spend.entry', { defaultValue: 'Дать один билет за вступление' })}</p>}
+                          <p>{t('contestsPage.form.ticketsPerReferral')} · {contest.ticketsPerReferral}</p>
+                          <p>{t('contestsPage.form.maxTicketsPerUser')} · {contest.maxTicketsPerUser}</p>
+                        </details>
+                      )}
                         {contest.status === 'DRAFT' && contest.problems.length > 0 ? (
                           <ul className="mt-1 space-y-0.5 text-xs text-destructive">
                             {contest.problems.map((problem) => (
@@ -740,6 +768,8 @@ export default function ContestsPage() {
               // simply would not submit yet.
               disabled={
                 save.isPending ||
+                (editingStatus === 'DRAFT' && editing?.draft.kind === 'DRAW' && !!editing.draft.spend &&
+                  !spendValid(editing.draft.spend, editing.draft.maxTicketsPerUser, editing.draft.ticketsPerReferral)) ||
                 (editing?.draft.titleRu.trim() ?? '') === '' ||
                 !isValidLocalDate(editing?.draft.startAt ?? '') ||
                 !isValidLocalDate(editing?.draft.endAt ?? '')
@@ -805,7 +835,7 @@ export default function ContestsPage() {
 /** What a contest asks of people beyond the button, and how it ends: a channel, tickets, a leaderboard, held prizes, a repeat. */
 function ContestBadges({ contest }: { readonly contest: Contest }) {
   const { t } = useTranslation()
-  const tickets = contest.ticketsPerPurchase > 0 || contest.ticketsPerReferral > 0
+  const tickets = !!contest.spendTickets || contest.ticketsPerPurchase > 0 || contest.ticketsPerReferral > 0
   const ranked = contest.kind === 'LEADERBOARD'
   const held = contest.prizeDelivery === 'REVIEW' || contest.prizeDelivery === 'SUPPORT'
   if (contest.channel === null && !tickets && !ranked && !held && !contest.repeatMonthly) return null
@@ -836,7 +866,7 @@ function ContestBadges({ contest }: { readonly contest: Contest }) {
       {tickets ? (
         <Badge variant="outline" className="gap-1 text-[10px]">
           <Ticket className="h-3 w-3" />
-          {t('contestsPage.row.tickets')}
+          {contest.spendTickets ? t('contestsPage.spend.label', { defaultValue: 'Билеты за сумму оплат' }) : t('contestsPage.row.tickets')}
         </Badge>
       ) : null}
     </div>
@@ -1249,9 +1279,18 @@ function ContestForm({
 
           <fieldset className="space-y-3 rounded-lg border p-3">
             <legend className="px-1 text-sm font-medium">{t('contestsPage.form.tickets')}</legend>
-            <p className="text-xs text-muted-foreground">{t('contestsPage.form.ticketsHint')}</p>
+            <Label className="flex items-center gap-2">
+              <Checkbox checked={draft.spend !== null} onCheckedChange={(checked) => onChange({
+                ...draft, spend: checked === true ? spendDraft() : null,
+                prizeDelivery: checked === true && draft.prizeDelivery === 'AUTO' ? 'REVIEW' : draft.prizeDelivery,
+              })} />
+              {t('contestsPage.spend.label', { defaultValue: 'Билеты за сумму оплат' })}
+            </Label>
+            {draft.spend ? (
+              <SpendFields value={draft.spend} change={value => set('spend', value)} cap={draft.maxTicketsPerUser} bonus={draft.ticketsPerReferral} />
+            ) : <p className="text-xs text-muted-foreground">{t('contestsPage.form.ticketsHint')}</p>}
             <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1.5">
+              {!draft.spend && <div className="space-y-1.5">
                 <Label htmlFor="contest-tickets-purchase">{t('contestsPage.form.ticketsPerPurchase')}</Label>
                 <Input
                   id="contest-tickets-purchase"
@@ -1259,7 +1298,7 @@ function ContestForm({
                   value={draft.ticketsPerPurchase}
                   onChange={(e) => set('ticketsPerPurchase', e.target.value)}
                 />
-              </div>
+              </div>}
               <div className="space-y-1.5">
                 <Label htmlFor="contest-tickets-referral">{t('contestsPage.form.ticketsPerReferral')}</Label>
                 <Input
@@ -1274,7 +1313,7 @@ function ContestForm({
                 <Input
                   id="contest-tickets-max"
                   inputMode="numeric"
-                  placeholder={t('contestsPage.form.maxTicketsPlaceholder')}
+                  placeholder={draft.spend ? '10 000' : t('contestsPage.form.maxTicketsPlaceholder')}
                   value={draft.maxTicketsPerUser}
                   onChange={(e) => set('maxTicketsPerUser', e.target.value)}
                 />
@@ -1658,7 +1697,14 @@ function WinnersDialog({ contest, onClose }: { readonly contest: Contest | null;
       )
     },
     onError: (error: unknown) => {
-      toast.error(getErrorMessage(error, t('common.error')))
+      const message = getErrorMessage(error, t('common.error'))
+      if (message.includes('CONTEST_TICKETS_REDUCED')) {
+        setSettling(null)
+        setNote('')
+        toast.error(t('contestsPage.spend.reduced', {
+          defaultValue: 'После розыгрыша билетов стало меньше. Проверьте возвраты и статус приза.',
+        }))
+      } else toast.error(message)
       queryClient.invalidateQueries({ queryKey: ['admin', 'contests'] })
     },
   })
@@ -1717,12 +1763,15 @@ function WinnersDialog({ contest, onClose }: { readonly contest: Contest | null;
                   {winner.heldForReview && winner.status === 'PENDING' ? (
                     <div className="text-xs text-amber-600 dark:text-amber-400">{t('contestsPage.winnersExtra.held')}</div>
                   ) : null}
+                  {winner.ticketsReduced && <p className="text-xs text-destructive">
+                    {t('contestsPage.spend.reduced', { defaultValue: 'После розыгрыша билетов стало меньше. Проверьте возвраты и статус приза.' })}
+                  </p>}
                   {winner.signals ? <WinnerSignalsLine signals={winner.signals} /> : null}
                 </div>
                 <div className="flex gap-1">
                   {winner.status === 'PENDING' ? (
                     <>
-                      <Button size="sm" className="gap-1" onClick={() => setSettling({ winner, action: 'issue' })}>
+                      <Button size="sm" className="gap-1" disabled={winner.ticketsReduced} onClick={() => setSettling({ winner, action: 'issue' })}>
                         <Check className="h-4 w-4" />
                         {t('wheelPrizesPage.actions.issue')}
                       </Button>

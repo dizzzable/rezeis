@@ -277,6 +277,7 @@ function toInput(dto: ContestDto): ContestInput {
     maxEntries: dto.maxEntries ?? null,
     announce: dto.announce ?? false,
     remind: dto.remind ?? false,
+    spendTickets: (dto.spendTickets as Prisma.JsonValue | undefined) ?? null,
     ticketsPerPurchase: dto.ticketsPerPurchase ?? 0,
     ticketsPerReferral: dto.ticketsPerReferral ?? 0,
     maxTicketsPerUser: dto.maxTicketsPerUser ?? null,
@@ -285,7 +286,7 @@ function toInput(dto: ContestDto): ContestInput {
     metric: dto.metric ?? null,
     minScore: dto.minScore ?? null,
     leaderboardSize: dto.leaderboardSize ?? 10,
-    prizeDelivery: dto.prizeDelivery ?? ContestPrizeDelivery.AUTO,
+    prizeDelivery: dto.prizeDelivery ?? (dto.spendTickets ? ContestPrizeDelivery.REVIEW : ContestPrizeDelivery.AUTO),
     repeatMonthly: dto.repeatMonthly ?? false,
     prizes: dto.prizes.map((prize) => ({
       place: prize.place,

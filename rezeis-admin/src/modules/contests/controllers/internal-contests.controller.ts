@@ -1,3 +1,4 @@
+import { spendBalances, type SpendProgress } from '../contest-spend';
 import {
   Body,
   Controller,
@@ -81,6 +82,7 @@ interface CabinetContest {
    * contest gives one chance each.
    */
   readonly tickets: {
+    readonly spend?: SpendProgress;
     readonly perPurchase: number;
     readonly perReferral: number;
     readonly max: number | null;
@@ -152,11 +154,13 @@ export class InternalContestsController {
   public async list(
     @Param('userRef') userRef: string,
     @Query('results') results?: string,
+    @Query('view') view?: string,
   ): Promise<readonly CabinetContest[]> {
     const person = await this.resolveUser(userRef);
     const userId = person.id;
     const now = new Date();
     const everybodysResults = results === 'all';
+    const iconOnly = view === 'icon';
     const recent = new Date(now.getTime() - PUBLIC_RESULTS_DAYS * 24 * 60 * 60 * 1000);
 
     // Live contests; drawn ones this person took part in — they want to find
@@ -164,7 +168,7 @@ export class InternalContestsController {
     // drawn lately, plus a recent cancellation this person had entered, so it
     // does not simply vanish from their screen.
     const rows = await this.prismaService.contest.findMany({
-      where: {
+      where: iconOnly ? { status: ContestStatus.ACTIVE } : {
         ...(everybodysResults ? {} : { kind: ContestKind.DRAW }),
         OR: [
           { status: ContestStatus.ACTIVE },
@@ -190,6 +194,7 @@ export class InternalContestsController {
         startAt: true,
         endAt: true,
         audienceFilter: true,
+        spendTickets: true,
         ticketsPerPurchase: true,
         ticketsPerReferral: true,
         maxTicketsPerUser: true,
@@ -223,7 +228,7 @@ export class InternalContestsController {
     const ids = rows.map((row) => row.id);
     const drawnIds = rows.filter((row) => row.status === ContestStatus.DRAWN).map((row) => row.id);
     const [mine, allWinners] = await Promise.all([
-      this.prismaService.contestWinner.findMany({
+      iconOnly ? Promise.resolve([]) : this.prismaService.contestWinner.findMany({
         where: { userId, contestId: { in: ids } },
         select: {
           contestId: true,
@@ -270,17 +275,20 @@ export class InternalContestsController {
     const views: CabinetContest[] = [];
     for (const row of rows) {
       const ranked = row.kind === ContestKind.LEADERBOARD;
-      const board = ranked ? await this.contests.leaderboardFor({ ...row, id: row.id }, userId, now) : null;
+      const board = !iconOnly && ranked ? await this.contests.leaderboardFor({ ...row, id: row.id }, userId, now) : null;
       const win = myWins.get(row.id) ?? null;
       const entry = row.entries[0] ?? null;
-      const hasTickets = row.ticketsPerPurchase > 0 || row.ticketsPerReferral > 0;
+      const spend = !iconOnly && row.spendTickets && row.status === ContestStatus.ACTIVE
+        ? (await spendBalances(this.prismaService, row, [userId], true)).get(userId)
+        : undefined;
+      const hasTickets = !iconOnly && (!!row.spendTickets || row.ticketsPerPurchase > 0 || row.ticketsPerReferral > 0);
       const myTickets = !hasTickets
         ? 1
         : entry?.tickets != null
           ? entry.tickets
           : row.status === ContestStatus.ACTIVE
-            ? await this.contests.ticketsOf(row, userId)
-            : 1;
+            ? spend?.count ?? await this.contests.ticketsOf(row, userId)
+            : row.spendTickets ? 0 : 1;
       views.push({
         id: row.id,
         title: row.title,
@@ -339,6 +347,7 @@ export class InternalContestsController {
               perReferral: row.ticketsPerReferral,
               max: row.maxTicketsPerUser,
               mine: myTickets,
+              ...(spend ? { spend } : {}),
             }
           : null,
         seedHash: row.drawSeedHash,

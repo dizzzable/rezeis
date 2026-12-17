@@ -5563,6 +5563,8 @@ model Contest {
   /// Extra chances, counted at the draw from what happened inside the window:
   /// a paid purchase, and a friend who paid. 0 / 0 / NULL is "one person, one
   /// chance". The ceiling includes the ticket for entering.
+  /// Versioned spend rules and FX snapshot. NULL preserves legacy draw semantics.
+  spendTickets Json? @map("spend_tickets")
   ticketsPerPurchase Int  @default(0) @map("tickets_per_purchase")
   ticketsPerReferral Int  @default(0) @map("tickets_per_referral")
   maxTicketsPerUser  Int? @map("max_tickets_per_user")
