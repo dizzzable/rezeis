@@ -138,6 +138,10 @@ describe('ContestsPage', () => {
     await user.click(form.getByRole('checkbox', { name: 'Add-ons' }))
     await user.click(form.getByRole('button', { name: 'Drum' }))
     await user.click(form.getByRole('checkbox', { name: 'Manual start' }))
+    await user.click(form.getByRole('button', { name: 'All users' }))
+    await user.click(form.getByRole('checkbox', { name: 'Play on first visit to contests' }))
+    await user.click(form.getByRole('checkbox', { name: 'Allow replays' }))
+    await user.click(form.getByRole('checkbox', { name: 'Winner odds' }))
     const renewal = form.getByLabelText('Multiplier · Renewals')
     await user.clear(renewal)
     await user.type(renewal, '2,5')
@@ -154,6 +158,7 @@ describe('ContestsPage', () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/contests', expect.anything()))
     expect(created(post)).toMatchObject({
       manualDraw: true, drawStyle: 'DRUM', maxTicketsPerUser: null,
+      replayOptions: { autoplay: true, repeat: false, audience: 'ALL', showTickets: true, showChances: false },
       ticketsPerPurchase: 0, prizeDelivery: 'REVIEW',
       spendTickets: { weights: { RENEW: 250 }, mode: 'PAYMENT', entry: 0, purchases: ['NEW', 'RENEW', 'UPGRADE'], tiers: [{ from: 1, priceMinor: 10000 }, { from: 11, priceMinor: 20050 }] },
     })
@@ -425,7 +430,8 @@ describe('ContestsPage', () => {
     await user.click(panel.getByRole('button',{name:'Drum'}))
     await user.click(panel.getByRole('button',{name:'Replay'}))
     expect(post).toHaveBeenCalledTimes(1)
-    expect(post).toHaveBeenCalledWith('/admin/contests/c1/draw')
+    expect(post).toHaveBeenCalledWith('/admin/contests/c1/draw', { drawStyle: 'WHEEL' })
+    expect(panel.queryByRole('button',{name:'Broadcast'})).toBeNull()
   })
 
   it('shows the draw key once the contest is drawn', async () => {

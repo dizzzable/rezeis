@@ -23,6 +23,13 @@ import { LocalizedTextDto, QuestAudienceFilterDto } from '../../quests/dto/quest
 import { MAX_SECTOR_AMOUNT } from '../../wheel-config/dto/wheel-sector.dto';
 import { MAX_PLACES } from '../services/contest.service';
 
+export class StartDrawDto {
+  @ApiPropertyOptional({ enum: ['WHEEL', 'DRUM'] })
+  @IsOptional()
+  @IsIn(['WHEEL', 'DRUM'])
+  public drawStyle?: 'DRUM' | 'WHEEL';
+}
+
 /** Enough prizes for a real giveaway; more than this is a lottery, not a contest. A range is one prize. */
 export const MAX_PRIZES = 50;
 
@@ -185,6 +192,11 @@ export class ContestDto {
   @IsOptional()
   @IsBoolean()
   public manualDraw?: boolean;
+
+  @ApiPropertyOptional({ type: Object, nullable: true })
+  @IsOptional()
+  @IsObject()
+  public replayOptions?: Record<string, unknown> | null;
 
   @ApiPropertyOptional({ enum: ['WHEEL', 'DRUM'] })
   @IsOptional()

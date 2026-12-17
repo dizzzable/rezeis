@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react'
 
+import { ReplayFields } from './contest-replay-fields'
 import { SpendFields } from './contest-spend-fields'
 import { parseSpendDraft, spendDraft, spendValid, type SpendDraft } from './contest-spend-draft'
 import { getErrorMessage } from '@/lib/http-errors'
@@ -65,6 +66,8 @@ import {
   type ContestAudienceFilter,
   type ContestKind,
   type ContestMetric,
+  newReplay,
+  type ReplayOptions,
   type ContestPayload,
   type ContestPrize,
   type ContestPrizeDelivery,
@@ -162,6 +165,7 @@ interface Draft {
   inactiveDays: string
   channelLink: string
   channelId: string
+  replayOptions: ReplayOptions | null
   manualDraw: boolean
   showOdds: boolean
   drawStyle: 'WHEEL' | 'DRUM'
@@ -220,6 +224,7 @@ function emptyDraft(): Draft {
     inactiveDays: '',
     channelLink: '',
     channelId: '',
+    replayOptions: newReplay(),
     manualDraw: false,
     showOdds: false,
     drawStyle: 'WHEEL',
@@ -297,6 +302,7 @@ function toDraft(contest: Contest): Draft {
     // A public channel is checked by its @username, which the link already
     // carries; only a numeric id is something the operator typed.
     channelId: chatId.startsWith('-100') ? chatId : '',
+    replayOptions: contest.replayOptions ?? null,
     manualDraw: contest.manualDraw ?? false,
     drawStyle: contest.drawStyle ?? 'WHEEL',
     showOdds: contest.showOdds ?? false,
@@ -376,7 +382,7 @@ function toPayload(draft: Draft): ContestPayload {
     maxEntries: readCount(draft.maxEntries, null),
     announce: draft.announce,
     remind: draft.remind,
-    ...(!ranked ? { manualDraw: draft.manualDraw, showOdds: draft.showOdds, drawStyle: draft.drawStyle } : {}),
+    ...(!ranked ? { replayOptions: draft.replayOptions, manualDraw: draft.manualDraw, showOdds: draft.showOdds, drawStyle: draft.drawStyle } : {}),
     ...(!ranked && draft.spend ? { spendTickets: parseSpendDraft(draft.spend) } : {}),
     ticketsPerPurchase: draft.spend ? 0 : Math.max(0, readCount(draft.ticketsPerPurchase, 0) ?? 0),
     ticketsPerReferral: Math.max(0, readCount(draft.ticketsPerReferral, 0) ?? 0),
@@ -599,6 +605,11 @@ export default function ContestsPage() {
                             {contest.manualDraw ? t('contestsPage.stage.manual', { defaultValue: 'Запуск вручную' }) : t('contestsPage.stage.auto', { defaultValue: 'Автоматически' })}
                           </p>
                         )}
+                      {contest.replayOptions && <p className="text-xs text-muted-foreground">
+                        {t('contestsPage.replay.summary',{defaultValue:'Просмотр в кабинете'})} · {contest.replayOptions.audience==='ALL'
+                          ? t('contestsPage.replay.ALL',{defaultValue:'Всем пользователям'})
+                          : t('contestsPage.replay.ENTRANTS',{defaultValue:'Только участникам'})}
+                      </p>}
                       {contest.spendTickets && (
                         <details className="mt-1 text-xs text-muted-foreground">
                           <summary className="cursor-pointer">
@@ -1344,6 +1355,7 @@ function ContestForm({
               <Checkbox checked={draft.showOdds} onCheckedChange={v => set('showOdds', v === true)} />
               {t('contestsPage.stage.showOdds', { defaultValue: 'Показать участникам число билетов в розыгрыше и шанс на первое место' })}
             </Label>
+            <ReplayFields value={draft.replayOptions} change={value=>set('replayOptions',value)}/>
           </fieldset>
           <fieldset className="space-y-3 rounded-lg border p-3">
             <legend className="px-1 text-sm font-medium">{t('contestsPage.form.tickets')}</legend>

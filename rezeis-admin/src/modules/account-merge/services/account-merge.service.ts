@@ -768,6 +768,13 @@ export class AccountMergeService {
     await tx.contestEntry.deleteMany({ where: { userId: sourceId, contestId: { in: enteredByTarget } } });
     await tx.contestEntry.updateMany({ where: { userId: sourceId }, data: { userId: targetId } });
 
+    // A one-time replay stays consumed even when the viewer merges accounts.
+    const viewedByTarget = (
+      await tx.contestReplayView.findMany({ where: { userId: targetId }, select: { contestId: true } })
+    ).map((row) => row.contestId);
+    await tx.contestReplayView.deleteMany({ where: { userId: sourceId, contestId: { in: viewedByTarget } } });
+    await tx.contestReplayView.updateMany({ where: { userId: sourceId }, data: { userId: targetId } });
+
     const wonByTarget = (
       await tx.contestWinner.findMany({ where: { userId: targetId }, select: { contestId: true } })
     ).map((row) => row.contestId);

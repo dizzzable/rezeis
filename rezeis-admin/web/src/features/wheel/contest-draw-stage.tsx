@@ -9,7 +9,6 @@ import {
   Maximize2,
   Minimize2,
   Play,
-  Radio,
   Ticket,
   Tickets,
   Trophy,
@@ -17,7 +16,7 @@ import {
   VolumeX,
 } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { drawContest, getDrawStage, type Contest, type StageData } from './contests-api'
+import { startDrawStage, getDrawStage, type Contest, type StageData } from './contests-api'
 import { colors, makeRound, odds, type Round } from './contest-round'
 import './contest-draw-stage.css'
 
@@ -79,7 +78,11 @@ function Drum({ round, won, oddsLabel }: { round: Round; won: boolean; oddsLabel
     <div className="cd-track" aria-hidden>
       <div className="cd-strip">
         {round.reel.map(({ number, row }, i) => (
-          <div key={i} className="cd-slip" style={style({ '--paper': row.color, left: (i - 3 - round.distance) * 100 + '%' })}>
+          <div
+            key={i}
+            className="cd-slip"
+            style={style({ '--paper': row.color, left: (i - 3 - round.distance) * 100 + '%' })}
+          >
             <div className="cd-serial">
               {won && i === round.distance + 3 ? <Crown /> : <Ticket />}
               {row.place && row.winningTicket === null ? '—' : serial(number)}
@@ -116,7 +119,6 @@ export default function DrawStage({
     (i18n.language.startsWith('ru') ? item.title.ru : item.title.en) || item.title.ru || item.title.en || '—'
   const audio = useRef<AudioContext | null>(null)
   const [big, setBig] = useState(false)
-  const [broadcast, setBroadcast] = useState(false)
   const [sound, setSound] = useState(false)
   const [seconds, setSeconds] = useState(() => (reduced() ? 0 : 7))
   const [mode, setMode] = useState(contest.drawStyle ?? 'WHEEL')
@@ -151,7 +153,7 @@ export default function DrawStage({
   }
   const launch = useMutation({
     mutationFn: async () => {
-      const answer = await drawContest(contest.id)
+      const answer = await startDrawStage(contest.id, mode)
       if (!answer.drawn && answer.reason !== 'ALREADY_DRAWN') throw new Error(answer.reason)
       const result = await getDrawStage(contest.id)
       if (!result.drawn) throw new Error('Pending')
@@ -221,17 +223,6 @@ export default function DrawStage({
   const failed = query.isError || launch.isError
   const controls = (
     <>
-      <button
-        aria-pressed={broadcast}
-        title={tr('broadcast', 'Трансляция')}
-        aria-label={tr('broadcast', 'Трансляция')}
-        onClick={() => {
-          setBroadcast(!broadcast)
-          if (!broadcast) setBig(true)
-        }}
-      >
-        <Radio />
-      </button>
       <button aria-pressed={sound} aria-label={tr('sound', 'Звук')} title={tr('sound', 'Звук')} onClick={toggleSound}>
         {sound ? <Volume2 /> : <VolumeX />}
       </button>
@@ -286,7 +277,7 @@ export default function DrawStage({
             {tr('loading', 'Загружаем билеты…')}
           </p>
         ) : (
-          <div className={'cd-body ' + (broadcast ? 'cd-on-air' : '')}>
+          <div className="cd-body">
             <main
               className={'cd-main cd-' + phase}
               style={style({
@@ -366,74 +357,70 @@ export default function DrawStage({
                 {spinning ? (
                   <button onClick={() => setPhase('won')}>{tr('skip', 'Показать сразу')}</button>
                 ) : (
-                  !broadcast && (
-                    <div className="cd-timing">
-                      <select
-                        disabled={busy}
-                        aria-label={tr('speed', 'Вращение')}
-                        value={seconds}
-                        onChange={(e) => setSeconds(Number(e.target.value))}
-                      >
-                        {[0, 5, 7, 10, 15, 20, 30].map((n) => (
-                          <option key={n} value={n}>
-                            {n ? n + ' ' + tr('seconds', 'с') : tr('instant', 'Без анимации')}
-                          </option>
-                        ))}
-                      </select>
-                      <span>
-                        {data.drawn
-                          ? tr('saved', 'Итоги сохранены. Повторный показ не меняет результат.')
-                          : tr('settles', 'Запуск фиксирует все места и выдаёт призы по настройкам конкурса.')}
-                      </span>
-                    </div>
-                  )
+                  <div className="cd-timing">
+                    <select
+                      disabled={busy}
+                      aria-label={tr('speed', 'Вращение')}
+                      value={seconds}
+                      onChange={(e) => setSeconds(Number(e.target.value))}
+                    >
+                      {[0, 5, 7, 10, 15, 20, 30].map((n) => (
+                        <option key={n} value={n}>
+                          {n ? n + ' ' + tr('seconds', 'с') : tr('instant', 'Без анимации')}
+                        </option>
+                      ))}
+                    </select>
+                    <span>
+                      {data.drawn
+                        ? tr('saved', 'Итоги сохранены. Повторный показ не меняет результат.')
+                        : tr('settles', 'Запуск фиксирует все места и выдаёт призы по настройкам конкурса.')}
+                    </span>
+                  </div>
                 )}
               </div>
             </main>
-            {!broadcast && (
-              <aside>
-                <h3>
-                  {tr('people', 'Участники')} <span>{round.rows.length}</span>
-                </h3>
-                <div className="cd-row cd-column">
-                  <span>{fallback}</span>
-                  <span>{tr('tickets', 'Билеты')}</span>
-                  <span>{tr('odds', 'Шанс')}</span>
-                </div>
-                <div className="cd-people">
-                  {(winner && round.rows.indexOf(winner) >= 8
-                    ? [winner, ...round.rows.filter((r) => r !== winner).slice(0, visible - 1)]
-                    : round.rows.slice(0, visible)
-                  ).map((r) => (
-                    <div key={r.first} className={'cd-row ' + (winner === r ? 'cd-hit' : '')}>
-                      <span title={r.label}>
-                        <b style={{ background: r.color }}>{initials(r.label)}</b>
-                        {r.label}
-                        {winner === r && <Trophy />}
-                      </span>
-                      <span>{r.tickets}</span>
-                      <span style={{ color: r.color }}>{odds(r.tickets, round.total)}</span>
-                    </div>
-                  ))}
-                  {visible < round.rows.length && (
-                    <button onClick={() => setVisible((n) => n + 50)}>{tr('more', 'Показать ещё')}</button>
-                  )}
-                </div>
-                <div className="cd-prizes">
-                  <h3>{tr('prizes', 'Призовые места')}</h3>
-                  {contest.prizes.map((p) => (
-                    <div key={p.place}>
-                      <Trophy />
-                      <span>
-                        {p.place}
-                        {p.placeTo && p.placeTo > p.place ? '–' + p.placeTo : ''}
-                      </span>
-                      <strong>{local(p)}</strong>
-                    </div>
-                  ))}
-                </div>
-              </aside>
-            )}
+            <aside>
+              <h3>
+                {tr('people', 'Участники')} <span>{round.rows.length}</span>
+              </h3>
+              <div className="cd-row cd-column">
+                <span>{fallback}</span>
+                <span>{tr('tickets', 'Билеты')}</span>
+                <span>{tr('odds', 'Шанс')}</span>
+              </div>
+              <div className="cd-people">
+                {(winner && round.rows.indexOf(winner) >= 8
+                  ? [winner, ...round.rows.filter((r) => r !== winner).slice(0, visible - 1)]
+                  : round.rows.slice(0, visible)
+                ).map((r) => (
+                  <div key={r.first} className={'cd-row ' + (winner === r ? 'cd-hit' : '')}>
+                    <span title={r.label}>
+                      <b style={{ background: r.color }}>{initials(r.label)}</b>
+                      {r.label}
+                      {winner === r && <Trophy />}
+                    </span>
+                    <span>{r.tickets}</span>
+                    <span style={{ color: r.color }}>{odds(r.tickets, round.total)}</span>
+                  </div>
+                ))}
+                {visible < round.rows.length && (
+                  <button onClick={() => setVisible((n) => n + 50)}>{tr('more', 'Показать ещё')}</button>
+                )}
+              </div>
+              <div className="cd-prizes">
+                <h3>{tr('prizes', 'Призовые места')}</h3>
+                {contest.prizes.map((p) => (
+                  <div key={p.place}>
+                    <Trophy />
+                    <span>
+                      {p.place}
+                      {p.placeTo && p.placeTo > p.place ? '–' + p.placeTo : ''}
+                    </span>
+                    <strong>{local(p)}</strong>
+                  </div>
+                ))}
+              </div>
+            </aside>
           </div>
         )}
       </DialogContent>

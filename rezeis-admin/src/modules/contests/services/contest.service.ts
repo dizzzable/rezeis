@@ -20,6 +20,7 @@ import { PrizePayoutService } from '../../wheel/services/prize-payout.service';
 import { validateSector } from '../../wheel-config/wheel-sector-validation.util';
 import { addCalendarMonth, safeZone } from '../contest-calendar.util';
 import { drawWeightedWinners, hashDrawSeed, newDrawSeed, seededRandom } from '../contest-draw.util';
+import { readReplay, replayFrames } from '../contest-replay';
 import { maskPublicName } from '../contest-public-name.util';
 import { parseSpend, freezeSpend, spendBalances } from '../contest-spend';
 import { ContestStandingsService, type Standing } from './contest-standings.service';
@@ -68,6 +69,7 @@ const CONTEST_SELECT = {
   resultsNotifiedAt: true,
   remind: true,
   remindedAt: true,
+  replayOptions: true,
   manualDraw: true,
   drawStyle: true,
   showOdds: true,
@@ -106,6 +108,7 @@ const TERMS_SELECT = {
   createdBy: true,
   announce: true,
   remind: true,
+  replayOptions: true,
   manualDraw: true,
   drawStyle: true,
   showOdds: true,
@@ -139,6 +142,7 @@ export interface ContestChannel {
 
 /** What earns extra chances. All zero / null is one person, one chance. */
 export interface ContestTicketRules {
+  readonly replayOptions?: Prisma.JsonValue;
   readonly manualDraw?: boolean;
   readonly drawStyle?: string;
   readonly showOdds?: boolean;
@@ -623,6 +627,7 @@ export class ContestService {
    * draw's does, on the same conditional stamp.
    */
   public async draw(input: {
+    readonly drawStyle?: 'DRUM' | 'WHEEL';
     readonly contestId: string;
     readonly now?: Date;
     readonly random?: () => number;
@@ -713,11 +718,17 @@ export class ContestService {
         // The stamp goes before any payout and is conditional on ACTIVE, so
         // two sweeps racing for the same contest cannot both finish it. The
         // loser's transaction has nothing left to do.
+        const replay = readReplay(contest.replayOptions);
+        const frames = replay && drawnTickets && picked.length
+          ? replayFrames(replay, drawnTickets.tickets, picked, winningTickets)
+          : null;
         const stamped = await tx.contest.updateMany({
           where: { id: input.contestId, status: ContestStatus.ACTIVE, endAt: contest.endAt },
           data: {
             status: ContestStatus.DRAWN,
             drawnAt: now,
+            ...(frames ? { replayFrames: frames } : {}),
+            ...(drawnTickets && input.drawStyle ? { drawStyle: input.drawStyle } : {}),
             drawnEntries: entrants,
             drawnTickets: totalTickets,
             drawError: null,
@@ -1585,6 +1596,7 @@ async function repeatForAMonth(
       ticketsPerPurchase: contest.ticketsPerPurchase,
       ticketsPerReferral: contest.ticketsPerReferral,
       maxTicketsPerUser: contest.maxTicketsPerUser,
+      replayOptions: readReplay(contest.replayOptions) ?? Prisma.DbNull,
       manualDraw: contest.manualDraw,
       drawStyle: contest.drawStyle,
       showOdds: contest.showOdds,
@@ -1652,6 +1664,7 @@ function termsData(input: ContestInput): Omit<Prisma.ContestCreateInput, 'prizes
     ticketsPerPurchase: ranked ? 0 : input.ticketsPerPurchase,
     ticketsPerReferral: ranked ? 0 : input.ticketsPerReferral,
     maxTicketsPerUser: ranked ? null : input.maxTicketsPerUser,
+    replayOptions: ranked ? Prisma.DbNull : readReplay(input.replayOptions) ?? Prisma.DbNull,
     manualDraw: !ranked && input.manualDraw === true,
     drawStyle: !ranked && input.drawStyle === 'DRUM' ? 'DRUM' : 'WHEEL',
     showOdds: !ranked && input.showOdds === true,
@@ -1708,6 +1721,7 @@ function toSummary(row: ContestRow, currency: string, pendingPrizes: number): Co
     ticketsPerPurchase: row.ticketsPerPurchase,
     ticketsPerReferral: row.ticketsPerReferral,
     maxTicketsPerUser: row.maxTicketsPerUser,
+    replayOptions: readReplay(row.replayOptions),
     manualDraw: row.manualDraw,
     drawStyle: row.drawStyle,
     showOdds: row.showOdds,

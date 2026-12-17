@@ -4,6 +4,20 @@
  */
 export const en = {
   contestsPage: {
+    replay: {
+      enable: 'Show the draw in the cabinet',
+      auto: 'Play on first visit to contests',
+      repeat: 'Allow replays',
+      audience: 'Who can see results and animation',
+      ENTRANTS: 'Entrants only',
+      ALL: 'All users',
+      showTickets: 'Winning ticket numbers',
+      showChances: 'Winner odds',
+      once: 'One viewing per account. Closing or skipping the animation counts as a viewing.',
+      hint: 'Replays use saved results and masked names. Non-entrants have access for 30 days.',
+      disabled: 'Only the usual winners list will be shown.',
+      summary: 'Cabinet replay',
+    },
     stage: {
       wheel: 'Wheel',
       drum: 'Drum',
@@ -43,7 +57,6 @@ export const en = {
       prize: 'Prize',
       drawn: 'Results',
       more: 'Show more',
-      broadcast: 'Broadcast',
       sound: 'Sound',
       fullscreen: 'Full screen',
       weight: 'Multiplier',

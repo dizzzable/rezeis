@@ -210,6 +210,11 @@ function createMergeMock(fx: MergeFixtures): { prisma: PrismaService; calls: Cal
       deleteMany: async (a: Record<string, unknown>) => { rec('contestEntry', 'deleteMany', a); return { count: 0 }; },
       updateMany: async (a: Record<string, unknown>) => { rec('contestEntry', 'updateMany', a); return { count: 0 }; },
     },
+    contestReplayView: {
+      findMany: async () => [{contestId:'watched'}],
+      deleteMany: async (a: Record<string, unknown>) => { rec('contestReplayView', 'deleteMany', a); return { count: 0 }; },
+      updateMany: async (a: Record<string, unknown>) => { rec('contestReplayView', 'updateMany', a); return { count: 0 }; },
+    },
     contestWinner: {
       findMany: async () => [],
       deleteMany: async (a: Record<string, unknown>) => { rec('contestWinner', 'deleteMany', a); return { count: 0 }; },
@@ -396,6 +401,10 @@ describe('AccountMergeService', () => {
     assert.equal(result.movedCounts.transactions, 4);
     assert.deepStrictEqual(result.remnawaveSubscriptionIds, ['sub-1']);
 
+    assert.deepEqual(calls.find(c => c.model === 'contestReplayView' && c.op === 'deleteMany')?.args,
+      { where: { userId: 'SRC', contestId: { in: ['watched'] } } });
+    assert.deepEqual(calls.find(c => c.model === 'contestReplayView' && c.op === 'updateMany')?.args,
+      { where: { userId: 'SRC' }, data: { userId: 'TGT' } });
     // Source unique scalars nulled first.
     const firstUserUpdate = calls.find((c) => c.model === 'user' && c.op === 'update');
     assert.deepStrictEqual((firstUserUpdate?.args as { data: unknown }).data, {

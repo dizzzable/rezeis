@@ -28,6 +28,7 @@ import { RequirePermission } from '../../rbac/decorators/require-permission.deco
 import { resolveQuestChannelConfig } from '../../quests/utils/quest-channel-config.util';
 import { RbacGuard } from '../../rbac/guards/rbac.guard';
 import {
+  StartDrawDto,
   ContestAudienceCountDto,
   ContestDto,
   ListContestEntrantsDto,
@@ -200,8 +201,10 @@ export class AdminContestsController {
     @Param('contestId') contestId: string,
     @CurrentAdmin() currentAdmin: CurrentAdminInterface,
     @Req() req: Request,
+    @Body() dto?: StartDrawDto,
   ): Promise<DrawResult> {
-    const result = await this.contests.draw({ contestId }).catch(async (error: unknown) => {
+    const style = dto?.drawStyle;
+    const result = await this.contests.draw({ contestId, drawStyle: style }).catch(async (error: unknown) => {
       // The same record the sweep leaves, so the list says why.
       await this.contests.recordDrawFailure(contestId, error).catch(() => false);
       throw error;
@@ -290,6 +293,7 @@ function toInput(dto: ContestDto): ContestInput {
     channel: readChannel(dto),
     kind: dto.kind ?? ContestKind.DRAW,
     manualDraw: dto.manualDraw ?? false,
+    replayOptions: (dto.replayOptions ?? null) as Prisma.JsonValue,
     drawStyle: dto.drawStyle ?? 'WHEEL',
     showOdds: dto.showOdds ?? false,
     metric: dto.metric ?? null,

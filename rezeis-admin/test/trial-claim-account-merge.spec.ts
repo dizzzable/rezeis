@@ -290,6 +290,11 @@ function createMergeWorld() {
       deleteMany: async () => ({ count: 0 }),
       updateMany: noopUpdateMany('contestEntry'),
     },
+    contestReplayView: {
+      findMany: async () => [],
+      deleteMany: async () => ({ count: 0 }),
+      updateMany: noopUpdateMany('contestReplayView'),
+    },
     contestWinner: {
       findMany: async () => [],
       deleteMany: async () => ({ count: 0 }),

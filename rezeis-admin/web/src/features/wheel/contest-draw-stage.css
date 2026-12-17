@@ -113,9 +113,6 @@
   min-height: 0;
   flex: 1;
 }
-.cd-on-air {
-  grid-template-columns: 100%;
-}
 .cd-main {
   position: relative;
   display: grid;

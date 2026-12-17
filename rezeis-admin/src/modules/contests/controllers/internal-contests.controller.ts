@@ -1,6 +1,8 @@
+import { readReplay, type ReplayFrame } from '../contest-replay';
 import { spendBalances, type SpendProgress } from '../contest-spend';
 import {
   Body,
+  ConflictException,
   Controller,
   Get,
   HttpCode,
@@ -27,6 +29,7 @@ const PUBLIC_RESULTS_DAYS = 30;
 
 /** A contest as the person sees it. No entrant list, no odds beyond their own tickets. */
 interface CabinetContest {
+  readonly replay?: { autoplay: boolean; repeat: boolean; viewed: boolean; style: string; drawnAt: string };
   readonly manualDraw?: boolean;
   readonly poolTickets?: number | null;
   readonly serverTime?: string;
@@ -198,6 +201,9 @@ export class InternalContestsController {
         startAt: true,
         endAt: true,
         audienceFilter: true,
+        replayOptions: true,
+        drawStyle: true,
+        drawnAt: true,
         manualDraw: true,
         showOdds: true,
         spendTickets: true,
@@ -233,7 +239,8 @@ export class InternalContestsController {
 
     const ids = rows.map((row) => row.id);
     const drawnIds = rows.filter((row) => row.status === ContestStatus.DRAWN).map((row) => row.id);
-    const [mine, allWinners] = await Promise.all([
+    const replayIds = rows.filter(r => r.replayOptions && r.status === ContestStatus.DRAWN).map(r => r.id);
+    const [mine, allWinners, watched] = await Promise.all([
       iconOnly ? Promise.resolve([]) : this.prismaService.contestWinner.findMany({
         where: { userId, contestId: { in: ids } },
         select: {
@@ -261,7 +268,11 @@ export class InternalContestsController {
             },
           })
         : Promise.resolve([]),
+      !iconOnly && replayIds.length ? this.prismaService.contestReplayView.findMany({
+        where: { userId, contestId: { in: replayIds } }, select: { contestId: true },
+      }) : Promise.resolve([]),
     ]);
+    const seen = new Set(watched.map(r => r.contestId));
     const myWins = new Map(mine.map((win) => [win.contestId, win]));
     const winnersOf = new Map<
       string,
@@ -284,6 +295,9 @@ export class InternalContestsController {
       const board = !iconOnly && ranked ? await this.contests.leaderboardFor({ ...row, id: row.id }, userId, now) : null;
       const win = myWins.get(row.id) ?? null;
       const entry = row.entries[0] ?? null;
+      const replay = !ranked && row.status === ContestStatus.DRAWN ? readReplay(row.replayOptions) : null;
+      if (replay && replay.audience === 'ENTRANTS' && !entry) continue;
+      const viewed = seen.has(row.id);
       const spend = !iconOnly && row.spendTickets && row.status === ContestStatus.ACTIVE
         ? (await spendBalances(this.prismaService, row, [userId], true)).get(userId)
         : undefined;
@@ -305,7 +319,11 @@ export class InternalContestsController {
           serverTime: now.toISOString(),
           manualDraw: row.manualDraw,
           poolTickets,
-          winningTicket: typeof serial === 'number' ? serial : null,
+          winningTicket: (!replay || replay.showTickets) && typeof serial === 'number' ? serial : null,
+          ...(replay && row.drawnAt && winnersOf.get(row.id)?.length ? { replay: {
+            style: row.drawStyle, drawnAt: row.drawnAt.toISOString(), viewed,
+            autoplay: replay.autoplay && !viewed, repeat: replay.repeat,
+          } } : {}),
         }),
         id: row.id,
         title: row.title,
@@ -375,6 +393,57 @@ export class InternalContestsController {
       });
     }
     return views;
+  }
+
+  @Post(':userRef/:contestId/replay')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Посмотреть сохранённую жеребьёвку без повторной выдачи призов' })
+  public async replay(
+    @Param('userRef') userRef: string,
+    @Param('contestId') contestId: string,
+    @Query('auto') auto?: string,
+  ) {
+    const { id: userId } = await this.resolveUser(userRef);
+    const contest = await this.prismaService.contest.findFirst({
+      where: { id: contestId, kind: ContestKind.DRAW, status: ContestStatus.DRAWN },
+      select: {
+        drawnAt: true, replayOptions: true, drawStyle: true, replayFrames: true,
+        entries: { where: { userId }, select: { id: true } },
+        winners: { orderBy: { place: 'asc' }, select: {
+          place: true, userId: true, prizeSnapshot: true,
+          user: { select: { name: true, username: true } },
+        } },
+      },
+    });
+    const options = readReplay(contest?.replayOptions);
+    const recent = Date.now() - PUBLIC_RESULTS_DAYS * 86_400_000;
+    if (!contest || !options || (auto === '1' && !options.autoplay) ||
+        (!contest.entries.length && (options.audience !== 'ALL' || !contest.drawnAt || contest.drawnAt.getTime() < recent)) ||
+        !Array.isArray(contest.replayFrames) || !contest.winners.length ||
+        contest.replayFrames.length !== contest.winners.length) {
+      throw new NotFoundException('CONTEST_REPLAY_UNAVAILABLE');
+    }
+    const frames = contest.replayFrames as ReplayFrame[];
+    const rounds = contest.winners.map((winner,i) => {
+      const frame = frames[i]!;
+      return {
+        place: winner.place,
+        name: maskPublicName(winner.user.name, winner.user.username),
+        mine: winner.userId === userId,
+        prizeTitle: readObject(winner.prizeSnapshot)['title'] ?? {},
+        color: frame.color,
+        ...(options.showTickets ? { serial: frame.serial, reel: frame.reel } : {}),
+        ...(options.showChances ? { chance: frame.chance, sectors: frame.sectors, landing: frame.landing } : {}),
+      };
+    });
+    // The unique constraint makes two simultaneous first opens on different devices atomic.
+    const viewed = await this.prismaService.contestReplayView.createMany({
+      data: [{ userId, contestId }], skipDuplicates: true,
+    });
+    if (!viewed.count && (!options.repeat || auto === '1')) {
+      throw new ConflictException('CONTEST_REPLAY_VIEWED');
+    }
+    return { style: contest.drawStyle, rounds };
   }
 
   /**

@@ -1740,6 +1740,7 @@ model User {
   spinLedger              SpinLedgerEntry[]        @relation("UserSpinLedger")
   wheelSpins              WheelSpin[]              @relation("UserWheelSpins")
   wheelKeys               WheelKey[]               @relation("UserWheelKeys")
+  contestReplayViews      ContestReplayView[]
   contestEntries          ContestEntry[]           @relation("UserContestEntries")
   contestNotices          ContestNotice[]          @relation("UserContestNotices")
   contestTrafficCounters  ContestTrafficCounter[]  @relation("UserContestTrafficCounters")
@@ -5565,6 +5566,9 @@ model Contest {
   /// chance". The ceiling includes the ticket for entering.
   /// Versioned spend rules and FX snapshot. NULL preserves legacy draw semantics.
   spendTickets Json? @map("spend_tickets")
+  replayOptions Json? @map("replay_options")
+  replayFrames  Json? @map("replay_frames")
+  replayViews   ContestReplayView[]
   manualDraw   Boolean @default(false) @map("manual_draw")
   drawStyle    String @default("WHEEL") @map("draw_style")
   showOdds     Boolean @default(false) @map("show_odds")
@@ -5616,6 +5620,18 @@ model Contest {
   @@index([status, endAt])
   @@index([status, order])
   @@map("contests")
+}
+
+model ContestReplayView {
+  contestId String @map("contest_id")
+  userId String @map("user_id")
+  viewedAt DateTime @default(now()) @map("viewed_at") @db.Timestamptz(3)
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([contestId, userId])
+  @@index([userId])
+  @@map("contest_replay_views")
 }
 
 /// One place in a contest and what it wins. A sector without a weight: the

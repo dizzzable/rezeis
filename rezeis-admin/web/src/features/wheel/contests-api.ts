@@ -57,7 +57,19 @@ export type StageData = { drawn: boolean; total: number; rows: StageRow[] }
 export const getDrawStage = (id: string) =>
   api.get<StageData>(`/admin/contests/${encodeURIComponent(id)}/stage`).then(r => r.data)
 
+export interface ReplayOptions {
+  autoplay: boolean
+  repeat: boolean
+  audience: 'ENTRANTS' | 'ALL'
+  showTickets: boolean
+  showChances: boolean
+}
+export function newReplay(): ReplayOptions {
+  return { autoplay: false, repeat: true, audience: 'ENTRANTS', showTickets: true, showChances: true }
+}
+
 interface DrawOptions {
+  readonly replayOptions?: ReplayOptions | null
   readonly manualDraw?: boolean
   readonly drawStyle?: DrawStyle
   readonly showOdds?: boolean
@@ -246,6 +258,9 @@ export const cancelContest = (contestId: string) =>
 
 export const drawContest = (contestId: string) =>
   api.post<DrawResult>(`/admin/contests/${encodeURIComponent(contestId)}/draw`).then((r) => r.data)
+
+export const startDrawStage = (id: string, drawStyle: DrawStyle) =>
+  api.post<DrawResult>(`/admin/contests/${encodeURIComponent(id)}/draw`, { drawStyle }).then(r => r.data)
 
 export const listContestWinners = (contestId: string) =>
   api

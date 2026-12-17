@@ -337,6 +337,61 @@ run('contests on PostgreSQL', () => {
     assert.deepEqual(await contests.stage(id), replay);
   });
 
+  it('projects a saved draw for entrants only and admits only one initial playback across devices', async () => {
+    const user = await createCabinetUser('viewer');
+    const outsider = await createCabinetUser('spectator');
+    const id = await endedContest({ manualDraw:true, replayOptions: {
+      autoplay:true, repeat:false, audience:'ENTRANTS', showTickets:false, showChances:false,
+    }});
+    const api = new InternalContestsController(prisma, contests);
+    await enter(id,user);
+    await assert.rejects(api.replay(user,id), /UNAVAILABLE/);
+    await contests.draw({contestId:id, drawStyle:'DRUM'});
+    await assert.rejects(api.replay(outsider,id), /UNAVAILABLE/);
+    assert.equal((await api.list(outsider,'all')).some(row=>row.id===id),false);
+    const mine=async()=>(await api.list(user,'all')).find(row=>row.id===id);
+    assert.equal((await mine())?.replay?.autoplay,true);
+    assert.equal((await mine())?.winningTicket,null);
+    const attempts=await Promise.allSettled([api.replay(user,id,'1'),api.replay(user,id)]);
+    const success=attempts.filter(r=>r.status==='fulfilled');
+    assert.equal(success.length,1);
+    const replay=success[0]!.value;
+    assert.equal(replay.style,'DRUM');
+    assert.equal(replay.rounds[0]?.mine,true);
+    for(const key of ['serial','chance','sectors','reel','userId','landing','telegramId'])assert.equal(key in replay.rounds[0]!,false);
+    assert.equal((await mine())?.replay?.viewed,true);
+    assert.equal((await mine())?.replay?.autoplay,false);
+    await assert.rejects(api.replay(user,id), /VIEWED/);
+  });
+
+  it('replays the same public automatic draw without another payout and removes previous winners', async () => {
+    const spectator=await createCabinetUser('publicviewer');
+    const first=await createCabinetUser('firstwinner');
+    const second=await createCabinetUser('secondwinner');
+    const id=await endedContest({replayOptions:{autoplay:false, repeat:true, audience:'ALL',showTickets:true,showChances:true},
+      prizes:[{...input().prizes[0]!,placeTo:2}]});
+    await enter(id,first);
+    await enter(id,second);
+    await contests.draw({contestId:id,random:()=>0});
+    const api=new InternalContestsController(prisma,contests);
+    await assert.rejects(api.replay(spectator,id,'1'), /UNAVAILABLE/);
+    const replay=await api.replay(spectator,id);
+    assert.equal(replay.style,'WHEEL');
+    assert.deepEqual(replay.rounds.map(r=>r.chance),[0.5,1]);
+    assert.deepEqual(replay.rounds.map(r=>r.serial),[1,2]);
+    for(const r of replay.rounds){
+      assert.equal(r.mine,false);
+      assert.equal(r.reel?.[26],r.serial);
+    }
+    assert.deepEqual(await api.replay(spectator,id),replay);
+    assert.equal(await prisma.contestWinner.count({where:{contestId:id}}),2);
+    assert.equal((await api.list(spectator,'all')).find(r=>r.id===id)?.replay?.repeat,true);
+    const old=await endedContest();
+    await enter(old,first);
+    await contests.draw({contestId:old});
+    await assert.rejects(api.replay(first,old), /UNAVAILABLE/);
+  });
+
   it('lets a person in once, and only while it is open', async () => {
     const created = await contests.create(input(), 'admin-test');
     createdContests.push(created.id);
