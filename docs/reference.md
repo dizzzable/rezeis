@@ -50,10 +50,10 @@ GitHub Container Registry публикует образ при каждом push
 docker pull ghcr.io/dizzzable/rezeis:latest
 
 # Pin to a specific release
-docker pull ghcr.io/dizzzable/rezeis:v0.9.7.88
+docker pull ghcr.io/dizzzable/rezeis:v0.9.7.89
 ```
 
-Доступные теги: `latest` (последний выпуск — двигается только push'ем тега `v*`), `v0.9.7.88` (текущий тег релиза), `main` (текущая ветка `main`, ещё не выпуск), плюс `sha-<short>` для каждого собранного коммита. Для воспроизводимого развёртывания указывайте версию релиза, а не `latest`.
+Доступные теги: `latest` (последний выпуск — двигается только push'ем тега `v*`), `v0.9.7.89` (текущий тег релиза), `main` (текущая ветка `main`, ещё не выпуск), плюс `sha-<short>` для каждого собранного коммита. Для воспроизводимого развёртывания указывайте версию релиза, а не `latest`.
 
 ---
 
@@ -98,7 +98,7 @@ docker compose up -d
 
 **Обновление:**
 
-> В [Rezeis v0.9.7.88](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.88) ускорены отчёты и загрузка панели. После v0.9.7.87 новых миграций нет. Обновите панель и `rezeis-worker` вместе. Если применяли временные исправления для v0.9.7.87, отключите их и проверьте, нужны ли версии для v0.9.7.88. [Reiwa v0.9.7.70](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.70) можно обновить отдельно.
+> В [Rezeis v0.9.7.89](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.89) появились билеты за сумму покупок, ручная жеребьёвка и повторы. Сохраните резервную копию PostgreSQL вне сервера. Обновите панель и `rezeis-worker` вместе и проверьте три миграции конкурсов. Для показа билетов и итогов установите [Reiwa v0.9.7.71](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.71). [Настройка конкурсов](https://rezeiwa.rest/docs/modules/how-to/contests/)
 
 Расширения выключены по умолчанию. На тестовом стенде задайте `REZEIS_EXTENSIONS_PREVIEW=true` в окружении API панели. Откройте **Система → Расширения** под DEV с правом `settings:edit`. Вкладки в профиле появятся после включения соответствующих пакетов. [Инструкция по расширениям](https://rezeiwa.rest/docs/modules/how-to/extensions/).
 

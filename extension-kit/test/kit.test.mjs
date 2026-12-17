@@ -63,7 +63,7 @@ test('a search fix requires an exact version and grant and falls back on unmatch
   }
   assert.equal(demo.simulate('t.me/Example', other), null);
   assert.throws(() => demo.configure(ui.defaults), issue('SETTINGS'));
-  assert.throws(() => demo.update(change(m => { m.version = '1.0.3'; }), policy), issue('DISABLE'));
+  assert.throws(() => demo.update(change(m => { m.version = '1.0.4'; }), policy), issue('DISABLE'));
   assert.throws(() => change((_, u) => { u.hotfix.rules[1].prefix = u.hotfix.rules[0].prefix; }), issue('DUPLICATE'));
   assert.throws(() => change(m => { m.type = 'declarative'; }), issue('KIND'));
   demo.disable();

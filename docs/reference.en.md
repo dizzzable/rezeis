@@ -49,7 +49,7 @@ docker compose logs --tail=100 rezeis rezeis-worker
 
 ## Updating
 
-For [Rezeis v0.9.7.88](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.88), back up PostgreSQL off the host first. Check pinned image tags, run `docker compose pull` and repeat the [startup checks](#docker) for the panel and worker together. No new migrations since v0.9.7.87. Disable version-specific fixes for the old build and review their replacements before enabling them. [Reiwa v0.9.7.70](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.70) can be updated separately.
+[Rezeis v0.9.7.89](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.89) adds amount-based tickets, manual draws and replays. Back up PostgreSQL off the host. Update the panel and `rezeis-worker` together, check the three contest migrations and repeat the [startup checks](#docker). Install [Reiwa v0.9.7.71](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.71) for tickets and replays. [Contest settings](https://rezeiwa.rest/en/docs/modules/how-to/contests/)
 
 Extensions are opt-in. Set `REZEIS_EXTENSIONS_PREVIEW=true` only in the Rezeis API environment on a test instance. Open **System → Extensions** as DEV with `settings:edit`. A profile tab appears after activation on a compatible panel. [Extensions guide](https://rezeiwa.rest/en/docs/modules/how-to/extensions/).
 

@@ -10,7 +10,7 @@
   },
   "hotfix": {
     "target": "partners.search",
-    "panelVersion": "0.9.7.88",
+    "panelVersion": "0.9.7.89",
     "rules": [
       {
         "prefix": "https://t.me/",

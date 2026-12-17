@@ -4,7 +4,7 @@
   "type": "hotfix",
   "id": "org.example.search-fix",
   "publisher": "example",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "name": {
     "ru": "Поиск по ссылке Telegram",
     "en": "Search by Telegram link"
