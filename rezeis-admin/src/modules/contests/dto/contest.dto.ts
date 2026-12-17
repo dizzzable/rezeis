@@ -8,6 +8,7 @@ import {
   IsDate,
   IsEnum,
   IsInt,
+  IsIn,
   IsOptional,
   IsObject,
   IsString,
@@ -179,6 +180,21 @@ export class ContestDto {
   @IsOptional()
   @IsObject()
   public spendTickets?: Record<string, unknown> | null;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  public manualDraw?: boolean;
+
+  @ApiPropertyOptional({ enum: ['WHEEL', 'DRUM'] })
+  @IsOptional()
+  @IsIn(['WHEEL', 'DRUM'])
+  public drawStyle?: 'WHEEL' | 'DRUM';
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  public showOdds?: boolean;
 
   @ApiPropertyOptional({ minimum: 0, maximum: MAX_TICKETS_PER_ACTION, description: 'Доп. билетов за каждого приглашённого, оплатившего в период конкурса. 0 — выключено.' })
   @IsOptional()

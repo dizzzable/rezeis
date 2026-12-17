@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react'
+import { Suspense, useCallback, useEffect, useState } from 'react'
+import { lazyWithChunkRecovery as lazy } from '@/lib/lazy-chunk'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -103,6 +104,7 @@ const CONTACT_OPTS = ['hasTelegram', 'hasEmail', 'hasWebPush'] as const
 
 /** Entrants loaded per page of the participants list. */
 const ENTRANTS_PAGE = 50
+const DrawStage = lazy(() => import('./contest-draw-stage'))
 
 const METRICS: readonly ContestMetric[] = ['REFERRALS_PAID', 'PAYMENTS_SUM', 'TRAFFIC', 'POINTS_EARNED']
 const DELIVERIES: readonly ContestPrizeDelivery[] = ['AUTO', 'REVIEW', 'SUPPORT']
@@ -160,6 +162,9 @@ interface Draft {
   inactiveDays: string
   channelLink: string
   channelId: string
+  manualDraw: boolean
+  showOdds: boolean
+  drawStyle: 'WHEEL' | 'DRUM'
   spend: SpendDraft | null
   ticketsPerPurchase: string
   ticketsPerReferral: string
@@ -215,6 +220,9 @@ function emptyDraft(): Draft {
     inactiveDays: '',
     channelLink: '',
     channelId: '',
+    manualDraw: false,
+    showOdds: false,
+    drawStyle: 'WHEEL',
     spend: null,
     ticketsPerPurchase: '0',
     ticketsPerReferral: '0',
@@ -289,6 +297,9 @@ function toDraft(contest: Contest): Draft {
     // A public channel is checked by its @username, which the link already
     // carries; only a numeric id is something the operator typed.
     channelId: chatId.startsWith('-100') ? chatId : '',
+    manualDraw: contest.manualDraw ?? false,
+    drawStyle: contest.drawStyle ?? 'WHEEL',
+    showOdds: contest.showOdds ?? false,
     spend: contest.spendTickets ? spendDraft(contest.spendTickets) : null,
     ticketsPerPurchase: String(contest.ticketsPerPurchase ?? 0),
     ticketsPerReferral: String(contest.ticketsPerReferral ?? 0),
@@ -365,6 +376,7 @@ function toPayload(draft: Draft): ContestPayload {
     maxEntries: readCount(draft.maxEntries, null),
     announce: draft.announce,
     remind: draft.remind,
+    ...(!ranked ? { manualDraw: draft.manualDraw, showOdds: draft.showOdds, drawStyle: draft.drawStyle } : {}),
     ...(!ranked && draft.spend ? { spendTickets: parseSpendDraft(draft.spend) } : {}),
     ticketsPerPurchase: draft.spend ? 0 : Math.max(0, readCount(draft.ticketsPerPurchase, 0) ?? 0),
     ticketsPerReferral: Math.max(0, readCount(draft.ticketsPerReferral, 0) ?? 0),
@@ -431,6 +443,7 @@ export default function ContestsPage() {
   const [removing, setRemoving] = useState<Contest | null>(null)
   const [cancelling, setCancelling] = useState<Contest | null>(null)
   const [winnersOf, setWinnersOf] = useState<Contest | null>(null)
+  const [stage, setStage] = useState<Contest | null>(null)
   const [entrantsOf, setEntrantsOf] = useState<Contest | null>(null)
   const [standingsOf, setStandingsOf] = useState<Contest | null>(null)
 
@@ -452,6 +465,15 @@ export default function ContestsPage() {
     () => queryClient.invalidateQueries({ queryKey: ['admin', 'contests'] }),
     [queryClient],
   )
+
+  useEffect(() => {
+    const now = Date.now()
+    const next = Math.min(...(contests.data ?? []).filter(c => c.status === 'ACTIVE').map(c => Date.parse(c.endAt)).filter(end => end > now))
+    if (Number.isFinite(next) && next - now < 2_147_483_000) {
+      const timer = window.setTimeout(() => void refresh(), next - now + 50)
+      return () => window.clearTimeout(timer)
+    }
+  }, [contests.data, refresh])
 
   const save = useMutation({
     mutationFn: ({ id, draft }: { id: string | null; draft: Draft }) =>
@@ -570,6 +592,13 @@ export default function ContestsPage() {
                           {t('contestsPage.prizesCount', { count: contest.places ?? contest.prizes.length })}
                         </div>
                         <ContestBadges contest={contest} />
+                        {contest.kind === 'DRAW' && (
+                          <p className="text-xs text-muted-foreground">
+                            {contest.drawStyle === 'DRUM' ? t('contestsPage.stage.drum', { defaultValue: 'Барабан' }) : t('contestsPage.stage.wheel', { defaultValue: 'Рулетка' })}
+                            {' · '}
+                            {contest.manualDraw ? t('contestsPage.stage.manual', { defaultValue: 'Запуск вручную' }) : t('contestsPage.stage.auto', { defaultValue: 'Автоматически' })}
+                          </p>
+                        )}
                       {contest.spendTickets && (
                         <details className="mt-1 text-xs text-muted-foreground">
                           <summary className="cursor-pointer">
@@ -580,7 +609,7 @@ export default function ContestsPage() {
                           <p>
                             {contest.spendTickets.purchases.map(kind => t(`contestsPage.spend.${kind}`, {
                               defaultValue: { NEW: 'Новые подписки', RENEW: 'Продления', UPGRADE: 'Смена тарифа', ADDITIONAL: 'Дополнительные услуги' }[kind],
-                            })).join(', ')}
+                            }) + ' ×' + (contest.spendTickets?.weights?.[kind] ?? 100) / 100).join(', ')}
                           </p>
                           {contest.spendTickets.tiers.map(tier => (
                             <p key={tier.from}>
@@ -589,7 +618,7 @@ export default function ContestsPage() {
                           ))}
                           {!!contest.spendTickets.entry && <p>{t('contestsPage.spend.entry', { defaultValue: 'Дать один билет за вступление' })}</p>}
                           <p>{t('contestsPage.form.ticketsPerReferral')} · {contest.ticketsPerReferral}</p>
-                          <p>{t('contestsPage.form.maxTicketsPerUser')} · {contest.maxTicketsPerUser}</p>
+                          <p>{t('contestsPage.form.maxTicketsPerUser')} · {contest.maxTicketsPerUser ?? t('contestsPage.form.maxTicketsPlaceholder', { defaultValue: 'Без лимита' })}</p>
                         </details>
                       )}
                         {contest.status === 'DRAFT' && contest.problems.length > 0 ? (
@@ -629,12 +658,14 @@ export default function ContestsPage() {
                       </TableCell>
                       <TableCell className="align-top">
                         <Badge variant={contest.status === 'ACTIVE' ? 'default' : 'secondary'}>
-                          {t(`contestsPage.status.${contest.status}`)}
+                          {contest.status === 'ACTIVE' && over && contest.kind === 'DRAW'
+                            ? t('contestsPage.stage.closed', { defaultValue: 'Завершён приём' })
+                            : t(`contestsPage.status.${contest.status}`)}
                         </Badge>
                         {contest.status === 'ACTIVE' && over ? (
                           <div className="mt-1 text-xs text-amber-600 dark:text-amber-400">
                             {contest.kind !== 'LEADERBOARD'
-                              ? t('contestsPage.awaitingDraw')
+                              ? contest.manualDraw ? t('contestsPage.stage.waiting', { defaultValue: 'Приём закрыт. Запустите жеребьёвку.' }) : t('contestsPage.awaitingDraw')
                               : contest.metric === 'TRAFFIC' &&
                                   (contest.trafficReadAt === null ||
                                     new Date(contest.trafficReadAt).getTime() < new Date(contest.endAt).getTime())
@@ -680,25 +711,35 @@ export default function ContestsPage() {
                           ) : null}
                           {contest.status === 'ACTIVE' ? (
                             <>
-                              {over ? (
+                              {over && contest.kind === 'DRAW' ? (
+                                <Button size="sm" className="gap-1" onClick={() => setStage(contest)}>
+                                  <Dices className="size-4" />
+                                  {t('contestsPage.stage.open', { defaultValue: 'Открыть жеребьёвку' })}
+                                </Button>
+                              ) : over ? (
                                 <Button size="sm" className="gap-1" disabled={draw.isPending} onClick={() => draw.mutate(contest.id)}>
                                   <Dices className="h-4 w-4" />
                                   {t('contestsPage.actions.draw')}
                                 </Button>
                               ) : null}
-                              <Button
+                              {!over && <Button
                                 variant="ghost"
                                 size="icon"
                                 aria-label={t('contestsPage.actions.edit')}
                                 onClick={() => setEditing({ id: contest.id, draft: toDraft(contest) })}
                               >
                                 <Pencil className="h-4 w-4" />
-                              </Button>
+                              </Button>}
                               <Button variant="outline" size="sm" disabled={cancel.isPending} onClick={() => setCancelling(contest)}>
                                 {t('contestsPage.actions.cancel')}
                               </Button>
                             </>
                           ) : null}
+                          {contest.status === 'DRAWN' && contest.kind === 'DRAW' && contest.winners > 0 && (
+                            <Button size="sm" variant="outline" onClick={() => setStage(contest)}>
+                              {t('contestsPage.stage.replay', { defaultValue: 'Повтор жеребьёвки' })}
+                            </Button>
+                          )}
                           {contest.status === 'DRAWN' ? (
                             <Button
                               variant={(contest.pendingPrizes ?? 0) > 0 ? 'default' : 'outline'}
@@ -768,6 +809,8 @@ export default function ContestsPage() {
               // simply would not submit yet.
               disabled={
                 save.isPending ||
+                (editingStatus === 'DRAFT' && editing?.draft.kind === 'DRAW' && editing.draft.maxTicketsPerUser !== '' &&
+                  (!/^\d+$/.test(editing.draft.maxTicketsPerUser) || Number(editing.draft.maxTicketsPerUser) < 1 || Number(editing.draft.maxTicketsPerUser) > 10000)) ||
                 (editingStatus === 'DRAFT' && editing?.draft.kind === 'DRAW' && !!editing.draft.spend &&
                   !spendValid(editing.draft.spend, editing.draft.maxTicketsPerUser, editing.draft.ticketsPerReferral)) ||
                 (editing?.draft.titleRu.trim() ?? '') === '' ||
@@ -826,6 +869,9 @@ export default function ContestsPage() {
       </AlertDialog>
 
       <WinnersDialog contest={winnersOf} onClose={() => setWinnersOf(null)} />
+      {stage && <Suspense fallback={<Skeleton className="h-16" />}>
+        <DrawStage contest={stage} onClose={() => setStage(null)} refresh={refresh} />
+      </Suspense>}
       <EntrantsDialog contest={entrantsOf} onClose={() => setEntrantsOf(null)} />
       <StandingsDialog contest={standingsOf} onClose={() => setStandingsOf(null)} />
     </div>
@@ -1278,6 +1324,28 @@ function ContestForm({
           </fieldset>
 
           <fieldset className="space-y-3 rounded-lg border p-3">
+            <legend className="px-1 text-sm font-medium">{t('contestsPage.stage.format', { defaultValue: 'Вид жеребьёвки' })}</legend>
+            <div className="flex flex-wrap gap-2">
+              {(['WHEEL','DRUM'] as const).map(style => (
+                <Button type="button" key={style} size="sm" variant={draft.drawStyle === style ? 'default' : 'outline'}
+                  aria-pressed={draft.drawStyle === style} onClick={() => set('drawStyle', style)}>
+                  {style === 'DRUM' ? t('contestsPage.stage.drum', { defaultValue: 'Барабан' }) : t('contestsPage.stage.wheel', { defaultValue: 'Рулетка' })}
+                </Button>
+              ))}
+            </div>
+            <Label className="flex items-center gap-2">
+              <Checkbox checked={draft.manualDraw} onCheckedChange={v => set('manualDraw', v === true)} />
+              {t('contestsPage.stage.manual', { defaultValue: 'Запуск вручную' })}
+            </Label>
+            <p className="text-xs text-muted-foreground">{draft.manualDraw
+              ? t('contestsPage.stage.manualHint', { defaultValue: 'После окончания запустите жеребьёвку из списка конкурсов.' })
+              : t('contestsPage.stage.autoHint', { defaultValue: 'Победителей выберет сервер после окончания конкурса.' })}</p>
+            <Label className="flex items-center gap-2">
+              <Checkbox checked={draft.showOdds} onCheckedChange={v => set('showOdds', v === true)} />
+              {t('contestsPage.stage.showOdds', { defaultValue: 'Показать участникам число билетов в розыгрыше и шанс на первое место' })}
+            </Label>
+          </fieldset>
+          <fieldset className="space-y-3 rounded-lg border p-3">
             <legend className="px-1 text-sm font-medium">{t('contestsPage.form.tickets')}</legend>
             <Label className="flex items-center gap-2">
               <Checkbox checked={draft.spend !== null} onCheckedChange={(checked) => onChange({
@@ -1312,11 +1380,13 @@ function ContestForm({
                 <Label htmlFor="contest-tickets-max">{t('contestsPage.form.maxTicketsPerUser')}</Label>
                 <Input
                   id="contest-tickets-max"
+                  aria-invalid={draft.maxTicketsPerUser !== '' && (!/^\d+$/.test(draft.maxTicketsPerUser) || Number(draft.maxTicketsPerUser) < 1 || Number(draft.maxTicketsPerUser) > 10000)}
                   inputMode="numeric"
-                  placeholder={draft.spend ? '10 000' : t('contestsPage.form.maxTicketsPlaceholder')}
+                  placeholder={t('contestsPage.form.maxTicketsPlaceholder', { defaultValue: 'Без лимита' })}
                   value={draft.maxTicketsPerUser}
                   onChange={(e) => set('maxTicketsPerUser', e.target.value)}
                 />
+                <p className="text-xs text-muted-foreground">{t('contestsPage.stage.capHint', { defaultValue: 'Пусто — без лимита. Можно задать от 1 до 10 000 билетов на участника из всех источников.' })}</p>
               </div>
             </div>
           </fieldset>

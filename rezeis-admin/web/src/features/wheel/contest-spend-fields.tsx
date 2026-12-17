@@ -51,28 +51,49 @@ export function SpendFields({
           {t('contestsPage.spend.eligible', { defaultValue: 'Какие покупки учитываются' })}
         </legend>
         {(['NEW', 'RENEW', 'UPGRADE', 'ADDITIONAL'] as const).map((kind) => (
-          <Label key={kind} className="flex items-center gap-2">
-            <Checkbox
-              checked={value.purchases.includes(kind)}
-              disabled={value.purchases.length === 1 && value.purchases[0] === kind}
-              onCheckedChange={(v) =>
-                change({
-                  ...value,
-                  purchases: v === true ? [...value.purchases, kind] : value.purchases.filter((item) => item !== kind),
-                })
-              }
-            />
-            {t(`contestsPage.spend.${kind}`, {
-              defaultValue: {
-                NEW: 'Новые подписки',
-                RENEW: 'Продления',
-                UPGRADE: 'Смена тарифа',
-                ADDITIONAL: 'Дополнительные услуги',
-              }[kind],
-            })}
-          </Label>
+          <div key={kind} className="flex items-center justify-between gap-2">
+            <Label className="flex items-center gap-2">
+              <Checkbox
+                checked={value.purchases.includes(kind)}
+                disabled={value.purchases.length === 1 && value.purchases[0] === kind}
+                onCheckedChange={(v) =>
+                  change({
+                    ...value,
+                    purchases:
+                      v === true ? [...value.purchases, kind] : value.purchases.filter((item) => item !== kind),
+                  })
+                }
+              />
+              {t(`contestsPage.spend.${kind}`, {
+                defaultValue: {
+                  NEW: 'Новые подписки',
+                  RENEW: 'Продления',
+                  UPGRADE: 'Смена тарифа',
+                  ADDITIONAL: 'Дополнительные услуги',
+                }[kind],
+              })}
+            </Label>
+            <div className="flex shrink-0 items-center gap-1">
+              <span aria-hidden>×</span>
+              <Input
+                className="w-20"
+                inputMode="decimal"
+                disabled={!value.purchases.includes(kind)}
+                aria-label={
+                  t('contestsPage.stage.weight', { defaultValue: 'Коэффициент' }) +
+                  ' · ' +
+                  t(`contestsPage.spend.${kind}`, { defaultValue: kind })
+                }
+                value={value.factors[kind] ?? '1'}
+                onChange={(event) => change({ ...value, factors: { ...value.factors, [kind]: event.target.value } })}
+              />
+            </div>
+          </div>
         ))}
       </fieldset>
+      <p className="text-xs text-muted-foreground">
+        {t('contestsPage.stage.weightHint', { defaultValue: 'Коэффициент от 0,01 до 100 умножает зачтённую сумму.' })}
+      </p>
       <Label className="flex gap-2">
         <Checkbox checked={value.entry} onCheckedChange={(v) => change({ ...value, entry: v === true })} />
         {t('contestsPage.spend.entry', { defaultValue: 'Дать один билет за вступление' })}
@@ -133,7 +154,7 @@ export function SpendFields({
       <p className="text-xs text-muted-foreground">
         {t('contestsPage.spend.hint', {
           defaultValue:
-            'Только исполненные оплаты за период. Возвраты вычитаются. Курс фиксируется при публикации. Без курса оплата не учитывается. Лимит включает все источники и не превышает 10 000.',
+            'Только исполненные оплаты за период. Возвраты вычитаются. Курс фиксируется при публикации. Без курса оплата не учитывается.',
         })}
       </p>
       <p className="text-xs text-muted-foreground">

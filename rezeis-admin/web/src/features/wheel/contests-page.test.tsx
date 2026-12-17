@@ -136,6 +136,11 @@ describe('ContestsPage', () => {
     await user.click(form.getByRole('checkbox', { name: 'Tickets for amount paid' }))
     expect(form.queryByLabelText('For each payment')).toBeNull()
     await user.click(form.getByRole('checkbox', { name: 'Add-ons' }))
+    await user.click(form.getByRole('button', { name: 'Drum' }))
+    await user.click(form.getByRole('checkbox', { name: 'Manual start' }))
+    const renewal = form.getByLabelText('Multiplier · Renewals')
+    await user.clear(renewal)
+    await user.type(renewal, '2,5')
     await user.click(form.getByRole('button', { name: 'Per payment' }))
     await user.click(form.getByRole('button', { name: '+ Add tier' }))
     const price = form.getAllByLabelText('Amount per ticket')[1]!
@@ -148,8 +153,9 @@ describe('ContestsPage', () => {
     await user.click(save)
     await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/contests', expect.anything()))
     expect(created(post)).toMatchObject({
+      manualDraw: true, drawStyle: 'DRUM', maxTicketsPerUser: null,
       ticketsPerPurchase: 0, prizeDelivery: 'REVIEW',
-      spendTickets: { mode: 'PAYMENT', entry: 0, purchases: ['NEW', 'RENEW', 'UPGRADE'], tiers: [{ from: 1, priceMinor: 10000 }, { from: 11, priceMinor: 20050 }] },
+      spendTickets: { weights: { RENEW: 250 }, mode: 'PAYMENT', entry: 0, purchases: ['NEW', 'RENEW', 'UPGRADE'], tiers: [{ from: 1, priceMinor: 10000 }, { from: 11, priceMinor: 20050 }] },
     })
   })
 
@@ -396,6 +402,30 @@ describe('ContestsPage', () => {
     expect(list).toHaveTextContent('5 tickets')
     expect(list).toHaveTextContent('@neo')
     expect(list).toHaveTextContent('1 ticket')
+  })
+
+  it('starts a manual draw once and replays its saved result in either mode', async () => {
+    const user = userEvent.setup()
+    let drawn = false
+    const item = contest({ manualDraw: true, endAt: new Date(Date.now() - HOUR).toISOString() })
+    vi.spyOn(api,'get').mockImplementation(async (url:string) => {
+      if(url==='/admin/contests')return {data:[item]}
+      if(url.endsWith('/stage'))return {data:{drawn,total:1,rows:[
+        {first:1,tickets:1,name:'A***',place:drawn?1:null,winningTicket:drawn?1:null}
+      ]}}
+      return {data:[]}
+    })
+    const post=vi.spyOn(api,'post').mockImplementation(async()=>{drawn=true;return {data:{drawn:true}}})
+    renderWithProviders(<ContestsPage />)
+    await user.click(await screen.findByRole('button',{name:'Open draw'}))
+    const panel=within(await screen.findByRole('dialog'))
+    await user.selectOptions(await panel.findByRole('combobox'),'0')
+    await user.click(panel.getByRole('button',{name:'Start draw'}))
+    expect(await panel.findByText(/№ 0001/)).toBeInTheDocument()
+    await user.click(panel.getByRole('button',{name:'Drum'}))
+    await user.click(panel.getByRole('button',{name:'Replay'}))
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post).toHaveBeenCalledWith('/admin/contests/c1/draw')
   })
 
   it('shows the draw key once the contest is drawn', async () => {

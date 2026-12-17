@@ -45,14 +45,33 @@ export interface ContestChannel {
   readonly joinUrl: string
 }
 
+export type DrawStyle = 'WHEEL' | 'DRUM'
+export interface StageRow {
+  first: number
+  tickets: number
+  place: number | null
+  name: string | null
+  winningTicket: number | null
+}
+export type StageData = { drawn: boolean; total: number; rows: StageRow[] }
+export const getDrawStage = (id: string) =>
+  api.get<StageData>(`/admin/contests/${encodeURIComponent(id)}/stage`).then(r => r.data)
+
+interface DrawOptions {
+  readonly manualDraw?: boolean
+  readonly drawStyle?: DrawStyle
+  readonly showOdds?: boolean
+}
+
 export interface SpendRules {
+  weights?: Partial<Record<'NEW' | 'RENEW' | 'UPGRADE' | 'ADDITIONAL', number>>
   purchases: ('NEW' | 'RENEW' | 'UPGRADE' | 'ADDITIONAL')[]
   mode: 'TOTAL' | 'PAYMENT'
   entry: 0 | 1
   tiers: { from: number; priceMinor: number }[]
 }
 
-export interface Contest {
+export interface Contest extends DrawOptions {
   readonly spendTickets?: SpendRules | null
   readonly id: string
   readonly title: LocalizedText
@@ -105,7 +124,7 @@ export interface Contest {
   readonly problems: readonly string[]
 }
 
-export interface ContestPayload {
+export interface ContestPayload extends DrawOptions {
   readonly spendTickets?: SpendRules | null
   readonly title: LocalizedText
   readonly description?: LocalizedText

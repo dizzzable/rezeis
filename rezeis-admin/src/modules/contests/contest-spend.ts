@@ -13,6 +13,8 @@ export type SpendRules = {
   mode: 'TOTAL' | 'PAYMENT';
   entry: 0 | 1;
   purchases: PurchaseType[];
+  /** Hundredths, e.g. 150 = ×1.5. Omitted kinds use ×1. */
+  weights?: Partial<Record<PurchaseType, number>>;
   tiers: { from: number; priceMinor: number }[];
 };
 type Frozen = SpendRules & { currency: string; rates: Record<string, string> };
@@ -35,7 +37,7 @@ type Payment = Pick<
   | 'gatewayType'
   | 'purchaseType'
 >;
-type History = { at: string; amount: string; returned: string; tickets: number; unpriced: boolean };
+type History = { kind: PurchaseType; base: string; at: string; amount: string; returned: string; tickets: number; unpriced: boolean };
 export type SpendProgress = SpendRules & {
   currency: string;
   total: string;
@@ -70,12 +72,17 @@ export function parseSpend(value: unknown): SpendRules {
     tiers.length > 10
   )
     invalid();
+  const weights = (value as SpendRules).weights;
+  if (weights !== undefined && (!weights || typeof weights !== 'object' || Array.isArray(weights) ||
+      Object.entries(weights).some(([kind, factor]) => !purchases.includes(kind as PurchaseType) ||
+        !Number.isSafeInteger(factor) || factor < 1 || factor > 10_000))) invalid();
   let last = 0;
   let previous = 0;
   return {
     mode,
     entry,
     purchases,
+    ...(weights ? { weights } : {}),
     tiers: tiers.map((tier) => {
       if (!tier || typeof tier !== 'object') invalid();
       const { from, priceMinor } = tier;
@@ -171,7 +178,8 @@ export function scorePayments(
   ceiling: number | null,
   history = false,
 ): SpendProgress {
-  const cap = ceiling ?? LIMIT;
+  // No operator cap when null. Leave room to detect an Int overflow instead of silently truncating.
+  const cap = ceiling ?? 2_147_483_648;
   const ledger: History[] = [];
   let total = 0n;
   let remainder = 0n;
@@ -185,7 +193,8 @@ export function scorePayments(
     const net = netPayment(payment);
     const convert = (v: Prisma.Decimal): bigint =>
       rate ? BigInt(v.times(rate).times(100).floor().toFixed(0)) : 0n;
-    const value = convert(net);
+    const base = convert(net);
+    const value = base * BigInt(rules.weights?.[payment.purchaseType] ?? 100) / 100n;
     if (!rate && net.gt(0)) unpriced = true;
     total += value;
     remainder += value;
@@ -204,8 +213,10 @@ export function scorePayments(
     if (history && payment.fulfilledAt) {
       ledger.push({
         at: payment.fulfilledAt.toISOString(),
+        kind: payment.purchaseType,
+        base: String(base),
         amount: String(value),
-        returned: String(convert(payment.amount) - value),
+        returned: String(convert(payment.amount) - base),
         tickets: earned - before,
         unpriced: !rate,
       });
@@ -213,12 +224,14 @@ export function scorePayments(
     }
   }
   const count = Math.min(cap, entry + earned + friends);
+  if (count > 2_147_483_647) throw new ConflictException('CONTEST_TICKET_OVERFLOW');
   const price = tiers[index]!.priceMinor;
   return {
     mode,
     entry,
     tiers,
     purchases: rules.purchases,
+    ...(rules.weights ? { weights: rules.weights } : {}),
     currency,
     total: String(total),
     count,

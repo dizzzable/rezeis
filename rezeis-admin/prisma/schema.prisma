@@ -5565,6 +5565,9 @@ model Contest {
   /// chance". The ceiling includes the ticket for entering.
   /// Versioned spend rules and FX snapshot. NULL preserves legacy draw semantics.
   spendTickets Json? @map("spend_tickets")
+  manualDraw   Boolean @default(false) @map("manual_draw")
+  drawStyle    String @default("WHEEL") @map("draw_style")
+  showOdds     Boolean @default(false) @map("show_odds")
   ticketsPerPurchase Int  @default(0) @map("tickets_per_purchase")
   ticketsPerReferral Int  @default(0) @map("tickets_per_referral")
   maxTicketsPerUser  Int? @map("max_tickets_per_user")

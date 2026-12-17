@@ -3,6 +3,7 @@ import type { SpendRules } from './contests-api'
 export interface SpendDraft {
   mode: SpendRules['mode']
   entry: boolean
+  factors: Partial<Record<SpendRules['purchases'][number], string>>
   purchases: SpendRules['purchases']
   tiers: { from: string; price: string }[]
 }
@@ -11,6 +12,9 @@ export function spendDraft(value?: SpendRules | null): SpendDraft {
   return {
     mode: value?.mode ?? 'TOTAL',
     entry: value?.entry === 1,
+    factors: Object.fromEntries(
+      Object.entries(value?.weights ?? {}).map(([kind, value]) => [kind, String(value / 100)]),
+    ),
     purchases: value?.purchases ?? ['NEW', 'RENEW', 'UPGRADE', 'ADDITIONAL'],
     tiers: value?.tiers.map((t) => ({ from: String(t.from), price: String(t.priceMinor / 100) })) ?? [
       { from: '1', price: '100' },
@@ -36,7 +40,21 @@ export function parseSpendDraft(draft: SpendDraft): SpendRules | null {
     )
   )
     return null
-  return { mode: draft.mode, purchases: draft.purchases, entry: draft.entry ? 1 : 0, tiers }
+  const weights: SpendRules['weights'] = {}
+  for (const kind of draft.purchases) {
+    const raw = draft.factors[kind] ?? '1'
+    if (!/^\d{1,3}([.,]\d{1,2})?$/.test(raw)) return null
+    const weight = Math.round(Number(raw.replace(',', '.')) * 100)
+    if (weight < 1 || weight > 10000) return null
+    if (weight !== 100) weights[kind] = weight
+  }
+  return {
+    ...(Object.keys(weights).length ? { weights } : {}),
+    mode: draft.mode,
+    purchases: draft.purchases,
+    entry: draft.entry ? 1 : 0,
+    tiers,
+  }
 }
 
 export function spendValid(spend: SpendDraft, cap: string, bonus: string): boolean {
@@ -44,7 +62,7 @@ export function spendValid(spend: SpendDraft, cap: string, bonus: string): boole
   return (
     !!rules &&
     (cap === '' || (/^\d+$/.test(cap) && Number(cap) <= 10000)) &&
-    Number(cap || 10000) >= rules.tiers.at(-1)!.from + rules.entry &&
+    Number(cap || Infinity) >= rules.tiers.at(-1)!.from + rules.entry &&
     (bonus === '' || (/^\d+$/.test(bonus) && Number(bonus) <= 100))
   )
 }

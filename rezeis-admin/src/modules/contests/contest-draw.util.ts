@@ -35,6 +35,8 @@ export interface WeightedEntrant {
  */
 export function drawWeightedWinners(input: {
   readonly entrants: readonly WeightedEntrant[];
+  /** One-based serial in the initial sorted pool, even after earlier winners leave. */
+  readonly onTicket?: (serial: number) => void;
   readonly count: number;
   readonly random: () => number;
 }): readonly string[] {
@@ -49,6 +51,12 @@ export function drawWeightedWinners(input: {
   const wanted = Math.max(0, Math.min(Math.trunc(input.count), pool.length));
 
   let remaining = weights.reduce((sum, weight) => sum + weight, 0);
+  let cursor = 0;
+  const starts = weights.map((weight) => {
+    const start = cursor;
+    cursor += weight;
+    return start;
+  });
   for (let index = 0; index < wanted; index += 1) {
     const roll = input.random();
     const bounded = Number.isFinite(roll) ? Math.min(Math.max(roll, 0), 0.999999999999) : 0;
@@ -61,6 +69,8 @@ export function drawWeightedWinners(input: {
       pick += 1;
       reached += weights[pick] as number;
     }
+    input.onTicket?.(starts[pick]! + target - reached + weights[pick]! + 1);
+    [starts[index], starts[pick]] = [starts[pick]!, starts[index]!];
     [pool[index], pool[pick]] = [pool[pick] as string, pool[index] as string];
     [weights[index], weights[pick]] = [weights[pick] as number, weights[index] as number];
     remaining -= weights[index] as number;

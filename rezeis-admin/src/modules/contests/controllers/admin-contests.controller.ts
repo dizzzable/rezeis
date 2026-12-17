@@ -101,6 +101,12 @@ export class AdminContestsController {
     return this.contests.listStandings(contestId, { take: query.take ?? 50, skip: query.skip ?? 0 });
   }
 
+  @Get(':contestId/stage')
+  @ApiOperation({ summary: 'Состав жеребьёвки и сохранённые результаты по местам' })
+  public stage(@Param('contestId') contestId: string) {
+    return this.contests.stage(contestId);
+  }
+
   @Get(':contestId/winners')
   @ApiOperation({ summary: 'Победители конкурса по местам' })
   public contestWinners(@Param('contestId') contestId: string): Promise<readonly ContestWinnerRow[]> {
@@ -283,6 +289,9 @@ function toInput(dto: ContestDto): ContestInput {
     maxTicketsPerUser: dto.maxTicketsPerUser ?? null,
     channel: readChannel(dto),
     kind: dto.kind ?? ContestKind.DRAW,
+    manualDraw: dto.manualDraw ?? false,
+    drawStyle: dto.drawStyle ?? 'WHEEL',
+    showOdds: dto.showOdds ?? false,
     metric: dto.metric ?? null,
     minScore: dto.minScore ?? null,
     leaderboardSize: dto.leaderboardSize ?? 10,

@@ -16,6 +16,15 @@ function rolls(...values: readonly number[]): () => number {
 }
 
 describe('the draw', () => {
+  it('keeps global ticket numbers after removing each winner, including the 1% sector', () => {
+    const serials: number[] = [];
+    const result = drawWeightedWinners({
+      entrants: [{ id: 'b', tickets: 29 }, { id: 'a', tickets: 70 }, { id: 'c', tickets: 1 }],
+      count: 3, random: rolls(0.999, 0, 0.5), onTicket: n => serials.push(n),
+    });
+    assert.deepEqual(result, ['c', 'b', 'a']);
+    assert.deepEqual(serials, [100, 71, 36]);
+  });
   it('picks as many winners as there are places, never more than entrants', () => {
     const three = drawWinners({ entrants: ['a', 'b', 'c', 'd', 'e'], count: 3, random: rolls(0.5) });
     assert.equal(three.length, 3);

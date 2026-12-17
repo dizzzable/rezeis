@@ -122,6 +122,22 @@ it('applies the operator filter to the amount, progress and private history', ()
     [9, '95000', 5000, 1],
   );
 });
+it('weights net minor units per purchase before applying tiers and cap, with no implicit 10k ceiling', () => {
+  const weighted = {
+    ...rules, weights: { RENEW: 200, ADDITIONAL: 50 }, tiers: [{ from: 1, priceMinor: 10000 }],
+  };
+  const receipts = [pay('150', { gatewayData: { refundedAmountTotal: '25' } }),
+    pay('100', { purchaseType: PurchaseType.ADDITIONAL })];
+  const result = scorePayments(weighted, receipts, 0, null, true);
+  assert.deepEqual([result.count, result.total, result.history[1]?.returned], [3, '30000', '2500']);
+  assert.equal(scorePayments({ ...weighted, mode: 'PAYMENT' }, receipts, 0, null).count, 2);
+  assert.equal(scorePayments(weighted, receipts, 0, 1).count, 1);
+  assert.equal(scorePayments(weighted, [pay('550000')], 0, null).count, 11000);
+  assert.equal(scorePayments(weighted, [pay('0.01', { purchaseType: PurchaseType.ADDITIONAL })], 0, null).total, '0');
+  for (const weights of [{ RENEW: 0 }, { RENEW: 10001 }, { NEW: 1.5 }, { FOO: 100 }, [], null])
+    assert.throws(() => parseSpend({ ...rules, weights }));
+});
+
 it('rejects invalid ladders, zero or fractional prices and entry bonuses above one', () => {
   for (const patch of [
     { tiers: [] },

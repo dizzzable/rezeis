@@ -27,6 +27,10 @@ const PUBLIC_RESULTS_DAYS = 30;
 
 /** A contest as the person sees it. No entrant list, no odds beyond their own tickets. */
 interface CabinetContest {
+  readonly manualDraw?: boolean;
+  readonly poolTickets?: number | null;
+  readonly serverTime?: string;
+  readonly winningTicket?: number | null;
   readonly id: string;
   readonly title: Prisma.JsonValue;
   readonly description: Prisma.JsonValue;
@@ -194,6 +198,8 @@ export class InternalContestsController {
         startAt: true,
         endAt: true,
         audienceFilter: true,
+        manualDraw: true,
+        showOdds: true,
         spendTickets: true,
         ticketsPerPurchase: true,
         ticketsPerReferral: true,
@@ -289,7 +295,18 @@ export class InternalContestsController {
           : row.status === ContestStatus.ACTIVE
             ? spend?.count ?? await this.contests.ticketsOf(row, userId)
             : row.spendTickets ? 0 : 1;
+      const poolTickets = !iconOnly && !ranked && row.showOdds && entry
+        ? row.status === ContestStatus.DRAWN ? row.drawnTickets
+          : row.status === ContestStatus.ACTIVE ? await this.contests.ticketTotal(row) : null
+        : null;
+      const serial = win ? readObject(win.prizeSnapshot)['winningTicket'] : null;
       views.push({
+        ...(iconOnly ? {} : {
+          serverTime: now.toISOString(),
+          manualDraw: row.manualDraw,
+          poolTickets,
+          winningTicket: typeof serial === 'number' ? serial : null,
+        }),
         id: row.id,
         title: row.title,
         description: row.description,

@@ -20,6 +20,7 @@ import { PrizePayoutService } from '../../wheel/services/prize-payout.service';
 import { validateSector } from '../../wheel-config/wheel-sector-validation.util';
 import { addCalendarMonth, safeZone } from '../contest-calendar.util';
 import { drawWeightedWinners, hashDrawSeed, newDrawSeed, seededRandom } from '../contest-draw.util';
+import { maskPublicName } from '../contest-public-name.util';
 import { parseSpend, freezeSpend, spendBalances } from '../contest-spend';
 import { ContestStandingsService, type Standing } from './contest-standings.service';
 
@@ -67,6 +68,9 @@ const CONTEST_SELECT = {
   resultsNotifiedAt: true,
   remind: true,
   remindedAt: true,
+  manualDraw: true,
+  drawStyle: true,
+  showOdds: true,
   spendTickets: true,
   ticketsPerPurchase: true,
   ticketsPerReferral: true,
@@ -102,6 +106,9 @@ const TERMS_SELECT = {
   createdBy: true,
   announce: true,
   remind: true,
+  manualDraw: true,
+  drawStyle: true,
+  showOdds: true,
   spendTickets: true,
   ticketsPerPurchase: true,
   ticketsPerReferral: true,
@@ -132,6 +139,9 @@ export interface ContestChannel {
 
 /** What earns extra chances. All zero / null is one person, one chance. */
 export interface ContestTicketRules {
+  readonly manualDraw?: boolean;
+  readonly drawStyle?: string;
+  readonly showOdds?: boolean;
   readonly spendTickets?: Prisma.JsonValue;
   readonly ticketsPerPurchase: number;
   readonly ticketsPerReferral: number;
@@ -422,10 +432,11 @@ export class ContestService {
 
     if (current.status === ContestStatus.ACTIVE) {
       const endAt = readExtendedEnd(current.endAt, input.endAt, now);
+      if (endAt && current.endAt <= now) throw new ConflictException('CONTEST_ALREADY_CLOSED');
       // Conditional on ACTIVE: a draw that lands between the read above and
       // this write must not have its end moved under it.
       const changed = await this.prismaService.contest.updateMany({
-        where: { id: contestId, status: ContestStatus.ACTIVE },
+        where: { id: contestId, status: ContestStatus.ACTIVE, endAt: current.endAt },
         data: {
           title: input.title,
           description: input.description,
@@ -569,16 +580,27 @@ export class ContestService {
       }
     }
 
-    if (contest.maxEntries !== null) {
-      const taken = await this.prismaService.contestEntry.count({ where: { contestId: input.contestId } });
-      if (taken >= contest.maxEntries) return { entered: false, reason: 'FULL' };
-    }
-
     try {
-      await this.prismaService.contestEntry.create({
-        data: { contestId: input.contestId, userId: input.userId },
+      return await this.prismaService.$transaction(async tx => {
+        // Serialize the last entry with the draw and other requests for the last slot.
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM contests WHERE id = ${input.contestId} FOR UPDATE`);
+        const current = await tx.contest.findUniqueOrThrow({
+          where: { id: input.contestId }, select: { status: true, startAt: true, endAt: true },
+        });
+        const reason = readClosedReason(current, input.now ?? new Date());
+        if (reason) return { entered: false, reason };
+        if (contest.maxEntries !== null) {
+          const taken = await tx.contestEntry.count({ where: { contestId: input.contestId } });
+          if (taken >= contest.maxEntries) {
+            const already = await tx.contestEntry.findUnique({
+              where: { contestId_userId: { contestId: input.contestId, userId: input.userId } },
+            });
+            return already ? { entered: true, reason: null } : { entered: false, reason: 'FULL' as const };
+          }
+        }
+        await tx.contestEntry.create({ data: { contestId: input.contestId, userId: input.userId } });
+        return { entered: true, reason: null };
       });
-      return { entered: true, reason: null };
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         // Already in. Not a refusal — the person asked to be in, and they are.
@@ -643,6 +665,7 @@ export class ContestService {
         if (contest.endAt.getTime() > now.getTime()) return { drawn: false, reason: 'NOT_OVER' };
 
         const places = expandPlaces(contest.prizes);
+        const winningTickets: number[] = [];
         let picked: { readonly userId: string; readonly score: bigint | null }[];
         let entrants: number;
         let totalTickets: number | null = null;
@@ -655,6 +678,7 @@ export class ContestService {
           picked = qualified.slice(0, places.length).map((row) => ({ userId: row.userId, score: row.score }));
           entrants = ranked.length;
         } else {
+          await tx.$queryRaw(Prisma.sql`SELECT id FROM contests WHERE id = ${input.contestId} FOR UPDATE`);
           const entries = await tx.contestEntry.findMany({
             where: { contestId: input.contestId },
             select: { userId: true },
@@ -681,6 +705,7 @@ export class ContestService {
           picked = drawWeightedWinners({
             entrants: userIds.map((userId) => ({ id: userId, tickets: tickets.get(userId) ?? 1 })).filter(item => item.tickets > 0),
             count: places.length,
+            onTicket: ticket => winningTickets.push(ticket),
             random,
           }).map((userId) => ({ userId, score: null }));
         }
@@ -714,6 +739,7 @@ export class ContestService {
             prize: places[index] as PrizeRow,
             place: index + 1,
             score: winner.score,
+            winningTicket: winningTickets[index] ?? null,
             delivery: contest.prizeDelivery,
           });
           if (syncSubscriptionId !== null) synced.push(syncSubscriptionId);
@@ -798,10 +824,74 @@ export class ContestService {
     return this.prismaService.user.count({ where: { AND: [{ isBlocked: false }, where] } });
   }
 
+  /** A shared, short-lived estimate for cabinet requests. Never used to award prizes. */
+  private readonly oddsCache = new Map<string, { until: number; total: Promise<number> }>();
+
+  public async ticketTotal(contest: ContestTicketRules & { id: string; startAt: Date; endAt: Date }): Promise<number> {
+    const now = Date.now();
+    const key = contest.id + ':' + contest.endAt.getTime() + ':' + (now >= contest.endAt.getTime());
+    for (const [id, cached] of this.oddsCache) if (cached.until <= now) this.oddsCache.delete(id);
+    const cached = this.oddsCache.get(key);
+    if (cached) return cached.total;
+    const total = (async () => {
+      const entries = await this.prismaService.contestEntry.findMany({
+        where: { contestId: contest.id }, select: { userId: true },
+      });
+      const balances = await countTickets(this.prismaService, contest, entries.map(row => row.userId));
+      return [...balances.values()].reduce((sum, n) => sum + n, 0);
+    })();
+    this.oddsCache.set(key, { until: now + 20_000, total });
+    try {
+      return await total;
+    } catch (error) {
+      this.oddsCache.delete(key);
+      throw error;
+    }
+  }
+
+  /** One compact range per person. Never send gateway details, contacts or a live seed to the stage. */
+  public async stage(contestId: string) {
+    const contest = await this.prismaService.contest.findUnique({
+      where: { id: contestId },
+      select: {
+        status: true, kind: true, startAt: true, endAt: true, spendTickets: true,
+        ticketsPerPurchase: true, ticketsPerReferral: true, maxTicketsPerUser: true,
+        winners: { select: { userId: true, place: true, prizeSnapshot: true } },
+      },
+    });
+    if (!contest) throw new NotFoundException('Contest not found');
+    const drawn = contest.status === ContestStatus.DRAWN;
+    if (contest.kind !== ContestKind.DRAW || (!drawn && (contest.status !== ContestStatus.ACTIVE ||
+        contest.endAt.getTime() > Date.now()))) throw new ConflictException('CONTEST_STAGE_UNAVAILABLE');
+    const entries = await this.prismaService.contestEntry.findMany({
+      where: { contestId },
+      select: { userId: true, tickets: true, user: { select: { name: true, username: true } } },
+    });
+    // The UTF-16 order here must match drawWeightedWinners, independent of DB collation.
+    entries.sort((a,b) => a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0);
+    const live = drawn ? null : await countTickets(this.prismaService, contest, entries.map(e => e.userId));
+    const wins = new Map(contest.winners.map(w => [w.userId, w]));
+    let total = 0;
+    const rows = entries.flatMap(e => {
+      const tickets = live?.get(e.userId) ?? e.tickets ?? 1;
+      if (!tickets) return [];
+      const first = total + 1;
+      total += tickets;
+      const winner = drawn ? wins.get(e.userId) : undefined;
+      const serial = (winner?.prizeSnapshot as Prisma.JsonObject | null)?.winningTicket;
+      return [{
+        first, tickets, name: maskPublicName(e.user.name, e.user.username),
+        place: winner?.place ?? null,
+        winningTicket: typeof serial === 'number' ? serial : null,
+      }];
+    });
+    return { drawn, total, rows };
+  }
+
   /** Every ACTIVE contest whose end has passed. The sweep's list. */
   public async listDue(now = new Date(), batch = 20): Promise<readonly string[]> {
     const rows = await this.prismaService.contest.findMany({
-      where: { status: ContestStatus.ACTIVE, endAt: { lte: now } },
+      where: { status: ContestStatus.ACTIVE, manualDraw: false, endAt: { lte: now } },
       orderBy: { endAt: 'asc' },
       take: batch,
       select: { id: true },
@@ -1049,6 +1139,7 @@ export class ContestService {
       readonly prize: PrizeRow;
       readonly place: number;
       readonly score: bigint | null;
+      readonly winningTicket: number | null;
       readonly delivery: ContestPrizeDelivery;
     },
   ): Promise<string | null> {
@@ -1069,6 +1160,7 @@ export class ContestService {
         // later, and the place it was won at is the one that counts.
         prizeSnapshot: {
           id: prize.id,
+          ...(input.winningTicket !== null ? { winningTicket: input.winningTicket } : {}),
           place: input.place,
           kind: prize.kind,
           title: (prize.title ?? {}) as Prisma.InputJsonValue,
@@ -1231,13 +1323,16 @@ export async function countTickets(
   if (userIds.length === 0 || (contest.ticketsPerPurchase <= 0 && contest.ticketsPerReferral <= 0)) {
     return tickets;
   }
-  const window = { gte: contest.startAt, lte: contest.endAt };
+  const window = { gte: contest.startAt, lt: contest.endAt };
   const ids = [...new Set(userIds)];
 
   if (contest.ticketsPerPurchase > 0) {
     const purchases = await db.transaction.groupBy({
       by: ['userId'],
-      where: { userId: { in: ids }, status: TransactionStatus.COMPLETED, amount: { gt: 0 }, createdAt: window },
+      where: {
+        userId: { in: ids }, status: TransactionStatus.COMPLETED, amount: { gt: 0 },
+        OR: [{ fulfilledAt: window }, { fulfilledAt: null, createdAt: window, updatedAt: { lt: contest.endAt } }],
+      },
       _count: { _all: true },
     });
     for (const row of purchases) {
@@ -1490,6 +1585,9 @@ async function repeatForAMonth(
       ticketsPerPurchase: contest.ticketsPerPurchase,
       ticketsPerReferral: contest.ticketsPerReferral,
       maxTicketsPerUser: contest.maxTicketsPerUser,
+      manualDraw: contest.manualDraw,
+      drawStyle: contest.drawStyle,
+      showOdds: contest.showOdds,
       channelChatId: contest.channelChatId,
       channelJoinUrl: contest.channelJoinUrl,
       kind: contest.kind,
@@ -1538,7 +1636,7 @@ function termsData(input: ContestInput): Omit<Prisma.ContestCreateInput, 'prizes
     throw new BadRequestException('CONTEST_TICKET_CONFLICT');
   }
   const spend = input.spendTickets == null ? null : parseSpend(input.spendTickets);
-  if (spend && spend.tiers[spend.tiers.length - 1]!.from + spend.entry > (input.maxTicketsPerUser ?? 10_000)) {
+  if (spend && spend.tiers[spend.tiers.length - 1]!.from + spend.entry > (input.maxTicketsPerUser ?? Infinity)) {
     throw new BadRequestException('INVALID_CONTEST_SPEND_RULES');
   }
   return {
@@ -1553,7 +1651,10 @@ function termsData(input: ContestInput): Omit<Prisma.ContestCreateInput, 'prizes
     remind: input.remind,
     ticketsPerPurchase: ranked ? 0 : input.ticketsPerPurchase,
     ticketsPerReferral: ranked ? 0 : input.ticketsPerReferral,
-    maxTicketsPerUser: ranked ? null : input.maxTicketsPerUser ?? (spend ? 10_000 : null),
+    maxTicketsPerUser: ranked ? null : input.maxTicketsPerUser,
+    manualDraw: !ranked && input.manualDraw === true,
+    drawStyle: !ranked && input.drawStyle === 'DRUM' ? 'DRUM' : 'WHEEL',
+    showOdds: !ranked && input.showOdds === true,
     channelChatId: ranked ? null : (input.channel?.chatId ?? null),
     channelJoinUrl: ranked ? null : (input.channel?.joinUrl ?? null),
     kind: input.kind,
@@ -1607,6 +1708,9 @@ function toSummary(row: ContestRow, currency: string, pendingPrizes: number): Co
     ticketsPerPurchase: row.ticketsPerPurchase,
     ticketsPerReferral: row.ticketsPerReferral,
     maxTicketsPerUser: row.maxTicketsPerUser,
+    manualDraw: row.manualDraw,
+    drawStyle: row.drawStyle,
+    showOdds: row.showOdds,
     channel:
       row.channelChatId === null || row.channelJoinUrl === null
         ? null

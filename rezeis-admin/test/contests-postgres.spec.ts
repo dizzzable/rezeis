@@ -297,6 +297,46 @@ run('contests on PostgreSQL', () => {
     await assert.rejects(() => contests.publish(created.id), /уже прошёл/);
   });
 
+  it('manual drum stays closed after the cutoff, excludes late payments and replays the saved ticket', async () => {
+    const userId = await createCabinetUser('manual');
+    const terms = input({
+      manualDraw: true, drawStyle: 'DRUM', showOdds: true,
+      spendTickets: { mode: 'TOTAL', entry: 0, weights: { NEW: 200 }, tiers: [{ from: 1, priceMinor: 10000 }] },
+    });
+    const { id } = await contests.create(terms, 'admin');
+    createdContests.push(id);
+    const saved = await contests.publish(id);
+    assert.equal(saved.maxTicketsPerUser, null);
+    assert.equal(saved.manualDraw, true);
+    assert.equal(saved.drawStyle, 'DRUM');
+    await enter(id, userId);
+    await assert.rejects(() => contests.stage(id), /CONTEST_STAGE_UNAVAILABLE/);
+    const endAt = new Date(Date.now() - 3_000);
+    await prisma.contest.update({ where: { id }, data: { endAt } });
+    await pay(userId, TransactionStatus.COMPLETED, new Date(endAt.getTime() - 1));
+    await pay(userId, TransactionStatus.COMPLETED, endAt);
+    await pay(userId, TransactionStatus.COMPLETED, new Date(endAt.getTime() + 1));
+    assert.equal((await contests.listDue()).includes(id), false);
+    await assert.rejects(() => contests.update(id, terms), /CONTEST_ALREADY_CLOSED/);
+    const cabinet = new InternalContestsController(prisma, contests);
+    const view = async () => (await cabinet.list(userId)).find(c => c.id === id);
+    const before = await view();
+    assert.equal(before?.closed, 'ENDED');
+    assert.equal(before?.tickets?.mine, 3);
+    assert.equal(before?.poolTickets, 3);
+    assert.equal(before?.manualDraw, true);
+    const preview = await contests.stage(id);
+    assert.equal(preview.total, 3);
+    assert.equal(preview.rows[0]?.winningTicket, null);
+    assert.equal((await contests.draw({contestId:id,random:()=>0.9})).drawn,true);
+    const replay = await contests.stage(id);
+    assert.equal(replay.drawn, true);
+    assert.equal(replay.rows[0]?.winningTicket, 3);
+    assert.equal((await view())?.winningTicket, 3);
+    assert.equal((await contests.draw({contestId:id})).drawn,false);
+    assert.deepEqual(await contests.stage(id), replay);
+  });
+
   it('lets a person in once, and only while it is open', async () => {
     const created = await contests.create(input(), 'admin-test');
     createdContests.push(created.id);
@@ -731,6 +771,7 @@ async function pay(userId: string, status: TransactionStatus, createdAt: Date): 
       userId,
       status,
       createdAt,
+      fulfilledAt: createdAt,
       purchaseType: PurchaseType.NEW,
       gatewayType: PaymentGatewayType.YOOKASSA,
       currency: Currency.RUB,
