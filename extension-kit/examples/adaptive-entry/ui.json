@@ -1,0 +1,38 @@
+{
+  "component": "notice",
+  "slots": [
+    "cabinet.auth"
+  ],
+  "auth": {
+    "layout": "providers-first",
+    "buttons": "adaptive",
+    "order": [
+      "TELEGRAM",
+      "GOOGLE",
+      "YANDEX",
+      "MAILRU"
+    ],
+    "collapse": true,
+    "width": "narrow",
+    "sheet": "glass",
+    "density": "compact",
+    "accountButton": "accent",
+    "registerMessage": {
+      "ru": "Регистрация",
+      "en": "Registration"
+    }
+  },
+  "fields": {
+    "title": {
+      "ru": "Заголовок",
+      "en": "Heading"
+    }
+  },
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Выберите способ входа",
+      "en": "Choose how to sign in"
+    }
+  }
+}

@@ -1,4 +1,6 @@
-# Rezeis Extensions · 1-preview.1
+# Rezeis Extensions · 2.0 + 1-preview.1
+
+[SDK 2.0 RU](SDK-2.md) · [SDK 2.0 EN](SDK-2.en.md)
 
 > Offline authoring preview only. Только автономная проверка. No live installer or service API.
 
@@ -7,6 +9,10 @@
 - [Русский](README.md)
 - [English](README.en.md)
 - [AI workflow / Агент](skills/rezeis-extension-development/SKILL.md)
+
+- [Entry screens / Вход и регистрация](examples/entry-layout/ui.json)
+- [Section blocks / Блоки в разделах](examples/renewal-guide/ui.json)
+- Placement catalogue / Каталог мест показа — `node src/cli.mjs slots`
 
 ## Contracts / Контракты
 
@@ -28,3 +34,5 @@
 - [Personal goal / Личная цель](examples/personal-goal/ui.json)
 - [Profile actions / Кнопки профиля](examples/club-actions/ui.json)
 - [Lifecycle scenarios](test/kit.test.mjs)
+
+Use adaptive-entry for provider collapse, home-layout for built-in control order, club-tab for private saved steps and transaction-links for exact ID filtering. See README.en.md. Для входа используйте adaptive-entry, для сортировки главной home-layout, для опросов club-tab и для фильтра по ID transaction-links. См. README.md.

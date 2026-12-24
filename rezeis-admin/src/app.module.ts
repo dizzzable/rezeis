@@ -85,6 +85,7 @@ import { RbacModule } from './modules/rbac/rbac.module';
 import { LandingConfigModule } from './modules/landing-config/landing-config.module';
 import { RealtimeModule } from './modules/realtime/realtime.module';
 import { ReferralsModule } from './modules/referrals/referrals.module';
+import { NeixConnectModule } from './modules/reiwa-peers/neix-connect.module';
 import { ReiwaPeersModule } from './modules/reiwa-peers/reiwa-peers.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { SubpageConfigModule } from './modules/subpage-config/subpage-config.module';
@@ -220,6 +221,7 @@ import { WebhooksModule } from './modules/webhooks/webhooks.module';
     // Global: what the panel knows about the connected Reiwa cabinet, asked by
     // the add-on gates, the settings poll, the heartbeat and the update checker.
     ReiwaPeersModule,
+    NeixConnectModule.forEnvironment(),
     PlansModule,
     SubscriptionsModule,
     SupportTicketsModule,

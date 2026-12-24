@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "1-preview.1",
+  "type": "hotfix",
+  "id": "org.example.transaction-links",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Поиск транзакции по префиксу",
+    "en": "Transaction prefix lookup"
+  },
+  "permissions": [
+    "fix.transactions.search"
+  ]
+}

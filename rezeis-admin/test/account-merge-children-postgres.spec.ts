@@ -37,6 +37,7 @@ run('an account merge and the child tables it used to lose, on PostgreSQL', () =
 
   after(async () => {
     if (prisma === undefined) return;
+    await prisma.extensionInstallation.deleteMany({ where: { extensionId: prefix } });
     await prisma.providerSubscription.deleteMany({ where: { providerSubscriptionId: { startsWith: prefix } } });
     await prisma.user.deleteMany({ where: { id: { in: created } } });
     await prisma.$disconnect();
@@ -62,6 +63,30 @@ run('an account merge and the child tables it used to lose, on PostgreSQL', () =
     }).compile();
     return moduleRef.get(AccountMergeService);
   }
+
+  it('keeps only the survivor’s own private plugin state and answers', async () => {
+    const source = await customer('private-source', 0);
+    const target = await customer('private-target', 0);
+    const { id: installationId } = await prisma.extensionInstallation.create({
+      data: { extensionId: prefix, publisher: 'fixture', currentVersion: '1.0.0' },
+    });
+    for (const [userId, value] of [[source, 2], [target, 1]] as const) {
+      const key = { userId, installationId, version: '1.0.0' };
+      await prisma.extensionProgress.create({ data: { ...key, answers: [value] } });
+      await prisma.extensionState.create({
+        data: { ...key, principal: 'cabinet:' + userId, values: [value], sequence: 1 },
+      });
+    }
+    await (await merger()).merge({
+      sourceId: source, targetId: target, choices: {}, confirm: true, actorAdminId: 'admin-test',
+    });
+    assert.deepEqual(await prisma.extensionProgress.findMany({
+      where: { installationId }, select: { userId: true, answers: true },
+    }), [{ userId: target, answers: [1] }]);
+    assert.deepEqual(await prisma.extensionState.findMany({
+      where: { installationId }, select: { userId: true, principal: true, values: true },
+    }), [{ userId: target, principal: 'cabinet:' + target, values: [1] }]);
+  });
 
   it('moves the spins, the provider autopay and the observations, and still deletes the source', async () => {
     const target = await customer('target', 2);

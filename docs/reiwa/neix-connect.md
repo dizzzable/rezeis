@@ -1,0 +1,61 @@
+# NEIX Connect · Rezeis и Reiwa
+
+Интеграция выключена по умолчанию. Одна установка обслуживает один проект. Сначала обновите схему и API Rezeis, затем Reiwa. Для отката выключите обмен в панели, после этого выключите флаги приложений. Удалять таблицы при откате не требуется.
+
+## Пилот NEIX Connect v1
+
+Проверено с OpenAPI 1.0.0-rc.1 и SDK 0.9.0 из поставок rc.1 и pilot.2. Rezeis обращается к серверному REST API напрямую. Устанавливать SDK в Reiwa или браузере не нужно. Нужен активный Premium проекта и ключ с правами Connect. Отдельный доступ к общему API NEIX не требуется. Пилот начинается из приложения. Создание заявки из кабинета, доступ ко всем разделам, переписка и регистрация системного push через кабинет в пилот не входят.
+
+Для проверки используйте отдельное окружение, проект с подтверждённым доменом и два тестовых аккаунта. Переключатель действует на весь проект. Встроенного списка участников пилота нет. В [примере Rezeis](neix-connect-rezeis.example) и `neix-connect-reiwa.example` в корне Reiwa указаны вымышленные адреса. Сверьте issuer с конфигурацией конкретной установки NEIX. Не подставляйте URL кабинета или домен подписок вместо адреса API.
+
+| Что зарегистрировать в NEIX | Пример |
+|---|---|
+| Домен кабинета | `portal.example.test` |
+| Сверка и страница после входа | `/connect` |
+| Одноразовый вход | `POST /connect/v1/session` |
+| Подписанные события | `POST /connect/v1/webhook` |
+| Возврат на рабочем столе | `http://127.0.0.1:<порт>/connect/return` |
+
+При обновлении примените миграции штатным способом, включая `20261224200000_neix_session_scope`. Для уже открытых ограниченных сеансов потребуется повторный вход. Настройте синхронизацию часов. На маршрутах Connect отключите кеширование и логирование тел, параметров и заголовка Location. Убедитесь, что POST вебхука приходит без сжатия, в JSON размером до 16 КиБ. При изменении пути NEIX создаёт новый секрет. При ротации ограничьте время приёма предыдущего секрета и уберите его после перехода.
+
+## Перед включением
+
+1. Обновите NEIX Client и проверьте, что на стороне NEIX доступен Connect v1 для нужного проекта. Если администратор NEIX ограничил пилот через NEIX_CONNECT_PILOT_PROJECT, в допуске должен быть именно ваш проект. Этот параметр относится к NEIX Control. В Rezeis задайте постоянное имя проекта NEIX_CONNECT_PROJECT, которое используется для разделения данных. Не меняйте его при ротации ключей.
+2. Сохраните резервную копию базы. Оставив NEIX_CONNECT_ENABLED=false, примените миграции Rezeis и обновите API, worker и кабинет Reiwa. Для перехода с 0.9.7.89 предусмотрено шесть миграций, включая две для расширений. Убедитесь, что обычный вход в браузере работает. Для подтверждения нужна действующая веб-сессия Reiwa.
+3. Настройте проект по инструкции ниже. При старте с включённым флагом Rezeis требует подписанные внутренние запросы. После смены переменных окружения в Docker Compose пересоздайте затронутые контейнеры. Проверьте два успешных цикла сверки до включения напоминаний или продления.
+
+## Подготовка
+
+1. В NEIX зарегистрируйте проверенный HTTPS-домен Reiwa. Страница привязки и целевая страница — `/connect`. Адрес для POST одноразового входа — `/connect/v1/session`. Путь возврата приложения на 127.0.0.1 с динамическим портом — `/connect/return`. В настройках NEIX на этом же домене укажите путь вебхуков `/connect/v1/webhook`. Reiwa передаёт исходные байты POST и заголовки webhook-id, webhook-timestamp и webhook-signature на `/api/neix-connect/webhook` в Rezeis. Ответ 204 возвращается после проверки подписи и записи в панели. Прокси должен сохранять тело и эти заголовки. Исключите тела запросов и параметры привязки из журналов и кешей.
+2. Назначьте ключу проекта права bindings:attempts:read, bindings:read, bindings:write, sso:consume, events:write, receipts:read, receipts:write и changes:read. Настройте общий секрет подписи внутренних запросов REZEIS_INTERNAL_SHARED_SECRET на обоих серверах. До включения режима REZEIS_INTERNAL_SIGNATURE_MODE=require в Rezeis проверьте, что все клиенты внутреннего API подписывают запросы.
+3. В Rezeis задайте NEIX_CONNECT_PROJECT, NEIX_CONNECT_PROJECT_KEY, NEIX_CONNECT_WEBHOOK_SECRET и NEIX_CONNECT_ISSUER. Секрет вебхуков формата whsec_ с ключом в Base64 выдаётся отдельно. NEIX_CONNECT_API_ORIGIN по умолчанию равен issuer. При ротации необязательно задавать NEIX_CONNECT_PREVIOUS_SECRET и NEIX_CONNECT_PREVIOUS_UNTIL вместе с новым секретом, но без них старые подписи сразу перестанут приниматься. Срок указывается в ISO 8601 с часовым поясом.
+4. В Reiwa задайте HTTPS-источник REIWA_DOMAIN и тот же NEIX_CONNECT_ISSUER. Только эти открытые адреса и, если нужны, NEIX_CONNECT_REDIRECTS с точными HTTPS-адресами через запятую передаются в настройки кабинета. Ключ проекта и секрет вебхуков хранятся только в Rezeis. Задайте NEIX_CONNECT_ENABLED=true на обеих сторонах и перезапустите процессы.
+5. В WEB Reiwa → NEIX Connect включите обмен. Для изменения требуется settings:edit. Напоминания и разовое продление включаются независимо. Для поддержки можно указать публичную HTTPS-ссылку без идентификаторов и токенов. После изменения проверьте время последней сверки, размер очереди и отложенные отзывы. При одновременном редактировании устаревшие настройки не сохраняются.
+
+## Приёмка и остановка
+
+1. Сначала разрешите только подключение NEIX. Оставьте платежи и напоминания выключенными. Проверьте два успешных цикла сверки. Исходные значения — интервал 60 секунд, предупреждение за 72 часа, хранение 30 дней.
+2. Привяжите два тестовых аккаунта в отдельных профилях браузера. Каждый должен видеть только свои подписки. Проверьте отказ при несовпадении кода и при попытке открыть уже использованный вход. Подключение устройства не должно открывать полный кабинет.
+3. Только на стенде с тестовым транспортом включите напоминания и разовые продления. Сверьте уведомления для одинаковых сроков. Открытие без прочтения не меняет статус. Проверьте прочтение в обоих направлениях и повтор доставки.
+4. На имитаторе шлюза проверьте расчёт, повторное создание того же счёта, успешный callback и дубликат. Срок меняется один раз, снимается только напоминание оплаченного периода. Отменённый счёт второго аккаунта оставляет его срок и напоминание. Включение продлений само по себе **не переводит платёжные шлюзы в тестовый режим**.
+5. Отключите устройство первого аккаунта. У второго должен сохраниться доступ. При пропуске вебхука дождитесь сверки. При ошибках сверки, пересечении данных или двойной операции остановите пилот. Для штатного завершения отключите тестовые привязки и дождитесь нулевого числа ожидающих отзывов. Затем выключите обмен, флаги приложений и регистрацию в NEIX. При аварийном выключении отдельно проверьте отложенные отзывы после восстановления.
+
+## Поведение
+
+Привязку начинает приложение. Сравните шестизначный код в двух окнах. Выберите только свои подписки и подтвердите совпадение. Код для входа передаётся только в теле POST. Ограниченный сеанс живёт до пяти минут. После изменения версии прав нужен повторный вход из NEIX. При недоступности NEIX можно войти в обычный кабинет отдельно. В кабинете доступны сведения одной подписки и, при соответствующем разрешении, выбор срока и разовый счёт за продление. Списания с баланса, автоплатёж, смена тарифа и доступ к переписке не предоставляются.
+
+«Завершить сеанс» закрывает только текущий сеанс. «Отключить устройство» отзывает текущее поколение привязки со всеми её подписками. Если NEIX недоступен, локальные сеансы закрываются сразу, запрос отзыва повторяется после восстановления связи. Выключение обмена оператором очищает ограниченные сеансы и приостанавливает задачи. Само по себе оно не отзывает существующие привязки в NEIX. Перед длительным отключением проверьте очередь отзывов.
+
+Фоновую сверку выполняет Rezeis с ролью worker или all при наличии права на расписание. Роль api обслуживает HTTP. Для worker и api задайте одинаковые настройки проекта. Блокировка проекта хранится в PostgreSQL. Отдельная очередь событий сопоставлена с обычными уведомлениями кабинета. Первое прочтение сохраняется. Периодическое удаление старых записей сохраняет неподтверждённые операции и последнюю ревизию каждого потока. Срок хранения не распространяется на обычную историю кабинета и постоянные ссылки действующего аккаунта.
+
+# NEIX Connect · English
+
+Verified with OpenAPI 1.0.0-rc.1 and SDK 0.9.0 in rc.1 and pilot.2. Rezeis uses server-side REST directly. No SDK installation is required in Reiwa or the browser. Start from the native app with a Premium project and a server-side Connect key. Use a separate test environment, two test accounts and a simulated gateway. The switch is project-wide. The Rezeis and Reiwa example files use reserved hosts and contain no credentials. Apply the session scope migration (20261224200000_neix_session_scope). Keep clocks synchronized and forward uncompressed JSON up to 16 KiB.
+
+The integration is off by default. Update NEIX Client first and verify project eligibility, including any NEIX Control pilot restriction. Back up the database. With the flags off, apply all six migrations since Rezeis 0.9.7.89, including two for extensions. Update the API and worker before updating Reiwa. Verify browser sign-in. Approval requires a valid Reiwa web session. Keep the Rezeis project identifier stable across key rotations. Recreate affected Docker Compose containers after changing their environment. Configure one project per installation. Register the verified HTTPS Reiwa origin in NEIX with /connect for authorization and landing and /connect/v1/session for code exchange. The desktop callback uses 127.0.0.1 with a dynamic port and /connect/return. Register /connect/v1/webhook on the same verified cabinet domain. Reiwa relays the original POST to /api/neix-connect/webhook on Rezeis, which checks the signature and stores the delivery before acknowledging it. Preserve the raw body and Standard Webhooks headers. Keep request bodies and authorization parameters out of logs and caches.
+
+Use the project permissions listed in step 2. Configure matching REZEIS_INTERNAL_SHARED_SECRET on both servers and verify all internal clients sign requests before setting REZEIS_INTERNAL_SIGNATURE_MODE=require. On Rezeis set NEIX_CONNECT_PROJECT, NEIX_CONNECT_PROJECT_KEY, NEIX_CONNECT_WEBHOOK_SECRET and NEIX_CONNECT_ISSUER. The API origin defaults to the issuer. Configure the same project in the Rezeis API and worker. Scheduled sync runs only in the worker or all role with the scheduler lease. A scope version change requires a fresh login. During rotation, set the previous secret and its ISO expiration together. Reiwa needs its public HTTPS origin and the issuer. Keep the project key and webhook secret on Rezeis. If applicable, configure matching comma-separated HTTPS redirects. Set NEIX_CONNECT_ENABLED=true on both hosts and restart. In WEB Reiwa → NEIX Connect, enable sync with settings:edit. Reminders, external one-time renewal checkout and a public HTTPS support link are optional.
+
+Verify the comparison code before approving subscriptions. A restricted five-minute session covers one subscription. Automatic charges, wallet payments, plan changes and ticket history are unavailable. Ending a session only closes that session. Disconnecting the device revokes its binding generation and all associated subscriptions. Pending revocations retry during synchronization. Check the pending queue before pausing. Disabling sync closes limited sessions but keeps existing bindings. To roll back, disable sync first, then turn off both application flags. Leave the additive migrations in place.
+
+Start with only sync enabled. Confirm two healthy cycles, then check separate subscriptions, single-use login, read receipts both ways and recovery after a missed webhook. Use a simulated gateway only. Enabling renewals does not select sandbox mode. One successful invoice with a repeated callback must extend only its subscription once. A canceled second invoice must leave the other deadline and reminder intact. Disconnect the first device and confirm the second still works. Drain pending revocations before disabling sync and unregistering the test cabinet. After an emergency stop, review pending revocations on recovery.

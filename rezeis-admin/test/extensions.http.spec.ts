@@ -205,3 +205,36 @@ it('runs only the compute ABI with bounded numeric inputs and matching SDK helpe
       rules: [{ prefix: '#', field: 'id', stripTrailingSlash: false }] } },
   })));
 });
+
+it('requires explicit entry grants and separates layouts, generic notices and executable modules', () => {
+  const id = 'org.example.form';
+  const { auth } = inspectPackage(runtimeArchive('entry-layout', id)).ui;
+  assert.ok(auth);
+  for (const change of [{ auth: undefined }, { auth: { ...auth, url: 'custom' } },
+    { auth: { ...auth, order: ['GOOGLE', 'GOOGLE'] } }, { auth: { ...auth, layout: 'form-first' } },
+    { placement: { position: 'before', order: 0 } }]) {
+    assert.throws(() => inspectPackage(runtimeArchive('entry-layout', id, { ui: change })));
+  }
+  assert.throws(() => inspectPackage(noticeArchive(id, '1.0.0', ['cabinet.login'])));
+  assert.throws(() => inspectPackage(noticeArchive(id, '1.0.0', ['admin.users'], ['ui.cabinet.profile'])));
+  assert.throws(() => inspectPackage(runtimeArchive('data-planner', id, {
+    ui: { slots: ['admin.users'] }, manifest: { permissions: ['ui.admin.users', 'run.module.compute'] },
+  })));
+});
+
+it('recognizes SDK 2, keeps auth cosmetic and rejects undeclared commands or host data', () => {
+  const id = 'org.example.studio';
+  for (const name of ['studio-home', 'studio-club', 'studio-entry', 'studio-calculator'] as const) {
+    const { manifest, ui } = inspectPackage(runtimeArchive(name, id));
+    assert.equal(manifest.apiVersion, '2.0');
+    assert.throws(() => inspectPackage(runtimeArchive(name, id, { manifest: { apiVersion: '1-preview.1' } })));
+    assert.throws(() => inspectPackage(runtimeArchive(name, id, { manifest: { permissions: manifest.permissions.slice(1) } })));
+    if (ui.skin) {
+      assert.throws(() => inspectPackage(runtimeArchive(name, id, { ui: { skin: { ...ui.skin, duration: 501 } } })));
+    } else {
+      const cabinet = ui.studio!.cabinet!;
+      const extra = { ...cabinet, theme: { ...cabinet.theme, script: 'unsupported' } };
+      assert.throws(() => inspectPackage(runtimeArchive(name, id, { ui: { studio: { ...ui.studio, cabinet: extra } } })));
+    }
+  }
+});

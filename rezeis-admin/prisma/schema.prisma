@@ -626,6 +626,7 @@ enum SupportDocRequestStatus {
 /// Authenticated admin operator. The first DEV admin is bootstrapped via
 /// `/api/internal/auth/bootstrap-first-admin` when the table is empty.
 model AdminUser {
+  studioStates ExtensionState[]
   id                  String    @id @default(cuid()) @map("id")
   login               String    @map("login")
   loginNormalized     String    @unique @map("login_normalized")
@@ -772,6 +773,7 @@ model AdminAuditLog {
 
 /// Private notice registry. Removing an installation retains its history, never its grants.
 model ExtensionInstallation {
+  studioStates ExtensionState[]
   id              String             @id @default(uuid())
   extensionId     String             @unique @map("extension_id")
   publisher       String
@@ -785,8 +787,41 @@ model ExtensionInstallation {
   updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
   packages        ExtensionPackage[]
   receipts        ExtensionReceipt[]
+  progress        ExtensionProgress[]
 
   @@map("extension_installations")
+}
+
+model ExtensionState {
+  installationId String @map("installation_id")
+  version String
+  principal String
+  adminId String? @map("admin_id")
+  userId String? @map("user_id")
+  sequence Int
+  values Int[]
+  installation ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  admin AdminUser? @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([installationId, version, principal])
+  @@index([userId])
+  @@index([adminId])
+  @@map("extension_states")
+}
+
+model ExtensionProgress {
+  installationId String                @map("installation_id")
+  userId         String                @map("user_id")
+  version        String
+  answers        Int[]
+  updatedAt      DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  installation   ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  user           User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([installationId, version, userId])
+  @@index([userId])
+  @@map("extension_progress")
 }
 
 model ExtensionPackage {
@@ -1592,7 +1627,130 @@ model UserAvatar {
   @@map("user_avatars")
 }
 
+/// Random, project-specific public aliases. Empty subscriptionId denotes the subscriber.
+model NeixConnectAlias {
+  project        String
+  userId         String @map("user_id")
+  subscriptionId String @map("subscription_id")
+  ref            String @unique @default(uuid())
+  user           User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([project, userId, subscriptionId])
+  @@index([userId])
+  @@map("neix_connect_aliases")
+}
+
+/// Commit consent before contacting NEIX. Never store a callback code, raw cookie or device token.
+model NeixConnectConsent {
+  project          String
+  attemptId        String    @map("attempt_id")
+  userId           String    @map("user_id")
+  sessionRef       String    @map("session_ref")
+  subscriptionIds  String[]  @map("subscription_ids")
+  subscriberRef    String    @map("subscriber_ref")
+  subscriptionRefs String[]  @map("subscription_refs")
+  grants           String[]
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  bindingId        String?   @map("binding_id")
+  generation       BigInt?
+  scopeVersion     BigInt?   @map("scope_version")
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+  revokePending    Boolean   @default(false) @map("revoke_pending")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([project, attemptId])
+  @@index([project, userId])
+  @@index([project, revokedAt])
+  @@index([userId])
+  sessions NeixConnectSession[]
+  @@index([project, bindingId, generation])
+  @@map("neix_connect_consents")
+}
+
+model NeixConnectSession {
+  tokenHash       String @id @map("token_hash")
+  project         String
+  attemptId       String @map("attempt_id")
+  subscriptionRef String @map("subscription_ref")
+  action          String
+  scopeVersion    BigInt   @default(0) @map("scope_version")
+  expiresAt       DateTime @map("expires_at") @db.Timestamptz(3)
+  consent         NeixConnectConsent @relation(fields: [project, attemptId], references: [project, attemptId], onDelete: Cascade)
+
+  @@index([project, attemptId])
+  @@index([expiresAt])
+  @@map("neix_connect_sessions")
+}
+
+/// Immutable event identity and payload survive transport failures. Delivery and read acknowledgements are independent.
+model NeixConnectEvent {
+  project         String
+  eventId         String @default(uuid()) @map("event_id")
+  userId          String @map("user_id")
+  subscriberRef   String @map("subscriber_ref")
+  subscriptionRef String @map("subscription_ref")
+  periodRef       String @map("period_ref")
+  revision        Int
+  operation       String
+  occurredAt      DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  expiresAt       DateTime @map("expires_at") @db.Timestamptz(3)
+  publishedAt     DateTime? @map("published_at") @db.Timestamptz(3)
+  readSyncedAt    DateTime? @map("read_synced_at") @db.Timestamptz(3)
+  notificationId  String? @map("notification_id")
+  notification    UserNotificationEvent? @relation(fields: [notificationId], references: [id], onDelete: SetNull)
+  user            User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([project, eventId])
+  @@unique([project, subscriptionRef, revision])
+  @@unique([project, subscriptionRef, periodRef, operation])
+  @@index([project, publishedAt])
+  @@index([notificationId])
+  @@index([userId])
+  @@map("neix_connect_events")
+}
+
+model NeixConnectDelivery {
+  project    String
+  deliveryId String @map("delivery_id")
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
+  @@id([project, deliveryId])
+  @@map("neix_connect_deliveries")
+}
+
+/// Per-installation controls. Project keys and webhook secrets never live in this table.
+model NeixConnectSettings {
+  project         String @id
+  enabled         Boolean @default(false)
+  reminders       Boolean @default(false)
+  renewals        Boolean @default(false)
+  supportUrl      String? @map("support_url")
+  leadHours       Int @default(72) @map("lead_hours")
+  intervalSeconds Int @default(60) @map("interval_seconds")
+  retentionDays   Int @default(30) @map("retention_days")
+  revision        Int @default(1)
+  owner           String?
+  leaseUntil      DateTime? @map("lease_until") @db.Timestamptz(3)
+  nextRunAt       DateTime @default(now()) @map("next_run_at") @db.Timestamptz(3)
+  lastRunAt       DateTime? @map("last_run_at") @db.Timestamptz(3)
+  lastCleanupAt   DateTime? @map("last_cleanup_at") @db.Timestamptz(3)
+  lastFailed      Boolean @default(false) @map("last_failed")
+  userCursor      String? @map("user_cursor")
+  attemptCursor   String? @map("attempt_cursor")
+  @@map("neix_connect_settings")
+}
+
+model NeixConnectCursor {
+  project String @id
+  cursor  String
+  @@map("neix_connect_cursors")
+}
+
 model User {
+  studioStates ExtensionState[]
+  extensionProgress ExtensionProgress[]
+  neixConnectAliases             NeixConnectAlias[]
+  neixConnectEvents              NeixConnectEvent[]
+  neixConnectConsents            NeixConnectConsent[]
   avatar                         UserAvatar?
   id                             String    @id @default(cuid()) @map("id")
   telegramId                     BigInt?   @unique @map("telegram_id") @db.BigInt
@@ -3127,6 +3285,7 @@ model BroadcastMessage {
 // =============================================================================
 
 model UserNotificationEvent {
+  neixConnectEvents NeixConnectEvent[]
   id        String    @id @default(cuid()) @map("id")
   userId    String    @map("user_id")
   type      String    @map("type")

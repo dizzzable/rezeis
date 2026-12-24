@@ -5,12 +5,183 @@
   "additionalProperties": false,
   "required": ["component", "slots", "defaults"],
   "properties": {
+    "skin": { "$ref": "skin.schema.json" },
+    "studio": { "$ref": "studio.schema.json" },
     "component": {"enum": ["notice", "flow", "compute", "hotfix"]},
+    "home": {
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "properties": {
+        "admin": { "type": "array", "uniqueItems": true, "minItems": 6, "maxItems": 6,
+          "items": {"enum": ["metrics", "actions", "charts", "health", "attention", "timeline"]} },
+        "cabinet": {
+          "type": "object", "additionalProperties": false, "required": ["order", "columns"],
+          "properties": {
+            "order": {"type": "array", "uniqueItems": true, "minItems": 4, "maxItems": 4,
+              "items": {"enum": ["connect", "upgrade", "renew", "topUp"]}},
+            "columns": {"enum": [2, 4]}
+          }
+        }
+      }
+    },
+    "tab": {
+      "type": "object", "additionalProperties": false, "required": ["icon", "order"],
+      "properties": {
+        "icon": {"enum": ["star", "book", "gift", "game", "help", "chart"]},
+        "order": {"type": "integer", "minimum": 0, "maximum": 99},
+        "destination": {"enum": ["plans", "quests", "exchange"]},
+        "questions": {
+          "type": "array", "minItems": 1, "maxItems": 12,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["label", "choices"],
+            "properties": {
+              "label": {"$ref": "#/definitions/goalMessage"},
+              "choices": {"type": "array", "minItems": 2, "maxItems": 4, "items": {"$ref": "#/definitions/label"}},
+              "correct": {"type": "integer", "minimum": 0, "maximum": 3}
+            }
+          }
+        }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "layout",
+        "buttons",
+        "order",
+        "collapse"
+      ],
+      "properties": {
+        "layout": {
+          "enum": [
+            "providers-first",
+            "form-first"
+          ]
+        },
+        "accountButton": {"enum": ["standard", "accent"]},
+        "registerMessage": {"$ref": "#/definitions/registerMessage"},
+        "buttons": {
+          "enum": [
+            "rows",
+            "icons",
+            "adaptive"
+          ]
+        },
+        "order": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "TELEGRAM",
+              "GOOGLE",
+              "YANDEX",
+              "MAILRU"
+            ]
+          }
+        },
+        "collapse": {
+          "type": "boolean"
+        },
+        "sheet": {
+          "enum": [
+            "glass",
+            "none"
+          ]
+        },
+        "width": {
+          "enum": [
+            "narrow",
+            "medium",
+            "wide"
+          ]
+        },
+        "density": {
+          "enum": [
+            "compact",
+            "regular"
+          ]
+        }
+      }
+    },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "position",
+        "order"
+      ],
+      "properties": {
+        "position": {
+          "enum": [
+            "before",
+            "after"
+          ]
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 99
+        }
+      }
+    },
     "slots": {
       "type": "array",
-      "maxItems": 2,
+      "maxItems": 5,
       "uniqueItems": true,
-      "items": {"enum": ["admin.dashboard", "cabinet.profile"]}
+      "items": {
+        "enum": [
+          "admin.dashboard",
+          "cabinet.profile",
+          "admin.users",
+          "admin.plans",
+          "admin.add-ons",
+          "admin.subscriptions",
+          "admin.payments",
+          "admin.promocodes",
+          "admin.referrals",
+          "admin.partners",
+          "admin.broadcast",
+          "admin.remnawave",
+          "admin.settings",
+          "admin.web-reiwa",
+          "admin.bot-map",
+          "admin.analytics",
+          "admin.notifications",
+          "admin.advertising",
+          "admin.quests",
+          "admin.wheel",
+          "admin.contests",
+          "admin.automations",
+          "admin.support-tickets",
+          "admin.faq",
+          "cabinet.dashboard",
+          "cabinet.subscription",
+          "cabinet.subscription.devices",
+          "cabinet.subscription.connect",
+          "cabinet.partner",
+          "cabinet.plans",
+          "cabinet.purchase",
+          "cabinet.renew",
+          "cabinet.upgrade",
+          "cabinet.addons",
+          "cabinet.activity",
+          "cabinet.promo",
+          "cabinet.referrals",
+          "cabinet.referrals.exchange",
+          "cabinet.wheel",
+          "cabinet.events",
+          "cabinet.settings.transactions",
+          "cabinet.settings.faq",
+          "cabinet.settings.notifications",
+          "cabinet.support",
+          "cabinet.auth",
+          "admin.tabs",
+          "cabinet.tabs",
+          "cabinet.login",
+          "cabinet.register"
+        ]
+      }
     },
     "defaults": {"$ref": "#/definitions/settings"},
     "fields": {
@@ -72,7 +243,7 @@
       "additionalProperties": false,
       "required": ["target", "panelVersion", "rules"],
       "properties": {
-        "target": {"enum": ["users.search", "partners.search", "withdrawals.search"]},
+        "target": {"enum": ["users.search", "partners.search", "withdrawals.search", "transactions.search"]},
         "panelVersion": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,5})([.](0|[1-9][0-9]{0,5})){3}$"},
         "rules": {
           "type": "array", "minItems": 1, "maxItems": 8,
@@ -237,6 +408,13 @@
         "passPercent": {"type": "integer", "minimum": 1, "maximum": 100},
         "tone": {"enum": ["info", "success", "warning"]},
         "message": {"$ref": "#/definitions/body"}
+      }
+    },
+    "registerMessage": {
+      "type": "object", "additionalProperties": false, "required": ["ru", "en"],
+      "properties": {
+        "ru": {"allOf": [{"$ref": "#/definitions/text"}], "type":"string", "maxLength":120},
+        "en": {"allOf": [{"$ref": "#/definitions/text"}], "type":"string", "maxLength":120}
       }
     },
     "goalMessage": {

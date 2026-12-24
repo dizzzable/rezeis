@@ -127,7 +127,7 @@ test('validation errors carry a bilingual diagnostic and the failing field, not 
 
 test('unknown fields, capabilities, contradictory grants and invalid identifiers fail closed', () => {
   assert.throws(() => generate(m => { m.action = 'unsupported'; }), issue('SCHEMA_ADDITIONALPROPERTIES'));
-  assert.throws(() => generate(m => { m.apiVersion = '2'; }), issue('SCHEMA_CONST'));
+  assert.throws(() => generate(m => { m.apiVersion = '2'; }), issue('SCHEMA_ENUM'));
   assert.throws(() => generate(m => { m.id = 'Service Status'; }), issue('SCHEMA_PATTERN'));
   assert.throws(() => generate(m => m.permissions.pop()), issue('GRANTS'));
   assert.throws(() => generate((m,u) => u.slots.pop()), issue('GRANTS'));
@@ -412,4 +412,98 @@ test('dashboard-only program and independent username search targets', () => {
     assert.deepEqual(command('simulate', 'examples/' + name, 'https://t.me/Example/').simulation,
       { field: 'username', value: 'Example' });
   }
+});
+
+test('guest layouts are exclusive, validated and scoped to their exact destination', () => {
+  const catalog = command('slots').placements;
+  assert.equal(new Set(catalog.map(place => place.slot)).size, 49);
+  assert.deepEqual(catalog.find(place => place.slot === 'cabinet.auth').supports, ['auth']);
+  const { policy, demo, change, ui } = runtimeExample('entry-layout');
+  assert.throws(() => change((m, u) => { u.auth.url = 'unsupported'; }));
+  assert.throws(() => change((m, u) => { u.auth.order = ['GOOGLE', 'GOOGLE']; }));
+  assert.throws(() => change((m, u) => { u.auth.layout = 'form-first'; }));
+  assert.throws(() => change((m, u) => { u.slots.push('admin.dashboard'); m.permissions.push('ui.admin.dashboard'); }));
+  assert.throws(() => demo.enable({ ...policy, supported: ['cabinet.profile'] }));
+  demo.configure({ ...operator, auth: { ...ui.auth, buttons: 'icons' } });
+  demo.enable(policy);
+  assert.equal(demo.cards('ru', policy)[0].auth.buttons, 'icons');
+  const sections = runtimeExample('renewal-guide');
+  sections.demo.enable(sections.policy);
+  assert.equal(sections.demo.cards('en', sections.policy).length, 3);
+  assert.equal(sections.demo.cards('en', sections.policy)[0].placement.order, 20);
+});
+
+test('adaptive entry and private tab permissions stay separate', () => {
+  const { demo, change, policy } = runtimeExample('club-tab');
+  assert.throws(() => change(m => { m.permissions = m.permissions.filter(p => p !== 'store.self.answers'); }));
+  assert.throws(() => change((_, ui) => { ui.tab.questions[0].correct = 3; }));
+  assert.throws(() => change((_, ui) => { ui.tab.questions[0].input = 'password'; }));
+  assert.throws(() => change((_, ui) => { ui.slots = ['cabinet.login']; }));
+  assert.throws(() => change((_, ui) => { ui.tab.destination = 'payment'; }));
+  demo.enable(policy);
+  assert.equal(demo.cards('ru', policy)[0].tab.questions.length, 2);
+  assert.deepEqual(demo.simulate([1, 0], policy), { done: true, scored: 1, score: 1 });
+  assert.equal(demo.simulate([1, 2], policy), null);
+  demo.disable();
+  demo.configure({ ...operator, tabStyle: { icon: 'gift', order: 50 }, audience: { language: 'RU', subscription: 'active', users: [] } });
+  demo.enable(policy);
+  assert.equal(demo.cards('ru', policy)[0].tab.icon, 'gift');
+  assert.equal(runtimeExample('adaptive-entry').ui.auth.buttons, 'adaptive');
+});
+
+test('native controls stay complete, unique and scoped to the home screens', () => {
+  const { change } = runtimeExample('home-layout');
+  assert.throws(() => change((_, ui) => { ui.home.cabinet.order[1] = 'connect'; }));
+  assert.throws(() => change((_, ui) => { ui.home.admin.pop(); }));
+  assert.throws(() => change((_, ui) => { ui.home.cabinet.columns = 0; }));
+  assert.throws(() => change(m => { m.permissions.pop(); }));
+  assert.throws(() => change((_,ui) => { ui.slots[0] = 'admin.settings'; }));
+  const tx = runtimeExample('transaction-links');
+  assert.throws(() => tx.change((_,ui) => { ui.hotfix.rules[0].field = 'username'; }));
+});
+
+test('SDK 2 validates surface, grants, state references and version separately from v1', () => {
+  const { dir, policy, demo, change } = runtimeExample('studio-club');
+  assert.throws(() => change(m => { m.apiVersion = '1-preview.1'; }), issue('BINDING'));
+  assert.throws(() => change(m => { m.permissions.pop(); }), issue('GRANTS'));
+  assert.throws(() => change((m,u) => { u.studio.admin.pages[0].items[0].source = 'points'; }), issue('BINDING'));
+  assert.throws(() => change((m,u) => { u.studio.cabinet.pages[0].items[3].run[0].target = 12; }), issue('BINDING'));
+  assert.throws(() => change((m,u) => { u.studio.admin.theme.accent = 'not a color'; }));
+  assert.throws(() => change((m,u) => { u.studio.cabinet.replaceActions = true; }), issue('BINDING'));
+  assert.throws(() => change((m,u) => { u.studio.cabinet.pages[0].items[5].page = 6; }), issue('BINDING'));
+  assert.throws(() => change((m,u) => { u.studio.admin.pages[0].items[3].to = 'devices'; }), issue('BINDING'));
+  assert.throws(() => demo.enable({ ...policy, grants: policy.grants.slice(1) }), issue('DENIED'));
+  demo.enable(policy);
+  const event = { sequence: 0, page: 0, item: 1 };
+  const input = { side: 'admin', events: [event] };
+  assert.deepEqual(demo.simulate(input, policy), { sequence: 1, values: [1] });
+  assert.equal(demo.simulate({ ...input, events: [event,event] }, policy), null);
+  assert.equal(demo.simulate({ ...input, events: [{...event, item: 2}] }, policy), null);
+  assert.deepEqual(command('simulate', dir, JSON.stringify(input)).simulation, { sequence: 1, values: [1] });
+  demo.disable();
+  assert.equal(demo.simulate(input, policy), null);
+});
+
+test('SDK 2 calculator bounds input, runs a conditional formula and renders both surfaces', () => {
+  const { demo, policy } = runtimeExample('studio-calculator');
+  demo.enable(policy);
+  const inputs = [
+    { page: 0, sequence: 0, item: 0, value: 4 },
+    { page: 0, sequence: 1, item: 1, value: 1 },
+    { page: 0, sequence: 2, item: 2 },
+  ];
+  for (const side of ['admin','cabinet']) {
+    assert.equal(demo.simulate({ side, events: [{ ...inputs[0], value: 100 }] }, policy), null);
+    assert.deepEqual(demo.simulate({ side, events: inputs }, policy), { sequence: 3, values: [4,1,600] });
+  }
+  assert.equal(runtimeExample('studio-home').ui.studio.admin.replaceActions, true);
+});
+
+test('SDK 2 entry supports only cosmetic settings on native auth', () => {
+  const { change, ui } = runtimeExample('studio-entry');
+  assert.equal(ui.skin.duration, 260);
+  assert.throws(() => change((m,u) => { u.skin.easing = 'unsupported'; }));
+  assert.throws(() => change((m,u) => { u.skin.gradient = 'red'; }));
+  assert.throws(() => change((m,u) => { u.skin.duration = 501; }));
+  assert.throws(() => change(m => { m.apiVersion = '1-preview.1'; }), issue('BINDING'));
 });

@@ -1,3 +1,4 @@
+import { studioEvent, studioFacts, applyEvent } from './studio.ts';
 import { calculate } from './compute.mjs';
 import { checkSettings, ContractError, inspect, slots } from './contract.mjs';
 
@@ -68,6 +69,17 @@ function effective(pkg, settings = pkg.settings ?? pkg.ui.defaults) {
       'Проверьте поля и выбранный сценарий', 'Check the fields and selected route');
   }
   const ui = structuredClone(pkg.ui);
+  if ((settings.auth && (!ui.auth || (settings.auth.collapse && settings.auth.layout !== 'providers-first'))) ||
+      (settings.home && (!ui.home || !!settings.home.admin !== !!ui.home.admin || !!settings.home.cabinet !== !!ui.home.cabinet)) ||
+      (settings.tabStyle && !ui.tab) ||
+      (settings.audience && (!ui.slots.includes('cabinet.tabs') || (settings.audience.plan && settings.audience.subscription === 'inactive'))) ||
+      (settings.placement && !ui.placement)) {
+    throw new ContractError('SETTINGS', 'settings', 'Проверьте настройки экрана', 'Check layout settings');
+  }
+  if (settings.home) ui.home = settings.home;
+  if (settings.tabStyle) Object.assign(ui.tab, settings.tabStyle);
+  if (settings.auth) ui.auth = settings.auth;
+  if (settings.placement) ui.placement = settings.placement;
   if (option) ui.flow = option.flow;
   if (values?.pageTitle) ui.page.title = values.pageTitle;
   if (values?.pageMessage) ui.page.message = values.pageMessage;
@@ -110,7 +122,7 @@ export class Preview {
 
   configure(settings) {
     effective(this.#current, settings);
-    if (this.#current.ui.hotfix || (this.#enabled && this.#current.ui.compute)) {
+    if (this.#current.ui.hotfix || (this.#enabled && (this.#current.ui.studio || this.#current.ui.compute || this.#current.ui.tab || this.#current.ui.home))) {
       throw new ContractError('SETTINGS', 'settings', 'Проверьте настройки пакета', 'Check settings for this package');
     }
     this.#current.settings = structuredClone(settings);
@@ -120,7 +132,7 @@ export class Preview {
     const candidate = inspect(bytes);
     const installed = this.#current;
     if (candidate.sha256 === installed.sha256) return;
-    if (this.#enabled && (installed.ui.hotfix || installed.ui.compute)) {
+    if (this.#enabled && (installed.ui.skin || candidate.ui.skin || installed.ui.studio || candidate.ui.studio || installed.ui.hotfix || installed.ui.compute || installed.ui.tab || installed.ui.home || candidate.ui.tab || candidate.ui.home)) {
       throw new ContractError('DISABLE', 'revision', 'Сначала отключите расширение', 'Disable the extension first');
     }
     if (!!candidate.ui.compute !== !!installed.ui.compute || candidate.ui.hotfix?.target !== installed.ui.hotfix?.target ||
@@ -145,7 +157,7 @@ export class Preview {
 
   rollback(policy) {
     if (!this.#previous) throw new ContractError('NO_HISTORY', 'revision', 'Нет прошлой версии', 'No previous revision');
-    if (this.#enabled && (this.#current.ui.hotfix || this.#current.ui.compute)) {
+    if (this.#enabled && (this.#current.ui.hotfix || this.#current.ui.studio || this.#current.ui.skin || this.#current.ui.compute)) {
       throw new ContractError('DISABLE', 'revision', 'Сначала отключите расширение', 'Disable the extension first');
     }
     this.#check(this.#previous, policy);
@@ -173,6 +185,29 @@ export class Preview {
         if (/^[A-Za-z0-9_-]{1,128}$/.test(value)) return { field: rule.field, value };
       }
       return null;
+    }
+    if (ui.studio) {
+      if (!['admin','cabinet'].includes(input?.side) || !Array.isArray(input.events) || input.events.length > 100) return null;
+      const app = ui.studio[input.side];
+      const facts = studioFacts.safeParse(input.facts ?? {});
+      if (!app || !facts.success) return null;
+      let state = { sequence: 0, values: app.initial };
+      for (const raw of input.events) {
+        const event = studioEvent.safeParse(raw);
+        if (!event.success) return null;
+        state = applyEvent(app, state, event.data, facts.data);
+        if (!state) return null;
+      }
+      return state;
+    }
+    if (ui.tab?.questions && Array.isArray(input)) {
+      const questions = ui.tab.questions;
+      if (input.length > questions.length || input.some((answer, i) =>
+        !Number.isInteger(answer) || !questions[i].choices[answer])) return null;
+      const next = questions[input.length];
+      if (next) return { done: false, label: next.label, choices: next.choices };
+      return { done: true, scored: questions.filter(q => q.correct !== undefined).length,
+        score: questions.filter((q, i) => q.correct === input[i]).length };
     }
     if (ui.flow && Array.isArray(input)) {
       let index = 0;
@@ -205,6 +240,12 @@ export class Preview {
     };
     const goal = ui.pointsGoal;
     return ui.slots.map(slot => ({
+      ...(ui.home && { home: slot === 'admin.dashboard' ? { admin: ui.home.admin } : { cabinet: ui.home.cabinet } }),
+      ...(ui.studio && { app: ui.studio[slot.split('.')[0]] }),
+      ...(ui.tab && { tab: { icon: ui.tab.icon, order: ui.tab.order, destination: ui.tab.destination,
+        questions: ui.tab.questions?.map(q => ({ label: q.label[locale], choices: q.choices.map(c => c[locale]) })) } }),
+      ...(ui.auth && { auth: ui.auth, skin: ui.skin }),
+      ...(ui.placement && { placement: ui.placement }),
       ...(ui.compute && { compute: {
         action: ui.compute.action[locale],
         inputs: ui.compute.inputs.map(f => ({ ...f, label: f.label[locale] })),

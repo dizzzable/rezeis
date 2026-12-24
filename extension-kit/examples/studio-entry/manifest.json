@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "2.0",
+  "type": "declarative",
+  "id": "org.example.studio-entry",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Вход",
+    "en": "Sign in"
+  },
+  "permissions": [
+    "ui.cabinet.auth"
+  ]
+}

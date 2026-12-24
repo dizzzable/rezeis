@@ -1,0 +1,22 @@
+{
+  "component": "hotfix",
+  "slots": [],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Фильтр по точному ID транзакции из записи tx:Example.",
+      "en": "Filter by exact transaction ID from tx:Example."
+    }
+  },
+  "hotfix": {
+    "target": "transactions.search",
+    "panelVersion": "0.9.7.89",
+    "rules": [
+      {
+        "prefix": "tx:",
+        "field": "id",
+        "stripTrailingSlash": false
+      }
+    ]
+  }
+}

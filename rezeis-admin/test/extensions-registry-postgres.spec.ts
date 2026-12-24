@@ -571,4 +571,213 @@ run('extensions registry on PostgreSQL', () => {
     assert.equal(restored.enabled, false);
     assert.equal(restored.currentVersion, '1.0.0');
   });
+  it('scopes guest layouts, coordinates overlapping activations and revokes across sections', async () => {
+    const headers = {
+      'x-reiwa-client': 'surface=api; version=0.9.7.72; instance=reiwa',
+      'x-reiwa-capabilities': 'web.extension-placements',
+    };
+    status.state = 'live';
+    const install = async (slot: string) => {
+      const bytes = slot === 'sections' ? runtimeArchive('renewal-guide', prefix + '-sections')
+        : runtimeArchive('entry-layout', prefix + '-' + slot.split('.')[1], {
+          manifest: { permissions: ['ui.' + slot] }, ui: { slots: [slot] },
+        });
+      const { id } = await registry.confirm(owner, bytes, await confirmation(bytes));
+      const { sha256, manifest } = (await registry.detail(id)).current;
+      return {
+        id,
+        activate: (generation = 1) => registry.command(owner, id, { action: 'activate', generation,
+          grants: manifest.permissions, sha256, requestId: randomUUID() }),
+        disable: (generation = 2) => registry.command(owner, id, { action: 'disable', generation, requestId: randomUUID() }),
+      };
+    };
+    const general = await install('cabinet.auth');
+    const login = await install('cabinet.login');
+    const register = await install('cabinet.register');
+    const sections = await install('sections');
+    await general.activate();
+    await assert.rejects(login.activate(), ConflictException);
+    assert.deepEqual(await registry.placement('cabinet.login', { ...headers, 'x-reiwa-capabilities': '' }), []);
+    assert.deepEqual(await registry.placement('cabinet.login'), []);
+    assert.equal((await registry.placement('cabinet.login', headers))[0]?.auth?.buttons, 'rows');
+    assert.equal((await registry.placement('cabinet.register', headers))[0]?.id, general.id);
+    await general.disable();
+    await registry.command(owner, login.id, { action: 'configure', generation: 1, requestId: randomUUID(),
+      settings: { ...settings, auth: { layout: 'form-first', collapse: false, buttons: 'icons', order: [] } } });
+    await Promise.all([login.activate(2), register.activate(), sections.activate()]);
+    await assert.rejects(general.activate(3), ConflictException);
+    assert.equal((await registry.placement('cabinet.login', headers))[0]?.auth?.buttons, 'icons');
+    assert.equal((await registry.placement('cabinet.register', headers))[0]?.id, register.id);
+    assert.deepEqual(await registry.placement('admin.subscriptions', headers), []);
+    assert.equal((await registry.placement('admin.subscriptions'))[0]?.id, sections.id);
+    assert.equal((await registry.placement('cabinet.renew', headers))[0]?.placement?.order, 20);
+    await Promise.all([login.disable(3), register.disable(), sections.disable()]);
+    assert.deepEqual(await registry.placement('cabinet.renew', headers), []);
+    assert.deepEqual(await registry.placement('cabinet.register', headers), []);
+  });
+  it('requires explicit non-overlapping layout permissions and projects only the relevant controls', async () => {
+    status.state = 'live';
+    const headers = {
+      'x-reiwa-client': 'surface=api; version=0.9.7.72; instance=reiwa',
+      'x-reiwa-capabilities': 'web.extension-placements',
+    };
+    const prepare = async (suffix: string) => {
+      const bytes = runtimeArchive('home-layout', prefix + suffix);
+      const { id } = await registry.confirm(owner, bytes, await confirmation(bytes));
+      const { current } = await registry.detail(id);
+      const activate = () => registry.command(owner, id, {
+        generation: 1, action: 'activate', requestId: randomUUID(), grants: current.manifest.permissions, sha256: current.sha256,
+      });
+      return { id, activate };
+    };
+    const a = await prepare('-home-a');
+    const b = await prepare('-home-b');
+    await a.activate();
+    await assert.rejects(b.activate(), ConflictException);
+    const card = (await registry.placement('cabinet.dashboard', headers)).find(item => item.id === a.id);
+    assert.deepEqual(card?.home, { cabinet: { columns: 2, order: ['connect','renew','upgrade','topUp'] } });
+    assert.ok((await registry.dashboard()).find(item => item.id === a.id)?.home?.admin);
+    await registry.command(owner, a.id, { generation: 2, action: 'disable', requestId: randomUUID() });
+    assert.ok(!(await registry.dashboard()).some(item => item.id === a.id));
+    status.state = 'quiet';
+  });
+
+  it('normalizes exact transaction references only for the installed panel version', async () => {
+    const bytes = runtimeArchive('transaction-links', prefix + '-tx', { ui: {
+      hotfix: { target: 'transactions.search', panelVersion: PANEL_VERSION, rules: [
+        { prefix: 'tx:', field: 'id', stripTrailingSlash: false },
+      ] },
+    } });
+    const { id } = await registry.confirm(owner, bytes, await confirmation(bytes));
+    const { current } = await registry.detail(id);
+    await registry.command(owner, id, { generation: 1, action: 'activate', requestId: randomUUID(),
+      grants: current.manifest.permissions, sha256: current.sha256 });
+    assert.equal(await registry.transactionSearch('tx:Example'), 'Example');
+    assert.equal(await registry.transactionSearch('tx:Example/'), undefined);
+    assert.equal(await registry.transactionSearch('Example'), undefined);
+    await registry.command(owner, id, { generation: 2, action: 'disable', requestId: randomUUID() });
+    assert.equal(await registry.transactionSearch('tx:Example'), undefined);
+  });
+
+  it('isolates tab audiences, serializes answers and revokes even a stale open page', async () => {
+    status.state = 'live';
+    const headers = {
+      'x-reiwa-client': 'surface=api; version=0.9.7.72; instance=reiwa',
+      'x-reiwa-capabilities': 'web.extension-placements,web.extension-tabs',
+    };
+    const a = await db.user.create({ data: { language: 'RU' } });
+    const b = await db.user.create({ data: { language: 'EN' } });
+    const bytes = runtimeArchive('club-tab', prefix + '-club');
+    const { id } = await registry.confirm(owner, bytes, await confirmation(bytes));
+    const { current } = await registry.detail(id);
+    const command = (generation: number, action: string, more = {}) => registry.command(owner, id, {
+      requestId: randomUUID(), generation, action, ...more,
+    });
+    const activate = (generation: number) => command(generation, 'activate', {
+      grants: current.manifest.permissions, sha256: current.sha256,
+    });
+    const tabs = (userId: string, answer?: object) => registry.tabs(headers, { identity: { userId }, answer });
+    try {
+      await command(1, 'configure', { settings: { ...settings, audience: { language: 'RU', subscription: 'inactive', users: [a.id] } } });
+      await activate(2);
+      assert.equal((await tabs(b.id))?.cards.length, 0);
+      assert.deepEqual(await registry.placement('cabinet.tabs', headers), []);
+      assert.ok((await registry.placement('admin.tabs')).some(card => card.id === id));
+      const first = (await tabs(a.id))!.cards[0];
+      assert.equal(first.step, 0);
+      assert.ok(first.prompt);
+      assert.equal(JSON.stringify(first).includes('correct'), false);
+      assert.equal(JSON.stringify(first).includes(a.id), false);
+      const answer = { id, revision: first.revision, accountId: a.id, step: 0, choice: 1 };
+      assert.equal(await tabs(b.id, answer), null);
+      assert.equal(await tabs(a.id, { ...answer, step: 1 }), null);
+      assert.equal(await tabs(a.id, { ...answer, choice: 3 }), null);
+      const results = await Promise.all([tabs(a.id, answer), tabs(a.id, { ...answer, choice: 0 })]);
+      assert.equal(results.filter(Boolean).length, 1);
+      const winner = results[0] ? answer : { ...answer, choice: 0 };
+      assert.equal((await tabs(a.id, winner))?.cards[0].step, 1);
+      const last = { ...answer, step: 1, choice: 0 };
+      const both = await Promise.all([tabs(a.id, last), tabs(a.id, last)]);
+      assert.equal(both[0]?.cards[0].score, 1);
+      assert.deepEqual(both[0], both[1]);
+      assert.deepEqual((await registry.tabReport(id)).totals[1], [1, 0]);
+      await command(3, 'disable');
+      assert.equal(await tabs(a.id, last), null);
+      await command(4, 'configure', { settings });
+      await activate(5);
+      assert.equal(await tabs(a.id, last), null);
+      assert.equal((await tabs(a.id))?.cards[0].step, 2);
+      assert.equal((await tabs(b.id))?.cards[0].step, 0);
+      await command(6, 'disable');
+    } finally {
+      await db.user.deleteMany({ where: { id: { in: [a.id, b.id] } } });
+      status.state = 'quiet';
+    }
+  });
+  it('runs SDK 2 with scoped state, revision checks, host facts and atomic commands', async () => {
+    status.state = 'live';
+    status.view = CabinetView.all();
+    const headers = {
+      'x-reiwa-client': 'surface=api; version=0.9.7.72; instance=reiwa',
+      'x-reiwa-capabilities': 'web.extension-placements,web.extension-tabs,web.extension-studio-v2',
+    };
+    const user = await db.user.create({ data: { language: 'RU', points: 15 } });
+    const second = await db.user.create({ data: { language: 'EN' } });
+    const bytes = runtimeArchive('studio-club', prefix + '-studio');
+    const { id } = await registry.confirm(owner, bytes, await confirmation(bytes));
+    const { current } = await registry.detail(id);
+    const command = (generation: number, action: string, more = {}) => registry.command(owner, id, {
+      requestId: randomUUID(), generation, action, ...more,
+    });
+    const activate = (generation: number) => command(generation, 'activate', {
+      grants: current.manifest.permissions, sha256: current.sha256,
+    });
+    const tabs = (userId: string, answer?: object) => registry.tabs(headers, { identity: { userId }, answer });
+    try {
+      status.view = CabinetView.of(['web.extension-tabs', 'web.extension-placements'], 'old');
+      await assert.rejects(activate(1));
+      status.view = CabinetView.all();
+      await assert.rejects(command(1, 'activate', { grants: current.manifest.permissions.slice(1), sha256: current.sha256 }));
+      await activate(1);
+      const old = await registry.tabs({ ...headers, 'x-reiwa-capabilities': 'web.extension-placements,web.extension-tabs' }, { identity: { userId: user.id } });
+      assert.equal(old?.cards.length, 0);
+      const first = (await tabs(user.id))!.cards[0];
+      assert.deepEqual(first.facts, { subscriptions: 0, deviceLimit: 0, points: 15 });
+      assert.deepEqual(first.app, current.ui.studio?.cabinet);
+      const event = { page: 0, item: 3, sequence: 0 };
+      const send = { id, revision: 2, accountId: user.id, event };
+      assert.equal(await tabs(second.id, send), null);
+      assert.equal(await tabs(user.id, { ...send, event: { ...event, item: 0 } }), null);
+      const results = await Promise.all([tabs(user.id, send), tabs(user.id, send)]);
+      assert.equal(results.filter(Boolean).length, 1);
+      assert.equal((await tabs(user.id))!.cards[0].state?.sequence, 1);
+      assert.equal((await tabs(second.id))!.cards[0].state?.sequence, 0);
+      const click = { revision: 2, event: { ...event, item: 1 } };
+      assert.deepEqual(await registry.adminEvent(owner, id, click), { sequence: 1, values: [1] });
+      await assert.rejects(registry.adminEvent(owner, id, click));
+      assert.equal((await registry.placement('admin.tabs', undefined, other))[0].state?.sequence, 0);
+      assert.equal((await registry.placement('admin.tabs', undefined, owner))[0].state?.sequence, 1);
+      await command(2, 'disable');
+      await assert.rejects(registry.adminEvent(owner, id, click));
+      assert.equal(await tabs(user.id, send), null);
+      await activate(3);
+      assert.equal(await tabs(user.id, { ...send, event: { ...event, sequence: 1 } }), null);
+      assert.equal((await tabs(user.id))!.cards[0].state?.sequence, 1);
+      await command(4, 'disable');
+      const update = runtimeArchive('studio-club', prefix + '-studio', { manifest: { version: '1.1.0' } });
+      await registry.confirm(owner, update, await confirmation(update));
+      const next = (await registry.detail(id)).current;
+      await command(6, 'activate', { grants: next.manifest.permissions, sha256: next.sha256 });
+      assert.equal((await tabs(user.id))!.cards[0].state?.sequence, 0);
+      await command(7, 'disable');
+      await command(8, 'rollback');
+      await activate(9);
+      assert.equal((await tabs(user.id))!.cards[0].state?.sequence, 1);
+      await command(10, 'disable');
+    } finally {
+      await db.user.deleteMany({ where: { id: { in: [user.id, second.id] } } });
+      status.state = 'quiet';
+      status.view = CabinetView.all();
+    }
+  });
 });

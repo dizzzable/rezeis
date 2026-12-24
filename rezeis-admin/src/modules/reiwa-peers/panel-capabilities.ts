@@ -39,5 +39,5 @@ export interface PanelAnnouncement {
 }
 
 export function panelAnnouncement(extensions = false): PanelAnnouncement {
-  return { version: PANEL_VERSION, capabilities: extensions ? [...PANEL_CAPABILITIES, 'panel.extension-cards'] : [...PANEL_CAPABILITIES] };
+  return { version: PANEL_VERSION, capabilities: extensions ? [...PANEL_CAPABILITIES, 'panel.extension-cards', 'panel.extension-placements'] : [...PANEL_CAPABILITIES] };
 }

@@ -1,0 +1,274 @@
+{
+  "component": "notice",
+  "slots": [
+    "admin.plans",
+    "cabinet.plans"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Калькулятор",
+      "en": "Calculator"
+    }
+  },
+  "studio": {
+    "admin": {
+      "initial": [
+        2,
+        0,
+        0
+      ],
+      "theme": {
+        "surface": "gradient",
+        "radius": 22,
+        "spacing": 14,
+        "font": "rounded",
+        "accent": "#8864F4",
+        "gradient": "#16BFAE"
+      },
+      "motion": {
+        "trigger": "enter",
+        "duration": 350,
+        "easing": "ease-out",
+        "frames": [
+          {
+            "opacity": 0,
+            "y": 14
+          }
+        ]
+      },
+      "pages": [
+        {
+          "title": {
+            "ru": "Калькулятор",
+            "en": "Calculator"
+          },
+          "items": [
+            {
+              "type": "range",
+              "target": 0,
+              "min": 1,
+              "max": 10,
+              "label": {
+                "ru": "Месяцы",
+                "en": "Months"
+              }
+            },
+            {
+              "type": "select",
+              "target": 1,
+              "options": [
+                {
+                  "ru": "Базовый",
+                  "en": "Basic"
+                },
+                {
+                  "ru": "Семейный",
+                  "en": "Family"
+                }
+              ],
+              "label": {
+                "ru": "Тариф",
+                "en": "Plan"
+              }
+            },
+            {
+              "type": "button",
+              "label": {
+                "ru": "Посчитать",
+                "en": "Calculate"
+              },
+              "run": [
+                {
+                  "op": "set",
+                  "target": 2,
+                  "value": 100
+                },
+                {
+                  "op": "set",
+                  "target": 2,
+                  "value": 150,
+                  "when": {
+                    "source": 1,
+                    "op": "eq",
+                    "value": 1
+                  }
+                },
+                {
+                  "op": "multiply",
+                  "target": 2,
+                  "value": {
+                    "from": 0
+                  }
+                }
+              ],
+              "wide": true
+            },
+            {
+              "type": "metric",
+              "label": {
+                "ru": "Примерная сумма, ₽",
+                "en": "Estimate, RUB"
+              },
+              "source": 2,
+              "motion": {
+                "trigger": "change",
+                "duration": 380,
+                "frames": [
+                  {
+                    "scale": 94,
+                    "rotate": -3
+                  },
+                  {
+                    "scale": 103
+                  }
+                ]
+              },
+              "icon": "clock"
+            },
+            {
+              "type": "link",
+              "to": "plans",
+              "label": {
+                "ru": "Проверить цену",
+                "en": "Check price"
+              },
+              "icon": "book"
+            }
+          ]
+        }
+      ]
+    },
+    "cabinet": {
+      "initial": [
+        2,
+        0,
+        0
+      ],
+      "theme": {
+        "surface": "gradient",
+        "radius": 22,
+        "spacing": 14,
+        "font": "rounded",
+        "accent": "#8864F4",
+        "gradient": "#16BFAE"
+      },
+      "motion": {
+        "trigger": "enter",
+        "duration": 350,
+        "easing": "ease-out",
+        "frames": [
+          {
+            "opacity": 0,
+            "y": 14
+          }
+        ]
+      },
+      "pages": [
+        {
+          "title": {
+            "ru": "Калькулятор",
+            "en": "Calculator"
+          },
+          "items": [
+            {
+              "type": "range",
+              "target": 0,
+              "min": 1,
+              "max": 10,
+              "label": {
+                "ru": "Месяцы",
+                "en": "Months"
+              }
+            },
+            {
+              "type": "select",
+              "target": 1,
+              "options": [
+                {
+                  "ru": "Базовый",
+                  "en": "Basic"
+                },
+                {
+                  "ru": "Семейный",
+                  "en": "Family"
+                }
+              ],
+              "label": {
+                "ru": "Тариф",
+                "en": "Plan"
+              }
+            },
+            {
+              "type": "button",
+              "label": {
+                "ru": "Посчитать",
+                "en": "Calculate"
+              },
+              "run": [
+                {
+                  "op": "set",
+                  "target": 2,
+                  "value": 100
+                },
+                {
+                  "op": "set",
+                  "target": 2,
+                  "value": 150,
+                  "when": {
+                    "source": 1,
+                    "op": "eq",
+                    "value": 1
+                  }
+                },
+                {
+                  "op": "multiply",
+                  "target": 2,
+                  "value": {
+                    "from": 0
+                  }
+                }
+              ],
+              "wide": true
+            },
+            {
+              "type": "metric",
+              "label": {
+                "ru": "Примерная сумма, ₽",
+                "en": "Estimate, RUB"
+              },
+              "source": 2,
+              "motion": {
+                "trigger": "change",
+                "duration": 380,
+                "frames": [
+                  {
+                    "scale": 94,
+                    "rotate": -3
+                  },
+                  {
+                    "scale": 103
+                  }
+                ]
+              },
+              "icon": "clock"
+            },
+            {
+              "type": "link",
+              "to": "plans",
+              "label": {
+                "ru": "Проверить цену",
+                "en": "Check price"
+              },
+              "icon": "book"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "placement": {
+    "position": "after",
+    "order": 1
+  }
+}

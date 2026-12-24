@@ -35,6 +35,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BrandingPreview } from "./branding-preview";
 import { BrandingAssetField } from "./branding-asset-field";
 import { BrandingDeliveryNotice } from "./branding-delivery-notice";
+import { NeixConnectCard } from "./neix-connect-card";
 import { CabinetCompatNotice } from "./cabinet-compat-notice";
 import { BrandMarkPreviewPanel } from "./brand-mark-tile";
 import { BRAND_LOGO_TILE_BASE_PX } from "./brand-logo-geometry";
@@ -1117,6 +1118,7 @@ export default function WebReiwaPage() {
       {/* Which Reiwa the panel talks to, and what does not work while it is
           older than the panel — above the cabinet's report on the last save. */}
       <CabinetCompatNotice />
+      <NeixConnectCard />
 
       {settings.isError && <ReadProblem stale busy={settings.isFetching} retry={() => void settings.refetch()} />}
 

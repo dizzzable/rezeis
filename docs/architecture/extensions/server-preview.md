@@ -1,5 +1,12 @@
 # Extensions: закрытый серверный контракт / Private server preview
 
+## Plugin SDK 2.0
+
+[Инструкция](../../../extension-kit/SDK-2.md) · [English](../../../extension-kit/SDK-2.en.md). Сохраняется чтение 1-preview.1. Вкладка Reiwa передаёт событие через POST /api/v1/me/extension-tabs и POST /api/internal/extensions/tabs. В панели POST /api/admin/extensions/installations/:id/events использует текущего администратора. Хост заново разбирает пакет, проверяет выданные права, ревизию и sequence. В PostgreSQL запись сериализуется по установке и аккаунту. Вкладки используют отдельную таблицу extension_states с каскадным удалением при физическом удалении владельца.
+
+Новое объявление Reiwa — web.extension-studio-v2. Обновляйте контракт в extension-kit/src/studio.ts, рендерер в rezeis-admin/web/src/features/extensions/studio-view.tsx и studio.css. В рабочей папке с обоими репозиториями запустите из extension-kit команду `node scripts/sync-studio.mjs`, затем проверку с --check. Файлы копируются для независимых сборок. Приложения не загружают исходники друг у друга.
+
+
 Это API панели для локального пилота, не API разработчика плагинов. По умолчанию
 `REZEIS_EXTENSIONS_PREVIEW=false`. После штатной миграции БД для проверки на
 изолированном стенде задать `REZEIS_EXTENSIONS_PREVIEW=true` процессу API и
@@ -12,6 +19,27 @@ instance set `REZEIS_EXTENSIONS_PREVIEW=true` and restart the API. Requires an
 active `DEV` with `settings:edit` and no pending password reset. Never share
 panel credentials with extension authors. Turning the flag off hides management
 and stops delivery without changing persisted state.
+
+## Разделы и вход / Sections and entry
+
+Список мест, типов и прав доступен в Extension Kit через `node src/cli.mjs slots`.
+Новые блоки кабинета требуют `panel.extension-placements` и явного объявления
+`web.extension-placements` всеми активными API Reiwa. Для авторизации действует
+отдельное подтверждение и одно активное оформление на экран. Пересечение проверяется
+под блокировкой реестра. Данные оператора и страницы расширений не попадают в ответ гостю.
+
+- `GET /api/admin/extensions/placements/:slot` — блоки Rezeis для DEV / DEV-only panel blocks.
+- `GET /api/internal/extensions/placements/:slot` — только для API Reiwa / Reiwa API only.
+- `GET /api/v1/me/extension-placements/:slot` — авторизованный кабинет / signed-in cabinet.
+- `GET /api/v1/extension-entry/:slot` — гость, только `cabinet.login` или `cabinet.register`.
+  Общий слот `cabinet.auth` разрешается внутри панели. Guest response contains only localized
+  copy and layout. The panel resolves a shared layout internally.
+
+The kit catalogue lists the new slots and grants. Reiwa placements require a panel announcing
+`panel.extension-placements` and every live Reiwa API announcing `web.extension-placements`.
+Explicit public layout approval and exclusivity are enforced during activation. Open entry forms
+keep their current presentation until reopened. A disabled or incompatible extension falls back
+to the built-in layout on the next visit.
 
 ## Проверка в панели / Panel walkthrough
 
@@ -330,3 +358,11 @@ Payout amounts, statuses and permissions are unchanged.
   восстановления или подтверждения прочтения. / Successful writes are audited without
   content. No delegated roles, purge, publisher signatures, catalog, automatic
   recovery or read receipts. Not ready for production.
+
+## Вкладки и настройки главной / Tabs and home controls
+
+[Руководство](../../../extension-kit/README.md) · [Guide](../../../extension-kit/README.en.md)
+
+- Вкладки Reiwa требуют web.extension-tabs. GET и POST /api/v1/me/extension-tabs используют сессию. Reiwa передаёт в POST /api/internal/extensions/tabs подтверждённую личность и при записи ID установки, ревизию, ID текущего аккаунта, номер шага и выбор. В общий кеш этот ответ не попадает. Правильный вариант и аудитория остаются в панели.
+- Миграция 20261224180000_extension_progress добавляет ответы по установке, версии и пользователю. Запись берёт блокировку установки и сериализует шаги участника. Для агрегатов предусмотрен GET /api/admin/extensions/installations/:id/report. Повтор той же команды возвращает текущее состояние, конфликт вызывает перечитывание.
+- The authenticated cabinet routes project only eligible tabs and one current prompt. The panel locks the installation and serializes answers per account. A retry of the same step returns current progress. Conflicting answers cause a refresh. The admin report returns aggregate totals for the current version. Never expose the internal endpoint to the browser. The layout grants are exclusive per dashboard.

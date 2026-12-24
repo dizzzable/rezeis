@@ -6,16 +6,42 @@ import { z } from 'zod';
 
 import { validPng } from './extension-png';
 
+import { studio, entrySkin, studioPermissions, sdkPermissions } from './studio';
+
 export const MAX_RZX_BYTES = 18 * 1024;
 const MAX_ENTRY_BYTES = 8192;
-const slot = z.enum(['admin.dashboard', 'cabinet.profile']);
+export const placementSlots = [
+  'admin.tabs', 'cabinet.tabs',
+  'admin.users', 'admin.plans', 'admin.add-ons',
+  'admin.subscriptions', 'admin.payments', 'admin.promocodes',
+  'admin.referrals', 'admin.partners', 'admin.broadcast',
+  'admin.remnawave', 'admin.settings', 'admin.web-reiwa',
+  'admin.bot-map', 'admin.analytics', 'admin.notifications',
+  'admin.advertising', 'admin.quests', 'admin.wheel',
+  'admin.contests', 'admin.automations', 'admin.support-tickets',
+  'admin.faq', 'cabinet.dashboard', 'cabinet.subscription',
+  'cabinet.subscription.devices', 'cabinet.subscription.connect', 'cabinet.partner',
+  'cabinet.plans', 'cabinet.purchase', 'cabinet.renew',
+  'cabinet.upgrade', 'cabinet.addons', 'cabinet.activity',
+  'cabinet.promo', 'cabinet.referrals', 'cabinet.referrals.exchange',
+  'cabinet.wheel', 'cabinet.events', 'cabinet.settings.transactions',
+  'cabinet.settings.faq', 'cabinet.settings.notifications', 'cabinet.support',
+  'cabinet.auth', 'cabinet.login', 'cabinet.register',
+] as const;
+export const authSlots = ['cabinet.auth', 'cabinet.login', 'cabinet.register'] as const;
+export type PlacementSlot = typeof placementSlots[number];
+export function isEntry(slot: string): boolean {
+  return authSlots.some(name => name === slot);
+}
+const slot = z.enum(['admin.dashboard', 'cabinet.profile', ...placementSlots]);
 const action = z.enum(['quests', 'plans', 'exchange']);
 const grant = z.enum([
-  'ui.admin.dashboard', 'ui.cabinet.profile', 'display.self.points',
-  'run.module.compute', 'fix.partners.search', 'fix.withdrawals.search',
-  'open.quests', 'open.plans', 'open.exchange', 'fix.users.search', 'fix.users.csv', 'run.cabinet.flow',
+  ...studioPermissions,
+  'ui.admin.dashboard', 'ui.cabinet.profile', ...placementSlots.map(place => `ui.${place}` as const), 'display.self.points',
+  'run.module.compute', 'fix.partners.search', 'fix.withdrawals.search', 'fix.transactions.search',
+  'open.quests', 'open.plans', 'open.exchange', 'fix.users.search', 'fix.users.csv', 'layout.admin.home', 'layout.cabinet.home', 'run.cabinet.flow', 'store.self.answers',
 ]);
-export const grantsSchema = z.array(grant).max(5).refine(values => new Set(values).size === values.length);
+export const grantsSchema = z.array(grant).max(12).refine(values => new Set(values).size === values.length);
 
 function localized(limit: number) {
   // JSON Schema counts Unicode code points. Postgres text cannot store NUL or lone surrogates.
@@ -35,7 +61,54 @@ const values = z.strictObject({
 
 const parameterKey = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 const quantity = z.int().min(-1_000_000).max(1_000_000);
+const auth = z.strictObject({
+  layout: z.enum(['providers-first', 'form-first']),
+  buttons: z.enum(['rows', 'icons', 'adaptive']),
+  accountButton: z.enum(['standard', 'accent']).optional(),
+  registerMessage: localized(120).optional(),
+  order: z.array(z.enum(['TELEGRAM', 'GOOGLE', 'YANDEX', 'MAILRU'])).max(4)
+    .refine(items => new Set(items).size === items.length),
+  collapse: z.boolean(),
+  sheet: z.enum(['glass', 'none']).optional(),
+  width: z.enum(['narrow', 'medium', 'wide']).optional(),
+  density: z.enum(['compact', 'regular']).optional(),
+});
+const home = z.strictObject({
+  admin: z.array(z.enum(['metrics', 'actions', 'charts', 'health', 'attention', 'timeline']))
+    .length(6).refine(items => new Set(items).size === items.length).optional(),
+  cabinet: z.strictObject({
+    order: z.array(z.enum(['connect', 'upgrade', 'renew', 'topUp']))
+      .length(4).refine(items => new Set(items).size === items.length),
+    columns: z.union([z.literal(2), z.literal(4)]),
+  }).optional(),
+});
+const tabStyle = z.strictObject({
+  icon: z.enum(['star', 'book', 'gift', 'game', 'help', 'chart']),
+  order: z.int().min(0).max(99),
+});
+const audience = z.strictObject({
+  language: z.enum(['all', 'RU', 'EN']),
+  subscription: z.enum(['all', 'active', 'inactive']),
+  users: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,96}$/)).max(50),
+  plan: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional(),
+});
+const question = z.strictObject({
+  label: localized(200),
+  choices: z.array(localized(64)).min(2).max(4),
+  correct: z.int().min(0).max(3).optional(),
+});
+const tab = tabStyle.extend({
+  questions: z.array(question).min(1).max(12).optional(),
+  destination: z.enum(['plans', 'quests', 'exchange']).optional(),
+});
+const placement = z.strictObject({
+  position: z.enum(['before', 'after']), order: z.int().min(0).max(99),
+});
 export const noticeSettings = z.strictObject({
+  home: home.optional(),
+  tabStyle: tabStyle.optional(), audience: audience.optional(),
+  auth: auth.optional(),
+  placement: placement.optional(),
   parameters: z.array(z.strictObject({ key: parameterKey, value: quantity }))
     .min(1).max(4).refine(items => new Set(items.map(item => item.key)).size === items.length).optional(),
   values: values.optional(),
@@ -46,7 +119,7 @@ export const noticeSettings = z.strictObject({
 
 const manifestSchema = z.strictObject({
   manifestVersion: z.literal(1),
-  apiVersion: z.literal('1-preview.1'),
+  apiVersion: z.enum(['1-preview.1', '2.0']),
   type: z.enum(['declarative', 'hotfix', 'module']),
   id: z.string().max(96).regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*){2,5}$/),
   publisher: z.string().max(48).regex(/^[a-z][a-z0-9-]*$/),
@@ -73,7 +146,7 @@ const page = z.strictObject({
 }).optional();
 
 const searchFix = z.strictObject({
-  target: z.enum(['users.search', 'partners.search', 'withdrawals.search']),
+  target: z.enum(['users.search', 'partners.search', 'withdrawals.search', 'transactions.search']),
   panelVersion: z.string().regex(/^(0|[1-9]\d{0,5})(\.(0|[1-9]\d{0,5})){3}$/),
   rules: z.array(z.strictObject({
     prefix: z.string().max(64).regex(/^(?:[@#]|[A-Za-z0-9._:/-]+[:/])$/),
@@ -135,6 +208,10 @@ const compute = z.strictObject({
 });
 
 const uiSchema = z.strictObject({
+  studio: studio.optional(), skin: entrySkin.optional(),
+  home: home.optional(), tab: tab.optional(),
+  auth: auth.optional(),
+  placement: placement.optional(),
   compute: compute.optional(),
   fields: fields.optional(),
   hotfix: z.discriminatedUnion('target', [searchFix, csvFix]).optional(),
@@ -148,7 +225,7 @@ const uiSchema = z.strictObject({
   page,
   blocks,
   component: z.enum(['notice', 'hotfix', 'flow', 'compute']),
-  slots: z.array(slot).max(2).refine(values => new Set(values).size === values.length),
+  slots: z.array(slot).max(5).refine(values => new Set(values).size === values.length),
   defaults: noticeSettings,
 });
 
@@ -205,6 +282,9 @@ export function inspectPackage(archive: Buffer) {
   const module = manifest.type === 'module';
   const fix = manifest.type === 'hotfix';
   const program = ui.component === 'compute';
+  if (ui.hotfix?.target === 'transactions.search' && ui.hotfix.rules.some(rule => rule.field !== 'id')) {
+    invalid('ui.json/hotfix/rules', 'FIELD');
+  }
   if (ui.hotfix && (ui.hotfix.target === 'partners.search' || ui.hotfix.target === 'withdrawals.search') &&
       ui.hotfix.rules.some(rule => rule.field !== 'username')) invalid('ui.json/hotfix/rules', 'FIELD');
   if ((notice && (ui.component !== 'notice' || !ui.slots.length)) ||
@@ -213,10 +293,24 @@ export function inspectPackage(archive: Buffer) {
       (fix && (ui.component !== 'hotfix' || ui.slots.length !== 0)) ||
       (!notice && (ui.pointsGoal || ui.actions || ui.page || ui.blocks)) ||
       Boolean(ui.hotfix) !== fix || Boolean(ui.flow) !== (module && !program) ||
-      Boolean(ui.compute) !== program || ui.defaults.parameters !== undefined ||
+      Boolean(ui.compute) !== program || ui.defaults.home || ui.defaults.tabStyle || ui.defaults.audience || ui.defaults.auth || ui.defaults.placement || ui.defaults.parameters !== undefined ||
       (ui.defaults.passPercent !== undefined) !== !!ui.flow) invalid('ui.json/component', 'SCHEMA');
   if ((ui.pointsGoal || ui.actions) && (ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) {
     invalid('ui.json/slots', 'AUDIENCE');
+  }
+  const extended = ui.slots.filter(place => place !== 'admin.dashboard' && place !== 'cabinet.profile');
+  const entry = extended.some(place => ['cabinet.auth', 'cabinet.login', 'cabinet.register'].includes(place));
+  if ((extended.length && !notice) || (ui.placement && (!extended.length || extended.length !== ui.slots.length)) ||
+      entry !== Boolean(ui.auth) || (entry && (ui.slots.length !== 1 || ui.blocks || ui.page || ui.placement)) ||
+      (ui.auth?.collapse && ui.auth.layout !== 'providers-first')) invalid('ui.json/slots', 'AUDIENCE');
+  if (ui.home && (!notice || !Object.keys(ui.home).length || ui.slots.length !== Object.keys(ui.home).length ||
+      !!ui.home.admin !== ui.slots.includes('admin.dashboard') ||
+      !!ui.home.cabinet !== ui.slots.includes('cabinet.dashboard'))) invalid('ui.json/home', 'BINDING');
+  const tabs = ui.slots.filter(place => place.endsWith('.tabs'));
+  if (!!tabs.length !== !!ui.tab || (ui.tab && (tabs.length !== ui.slots.length || ui.placement ||
+      ((ui.tab.questions || ui.tab.destination) && !tabs.includes('cabinet.tabs')) ||
+      ui.tab.questions?.some(q => q.correct !== undefined && q.correct >= q.choices.length)))) {
+    invalid('ui.json/tab', 'BINDING');
   }
   const controls = ui.fields;
   if (ui.defaults.values || (controls && (fix ||
@@ -225,7 +319,13 @@ export function inspectPackage(archive: Buffer) {
       (controls.goal && !ui.pointsGoal) || (controls.scenario && !ui.flow)))) {
     invalid('ui.json/fields', 'BINDING');
   }
-  const required = new Set(ui.slots.map(place => 'ui.' + place));
+  const additions = sdkPermissions(manifest.apiVersion, ui);
+  if (!additions || (!ui.studio && manifest.permissions.length > 5)) invalid('ui.json/studio', 'BINDING');
+  const required = new Set([...ui.slots.map(place => 'ui.' + place), ...additions]);
+  if (ui.home?.admin) required.add('layout.admin.home');
+  if (ui.home?.cabinet) required.add('layout.cabinet.home');
+  if (ui.tab?.questions) required.add('store.self.answers');
+  if (ui.tab?.destination) required.add('open.' + ui.tab.destination);
   if (ui.hotfix) required.add('fix.' + ui.hotfix.target);
   if (ui.compute) required.add('run.module.compute');
   if (ui.flow) required.add('run.cabinet.flow');

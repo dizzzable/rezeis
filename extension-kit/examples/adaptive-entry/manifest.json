@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "1-preview.1",
+  "type": "declarative",
+  "id": "org.example.adaptive-entry",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Мой кабинет",
+    "en": "My account"
+  },
+  "permissions": [
+    "ui.cabinet.auth"
+  ]
+}

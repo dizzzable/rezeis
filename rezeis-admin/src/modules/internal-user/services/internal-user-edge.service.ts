@@ -669,8 +669,9 @@ export class InternalUserEdgeService {
     if (event === null || event.userId !== userId) {
       throw new NotFoundException('Notification not found');
     }
-    await this.prismaService.userNotificationEvent.update({
-      where: { id: notificationId },
+    // A cabinet click can race another device's receipt. Preserve the first read.
+    await this.prismaService.userNotificationEvent.updateMany({
+      where: { id: notificationId, userId, readAt: null },
       data: { readAt: new Date() },
     });
     return { ok: true };

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Readable } from 'node:stream';
 import {
   PlanAvailability,
@@ -12,6 +12,7 @@ import {
   TrialClaimStatus,
 } from '@prisma/client';
 
+import { ExtensionRegistryService } from '../../extensions/extension-registry.service';
 import { listWindow } from '../../../common/prisma/list-window';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { readTrialSettings, TrialSettings } from '../../plans/utils/trial-settings.util';
@@ -111,6 +112,7 @@ export class PaymentsTransactionsService {
   public constructor(
     private readonly prismaService: PrismaService,
     private readonly subscriptionQuoteService: SubscriptionQuoteService,
+    @Optional() private readonly extensions?: ExtensionRegistryService,
   ) {}
 
   public async listTransactions(
@@ -257,7 +259,9 @@ export class PaymentsTransactionsService {
     if (query.q !== undefined) {
       // Exact on all three, so each branch is an index lookup (`payment_id` is
       // unique, `gateway_id` indexed since 20260918120000, `id` the key).
-      alternatives.push({
+      // Only a prefix normalization for a read filter. Never changes payment/provider IDs.
+      const exactId = await this.extensions?.transactionSearch(query.q);
+      alternatives.push(exactId ? { id: exactId } : {
         OR: [
           { paymentId: { in: paymentIdCandidates(query.q) } },
           { gatewayId: query.q },

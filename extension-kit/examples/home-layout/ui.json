@@ -1,0 +1,33 @@
+{
+  "component": "notice",
+  "slots": [
+    "admin.dashboard",
+    "cabinet.dashboard"
+  ],
+  "home": {
+    "admin": [
+      "actions",
+      "metrics",
+      "attention",
+      "health",
+      "charts",
+      "timeline"
+    ],
+    "cabinet": {
+      "order": [
+        "connect",
+        "renew",
+        "upgrade",
+        "topUp"
+      ],
+      "columns": 2
+    }
+  },
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Основные действия теперь под рукой.",
+      "en": "Frequently used actions are now easier to reach."
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "1-preview.1",
+  "type": "declarative",
+  "id": "org.example.club-tab",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Клуб",
+    "en": "Club"
+  },
+  "permissions": [
+    "ui.admin.tabs",
+    "ui.cabinet.tabs",
+    "store.self.answers",
+    "open.plans"
+  ]
+}

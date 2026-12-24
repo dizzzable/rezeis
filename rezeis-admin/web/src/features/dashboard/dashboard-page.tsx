@@ -37,6 +37,7 @@ import { usePermissionStore } from '@/features/rbac/use-permission-store'
 import { activeLocale } from '@/lib/utils'
 import { extensionsApi } from '@/features/extensions/extensions-api'
 import { ComputeCard } from '@/features/extensions/compute-card'
+import StudioView from '@/features/extensions/studio-view'
 import { DashboardExtensionPage, NoticeCard } from '@/features/extensions/notice-card'
 
 /**
@@ -158,20 +159,35 @@ function DashboardContent({
   readonly reiwaHealth: SystemHealthResponse | null
   readonly reiwaHealthLoading: boolean
 }): JSX.Element {
-  return (
-    <div className="space-y-6">
-      <DashboardHeader summary={summary}>{children}</DashboardHeader>
-      <DashboardNotices />
-      <AnimatedContent delay={0.1}>
+  const { enabled, notices } = useDashboardNotices()
+  const layout = enabled && notices.isFetchedAfterMount && !notices.isError && !notices.isPaused
+    ? notices.data?.find(item => item.component === 'notice' && item.home?.admin) : undefined
+  const { i18n } = useTranslation()
+  const replacement = enabled && notices.isFetchedAfterMount && !notices.isError && !notices.isPaused
+    ? notices.data?.find(item => item.component === 'notice' && item.app?.replaceActions) : undefined
+  const order = (layout?.component === 'notice' && layout.home?.admin) ||
+    ['metrics', 'actions', 'charts', 'health', 'attention', 'timeline'] as const
+  const delay = (name: typeof order[number]) => (2 + order.indexOf(name)) / 20
+  const groups = {
+    metrics: (
+      <AnimatedContent key="metrics" delay={delay('metrics')}>
         <DashboardKpiGrid summary={summary} />
       </AnimatedContent>
-      <AnimatedContent delay={0.15}>
-        <DashboardQuickActions />
+    ),
+    actions: (
+      <AnimatedContent key="actions" delay={delay('actions')}>
+        {replacement?.component === 'notice' && replacement.app ?
+          <StudioView key={replacement.id + ':' + replacement.revision} app={replacement.app} side="admin"
+            locale={i18n.language.startsWith('ru') ? 'ru' : 'en'} /> : <DashboardQuickActions />}
       </AnimatedContent>
-      <AnimatedContent delay={0.2}>
+    ),
+    charts: (
+      <AnimatedContent key="charts" delay={delay('charts')}>
         <DashboardCharts summary={summary} />
       </AnimatedContent>
-      <AnimatedContent delay={0.25}>
+    ),
+    health: (
+      <AnimatedContent key="health" delay={delay('health')}>
         <div className="grid gap-4 lg:grid-cols-2">
           <DashboardSystemHealth
             health={health}
@@ -182,12 +198,23 @@ function DashboardContent({
           <DashboardActivityFeed />
         </div>
       </AnimatedContent>
-      <AnimatedContent delay={0.3}>
+    ),
+    attention: (
+      <AnimatedContent key="attention" delay={delay('attention')}>
         <DashboardAttentionSection summary={summary} />
       </AnimatedContent>
-      <AnimatedContent delay={0.35}>
+    ),
+    timeline: (
+      <AnimatedContent key="timeline" delay={delay('timeline')}>
         <DashboardTimelinesSection summary={summary} />
       </AnimatedContent>
+    ),
+  }
+  return (
+    <div className="space-y-6">
+      <DashboardHeader summary={summary}>{children}</DashboardHeader>
+      <NoticeGrid enabled={enabled} notices={notices} />
+      {order.map(key => groups[key])}
     </div>
   )
 }
@@ -246,7 +273,7 @@ function DashboardCharts({ summary }: { readonly summary: DashboardSummaryInterf
   )
 }
 
-function DashboardNotices({ pageId }: { pageId?: string }) {
+function useDashboardNotices() {
   const enabled = usePermissionStore(s => s.loaded && s.extensionsPreview)
   const notices = useQuery({
     queryKey: adminQueryKeys.extensions.dashboard,
@@ -258,16 +285,28 @@ function DashboardNotices({ pageId }: { pageId?: string }) {
     refetchInterval: 30_000,
     refetchOnWindowFocus: true,
   })
+  return { enabled, notices }
+}
+
+function DashboardNotices({ pageId }: { pageId?: string }) {
+  const { enabled, notices } = useDashboardNotices()
   if (pageId !== undefined) {
     const current = enabled && notices.isFetchedAfterMount && !notices.isError && !notices.isPaused
     return <DashboardExtensionPage loading={enabled && notices.isFetching && !notices.isFetchedAfterMount}
       card={current ? notices.data?.filter(item => item.component === 'notice').find(card => card.id === pageId) : undefined} />
   }
+  return <NoticeGrid enabled={enabled} notices={notices} />
+}
+
+function NoticeGrid({ enabled, notices }: ReturnType<typeof useDashboardNotices>) {
+  const { i18n } = useTranslation()
   if (!enabled || notices.isError || !notices.data?.length) return null
   return (
     <div className="grid gap-3 lg:grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
       {notices.data.map(notice => notice.component === 'compute'
         ? <ComputeCard key={notice.id + ':' + notice.revision} {...notice} />
+        : notice.app ? !notice.app.replaceActions && <StudioView key={notice.id + ':' + notice.revision}
+          app={notice.app} side="admin" locale={i18n.language.startsWith('ru') ? 'ru' : 'en'} />
         : <NoticeCard key={notice.id} {...notice} />)}
     </div>
   )

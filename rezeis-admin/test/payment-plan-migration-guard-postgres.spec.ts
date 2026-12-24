@@ -541,7 +541,16 @@ run('a renewal paid after a plan migration, on PostgreSQL', () => {
     const expiresAt = new Date(Date.now() + 10 * DAY_MS);
     const subscriptionId = await createSubscriptionOn(user, oldPlan, expiresAt);
     const runId = await move(subscriptionId, oldPlan, currentPlan, 'DATABASE_CLOCK');
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    // Docker's database clock can be ahead of the host by more than two seconds.
+    // Wait for the intended gap on the timestamp scale used by the assertion below.
+    const { movedAt } = await prisma.planMigrationItem.findFirstOrThrow({
+      where: { runId, subscriptionId },
+      select: { movedAt: true },
+    });
+    assert.ok(movedAt);
+    const waitMs = movedAt.getTime() + 2_000 - Date.now();
+    assert.ok(waitMs < 30_000, 'database clock is too far ahead of the app clock');
+    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
     const payment = await createPayment({
       userId: user,
       subscriptionId,

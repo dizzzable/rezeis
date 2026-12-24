@@ -120,9 +120,11 @@ describe('InternalUserEdgeService activity feed', () => {
     assert.deepStrictEqual(state.notificationFindUniqueCalls, [
       { where: { id: 'notification-1' }, select: { id: true, userId: true } },
     ]);
-    assert.equal(state.notificationUpdateCalls.length, 1);
-    assert.deepStrictEqual(state.notificationUpdateCalls[0]?.where, { id: 'notification-1' });
-    assert.ok(state.notificationUpdateCalls[0]?.data.readAt instanceof Date);
+    assert.equal(state.notificationUpdateManyCalls.length, 1);
+    assert.deepStrictEqual(state.notificationUpdateManyCalls[0]?.where, {
+      id: 'notification-1', userId: 'user-1', readAt: null,
+    });
+    assert.ok(state.notificationUpdateManyCalls[0]?.data.readAt instanceof Date);
   });
 
   it('rejects attempts to mark another user notification as read', async () => {
@@ -134,6 +136,7 @@ describe('InternalUserEdgeService activity feed', () => {
       /Notification not found/,
     );
     assert.deepStrictEqual(state.notificationUpdateCalls, []);
+    assert.deepStrictEqual(state.notificationUpdateManyCalls, []);
   });
 
   it('lists recent transactions for the resolved user, one page at a time', async () => {

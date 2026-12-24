@@ -1,4 +1,6 @@
+import { studio, entrySkin, studioApp, studioState, studioPermissions, type StudioEvent } from './studio'
 import { z } from 'zod'
+import { placementSlots } from './extension-slots'
 import { api } from '@/lib/api'
 
 const base = '/admin/extensions'
@@ -12,11 +14,57 @@ const compute = z.object({
   action: localized, inputs: z.array(numericField).min(1).max(4),
   outputs: z.array(z.object({ label: localized, labels: z.array(localized).optional() })).min(1).max(4),
 })
+const auth = z.strictObject({
+  layout: z.enum(['providers-first', 'form-first']),
+  buttons: z.enum(['rows', 'icons', 'adaptive']),
+  accountButton: z.enum(['standard', 'accent']).optional(),
+  registerMessage: localized.optional(),
+  order: z.array(z.enum(['TELEGRAM', 'GOOGLE', 'YANDEX', 'MAILRU'])).max(4)
+    .refine(items => new Set(items).size === items.length),
+  collapse: z.boolean(),
+  sheet: z.enum(['glass', 'none']).optional(),
+  width: z.enum(['narrow', 'medium', 'wide']).optional(),
+  density: z.enum(['compact', 'regular']).optional(),
+})
+const home = z.strictObject({
+  admin: z.array(z.enum(['metrics', 'actions', 'charts', 'health', 'attention', 'timeline']))
+    .length(6).refine(items => new Set(items).size === items.length).optional(),
+  cabinet: z.strictObject({
+    order: z.array(z.enum(['connect', 'upgrade', 'renew', 'topUp']))
+      .length(4).refine(items => new Set(items).size === items.length),
+    columns: z.union([z.literal(2), z.literal(4)]),
+  }).optional(),
+})
+const tabStyle = z.strictObject({
+  icon: z.enum(['star', 'book', 'gift', 'game', 'help', 'chart']),
+  order: z.int().min(0).max(99),
+})
+const audience = z.strictObject({
+  language: z.enum(['all', 'RU', 'EN']),
+  subscription: z.enum(['all', 'active', 'inactive']),
+  users: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,96}$/)).max(50),
+  plan: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional(),
+})
+const question = z.strictObject({
+  label: localized,
+  choices: z.array(localized).min(2).max(4),
+  correct: z.int().min(0).max(3).optional(),
+})
+const tab = tabStyle.extend({
+  questions: z.array(question).min(1).max(12).optional(),
+  destination: z.enum(['plans', 'quests', 'exchange']).optional(),
+})
+const placement = z.strictObject({
+  position: z.enum(['before', 'after']), order: z.int().min(0).max(99),
+})
 const settings = z.object({
+  home: home.optional(),
+  tabStyle: tabStyle.optional(), audience: audience.optional(),
+  auth: auth.optional(), placement: placement.optional(),
   parameters: z.array(z.object({ key: z.string(), value: z.int() })).optional(), values: values.optional(), passPercent: z.int().min(1).max(100).optional(), tone: z.enum(['info', 'warning', 'success']), message: localized })
-const slots = z.array(z.enum(['admin.dashboard', 'cabinet.profile']))
-const grants = z.array(z.enum(['ui.admin.dashboard', 'ui.cabinet.profile', 'display.self.points',
-  'open.quests', 'open.plans', 'open.exchange', 'fix.partners.search', 'fix.withdrawals.search', 'run.module.compute', 'fix.users.search', 'fix.users.csv', 'run.cabinet.flow']))
+const slots = z.array(z.enum(['admin.dashboard', 'cabinet.profile', ...placementSlots]))
+const grants = z.array(z.enum([...studioPermissions, 'ui.admin.dashboard', 'ui.cabinet.profile', ...placementSlots.map(place => `ui.${place}` as const), 'display.self.points',
+  'open.quests', 'open.plans', 'open.exchange', 'fix.partners.search', 'fix.withdrawals.search', 'fix.transactions.search', 'run.module.compute', 'fix.users.search', 'fix.users.csv', 'layout.admin.home', 'layout.cabinet.home', 'run.cabinet.flow', 'store.self.answers']))
 const blocks = z.array(z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('metric'), label: localized, value: localized }),
   z.strictObject({ type: z.literal('progress'), label: localized, percent: z.int().min(0).max(100) }),
@@ -47,11 +95,13 @@ const artifact = z.object({
     id: z.string(), version: z.string(), publisher: z.string(), name: localized, permissions: grants,
   }),
   ui: z.object({
+    skin: entrySkin.optional(), studio: studio.optional(), home: home.optional(), tab: tab.optional(),
+    auth: auth.optional(), placement: placement.optional(),
     slots, blocks, page, component: z.enum(['notice', 'flow', 'compute', 'hotfix']),
     fields: fields.optional(),
     compute: compute.extend({ parameters: z.array(numericField.extend({ key: z.string() })) }).optional(),
     hotfix: z.discriminatedUnion('target', [z.object({
-      panelVersion: z.string(), target: z.enum(['users.search', 'partners.search', 'withdrawals.search']),
+      panelVersion: z.string(), target: z.enum(['users.search', 'partners.search', 'withdrawals.search', 'transactions.search']),
       rules: z.array(z.object({
         prefix: z.string(), field: z.enum(['username', 'referralCode', 'id']), stripTrailingSlash: z.boolean(),
       })),
@@ -67,6 +117,7 @@ const artifact = z.object({
   unsupported: slots,
 })
 const review = artifact.extend({
+  grants: grants.optional(), beforePermissions: grants.optional(),
   review: z.string(),
   installationId: z.uuid().nullable(),
   currentVersion: z.string().nullable(),
@@ -84,7 +135,7 @@ const summary = installation.extend({
 })
 const detail = installation.extend({ current: artifact, effectiveSettings: settings })
 const receipt = z.object({ id: z.uuid(), generation: z.int() })
-const card = settings.extend({ blocks, page, id: z.uuid(), component: z.literal('notice'), title: localized })
+const card = settings.extend({ app: studioApp.optional(), state: studioState.optional(), revision: z.int().positive().optional(), blocks, page, id: z.uuid(), component: z.literal('notice'), title: localized })
 
 const tool = settings.pick({ tone: true, message: true }).extend({
   id: z.uuid(), title: localized, component: z.literal('compute'), revision: z.int().positive(), compute,
@@ -111,6 +162,16 @@ function requestId() {
 }
 
 export const extensionsApi = {
+  async event(id: string, revision: number, event: StudioEvent) {
+    return studioState.parse((await api.post(base + '/installations/' + id + '/events', { revision, event }, { timeout: 5000 })).data)
+  },
+  async report(id: string) {
+    return z.object({ revision: z.int(), totals: z.array(z.array(z.int())) })
+      .parse((await api.get(base + '/installations/' + id + '/report')).data)
+  },
+  async placement(slot: string) {
+    return z.array(card).max(4).parse((await api.get(base + '/placements/' + slot)).data)
+  },
   async list() {
     return z.array(summary).parse((await api.get(`${base}/installations`)).data)
   },

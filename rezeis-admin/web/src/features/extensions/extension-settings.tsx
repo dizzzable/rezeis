@@ -7,6 +7,9 @@ import { Textarea } from '@/components/ui/textarea'
 import { extensionsApi, type Action, type Detail, type Settings } from './extensions-api'
 import { fixScope, validValues } from './extension-values'
 import { ComputeCard } from './compute-card'
+import { HomeFields } from './home-fields'
+import { TabFields, TabReport } from './extension-tabs'
+import { LayoutFields } from './layout-fields'
 import { PackageFields } from './package-fields'
 import { Messages, Permissions } from './extension-review'
 import { errorLabel, useLabels, useWrite } from './use-extensions'
@@ -39,18 +42,28 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
   const csv = fix?.target === 'users.csv'
   const program = pkg.ui.compute
   const activationScope = fix ? fixScope(fix.target) : program ? 'computeScope'
-    : pkg.ui.slots.includes('cabinet.profile') ? 'publishHint' : 'activateHint'
-  const consentLabel = fix ? (csv ? 'allowCsv' : fix.target === 'users.search' ? 'allowFix' : 'allowList')
-    : program ? 'allowCompute' : pkg.ui.pointsGoal ? 'allowPoints' : undefined
+    : pkg.ui.auth ? 'entryHint' : pkg.ui.slots.includes('cabinet.profile') ? 'publishHint'
+      : pkg.ui.slots.some(place => place.startsWith('cabinet.')) ? 'sectionPublish' : 'sectionAdmin'
+  const consentLabel = fix ? (csv ? 'allowCsv' : fix.target === 'users.search' ? 'allowFix' : fix.target === 'transactions.search' ? 'transactionScope' : 'allowList')
+    : pkg.ui.home ? 'homeScope' : pkg.ui.tab?.questions ? 'allowAnswers' : pkg.ui.auth ? 'entryConsent' : program ? 'allowCompute' : pkg.ui.pointsGoal ? 'allowPoints' : undefined
   const validParameters = draft.parameters?.every(({ key, value }) =>
     program?.parameters.some(field => key === field.key && Number.isInteger(value) && value >= field.min && value <= field.max)) ?? true
   const incompatible = !!fix && fix.panelVersion !== pkg.panelVersion
-  const publicNotice = enabled && (!!fix || !!program || pkg.ui.slots.includes('cabinet.profile'))
-  const dirty = JSON.stringify(draft.parameters) !== JSON.stringify(effectiveSettings.parameters) ||
+  const publicNotice = enabled && (!!fix || !!program || pkg.ui.slots.some(place => place.startsWith('cabinet.')))
+  const dirty = JSON.stringify(draft.home) !== JSON.stringify(effectiveSettings.home) ||
+    JSON.stringify(draft.tabStyle) !== JSON.stringify(effectiveSettings.tabStyle) ||
+    JSON.stringify(draft.audience) !== JSON.stringify(effectiveSettings.audience) ||
+    JSON.stringify(draft.auth) !== JSON.stringify(effectiveSettings.auth) ||
+    JSON.stringify(draft.placement) !== JSON.stringify(effectiveSettings.placement) ||
+    JSON.stringify(draft.parameters) !== JSON.stringify(effectiveSettings.parameters) ||
     JSON.stringify(draft.values) !== JSON.stringify(effectiveSettings.values) ||
     draft.passPercent !== effectiveSettings.passPercent || draft.tone !== effectiveSettings.tone || draft.message.ru !== effectiveSettings.message.ru ||
     draft.message.en !== effectiveSettings.message.en
-  const valid = validParameters && validValues(draft.values) && (!pkg.ui.flow || (!!draft.passPercent && draft.passPercent >= 1 && draft.passPercent <= 100 && Number.isInteger(draft.passPercent))) &&
+  const valid = (!draft.audience || (draft.audience.users.length <= 50 &&
+    draft.audience.users.every(id => /^[A-Za-z0-9_-]{1,96}$/.test(id)) &&
+    (!draft.audience.plan || (draft.audience.subscription !== 'inactive' && /^[A-Za-z0-9_-]{1,96}$/.test(draft.audience.plan))))) &&
+    (!draft.auth?.registerMessage || Object.values(draft.auth.registerMessage).every(s => s.trim())) &&
+    validParameters && validValues(draft.values) && (!pkg.ui.flow || (!!draft.passPercent && draft.passPercent >= 1 && draft.passPercent <= 100 && Number.isInteger(draft.passPercent))) &&
     Object.values(draft.message).every(s => s.trim() && Array.from(s).length <= 400)
   const busy = save.isPending || stale || conflict
   const failure = save.error && (
@@ -99,8 +112,16 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
             <TabsTrigger value="versions" className="gap-2"><History className="size-4" />{text('versions')}</TabsTrigger>
           </TabsList>
           <TabsContent value="settings" className="mt-5 space-y-4">
+            {pkg.ui.tab?.questions && <TabReport row={row} />}
             <div className="grid min-w-0 gap-4 xl:grid-cols-[1.25fr_1fr]">
               {fix ? <Permissions pkg={pkg} /> : <fieldset disabled={enabled || busy} className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-5">
+                {pkg.ui.home && <HomeFields home={draft.home ?? pkg.ui.home} update={home => setDraft({ ...draft, home })} />}
+                {(draft.auth || draft.placement || draft.home || draft.tabStyle) && <Button type="button" variant="outline"
+                  onClick={() => setDraft({ ...draft, auth: undefined, placement: undefined, home: undefined, tabStyle: undefined })}>
+                  {text('resetLayout')}
+                </Button>}
+                <TabFields ui={pkg.ui} draft={draft} change={setDraft} />
+                <LayoutFields ui={pkg.ui} draft={draft} change={setDraft} />
                 <PackageFields pkg={pkg} draft={draft} change={setDraft} />
                 {program?.parameters.map(({ key, label, min, max, initial }) => {
                   const value = draft.parameters?.find(p => p.key === key)?.value ?? initial
@@ -125,7 +146,7 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
                   <input type="number" min={1} max={100} step={1} className="rounded-md border bg-background p-2"
                     value={draft.passPercent || ''} onChange={event => setDraft({ ...draft, passPercent: Number(event.target.value) })} />
                 </label>}
-                <fieldset className="space-y-2">
+                {!pkg.ui.auth && <fieldset className="space-y-2">
                   <legend className="text-sm font-medium">{text('tone')}</legend>
                   <div className="flex flex-wrap gap-2">
                     {(['info', 'success', 'warning'] as const).map(tone => (
@@ -133,7 +154,7 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
                         aria-pressed={draft.tone === tone} onClick={() => setDraft({ ...draft, tone })}>{text(tone)}</Button>
                     ))}
                   </div>
-                </fieldset>
+                </fieldset>}
                 {(['ru', 'en'] as const).map(lang => (
                   <div key={lang} className="space-y-2">
                     <div className="flex justify-between text-sm">

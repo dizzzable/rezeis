@@ -293,6 +293,8 @@ jobs:
           test/contests-postgres.spec.ts
           test/contest-leaderboard-postgres.spec.ts
           test/connect-page-postgres.spec.ts
+          test/neix-connect-postgres.spec.ts
+          test/neix-connect-pilot-postgres.spec.ts
           test/device-limit-provenance-postgres.spec.ts
           test/subscription-device-limit-reduction.spec.ts
           test/plan-delete-postgres.spec.ts

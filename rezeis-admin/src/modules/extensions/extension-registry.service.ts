@@ -22,13 +22,25 @@ import { ReiwaPeerRegistry } from '../reiwa-peers/reiwa-peer-registry.service';
 import { NOT_ANONYMIZED_USER } from '../users/utils/anonymized-user.util';
 import { readReiwaDeclaration, type HeaderBag } from '../reiwa-peers/reiwa-client-headers';
 import {
-  grantsSchema, inspectPackage, noticeSettings, validate, type NoticePackage,
+  authSlots, isEntry, placementSlots, grantsSchema, inspectPackage, noticeSettings, validate, type NoticePackage,
 } from './extension-package';
+
+import { studioEvent, applyEvent, type StudioApp, type Facts, type StudioEvent, type Surface } from './studio';
 
 const subscriber = z.union([
   z.strictObject({ userId: z.string().min(1).max(96) }),
   z.strictObject({ telegramId: z.string().regex(/^[1-9]\d{0,17}$/) }),
 ]);
+
+const tabRequest = z.strictObject({
+  identity: subscriber,
+  answer: z.union([z.strictObject({
+    id: z.uuid(), revision: z.int().positive(), accountId: z.string().min(1).max(96),
+    step: z.int().min(0).max(11), choice: z.int().min(0).max(3),
+  }), z.strictObject({
+    id: z.uuid(), revision: z.int().positive(), accountId: z.string().min(1).max(96), event: studioEvent,
+  })]).optional(),
+});
 
 const computeRequest = z.strictObject({
   revision: z.int().positive(),
@@ -78,9 +90,12 @@ function checked(pkg: ExtensionPackage | null): NoticePackage {
   return parsed;
 }
 
-type ProfileSupport = { cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
+type ProfileSupport = { studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
 
 function supported(ui: NoticePackage['ui'], support: ProfileSupport): boolean {
+  if ((ui.studio?.cabinet || ui.skin) && !support.studio) return false;
+  if (ui.slots.includes('cabinet.tabs') && !support.tabs) return false;
+  if (!support.placements && ui.slots.some(place => place.startsWith('cabinet.') && place !== 'cabinet.profile')) return false;
   return !ui.slots.includes('cabinet.profile') ||
     (support.cards && (!ui.pointsGoal || support.points) && (!ui.actions || support.actions) &&
       (!ui.compute || support.compute) && (!ui.flow || support.flows));
@@ -96,7 +111,12 @@ function checkGrants(pkg: NoticePackage, grants: string[]): void {
 function resolveSettings(pkg: NoticePackage, stored: unknown) {
   const ui = pkg.ui;
   const settings = validate(noticeSettings, stored ?? ui.defaults, 'settings');
-  const { values, parameters: overrides, ...display } = settings;
+  const { values, parameters: overrides, auth, placement, audience, tabStyle, home, ...display } = settings;
+  if (home && (!ui.home || !!home.admin !== !!ui.home.admin || !!home.cabinet !== !!ui.home.cabinet)) {
+    conflict('EXTENSION_SETTINGS');
+  }
+  if ((audience && (!ui.slots.includes('cabinet.tabs') || (audience.plan && audience.subscription === 'inactive'))) || (tabStyle && !ui.tab) || (auth && (!ui.auth || (auth.collapse && auth.layout !== 'providers-first'))) ||
+      (placement && !ui.placement)) conflict('EXTENSION_SETTINGS');
   const specs = ui.compute?.parameters ?? [];
   if (overrides?.some(item => !specs.some(spec => spec.key === item.key && accepts(spec, item.value)))) {
     conflict('EXTENSION_SETTINGS');
@@ -132,6 +152,9 @@ export class ExtensionRegistryService {
     const cards = status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionCards);
     return {
       cards,
+      studio: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionStudio),
+      tabs: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionTabs),
+      placements: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionPlacements),
       points: cards && status.view.can(CABINET_CAPABILITY.extensionPoints),
       compute: cards && status.view.can(CABINET_CAPABILITY.extensionCompute),
       flows: cards && status.view.can(CABINET_CAPABILITY.extensionFlows),
@@ -140,9 +163,9 @@ export class ExtensionRegistryService {
   }
 
   private async compatibility(pkg: NoticePackage) {
-    const waiting = pkg.ui.slots.includes('cabinet.profile') &&
-      !supported(pkg.ui, await this.profileSupport());
-    return { ...pkg, ...(pkg.ui.hotfix && { panelVersion: PANEL_VERSION }), unsupported: waiting ? ['cabinet.profile'] : [] };
+    const cabinet = pkg.ui.slots.filter(slot => slot.startsWith('cabinet.'));
+    const waiting = cabinet.length && !supported(pkg.ui, await this.profileSupport());
+    return { ...pkg, ...(pkg.ui.hotfix && { panelVersion: PANEL_VERSION }), unsupported: waiting ? cabinet : [] };
   }
 
   private async authorize(pkg: NoticePackage, grants: string[]) {
@@ -164,7 +187,7 @@ export class ExtensionRegistryService {
     const pkg = inspectPackage(bytes);
     if (pkg.ui.compute) await verifyProgram(pkg.ui.compute.wasm);
     const row = await this.db.extensionInstallation.findUnique({ where: { extensionId: pkg.manifest.id } });
-    const previous = row && pkg.ui.slots.includes('cabinet.profile') ? await this.current(this.db, row) : null;
+    const previous = row ? await this.current(this.db, row) : null;
     const effectiveSettings = resolveSettings(pkg, row?.settings).settings;
     const prior = previous && resolveSettings(previous, row?.settings);
     const deadline = Date.now() + REVIEW_MS;
@@ -172,8 +195,8 @@ export class ExtensionRegistryService {
     return {
       ...await this.compatibility(pkg), review, expiresAt: new Date(deadline),
       installationId: row?.id ?? null, currentVersion: row?.currentVersion ?? null,
-      grants: row?.grants ?? [],
-      previousAudience: previous && prior && !previous.ui.slots.includes('cabinet.profile') ? {
+      grants: row?.grants ?? [], beforePermissions: previous?.manifest.permissions ?? [],
+      previousAudience: previous && prior && pkg.ui.slots.some(place => place.startsWith('cabinet.') && !previous.ui.slots.includes(place)) ? {
         title: prior.title,
         ...(prior.page && { page: prior.page }),
         ...(previous.ui.blocks && { blocks: previous.ui.blocks }),
@@ -271,6 +294,11 @@ export class ExtensionRegistryService {
     return fix?.target === target ? searchOverride(fix, input) : null;
   }
 
+  public async transactionSearch(input: string) {
+    const fix = await this.activeFix('transactions.search');
+    return fix?.target === 'transactions.search' ? searchOverride(fix, input)?.value : undefined;
+  }
+
   public async userCsvHeader() {
     const fix = await this.activeFix('users.csv');
     return fix?.target === 'users.csv' ? { bom: fix.bom } : undefined;
@@ -280,6 +308,172 @@ export class ExtensionRegistryService {
     return this.cards('ui.admin.dashboard');
   }
 
+  private async studioState(db: Registry, row: ExtensionInstallation, side: Surface, id: string,
+    app: StudioApp, facts: Facts, event?: StudioEvent) {
+    const key = { installationId: row.id, version: row.currentVersion, principal: side + ':' + id };
+    const where = { installationId_version_principal: key };
+    const prior = await db.extensionState.findUnique({ where, select: { sequence: true, values: true } });
+    const state = prior ?? { sequence: 0, values: app.initial };
+    if (!event) return state;
+    const next = applyEvent(app, state, event, facts);
+    if (!next) conflict();
+    await db.extensionState.upsert({
+      where, update: next,
+      create: { ...key, ...next, ...(side === 'admin' ? { adminId: id } : { userId: id }) },
+    });
+    return next;
+  }
+
+  public async adminEvent(actor: Actor, id: string, body: unknown) {
+    if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) throw new NotFoundException();
+    const { revision, event } = validate(z.strictObject({ revision: z.int().positive(), event: studioEvent }), body, 'event');
+    return this.db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM extension_installations WHERE id = ${id} FOR SHARE`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'studio:' + id + ':' + actor.id})::bigint)`;
+      const row = await tx.extensionInstallation.findFirst({ where: { id, enabled: true, removed: false, generation: revision } });
+      if (!row) conflict();
+      const pkg = await this.current(tx, row);
+      checkGrants(pkg, row.grants);
+      const app = pkg.ui.studio?.admin;
+      if (!app?.persist) conflict();
+      return this.studioState(tx, row, 'admin', actor.id, app, {}, event);
+    });
+  }
+
+  public async placement(name: string, headers?: HeaderBag, actor?: Actor) {
+    if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return [];
+    const slot = placementSlots.find(value => value === name);
+    if (!slot) return [];
+    if (slot === 'cabinet.tabs') return [];
+    if (!headers) return slot.startsWith('admin.') ? this.cards('ui.' + slot, undefined, actor) : [];
+    const caller = readReiwaDeclaration(headers);
+    if (!slot.startsWith('cabinet.') || caller?.surface !== 'api' ||
+        !caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements)) return [];
+    const support = await this.profileSupport();
+    if (!support.placements) return [];
+    support.studio &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionStudio);
+    if (isEntry(slot)) {
+      if (slot === 'cabinet.auth') return [];
+      const own = await this.cards('ui.' + slot, support);
+      return own.length ? own : this.cards('ui.cabinet.auth', support);
+    }
+    return this.cards('ui.' + slot, support);
+  }
+
+  // Private per subscriber. Never put eligibility, keys or answers into shared placements.
+  public async tabs(headers: HeaderBag, body: unknown) {
+    if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return null;
+    const caller = readReiwaDeclaration(headers);
+    if (caller?.surface !== 'api' || !caller.capabilities.includes(CABINET_CAPABILITY.extensionTabs) ||
+        !caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements)) return null;
+    const support = await this.profileSupport();
+    if (!support.tabs || !support.placements) return null;
+    support.studio &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionStudio);
+    const { identity, answer } = validate(tabRequest, body, 'tabs');
+    return this.db.$transaction(async tx => {
+      const match = 'userId' in identity ? { id: identity.userId } : { telegramId: BigInt(identity.telegramId) };
+      if (answer) {
+        // Order writes on the same step. Disable/update must wait for an in-flight answer.
+        await tx.$queryRaw`SELECT id FROM extension_installations WHERE id = ${answer.id} FOR SHARE`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'tab:' + answer.id + ':' + answer.accountId})::bigint)`;
+      }
+      const rows = await tx.extensionInstallation.findMany({
+        where: { enabled: true, removed: false, grants: { has: 'ui.cabinet.tabs' } },
+        orderBy: { id: 'asc' }, take: 4,
+      });
+      if (!rows.length) return null;
+      const user = await tx.user.findFirst({
+        where: { ...match, ...NOT_ANONYMIZED_USER, isBlocked: false },
+        select: {
+          id: true, language: true, points: true,
+          subscriptions: {
+            where: { status: 'ACTIVE', OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+            select: { planSnapshot: true, deviceLimit: true },
+          },
+        },
+      });
+      if (!user || (answer && user.id !== answer.accountId)) return null;
+      const cards = [];
+      let accepted = !answer;
+      for (const row of rows) {
+        try {
+          const pkg = await this.current(tx, row);
+          checkGrants(pkg, row.grants);
+          const tab = pkg.ui.tab;
+          if (!tab || !pkg.ui.slots.includes('cabinet.tabs') || !supported(pkg.ui, support)) continue;
+          const { settings, display, title, page } = resolveSettings(pkg, row.settings);
+          const filter = settings.audience;
+          if (filter && (
+            (filter.users.length && !filter.users.includes(user.id)) ||
+            (filter.language !== 'all' && user.language !== filter.language) ||
+            (filter.subscription !== 'all' && (filter.subscription === 'active') !== !!user.subscriptions.length) ||
+            (filter.plan && !user.subscriptions.some(s => (s.planSnapshot as Prisma.JsonObject | null)?.id === filter.plan))
+          )) continue;
+          const app = pkg.ui.studio?.cabinet;
+          const facts: Facts = {};
+          if (app) {
+            if (row.grants.includes('display.self.points')) facts.points = user.points;
+            if (row.grants.includes('read.self.subscriptions')) facts.subscriptions = user.subscriptions.length;
+            if (row.grants.includes('read.self.deviceLimit')) facts.deviceLimit = Math.min(2147483647,
+              user.subscriptions.reduce((sum, sub) => sum + Math.max(0, sub.deviceLimit), 0));
+          }
+          const event = answer?.id === row.id && 'event' in answer ? answer.event : undefined;
+          if (event && (!app?.persist || answer?.revision !== row.generation)) return null;
+          const state = app?.persist ? await this.studioState(tx, row, 'cabinet', user.id, app, facts, event) : undefined;
+          if (event) accepted = true;
+          const questions = tab.questions ?? [];
+          const key = { installationId: row.id, version: row.currentVersion, userId: user.id };
+          const where = { installationId_version_userId: key };
+          const prior = questions.length ? await tx.extensionProgress.findUnique({ where }) : null;
+          const answers = prior?.answers ?? [];
+          if (answer?.id === row.id && 'step' in answer) {
+            if (answer.revision !== row.generation || answer.step > answers.length ||
+                !questions[answer.step]?.choices[answer.choice]) return null;
+            if (answer.step === answers.length) {
+              answers.push(answer.choice);
+              await tx.extensionProgress.upsert({ where, create: { ...key, answers }, update: { answers } });
+            } else if (answers[answer.step] !== answer.choice) return null;
+            accepted = true;
+          }
+          const next = answers.length < questions.length ? questions[answers.length] : undefined;
+          const scored = questions.filter(q => q.correct !== undefined).length;
+          cards.push({
+            id: row.id, revision: row.generation, component: 'notice' as const, title, ...display,
+            ...(app && { app, facts, state }),
+            page, blocks: pkg.ui.blocks, destination: tab.destination,
+            icon: settings.tabStyle?.icon ?? tab.icon, order: settings.tabStyle?.order ?? tab.order,
+            total: questions.length, step: answers.length,
+            ...(next && { prompt: { label: next.label, choices: next.choices } }),
+            ...(!next && scored > 0 && {
+              scored, score: questions.filter((q, i) => q.correct === answers[i]).length,
+            }),
+          });
+        } catch (error) {
+          if (!(error instanceof HttpException)) throw error;
+        }
+      }
+      return accepted ? { accountId: user.id, cards: cards.sort((a, b) => a.order - b.order) } : null;
+    });
+  }
+
+  public async tabReport(id: string) {
+    const row = await this.db.extensionInstallation.findFirst({ where: { id, removed: false } });
+    if (!row) throw new NotFoundException();
+    const { ui } = await this.current(this.db, row);
+    if (!ui.tab?.questions) throw new NotFoundException();
+    const counts = await this.db.$queryRaw<{ step: number; choice: number; count: number }[]>`
+      SELECT a.ord::int AS step, a.choice, count(*)::int AS count
+      FROM extension_progress p CROSS JOIN LATERAL
+        unnest(p.answers) WITH ORDINALITY AS a(choice, ord)
+      WHERE p.installation_id = ${id} AND p.version = ${row.currentVersion}
+      GROUP BY a.ord, a.choice`;
+    return {
+      revision: row.generation,
+      totals: ui.tab.questions.map((q, i) => q.choices.map((_, j) =>
+        counts.find(c => c.step === i + 1 && c.choice === j)?.count ?? 0)),
+    };
+  }
+
   public async profile(headers: HeaderBag) {
     if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return [];
     const caller = readReiwaDeclaration(headers);
@@ -287,7 +481,7 @@ export class ExtensionRegistryService {
     const support = await this.profileSupport();
     if (!support.cards) return [];
     return this.cards('ui.cabinet.profile', {
-      cards: true,
+      studio: false, tabs: false, cards: true, placements: support.placements && caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements),
       points: support.points && caller.capabilities.includes(CABINET_CAPABILITY.extensionPoints),
       compute: support.compute && caller.capabilities.includes(CABINET_CAPABILITY.extensionCompute),
       flows: support.flows && caller.capabilities.includes(CABINET_CAPABILITY.extensionFlows),
@@ -353,7 +547,7 @@ export class ExtensionRegistryService {
     return user && { accountId: user.id, points: user.points, ids };
   }
 
-  private async cards(grant: 'ui.cabinet.profile' | 'ui.admin.dashboard', support?: ProfileSupport) {
+  private async cards(grant: string, support?: ProfileSupport, actor?: Actor) {
     const rows = await this.db.extensionInstallation.findMany({
       where: { enabled: true, removed: false, grants: { has: grant } },
       orderBy: { id: 'asc' }, take: 4,
@@ -367,15 +561,26 @@ export class ExtensionRegistryService {
         if (pkg.manifest.id !== row.extensionId || pkg.manifest.publisher !== row.publisher) conflict();
         checkGrants(pkg, row.grants);
         if (support && !supported(pkg.ui, support)) continue;
-        const { display, title, page, goal } = resolveSettings(pkg, row.settings);
-        if (pkg.ui.hotfix) continue;
+        const { settings, display, title, page, goal } = resolveSettings(pkg, row.settings);
+        if (pkg.ui.hotfix || !pkg.ui.slots.some(place => 'ui.' + place === grant)) continue;
+        const app = grant.startsWith('ui.admin.') ? pkg.ui.studio?.admin : pkg.ui.studio?.cabinet;
+        if (app?.persist && !actor) continue;
+        const state = app?.persist && actor ? await this.studioState(this.db, row, 'admin', actor.id, app, {}) : undefined;
         cards.push({
+          ...(app && { app, state, revision: row.generation }),
           ...(pkg.ui.flow && { revision: row.generation }),
           ...(pkg.ui.compute && {
             revision: row.generation,
             compute: { action: pkg.ui.compute.action, inputs: pkg.ui.compute.inputs, outputs: pkg.ui.compute.outputs },
           }),
           id: row.id, component: pkg.ui.component, title, ...display,
+          ...(pkg.ui.home && { home: grant === 'ui.admin.dashboard'
+            ? { admin: (settings.home ?? pkg.ui.home).admin }
+            : { cabinet: (settings.home ?? pkg.ui.home).cabinet } }),
+          ...(pkg.ui.tab && { tabStyle: settings.tabStyle ?? { icon: pkg.ui.tab.icon, order: pkg.ui.tab.order } }),
+          ...(pkg.ui.auth && { auth: settings.auth ?? pkg.ui.auth }),
+          ...(pkg.ui.skin && { skin: pkg.ui.skin }),
+          ...(pkg.ui.placement && { placement: settings.placement ?? pkg.ui.placement }),
           ...(pkg.ui.actions && { actions: pkg.ui.actions }),
           ...(goal && { pointsGoal: goal }),
           ...(page && { page }),
@@ -386,7 +591,7 @@ export class ExtensionRegistryService {
         if (!(error instanceof HttpException)) throw error;
       }
     }
-    return cards;
+    return cards.sort((a, b) => (a.tabStyle?.order ?? a.placement?.order ?? 50) - (b.tabStyle?.order ?? b.placement?.order ?? 50));
   }
 
   public async confirm(actor: Actor, bytes: Buffer, body: unknown): Promise<Receipt> {
@@ -414,7 +619,7 @@ export class ExtensionRegistryService {
       resolveSettings(pkg, row.settings);
       if (installed.manifest.type !== pkg.manifest.type || installed.ui.hotfix?.target !== pkg.ui.hotfix?.target) conflict('EXTENSION_KIND');
       if (!!installed.ui.compute !== !!pkg.ui.compute) conflict('EXTENSION_KIND');
-      if ((pkg.ui.hotfix || pkg.ui.compute) && row.enabled) conflict('EXTENSION_DISABLE_FIRST');
+      if ((pkg.ui.skin || installed.ui.skin || pkg.ui.studio || installed.ui.studio || pkg.ui.hotfix || pkg.ui.compute || pkg.ui.tab || installed.ui.tab || pkg.ui.home || installed.ui.home) && row.enabled) conflict('EXTENSION_DISABLE_FIRST');
       const existing = await tx.extensionPackage.findUnique({
         where: { installationId_version: { installationId: row.id, version } },
       });
@@ -464,7 +669,18 @@ export class ExtensionRegistryService {
           resolveSettings(pkg, row.settings);
           await this.authorize(pkg, cmd.grants);
           if (pkg.ui.hotfix && (await this.activeFixes(tx, pkg.ui.hotfix.target)).length) conflict('EXTENSION_FIX_OCCUPIED');
+          if (pkg.ui.auth) {
+            const overlap = authSlots.filter(place => place === 'cabinet.auth' || pkg.ui.slots.includes('cabinet.auth') ||
+              pkg.ui.slots.includes(place)).map(place => 'ui.' + place);
+            if (await tx.extensionInstallation.count({ where: { enabled: true, grants: { hasSome: overlap } } })) {
+              conflict('EXTENSION_ENTRY_OCCUPIED');
+            }
+          }
           for (const grant of cmd.grants) {
+            if (grant.startsWith('layout.') &&
+                await tx.extensionInstallation.count({ where: { enabled: true, grants: { has: grant } } })) {
+              conflict('EXTENSION_LAYOUT_OCCUPIED');
+            }
             if (!grant.startsWith('ui.')) continue;
             if (await tx.extensionInstallation.count({ where: { enabled: true, grants: { has: grant } } }) >= 4) {
               conflict('EXTENSION_LIMIT');
@@ -478,7 +694,7 @@ export class ExtensionRegistryService {
         case 'rollback': {
           if (!row.previousVersion) conflict();
           // Do not publish a previous profile text that the operator has not seen.
-          if (row.enabled && (row.grants.includes('ui.cabinet.profile') || row.grants.includes('run.module.compute') || row.grants.some(grant => grant.startsWith('fix.')))) conflict();
+          if (row.enabled && (row.grants.some(grant => grant.startsWith('ui.cabinet.')) || row.grants.includes('run.studio') || row.grants.includes('run.module.compute') || row.grants.some(grant => grant.startsWith('fix.')))) conflict();
           const pkg = await this.current(tx, row, row.previousVersion);
           resolveSettings(pkg, row.settings);
           if (row.enabled) await this.authorize(pkg, row.grants);

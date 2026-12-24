@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "2.0",
+  "type": "declarative",
+  "id": "org.example.studio-club",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Звёзды",
+    "en": "Stars"
+  },
+  "permissions": [
+    "ui.admin.tabs",
+    "ui.cabinet.tabs",
+    "run.studio",
+    "store.admin.state",
+    "open.host",
+    "store.self.state",
+    "display.self.points",
+    "read.self.subscriptions",
+    "read.self.deviceLimit"
+  ]
+}

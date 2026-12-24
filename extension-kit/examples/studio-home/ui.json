@@ -1,0 +1,127 @@
+{
+  "component": "notice",
+  "slots": [
+    "admin.dashboard",
+    "cabinet.dashboard"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Команды",
+      "en": "Actions"
+    }
+  },
+  "studio": {
+    "admin": {
+      "initial": [],
+      "theme": {
+        "surface": "gradient",
+        "radius": 22,
+        "spacing": 14,
+        "font": "rounded",
+        "accent": "#8864F4",
+        "gradient": "#16BFAE"
+      },
+      "replaceActions": true,
+      "pages": [
+        {
+          "title": {
+            "ru": "Быстрые действия",
+            "en": "Shortcuts"
+          },
+          "columns": 2,
+          "items": [
+            {
+              "type": "link",
+              "to": "users",
+              "label": {
+                "ru": "Клиенты",
+                "en": "Customers"
+              },
+              "icon": "users"
+            },
+            {
+              "type": "link",
+              "to": "analytics",
+              "label": {
+                "ru": "Аналитика",
+                "en": "Analytics"
+              },
+              "icon": "chart"
+            },
+            {
+              "type": "link",
+              "to": "support",
+              "label": {
+                "ru": "Поддержка",
+                "en": "Support"
+              },
+              "icon": "support"
+            },
+            {
+              "type": "link",
+              "to": "transactions",
+              "label": {
+                "ru": "Платежи",
+                "en": "Payments"
+              },
+              "icon": "wallet"
+            }
+          ]
+        }
+      ]
+    },
+    "cabinet": {
+      "initial": [],
+      "replaceActions": true,
+      "theme": {
+        "surface": "gradient",
+        "radius": 22,
+        "spacing": 14,
+        "font": "rounded",
+        "accent": "#8864F4",
+        "gradient": "#16BFAE"
+      },
+      "motion": {
+        "trigger": "visible",
+        "duration": 350,
+        "easing": "ease-out",
+        "frames": [
+          {
+            "opacity": 0,
+            "y": 14
+          }
+        ]
+      },
+      "pages": [
+        {
+          "title": {
+            "ru": "Управление подпиской",
+            "en": "Manage subscription"
+          },
+          "columns": 2,
+          "items": [
+            {
+              "type": "link",
+              "to": "devices",
+              "label": {
+                "ru": "Устройства",
+                "en": "Devices"
+              },
+              "icon": "device"
+            },
+            {
+              "type": "link",
+              "to": "support",
+              "label": {
+                "ru": "Поддержка",
+                "en": "Support"
+              },
+              "icon": "support"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

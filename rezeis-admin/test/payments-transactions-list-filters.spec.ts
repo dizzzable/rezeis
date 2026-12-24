@@ -86,6 +86,7 @@ function row(overrides: Partial<StoredRow> = {}): StoredRow {
 }
 
 function harness(input: {
+  readonly transactionSearch?: (input: string) => Promise<string | undefined>;
   readonly rows?: readonly StoredRow[];
   readonly matchingUserIds?: readonly string[];
   /** `transaction_items` rows, with the subscription each one renews. */
@@ -136,11 +137,18 @@ function harness(input: {
   const service = new PaymentsTransactionsService(
     prisma as unknown as PrismaService,
     quotes as unknown as SubscriptionQuoteService,
+    input.transactionSearch ? { transactionSearch: input.transactionSearch } as NonNullable<ConstructorParameters<typeof PaymentsTransactionsService>[2]> : undefined,
   );
   return { service, findManyCalls, countCalls, userFindManyCalls, lineItemCalls };
 }
 
 describe('PaymentsTransactionsService.listTransactions filters', () => {
+  it('keeps the existing status filter when an enabled rule narrows the lookup to a transaction id', async () => {
+    const { service, findManyCalls } = harness({ transactionSearch: async q => q === 'tx:Example' ? 'Example' : undefined });
+    await service.listTransactions({ q: 'tx:Example', status: TransactionStatus.COMPLETED });
+    assert.deepEqual(findManyCalls[0]?.where, { AND: [{ id: 'Example' }], status: TransactionStatus.COMPLETED });
+  });
+
   it('finds one payment by a reference matched exactly against paymentId, gatewayId and id', async () => {
     const { service, findManyCalls, countCalls } = harness({ rows: [row()] });
 

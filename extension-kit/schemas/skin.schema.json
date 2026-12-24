@@ -1,0 +1,52 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "accent": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "gradient": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "radius": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 32
+    },
+    "font": {
+      "type": "string",
+      "enum": [
+        "inherit",
+        "rounded",
+        "system",
+        "serif",
+        "mono"
+      ]
+    },
+    "duration": {
+      "type": "integer",
+      "minimum": 80,
+      "maximum": 500
+    },
+    "easing": {
+      "type": "string",
+      "enum": [
+        "ease",
+        "ease-in-out",
+        "ease-out",
+        "linear"
+      ]
+    }
+  },
+  "required": [
+    "accent",
+    "gradient",
+    "radius",
+    "font",
+    "duration",
+    "easing"
+  ],
+  "additionalProperties": false
+}

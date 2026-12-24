@@ -23,6 +23,8 @@ export function errorLabel(error: unknown): Label {
   if (!isAxiosError(error)) return 'failed'
   const response = error.response
   const code = response?.data?.code
+  if (code === 'EXTENSION_LAYOUT_OCCUPIED') return 'homeOccupied'
+  if (code === 'EXTENSION_ENTRY_OCCUPIED') return 'entryOccupied'
   if (code === 'EXTENSION_PANEL_VERSION') return 'incompatible'
   if (code === 'EXTENSION_FIX_OCCUPIED') return 'occupied'
   if (code === 'EXTENSION_DISABLE_FIRST') return 'fixUpdate'

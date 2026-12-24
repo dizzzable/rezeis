@@ -7,14 +7,23 @@ import { fixScope } from './extension-values'
 import { TestFlow, TestSearch } from './extension-test'
 import { NoticeCard } from './notice-card'
 import { errorLabel, useLabels, useWrite } from './use-extensions'
+import { EntryPreview } from './entry-preview'
+import StudioView from './studio-view'
+import { HomeFields } from './home-fields'
+import { placementKeys } from './extension-slots'
 
 const permissionLabels = {
+  'run.studio': 'runStudio', 'store.self.state': 'saveStudio', 'store.admin.state': 'saveAdminStudio',
+  'read.self.subscriptions': 'readSubscriptions', 'read.self.deviceLimit': 'readLimit', 'open.host': 'openHost',
+  'layout.admin.home': 'adminHome', 'layout.cabinet.home': 'cabinetHome',
+  'store.self.answers': 'storeAnswers',
   'ui.admin.dashboard': 'dashboard',
   'ui.cabinet.profile': 'profile',
   'display.self.points': 'personalPoints',
   'fix.users.search': 'fixSearch',
   'run.module.compute': 'compute',
   'fix.partners.search': 'partnersSearch',
+  'fix.transactions.search': 'transactionSearch',
   'fix.withdrawals.search': 'withdrawalsSearch',
   'fix.users.csv': 'fixCsv',
   'run.cabinet.flow': 'module',
@@ -94,6 +103,8 @@ export function Messages({ pkg, settings, previous }: {
       ))}
     </section>
   )
+  const auth = !previous && (settings.auth ?? pkg.ui.auth)
+  const placement = !previous && (settings.placement ?? pkg.ui.placement)
   const content = previous ?? pkg.ui
   const { blocks } = content
   const page = content.page && {
@@ -106,6 +117,33 @@ export function Messages({ pkg, settings, previous }: {
   const goal = previous || !pkg.ui.pointsGoal ? undefined : { ...pkg.ui.pointsGoal, target: values?.goal ?? pkg.ui.pointsGoal.target }
   return (
     <div className="grid min-w-0 gap-3">
+      {!previous && pkg.ui.studio && (['admin', 'cabinet'] as const).map(side => {
+        const app = pkg.ui.studio?.[side]
+        return app && <div key={side} className="space-y-2">
+          <h4>{side === 'admin' ? 'Rezeis' : 'Reiwa'} · SDK 2.0</h4>
+          <StudioView preview app={app} side={side} locale={locale} facts={{ points: 120, subscriptions: 1, deviceLimit: 3 }} />
+          <details><summary>{text('studioInput')}</summary><pre className="whitespace-pre-wrap text-xs">{JSON.stringify(app, null, 2)}</pre></details>
+        </div>
+      })}
+      {!previous && pkg.ui.home && <HomeFields home={settings.home ?? pkg.ui.home} />}
+      {!previous && pkg.ui.tab && <div className="space-y-2 text-sm [overflow-wrap:anywhere]">
+        <p>{text(`${(settings.tabStyle ?? pkg.ui.tab).icon}Icon`)} · {text('placeOrder')} {(settings.tabStyle ?? pkg.ui.tab).order}</p>
+        {pkg.ui.slots.includes('cabinet.tabs') && <p>{text('tabAudience')} · {settings.audience?.language === 'all' ? text('noFilter') : settings.audience?.language ?? text('noFilter')} · {text(settings.audience?.subscription === 'active' ? 'hasActive' : settings.audience?.subscription === 'inactive' ? 'noActive' : 'noFilter')} {settings.audience?.plan} {settings.audience?.users.join(', ')}</p>}
+        {pkg.ui.tab.questions?.map((q,i) => <div key={i}>
+          <strong>{i + 1}. {q.label.ru} / {q.label.en}</strong>
+          {q.choices.map((c,j) => <p key={j}>{c.ru} / {c.en} {j === q.correct && '✓'}</p>)}
+        </div>)}
+      </div>}
+      {placement && <p>{text(placement.position === 'before' ? 'placeBefore' : 'placeAfter')} · {text('placeOrder')} {placement.order}</p>}
+      {auth && <div className="space-y-1 text-sm">
+        <EntryPreview skin={pkg.ui.skin} auth={auth} name={title} message={settings.message} language={locale} slot={pkg.ui.slots[0]} />
+        <p>{text(auth.layout === 'providers-first' ? 'providersFirst' : 'formFirst')} · {text(auth.buttons)}</p>
+        <p>{auth.order.join(' → ')}</p>
+        {auth.accountButton === 'accent' && <p>{text('accentAccount')}</p>}
+        {auth.registerMessage && <p>{auth.registerMessage.ru} · {auth.registerMessage.en}</p>}
+        {auth.collapse && <p>{text('collapseForm')}</p>}
+        <code>{[auth.sheet, auth.width, auth.density].filter(Boolean).join(' · ')}</code>
+      </div>}
       {(blocks || page || goal || actions) && (
         <p className="text-xs text-muted-foreground">{text('packageBlocks')}</p>
       )}
@@ -144,7 +182,7 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
   const { text } = useLabels()
   const { hotfix, compute, flow, pointsGoal } = pkg.ui
   const scope = hotfix ? fixScope(hotfix.target) : compute ? 'computeScope'
-    : flow ? 'flowScope' : pointsGoal ? 'pointsScope' : 'restricted'
+    : pkg.ui.studio ? 'studioScope' : pkg.ui.home ? 'homeScope' : pkg.ui.tab?.questions ? 'allowAnswers' : flow ? 'flowScope' : pointsGoal ? 'pointsScope' : 'restricted'
   return (
     <section className="space-y-3 text-sm">
       <h3 className="font-semibold">{text('permissions')}</h3>
@@ -152,11 +190,13 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
         const Icon = grant.startsWith('open.') ? ArrowRight : grant === 'display.self.points' ? Coins
           : grant === 'fix.users.csv' ? FileSpreadsheet
           : grant === 'run.module.compute' ? Calculator : grant.endsWith('.search') ? Search : grant === 'run.cabinet.flow' ? Gamepad2
-          : grant === 'ui.admin.dashboard' ? LayoutDashboard : Smartphone
+          : grant.startsWith('ui.admin.') ? LayoutDashboard : Smartphone
         return (
           <div key={grant} className="flex items-center gap-3">
             <Icon aria-hidden className="size-4 text-muted-foreground" />
-            <div>{text(permissionLabels[grant])}<code className="block text-xs text-muted-foreground">{grant}</code></div>
+            <div>{text(grant === 'layout.admin.home' && pkg.ui.studio?.admin?.replaceActions ? 'studioReplaceAdmin' :
+              grant === 'layout.cabinet.home' && pkg.ui.studio?.cabinet?.replaceActions ? 'studioReplaceCabinet' :
+              grant in permissionLabels ? permissionLabels[grant as keyof typeof permissionLabels] : placementKeys[grant.slice(3) as keyof typeof placementKeys])}<code className="block text-xs text-muted-foreground">{grant}</code></div>
           </div>
         )
       })}
@@ -168,6 +208,9 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
 
 function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
   const { text, locale } = useLabels()
+  const before = pkg.beforePermissions ?? []
+  const added = pkg.manifest.permissions.filter(key => !before.includes(key))
+  const removed = before.filter(key => !pkg.manifest.permissions.includes(key))
   return (
     <>
       <div className="space-y-1 [overflow-wrap:anywhere]">
@@ -179,6 +222,10 @@ function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
         <p className="flex items-center gap-2 font-medium"><TriangleAlert className="size-4 shrink-0" /><bdi>{text('unverified')}: {pkg.manifest.publisher}</bdi></p>
         <p className="mt-1">{text('caution')}</p>
       </div>
+      {pkg.operation === 'update' && <div className="space-y-2 text-sm [overflow-wrap:anywhere]">
+        {!!added.length && <p>{text('moreGrants')} · <code>{added.join(', ')}</code></p>}
+        {!!removed.length && <p>{text('lessGrants')} · <code>{removed.join(', ')}</code></p>}
+      </div>}
       <Permissions pkg={pkg} />
       <div className="space-y-2 border-t pt-3 text-sm">
         {pkg.ui.hotfix ? null : pkg.unsupported.length ? <p className="font-semibold">{text('unsupported')}</p>
@@ -189,9 +236,9 @@ function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
         <p className="text-sm font-semibold">{text('internalBefore')}</p>
         <Messages pkg={pkg} previous={pkg.previousAudience} settings={pkg.previousAudience.settings} />
       </>}
-      {pkg.ui.slots.includes('cabinet.profile') && <p className="text-sm font-semibold">{text('publishHint')}</p>}
+      {pkg.ui.slots.some(place => place.startsWith('cabinet.')) && <p className="text-sm font-semibold">{text(pkg.ui.auth ? 'entryHint' : 'sectionPublish')}</p>}
       <Messages pkg={pkg} settings={pkg.effectiveSettings} />
-      {pkg.operation === 'update' && <p className="text-sm">{text(pkg.ui.hotfix || pkg.ui.compute ? 'fixUpdate' : pkg.previousAudience?.enabled ? 'disableFirst' : 'updating')}</p>}
+      {pkg.operation === 'update' && <p className="text-sm">{text(pkg.ui.hotfix || pkg.ui.skin || pkg.ui.studio || pkg.ui.tab || pkg.ui.home || pkg.ui.compute ? 'fixUpdate' : pkg.previousAudience?.enabled ? 'disableFirst' : 'updating')}</p>}
     </>
   )
 }

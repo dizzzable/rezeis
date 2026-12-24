@@ -1,18 +1,27 @@
 #!/usr/bin/env node
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { build, ContractError, inspect, maxPackage } from './contract.mjs';
+import { build, ContractError, inspect, maxPackage, slots } from './contract.mjs';
 import { validPng } from './png.mjs';
 import { Preview, preview } from './preview.mjs';
 
 const formulas = ['data-planner', 'capacity-planner'];
 const templates = [
-  ...formulas, 'partner-links', 'withdrawal-links',
+  ...formulas, 'studio-entry', 'studio-club', 'studio-home', 'studio-calculator', 'home-layout', 'club-tab', 'adaptive-entry', 'transaction-links', 'entry-layout', 'renewal-guide', 'partner-links', 'withdrawal-links',
   'service-status', 'operator-notes', 'support-hours', 'loyalty-demo', 'summit-club',
   'personal-goal', 'club-actions', 'search-fix', 'csv-header', 'signal-station', 'station-modes', 'club-settings',
 ];
 
 function run(command, target, ...extra) {
+  if (command === 'slots' && !target) {
+    return { placements: slots.map(slot => ({
+      slot, grant: 'ui.' + slot,
+      supports: ['cabinet.auth', 'cabinet.login', 'cabinet.register'].includes(slot) ? ['auth']
+        : slot.endsWith('.tabs') ? ['tab', 'studio']
+        : slot === 'cabinet.profile' ? ['notice', 'flow', 'compute']
+          : slot === 'admin.dashboard' ? ['notice', 'compute', 'home', 'studio'] : slot === 'cabinet.dashboard' ? ['notice', 'placement', 'home', 'studio'] : ['notice', 'placement', 'studio'],
+    })) };
+  }
   const invalidArgs = command === 'simulate' ? extra.length < 1 || extra.length > 2
     : command === 'create' ? extra.length > 1 : extra.length !== 0;
   if (!target || invalidArgs ||
@@ -59,6 +68,11 @@ function run(command, target, ...extra) {
     demo.enable(policy);
     if (ui.compute && !/^-?\d{1,7}(?:,-?\d{1,7}){0,3}$/.test(extra[0])) {
       throw new ContractError('INPUT', 'args', 'Введите целые числа через запятую', 'Use comma-separated integers');
+    }
+    if (ui.studio) {
+      result.simulation = demo.simulate(JSON.parse(extra[0]), policy);
+      if (!result.simulation) throw new ContractError('INPUT','args','Проверьте события','Check events');
+      return result;
     }
     if (!ui.compute && !ui.hotfix && (!ui.flow || !/^(?:start|[0-3](?:,[0-3]){0,11})$/.test(extra[0]))) {
       throw new ContractError('INPUT', 'args',

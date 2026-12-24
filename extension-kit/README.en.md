@@ -1,10 +1,42 @@
-# Rezeis Extension Kit · 1-preview.1
+# Rezeis Extension Kit · SDK 2.0 + 1-preview.1
+
+[Interactive screens, themes, animations and storage](SDK-2.en.md). The following legacy examples use 1-preview.1.
 
 [Русский](README.md) · [Example](examples/service-status/) · [AI author guide](skills/rezeis-extension-development/SKILL.md)
 
-Build a `.rzx` package for Rezeis Admin v0.9.7.89 and Reiwa v0.9.7.71,
+Build a `.rzx` package for Rezeis Admin and Reiwa,
 inspect both languages and simulate an update. The CLI runs locally and sends
 nothing to the panel. [Operator guide](https://rezeiwa.rest/en/docs/modules/how-to/extensions/).
+
+## Building in Rezeis
+
+Open System → Extensions → Builder on a migrated compatible pair with preview enabled, active DEV and settings edit permission. Use a unique three-part ID, publisher, version and both translations. Reorder questions using drag or arrow buttons. Download your draft before leaving. Review and install separately. Installation starts disabled. Check permissions, copy and recipients before enabling. Disable before replacing a tab or layout. Keep the ID and publisher, increment the version, review permissions and enable. To roll back, disable first and review settings before reactivation. For emergency shutdown turn off the preview flag and restart the API.
+
+- [Adaptive entry](examples/adaptive-entry/ui.json) uses `auth.buttons: "adaptive"` to collapse labels when the native form opens. Alternatives are `rows` and `icons`. Set `accountButton: "accent"` for a dedicated registration button and `registerMessage` for separate bilingual registration copy. All copy is public. Do not include sensitive information. Use either one shared layout or two disjoint layouts.
+- [Home layout](examples/home-layout/ui.json) reorders six panel groups and four built-in subscription actions. Choose two or four columns. Duplicates, missing items and overlapping layouts are rejected. The same text is shown on both surfaces. A focused row keeps its order until the screen is reopened.
+- [Club](examples/club-tab/ui.json) adds home tabs and dedicated pages. Reiwa requires `web.extension-tabs` and a session with a canonical account ID. For polls and quizzes request `store.self.answers`, add 1–12 questions with 2–4 choices each, optionally supply a zero-based `correct` answer. Omit it for an unscored poll. Results do not change balances. Participants submit once per step. Operators see per-choice totals. Use `node src/cli.mjs simulate examples/club-tab 1,0` for an offline simulation.
+- While disabled, filter a cabinet tab by account language, active subscription, active plan snapshot ID and up to 50 user IDs. Conditions are combined. An empty list accepts any account matching the other conditions. Review recipients before enabling. Audience stays on the server. Optional destinations `plans`, `quests` and `exchange` require explicit `open.*` grants and cabinet eligibility.
+- [Transaction lookup](examples/transaction-links/ui.json) adds a fifth hotfix target, `transactions.search`. Only exact transaction IDs are allowed. The `tx:` prefix changes list and CSV filtering only. Other filters, amounts, statuses and processing are unchanged. Set the exact panel version. On mismatch, normal lookup resumes.
+
+Progress belongs to the account, installation and version in Rezeis. A new version starts over. Rolling back restores the older progress. Disable and uninstall retain answers. Account deletion removes them. Revocation immediately blocks submissions. Open screens refresh approximately every 30 seconds.
+
+## Entry screens and section blocks
+
+Requires updated Rezeis and Reiwa builds with `web.extension-placements`. Versions .89 and .71 do not support these destinations. Run `node src/cli.mjs slots` for the catalogue and exact grants. Installation requires DEV, settings edit permission and the panel's `REZEIS_EXTENSIONS_PREVIEW` switch.
+
+- [entry-layout](examples/entry-layout/ui.json) styles both screens with `cabinet.auth`. Choose exactly one slot. Use `cabinet.login` or `cabinet.register` for one screen and grant exactly the corresponding `ui.` permission. Different layouts require distinct package IDs. Overlapping layouts cannot be active together.
+- The package name or editable title and the default message are public. Operators can edit copy, layout, button presentation and provider order while disabled. Authors can specify width, density and sheet. Existing provider, registration, support and subtitle switches still apply.
+- Order applies to available sign-in options. Unlisted providers follow. The Telegram widget stays separate. Only providers-first with a redirect button can collapse the form. Failure leaves it open. Reiwa owns credential handling and destinations.
+- [renewal-guide](examples/renewal-guide/ui.json) places a notice on three screens. New sections support metrics, lists, progress, details and inline pages. Declare `placement` for editable position (before or after) and order (0–99). Default is before, order 50. Up to five destinations per package and four notices per section. Do not mix placement with legacy slots.
+- Disabling takes effect on the next read. An open sign-in form keeps its layout until reopened. Legacy flows and balance displays remain profile-only. Calculations stay in the dashboard and profile.
+
+```sh
+node src/cli.mjs slots
+node src/cli.mjs create my-entry entry-layout
+node src/cli.mjs validate my-entry
+node src/cli.mjs preview my-entry
+node src/cli.mjs build my-entry
+```
 
 ## Start from a template
 

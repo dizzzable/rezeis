@@ -1,0 +1,38 @@
+{
+  "component": "notice",
+  "slots": [
+    "admin.subscriptions",
+    "cabinet.subscription",
+    "cabinet.renew"
+  ],
+  "placement": {
+    "position": "before",
+    "order": 20
+  },
+  "blocks": [
+    {
+      "type": "details",
+      "label": {
+        "ru": "Как продлить?",
+        "en": "How do I renew?"
+      },
+      "body": {
+        "ru": "Выберите срок и проверьте итоговую сумму перед оплатой.",
+        "en": "Choose a duration and review the total before paying."
+      }
+    }
+  ],
+  "fields": {
+    "title": {
+      "ru": "Заголовок",
+      "en": "Heading"
+    }
+  },
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Проверьте выбранную подписку.",
+      "en": "Check your selected subscription."
+    }
+  }
+}

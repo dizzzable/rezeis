@@ -1,0 +1,349 @@
+{
+ "component": "notice",
+ "slots": [
+  "admin.tabs",
+  "cabinet.tabs"
+ ],
+ "defaults": {
+  "tone": "info",
+  "message": {
+   "ru": "Звёзды",
+   "en": "Stars"
+  }
+ },
+ "studio": {
+  "admin": {
+   "initial": [
+    0
+   ],
+   "persist": true,
+   "theme": {
+    "surface": "gradient",
+    "radius": 22,
+    "spacing": 14,
+    "font": "rounded",
+    "accent": "#8864F4",
+    "gradient": "#16BFAE"
+   },
+   "motion": {
+    "trigger": "enter",
+    "duration": 350,
+    "easing": "ease-out",
+    "frames": [
+     {
+      "opacity": 0,
+      "y": 14
+     }
+    ]
+   },
+   "pages": [
+    {
+     "title": {
+      "ru": "Рабочая смена",
+      "en": "Work shift"
+     },
+     "items": [
+      {
+       "type": "metric",
+       "label": {
+        "ru": "Обработано обращений",
+        "en": "Requests handled"
+       },
+       "source": 0,
+       "motion": {
+        "trigger": "change",
+        "duration": 380,
+        "frames": [
+         {
+          "scale": 94,
+          "rotate": -3
+         },
+         {
+          "scale": 103
+         }
+        ]
+       },
+       "icon": "star"
+      },
+      {
+       "type": "button",
+       "label": {
+        "ru": "Ещё одно готово",
+        "en": "Mark one done"
+       },
+       "motion": {
+        "trigger": "tap",
+        "duration": 190,
+        "frames": [
+         {
+          "scale": 92
+         }
+        ]
+       },
+       "run": [
+        {
+         "target": 0,
+         "op": "add",
+         "value": 1
+        }
+       ],
+       "wide": true
+      },
+      {
+       "type": "button",
+       "label": {
+        "ru": "Новая смена",
+        "en": "New shift"
+       },
+       "when": {
+        "source": 0,
+        "op": "gte",
+        "value": 1
+       },
+       "run": [
+        {
+         "target": 0,
+         "op": "set",
+         "value": 0
+        }
+       ],
+       "wide": true
+      },
+      {
+       "type": "link",
+       "to": "support",
+       "label": {
+        "ru": "Открыть обращения",
+        "en": "View requests"
+       },
+       "icon": "support"
+      }
+     ]
+    }
+   ]
+  },
+  "cabinet": {
+   "initial": [
+    0,
+    0
+   ],
+   "persist": true,
+   "theme": {
+    "surface": "gradient",
+    "radius": 22,
+    "spacing": 14,
+    "font": "rounded",
+    "accent": "#8864F4",
+    "gradient": "#16BFAE"
+   },
+   "motion": {
+    "trigger": "enter",
+    "duration": 350,
+    "easing": "ease-out",
+    "frames": [
+     {
+      "opacity": 0,
+      "y": 14
+     }
+    ]
+   },
+   "pages": [
+    {
+     "title": {
+      "ru": "Лови звёзды",
+      "en": "Catch the stars"
+     },
+     "columns": 2,
+     "items": [
+      {
+       "type": "metric",
+       "label": {
+        "ru": "Звёзды",
+        "en": "Stars"
+       },
+       "source": 0,
+       "motion": {
+        "trigger": "change",
+        "duration": 380,
+        "frames": [
+         {
+          "scale": 94,
+          "rotate": -3
+         },
+         {
+          "scale": 103
+         }
+        ]
+       },
+       "icon": "star"
+      },
+      {
+       "type": "metric",
+       "label": {
+        "ru": "Попытки",
+        "en": "Attempts"
+       },
+       "source": 1,
+       "motion": {
+        "trigger": "change",
+        "duration": 380,
+        "frames": [
+         {
+          "scale": 94,
+          "rotate": -3
+         },
+         {
+          "scale": 103
+         }
+        ]
+       },
+       "icon": "clock"
+      },
+      {
+       "type": "progress",
+       "label": {
+        "ru": "Цель игры",
+        "en": "Your goal"
+       },
+       "source": 0,
+       "max": 10,
+       "wide": true
+      },
+      {
+       "type": "button",
+       "label": {
+        "ru": "Поймать 1–3 звезды",
+        "en": "Catch 1–3 stars"
+       },
+       "motion": {
+        "trigger": "tap",
+        "duration": 190,
+        "frames": [
+         {
+          "scale": 92
+         }
+        ]
+       },
+       "when": {
+        "source": 0,
+        "op": "lt",
+        "value": 10
+       },
+       "run": [
+        {
+         "op": "roll",
+         "target": 0,
+         "value": 3
+        },
+        {
+         "op": "add",
+         "target": 0,
+         "value": 1
+        },
+        {
+         "op": "add",
+         "target": 1,
+         "value": 1
+        }
+       ],
+       "wide": true,
+       "icon": "sparkles"
+      },
+      {
+       "type": "button",
+       "label": {
+        "ru": "Начать заново",
+        "en": "Play again"
+       },
+       "when": {
+        "source": 0,
+        "op": "gte",
+        "value": 10
+       },
+       "run": [
+        {
+         "op": "set",
+         "target": 0,
+         "value": 0
+        },
+        {
+         "op": "set",
+         "target": 1,
+         "value": 0
+        }
+       ],
+       "wide": true
+      },
+      {
+       "type": "button",
+       "page": 1,
+       "label": {
+        "ru": "Мой аккаунт",
+        "en": "My account"
+       },
+       "wide": true
+      }
+     ]
+    },
+    {
+     "title": {
+      "ru": "Мой аккаунт",
+      "en": "My account"
+     },
+     "modal": true,
+     "items": [
+      {
+       "type": "metric",
+       "label": {
+        "ru": "Баллы",
+        "en": "Points"
+       },
+       "source": "points",
+       "icon": "gift"
+      },
+      {
+       "type": "metric",
+       "label": {
+        "ru": "Активные подписки",
+        "en": "Active subscriptions"
+       },
+       "source": "subscriptions",
+       "icon": "shield"
+      },
+      {
+       "type": "metric",
+       "label": {
+        "ru": "Лимит устройств",
+        "en": "Device limit"
+       },
+       "source": "deviceLimit",
+       "icon": "device"
+      },
+      {
+       "type": "link",
+       "to": "devices",
+       "label": {
+        "ru": "Мои устройства",
+        "en": "My devices"
+       },
+       "icon": "device"
+      },
+      {
+       "type": "link",
+       "to": "support",
+       "label": {
+        "ru": "Нужна помощь",
+        "en": "Get help"
+       },
+       "icon": "support"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "tab": {
+  "icon": "star",
+  "order": 10
+ }
+}

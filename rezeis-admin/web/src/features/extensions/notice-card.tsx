@@ -7,10 +7,11 @@ import type { Notice, Settings } from './extensions-api'
 
 const icons = { info: Info, success: CircleCheck, warning: TriangleAlert }
 
-export function NoticeCard({ title, message, tone, blocks, page, id, language }: Settings & {
+export function NoticeCard({ title, message, tone, blocks, page, id, language, inline }: Settings & {
   title: Notice['title']
   blocks?: Notice['blocks']
   page?: Notice['page']
+  inline?: boolean
   id?: string
   language?: 'ru' | 'en'
 }) {
@@ -33,6 +34,11 @@ export function NoticeCard({ title, message, tone, blocks, page, id, language }:
           </p>
           <PageContent page={page} locale={locale} review />
         </div>
+      ) : inline ? (
+        <details>
+          <summary className="cursor-pointer py-2 font-semibold">{page.label[locale]}</summary>
+          <PageContent page={page} locale={locale} />
+        </details>
       ) : id && (
         <Link to={'/?extensionPage=' + id}
           className="flex min-h-11 items-center justify-between gap-2 rounded-lg bg-primary px-4 py-2 font-medium text-primary-foreground">
@@ -40,7 +46,7 @@ export function NoticeCard({ title, message, tone, blocks, page, id, language }:
         </Link>
       ))}
       <p className="pt-2 text-xs text-muted-foreground">
-        {t('adminNav.items.extensions', { defaultValue: 'Extensions' })}
+        {t('adminNav.items.extensions', { defaultValue: locale === 'ru' ? 'Расширения' : 'Extensions' })}
       </p>
     </article>
   )

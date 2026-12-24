@@ -1,0 +1,18 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "2.0",
+  "type": "declarative",
+  "id": "org.example.studio-calculator",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Калькулятор",
+    "en": "Calculator"
+  },
+  "permissions": [
+    "ui.admin.plans",
+    "ui.cabinet.plans",
+    "run.studio",
+    "open.host"
+  ]
+}

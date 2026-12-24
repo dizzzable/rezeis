@@ -1,4 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
+import { adminRoutes } from '@/features/extensions/extension-slots'
+import { usePermissionStore } from '@/features/rbac/use-permission-store'
 import { createBrowserRouter, Navigate, useLocation, type RouteObject } from 'react-router';
 import { Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -183,10 +185,23 @@ function ShellFallback() {
   return <FullScreenSpinner label={t('common.loading')} />;
 }
 
+// An optional chunk failure must not take down the underlying route.
+const SectionPlacements = lazy(() => import('@/features/extensions/section-placements')
+  .catch(() => ({ default: () => <></> })))
+
+function ExtensionArea({ position }: { position: 'before' | 'after' }) {
+  const { pathname } = useLocation()
+  const enabled = usePermissionStore(state => state.loaded && state.extensionsPreview)
+  const slot = pathname === '/' && position === 'before' ? 'admin.tabs' : adminRoutes[pathname.replace(/\/$/, '') as keyof typeof adminRoutes]
+  return enabled && slot ? <Suspense fallback={null}><SectionPlacements slot={slot} position={position} /></Suspense> : null
+}
+
 function withSuspense(element: React.ReactNode) {
   return (
     <RouteErrorBoundary>
+      <ExtensionArea position="before" />
       <Suspense fallback={<PageFallback />}>{element}</Suspense>
+      <ExtensionArea position="after" />
     </RouteErrorBoundary>
   );
 }

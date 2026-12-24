@@ -1,6 +1,7 @@
 import type { Detail, Settings } from './extensions-api'
 
 export function fixScope(target: NonNullable<Detail['current']['ui']['hotfix']>['target']) {
+  if (target === 'transactions.search') return 'transactionScope'
   if (target === 'users.csv') return 'csvScope'
   if (target === 'users.search') return 'fixScope'
   return 'listScope'

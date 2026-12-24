@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "2.0",
+  "type": "declarative",
+  "id": "org.example.studio-home",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Команды",
+    "en": "Actions"
+  },
+  "permissions": [
+    "ui.admin.dashboard",
+    "ui.cabinet.dashboard",
+    "run.studio",
+    "layout.admin.home",
+    "open.host",
+    "layout.cabinet.home"
+  ]
+}

@@ -57,6 +57,25 @@ export class AdminExtensionsController {
     return this.registry.detail(id);
   }
 
+  @Get('placements/:slot')
+  @Header('Cache-Control', 'no-store')
+  public placement(@Param('slot') slot: string, @CurrentAdmin() actor: CurrentAdminInterface) {
+    return this.registry.placement(slot, undefined, actor);
+  }
+
+  @Get('installations/:id/report')
+  @Header('Cache-Control', 'private, no-store')
+  public report(@Param('id', ParseUUIDPipe) id: string) {
+    return this.registry.tabReport(id);
+  }
+
+  @Post('installations/:id/events')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  public event(@CurrentAdmin() actor: CurrentAdminInterface, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.registry.adminEvent(actor, id, body);
+  }
+
   @Get('dashboard')
   @Header('Cache-Control', 'no-store')
   public dashboard() {

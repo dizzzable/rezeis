@@ -1,3 +1,5 @@
+import { unzipSync, strFromU8 } from 'fflate'
+import Builder from './extension-builder'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { adminQueryKeys } from '@/lib/admin-query-keys'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -40,6 +42,77 @@ describe('Extensions pilot', () => {
     cleanup()
     vi.restoreAllMocks()
     usePermissionStore.getState().reset()
+  })
+
+  it('authors independent SDK 2 screens and keeps preview state outside the package', async () => {
+    const inspect = vi.fn<(file: File) => void>()
+    renderWithProviders(<Builder inspect={inspect} />)
+    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'runStudio' } })
+    for (const input of screen.getAllByRole('textbox')) {
+      if (!(input as HTMLInputElement).value) fireEvent.change(input, { target: { value: 'Demo' } })
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Rezeis' }))
+    fireEvent.change(screen.getByLabelText('Accent'), { target: { value: '#7654cc' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next step' }))
+    expect(screen.getByRole('progressbar')).toHaveAttribute('value', '1')
+    fireEvent.click(screen.getByRole('button', { name: 'Reiwa' }))
+    expect(screen.getByRole('progressbar')).toHaveAttribute('value', '0')
+    fireEvent.click(screen.getByRole('button', { name: 'Review and install' }))
+    const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result as ArrayBuffer)
+      reader.onerror = reject
+      reader.readAsArrayBuffer(inspect.mock.calls[0][0])
+    })
+    const archive = unzipSync(new Uint8Array(bytes))
+    const { studio } = JSON.parse(strFromU8(archive['ui.json']))
+    expect(studio.admin.theme.accent).toBe('#7654cc')
+    expect(studio.cabinet.theme.accent).toBeUndefined()
+    expect(studio.admin.initial).toEqual([0])
+    expect(JSON.parse(strFromU8(archive['manifest.json']))).toMatchObject({
+      apiVersion: '2.0',
+      permissions: ['ui.admin.tabs', 'ui.cabinet.tabs', 'run.studio', 'store.admin.state', 'store.self.state'],
+    })
+  })
+
+  it('builds a bilingual questionnaire locally with exact permissions and no side effects', async () => {
+    const inspect = vi.fn<(file: File) => void>()
+    renderWithProviders(<Builder inspect={inspect} />)
+    const submit = screen.getByRole('button', { name: 'Review and install' })
+    expect(submit).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Add question' }))
+    for (const input of screen.getAllByRole('textbox')) {
+      if (!(input as HTMLInputElement).value) fireEvent.change(input, { target: { value: 'Demo' } })
+    }
+    fireEvent.change(screen.getByLabelText('Correct choice'), { target: { value: '0' } })
+    fireEvent.click(submit)
+    const file = inspect.mock.calls[0][0]
+    const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result as ArrayBuffer)
+      reader.onerror = reject
+      reader.readAsArrayBuffer(file)
+    })
+    const archive = unzipSync(new Uint8Array(bytes))
+    expect(JSON.parse(strFromU8(archive['manifest.json'])).permissions)
+      .toEqual(['ui.admin.tabs', 'ui.cabinet.tabs', 'store.self.answers'])
+    expect(JSON.parse(strFromU8(archive['ui.json'])).tab.questions[0].correct).toBe(0)
+  })
+
+  it('requires explicit public screen approval and exposes editable login options', async () => {
+    const auth = { layout: 'providers-first', buttons: 'rows', order: ['TELEGRAM'], collapse: true }
+    const current = { ...pkg, manifest: { ...manifest, permissions: ['ui.cabinet.login'] },
+      ui: { component: 'notice', slots: ['cabinet.login'], auth } }
+    vi.spyOn(api, 'get').mockResolvedValue({ data: { ...row, current } })
+    renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
+    expect(await screen.findByText('ui.cabinet.login')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Sign-in options' })).toHaveValue('rows')
+    fireEvent.click(screen.getByRole('button', { name: 'Grant and enable' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const check = dialog.getByRole('checkbox', { name: /Allow changes/ })
+    expect(dialog.getByRole('button', { name: 'Grant and enable' })).toBeDisabled()
+    fireEvent.click(check)
+    expect(dialog.getByRole('button', { name: 'Grant and enable' })).toBeEnabled()
   })
 
   it('keeps unsaved settings on 503, requires explicit conflict resolution and clears the draft on 403', async () => {

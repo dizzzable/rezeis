@@ -66,6 +66,9 @@ export const HOSTED_CAPABILITY_SURFACES: Readonly<Record<ReiwaProcessSurface, re
 };
 
 export const CABINET_CAPABILITY = {
+  extensionStudio: 'web.extension-studio-v2',
+  extensionTabs: 'web.extension-tabs',
+  extensionPlacements: 'web.extension-placements',
   extensionCards: 'web.extension-cards',
   extensionPoints: 'web.extension-points',
   extensionActions: 'web.extension-actions',
@@ -194,6 +197,36 @@ export const CABINET_CAPABILITY_REGISTRY: readonly CabinetCapabilityRow[] = [
     previewOnly: true,
     operatorText: 'в профиле не показываются личные цели по баллам',
     operatorTextEn: 'personal points goals are hidden in the profile',
+    gatedIn: ['src/modules/extensions/extension-registry.service.ts'],
+  },
+  {
+    id: CABINET_CAPABILITY.extensionStudio,
+    surface: 'web',
+    since: '0.9.7.72',
+    kind: 'gate',
+    previewOnly: true,
+    operatorText: 'недоступны интерактивные экраны SDK 2.0',
+    operatorTextEn: 'interactive SDK 2.0 views are unavailable',
+    gatedIn: ['src/modules/extensions/extension-registry.service.ts'],
+  },
+  {
+    id: CABINET_CAPABILITY.extensionTabs,
+    surface: 'web',
+    since: '0.9.7.72',
+    kind: 'gate',
+    previewOnly: true,
+    operatorText: 'недоступны вкладки расширений и опросы',
+    operatorTextEn: 'extension tabs and polls are unavailable',
+    gatedIn: ['src/modules/extensions/extension-registry.service.ts'],
+  },
+  {
+    id: CABINET_CAPABILITY.extensionPlacements,
+    surface: 'web',
+    since: '0.9.7.72',
+    kind: 'gate',
+    previewOnly: true,
+    operatorText: 'недоступны оформление входа и блоки расширений в разделах кабинета',
+    operatorTextEn: 'extension sign-in layouts and cabinet section blocks are unavailable',
     gatedIn: ['src/modules/extensions/extension-registry.service.ts'],
   },
   {

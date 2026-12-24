@@ -1,6 +1,9 @@
+import { AdminTabs } from './extension-tabs'
+import { placementKeys } from './extension-slots'
 import { useReadAccess } from '@/lib/use-read-access'
 import { ReadProblem } from '@/components/ui/read-problem'
-import { useRef, useState } from 'react'
+import { lazyWithChunkRecovery as lazy } from '@/lib/lazy-chunk'
+import { Suspense, useRef, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, Blocks, Boxes, ChevronRight, CodeXml, Copy, PackageOpen, Search, Upload } from 'lucide-react'
@@ -18,11 +21,13 @@ import { PackageDialog } from './extension-review'
 import { ExtensionSettings } from './extension-settings'
 import { useLabels } from './use-extensions'
 
+const Builder = lazy(() => import('./extension-builder'))
+
 function status(row: Summary) {
   if (!row.name) return 'broken'
   if (row.removed) return 'removed'
   if (row.incompatible) return 'incompatible'
-  if (row.waiting ?? row.slots.includes('cabinet.profile')) return 'waiting'
+  if (row.waiting ?? row.slots.some(place => place.startsWith('cabinet.'))) return 'waiting'
   if (row.enabled) return 'enabled'
   return 'disabled'
 }
@@ -31,7 +36,10 @@ function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void 
   const { text, locale } = useLabels()
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
-  const matches = rows.filter(row => (filter === 'all' || status(row) === filter) &&
+  const [place, setPlace] = useState('')
+  const [kind, setKind] = useState('')
+  const matches = rows.filter(row => (!place || row.slots.some(slot => slot === place)) && (!kind || row.kind === kind) &&
+    (filter === 'all' || status(row) === filter) &&
     [row.extensionId, row.name?.ru, row.name?.en].some(s => s?.toLowerCase().includes(search.trim().toLowerCase())))
   return (
     <div className="space-y-4">
@@ -41,6 +49,15 @@ function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void 
           <Input type="search" className="pl-9" placeholder={text('search')} aria-label={text('search')}
             value={search} onChange={e => setSearch(e.target.value)} />
         </div>
+        <select className="h-10 max-w-full rounded-md border bg-background px-3 text-sm" aria-label={text('allPlaces')} value={place} onChange={e => setPlace(e.target.value)}>
+          <option value="">{text('allPlaces')}</option>
+          {Array.from(new Set(rows.flatMap(r => r.slots))).sort().map(slot =>
+            <option key={slot} value={slot}>{text(slot === 'admin.dashboard' ? 'dashboard' : slot === 'cabinet.profile' ? 'profile' : placementKeys[slot])}</option>)}
+        </select>
+        <select className="h-10 rounded-md border bg-background px-3 text-sm" aria-label={text('allKinds')} value={kind} onChange={e => setKind(e.target.value)}>
+          <option value="">{text('allKinds')}</option><option value="declarative">{text('kindNotice')}</option>
+          <option value="module">{text('kindModule')}</option><option value="hotfix">{text('hotfix')}</option>
+        </select>
         <select className="h-10 rounded-md border bg-background px-3 text-sm" aria-label={text('filter')}
           value={filter} onChange={e => setFilter(e.target.value)}>
           {(['all', 'enabled', 'disabled', 'waiting', 'incompatible', 'removed', 'broken'] as const).map(key =>
@@ -63,6 +80,8 @@ function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void 
             </span>
             <span className="text-muted-foreground">{row.kind === 'hotfix' ? text('hotfix') :
               !row.slots.length ? '—' :
+              row.slots.some(slot => slot in placementKeys) ? row.slots.map(slot => text(slot === 'admin.dashboard' ? 'dashboard'
+                : slot === 'cabinet.profile' ? 'profile' : placementKeys[slot])).join(', ') :
               text(row.slots.length === 2 ? 'both' : row.slots.includes('cabinet.profile') ? 'profile' : 'dashboard')}</span>
             <span className="inline-flex w-fit items-center gap-2 rounded-md bg-muted px-2 py-1 text-xs">
               <span className={row.enabled && !row.incompatible && !row.waiting ? 'size-2 rounded-full bg-primary' : 'size-2 rounded-full border border-muted-foreground'} />
@@ -82,8 +101,11 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
   const { text } = useLabels()
   const [template, setTemplate] = useState('station-modes')
   const examples = {
+    'entry-layout': text('placeCabinetAuth'),
+    'renewal-guide': text('placeCabinetRenew'),
     'data-planner': text('dataPlanner'),
     'capacity-planner': text('capacityPlanner'),
+    'transaction-links': text('transactionSearch'),
     'partner-links': text('partnersSearch'),
     'withdrawal-links': text('withdrawalsSearch'),
     'station-modes': text('gameTemplate'),
@@ -91,6 +113,9 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
     'search-fix': text('fixSearch'),
     'csv-header': text('fixCsv'),
     'operator-notes': text('dashboard'),
+    'home-layout': text('homeLayout'),
+    'club-tab': text('clubTab'),
+    'adaptive-entry': text('adaptiveEntry'),
     'club-actions': text('actionTemplate'),
   }
   const commands = [
@@ -102,6 +127,7 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
     ...(template === 'station-modes' ? ['node src/cli.mjs simulate my-plugin 0,1 ice'] : []),
     ...(template === 'data-planner' ? ['node src/cli.mjs simulate my-plugin 60,30,2'] : []),
     ...(template === 'capacity-planner' ? ['node src/cli.mjs simulate my-plugin 1200,35'] : []),
+    ...(template === 'transaction-links' ? ['node src/cli.mjs simulate my-plugin tx:Example'] : []),
     ...(['search-fix', 'partner-links', 'withdrawal-links'].includes(template) ? ['node src/cli.mjs simulate my-plugin https://t.me/Example/'] : []),
     'node src/cli.mjs build my-plugin',
   ]
@@ -141,6 +167,8 @@ function Workspace() {
   const { text } = useLabels()
   const [params, setParams] = useSearchParams()
   const id = params.get('id') ?? ''
+  const [builderOpened, setBuilderOpened] = useState(false)
+  const [workspaceTab, setWorkspaceTab] = useState('installed')
   const [file, setFile] = useState<File>()
   const input = useRef<HTMLInputElement>(null)
   // ExtensionPreviewGuard also returns 404 when preview is switched off.
@@ -158,9 +186,10 @@ function Workspace() {
     refetchInterval: 30_000,
   })
   const upload = () => input.current?.click()
-  const back = () => setParams({})
+  const back = () => { setWorkspaceTab('installed'); setParams({}) }
   const query = id ? detail : list
   if (access.denied) return <ReadProblem denied />
+  if (!id && params.get('tab')) return <AdminTabs selected={params.get('tab')!} />
   const stale = !!id && !!detail.data && detail.isError
   return (
     <div className="min-w-0 space-y-6">
@@ -184,12 +213,14 @@ function Workspace() {
         <ExtensionSettings key={id} row={detail.data} stale={stale} onError={access.onError} upload={upload} back={back}
           reload={() => void detail.refetch()} />
       ) : (
-        <Tabs defaultValue="installed">
+        <Tabs value={workspaceTab} onValueChange={v => { setWorkspaceTab(v); if (v === 'builder') setBuilderOpened(true) }}>
           <TabsList className="flex-wrap">
             <TabsTrigger value="installed" className="gap-2"><Boxes className="size-4" />{text('installed')}</TabsTrigger>
+            <TabsTrigger value="builder">{text('builder')}</TabsTrigger>
             <TabsTrigger value="developers" className="gap-2"><CodeXml className="size-4" />{text('developers')}</TabsTrigger>
           </TabsList>
           <TabsContent value="installed" className="mt-5 space-y-5">
+            <AdminTabs />
             {list.data?.length ? <Registry rows={list.data} open={id => setParams({ id })} /> : (
               <section className="space-y-4 rounded-xl border border-dashed bg-card px-5 py-12 text-center hover:border-primary"
                 onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); setFile(e.dataTransfer.files[0]) }}>
@@ -202,6 +233,9 @@ function Workspace() {
             )}
             <DeveloperKit />
           </TabsContent>
+          {builderOpened && <TabsContent value="builder" forceMount hidden={workspaceTab !== 'builder'} className="mt-5 data-[state=inactive]:hidden">
+            <Suspense fallback={null}><Builder inspect={setFile} /></Suspense>
+          </TabsContent>}
           <TabsContent value="developers" className="mt-5"><DeveloperKit expanded /></TabsContent>
         </Tabs>
       )}

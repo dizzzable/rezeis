@@ -1,0 +1,33 @@
+{
+  "component": "notice",
+  "slots": [
+    "cabinet.auth"
+  ],
+  "auth": {
+    "layout": "providers-first",
+    "buttons": "rows",
+    "order": [
+      "TELEGRAM",
+      "GOOGLE",
+      "YANDEX",
+      "MAILRU"
+    ],
+    "collapse": true,
+    "width": "narrow",
+    "sheet": "glass",
+    "density": "compact"
+  },
+  "fields": {
+    "title": {
+      "ru": "Заголовок",
+      "en": "Heading"
+    }
+  },
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Выберите способ входа",
+      "en": "Choose how to sign in"
+    }
+  }
+}

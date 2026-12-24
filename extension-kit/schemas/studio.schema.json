@@ -1,0 +1,700 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "admin": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/__schema0"
+        }
+      ]
+    },
+    "cabinet": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/__schema0"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "__schema0": {
+      "type": "object",
+      "properties": {
+        "initial": {
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema1"
+          }
+        },
+        "persist": {
+          "type": "boolean"
+        },
+        "replaceActions": {
+          "type": "boolean"
+        },
+        "theme": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/__schema2"
+            }
+          ]
+        },
+        "motion": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/__schema4"
+            }
+          ]
+        },
+        "pages": {
+          "minItems": 1,
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema6"
+          }
+        }
+      },
+      "required": [
+        "initial",
+        "pages"
+      ],
+      "additionalProperties": false
+    },
+    "__schema1": {
+      "type": "integer",
+      "minimum": -1000000,
+      "maximum": 1000000
+    },
+    "__schema2": {
+      "type": "object",
+      "properties": {
+        "accent": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/__schema3"
+            }
+          ]
+        },
+        "gradient": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/__schema3"
+            }
+          ]
+        },
+        "angle": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 360
+        },
+        "radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "spacing": {
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 32
+        },
+        "font": {
+          "type": "string",
+          "enum": [
+            "inherit",
+            "rounded",
+            "serif",
+            "mono",
+            "system"
+          ]
+        },
+        "surface": {
+          "type": "string",
+          "enum": [
+            "plain",
+            "tint",
+            "gradient"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "__schema3": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "__schema4": {
+      "type": "object",
+      "properties": {
+        "trigger": {
+          "type": "string",
+          "enum": [
+            "enter",
+            "tap",
+            "visible",
+            "change"
+          ]
+        },
+        "duration": {
+          "type": "integer",
+          "minimum": 80,
+          "maximum": 900
+        },
+        "easing": {
+          "type": "string",
+          "enum": [
+            "ease",
+            "linear",
+            "ease-out",
+            "ease-in-out"
+          ]
+        },
+        "frames": {
+          "minItems": 1,
+          "maxItems": 5,
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema5"
+          }
+        }
+      },
+      "required": [
+        "trigger",
+        "duration",
+        "frames"
+      ],
+      "additionalProperties": false
+    },
+    "__schema5": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer",
+          "minimum": -48,
+          "maximum": 48
+        },
+        "y": {
+          "type": "integer",
+          "minimum": -48,
+          "maximum": 48
+        },
+        "scale": {
+          "type": "integer",
+          "minimum": 75,
+          "maximum": 110
+        },
+        "rotate": {
+          "type": "integer",
+          "minimum": -25,
+          "maximum": 25
+        },
+        "opacity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": false
+    },
+    "__schema6": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "$ref": "#/definitions/__schema7"
+        },
+        "modal": {
+          "type": "boolean"
+        },
+        "columns": {
+          "anyOf": [
+            {
+              "type": "number",
+              "const": 1
+            },
+            {
+              "type": "number",
+              "const": 2
+            }
+          ]
+        },
+        "items": {
+          "minItems": 1,
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema9"
+          }
+        }
+      },
+      "required": [
+        "title",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "__schema7": {
+      "type": "object",
+      "properties": {
+        "ru": {
+          "$ref": "#/definitions/__schema8"
+        },
+        "en": {
+          "$ref": "#/definitions/__schema8"
+        }
+      },
+      "required": [
+        "ru",
+        "en"
+      ],
+      "additionalProperties": false
+    },
+    "__schema8": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240,
+      "pattern": "^(?=.*\\S)[^\\p{Cc}\\u202a-\\u202e\\u2066-\\u2069]+$"
+    },
+    "__schema9": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "label": {
+              "$ref": "#/definitions/__schema7"
+            },
+            "icon": {
+              "$ref": "#/definitions/__schema10"
+            },
+            "wide": {
+              "$ref": "#/definitions/__schema11"
+            },
+            "when": {
+              "$ref": "#/definitions/__schema12"
+            },
+            "theme": {
+              "$ref": "#/definitions/__schema16"
+            },
+            "motion": {
+              "$ref": "#/definitions/__schema17"
+            },
+            "type": {
+              "type": "string",
+              "const": "text"
+            },
+            "style": {
+              "type": "string",
+              "enum": [
+                "heading",
+                "note",
+                "body"
+              ]
+            }
+          },
+          "required": [
+            "label",
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "label": {
+              "$ref": "#/definitions/__schema7"
+            },
+            "icon": {
+              "$ref": "#/definitions/__schema10"
+            },
+            "wide": {
+              "$ref": "#/definitions/__schema11"
+            },
+            "when": {
+              "$ref": "#/definitions/__schema12"
+            },
+            "theme": {
+              "$ref": "#/definitions/__schema16"
+            },
+            "motion": {
+              "$ref": "#/definitions/__schema17"
+            },
+            "type": {
+              "type": "string",
+              "const": "metric"
+            },
+            "source": {
+              "$ref": "#/definitions/__schema14"
+            }
+          },
+          "required": [
+            "label",
+            "type",
+            "source"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "label": {
+              "$ref": "#/definitions/__schema7"
+            },
+            "icon": {
+              "$ref": "#/definitions/__schema10"
+            },
+            "wide": {
+              "$ref": "#/definitions/__schema11"
+            },
+            "when": {
+              "$ref": "#/definitions/__schema12"
+            },
+            "theme": {
+              "$ref": "#/definitions/__schema16"
+            },
+            "motion": {
+              "$ref": "#/definitions/__schema17"
+            },
+            "type": {
+              "type": "string",
+              "const": "progress"
+            },
+            "source": {
+              "$ref": "#/definitions/__schema14"
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            }
+          },
+          "required": [
+            "label",
+            "type",
+            "source",
+            "max"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "label": {
+              "$ref": "#/definitions/__schema7"
+            },
+            "icon": {
+              "$ref": "#/definitions/__schema10"
+            },
+            "wide": {
+              "$ref": "#/definitions/__schema11"
+            },
+            "when": {
+              "$ref": "#/definitions/__schema12"
+            },
+            "theme": {
+              "$ref": "#/definitions/__schema16"
+            },
+            "motion": {
+              "$ref": "#/definitions/__schema17"
+            },
+            "type": {
+              "type": "string",
+              "const": "range"
+            },
+            "target": {
+              "$ref": "#/definitions/__schema15"
+            },
+            "min": {
+              "$ref": "#/definitions/__schema1"
+            },
+            "max": {
+              "$ref": "#/definitions/__schema1"
+            }
+          },
+          "required": [
+            "label",
+            "type",
+            "target",
+            "min",
+            "max"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "label": {
+              "$ref": "#/definitions/__schema7"
+            },
+            "icon": {
+              "$ref": "#/definitions/__schema10"
+            },
+            "wide": {
+              "$ref": "#/definitions/__schema11"
+            },
+            "when": {
+              "$ref": "#/definitions/__schema12"
+            },
+            "theme": {
+              "$ref": "#/definitions/__schema16"
+            },
+            "motion": {
+              "$ref": "#/definitions/__schema17"
+            },
+            "type": {
+              "type": "string",
+              "const": "select"
+            },
+            "target": {
+              "$ref": "#/definitions/__schema15"
+            },
+            "options": {
+              "minItems": 2,
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/__schema7"
+              }
+            }
+          },
+          "required": [
+            "label",
+            "type",
+            "target",
+            "options"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "label": {
+              "$ref": "#/definitions/__schema7"
+            },
+            "icon": {
+              "$ref": "#/definitions/__schema10"
+            },
+            "wide": {
+              "$ref": "#/definitions/__schema11"
+            },
+            "when": {
+              "$ref": "#/definitions/__schema12"
+            },
+            "theme": {
+              "$ref": "#/definitions/__schema16"
+            },
+            "motion": {
+              "$ref": "#/definitions/__schema17"
+            },
+            "type": {
+              "type": "string",
+              "const": "button"
+            },
+            "run": {
+              "minItems": 1,
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/__schema18"
+              }
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 7
+            }
+          },
+          "required": [
+            "label",
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "label": {
+              "$ref": "#/definitions/__schema7"
+            },
+            "icon": {
+              "$ref": "#/definitions/__schema10"
+            },
+            "wide": {
+              "$ref": "#/definitions/__schema11"
+            },
+            "when": {
+              "$ref": "#/definitions/__schema12"
+            },
+            "theme": {
+              "$ref": "#/definitions/__schema16"
+            },
+            "motion": {
+              "$ref": "#/definitions/__schema17"
+            },
+            "type": {
+              "type": "string",
+              "const": "link"
+            },
+            "to": {
+              "type": "string",
+              "enum": [
+                "subscriptions",
+                "devices",
+                "plans",
+                "support",
+                "transactions",
+                "analytics",
+                "users"
+              ]
+            }
+          },
+          "required": [
+            "label",
+            "type",
+            "to"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "__schema10": {
+      "type": "string",
+      "enum": [
+        "star",
+        "users",
+        "device",
+        "support",
+        "wallet",
+        "chart",
+        "gift",
+        "sparkles",
+        "shield",
+        "clock",
+        "book"
+      ]
+    },
+    "__schema11": {
+      "type": "boolean"
+    },
+    "__schema12": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/__schema13"
+        }
+      ]
+    },
+    "__schema13": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/definitions/__schema14"
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "eq",
+            "ne",
+            "lt",
+            "gte"
+          ]
+        },
+        "value": {
+          "$ref": "#/definitions/__schema1"
+        }
+      },
+      "required": [
+        "source",
+        "op",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "__schema14": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/__schema15"
+        },
+        {
+          "type": "string",
+          "enum": [
+            "points",
+            "subscriptions",
+            "deviceLimit"
+          ]
+        }
+      ]
+    },
+    "__schema15": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 15
+    },
+    "__schema16": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/__schema2"
+        }
+      ]
+    },
+    "__schema17": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/__schema4"
+        }
+      ]
+    },
+    "__schema18": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/definitions/__schema15"
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "set",
+            "add",
+            "multiply",
+            "subtract",
+            "divide",
+            "random",
+            "roll"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/__schema1"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "$ref": "#/definitions/__schema14"
+                }
+              },
+              "required": [
+                "from"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "when": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/__schema13"
+            }
+          ]
+        }
+      },
+      "required": [
+        "target",
+        "op",
+        "value"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -3,12 +3,25 @@ name: rezeis-extension-development
 description: Create and check bilingual notices, game modules and version-specific fixes for Rezeis Extensions preview. Создание и проверка карточек, игр и временных исправлений Rezeis на двух языках.
 ---
 
+## SDK 2.0
+
+Start with SDK-2.en.md or SDK-2.md for interactive screens, themes and host facts. Use examples/studio-club, studio-entry, studio-calculator and studio-home. Keep v1 packages on their declared API. For SDK 2.0 insert only the exact permissions required by the CLI. Never include user credentials, arbitrary scripts or external URLs.
+Для SDK 2.0 сначала прочитайте SDK-2.md. Проверьте согласование возможностей и отключение пакета. Для прежних пакетов сохраните версию контракта.
+
 ## Контракт / Contract
 
 Use the standalone `extension-kit` directory as your working directory. The kit
 is sufficient; do not request access to panel sources, production data or tokens.
 Читайте `README.md` или `README.en.md`, `schemas/*.schema.json` и пример
 `examples/service-status`. Поля и места показа вне схем не поддерживаются.
+
+Run `node src/cli.mjs slots` to discover placements, components and exact grants.
+Use `entry-layout` for one public layout (cabinet.auth for both, cabinet.login or
+cabinet.register for just one). Never collect credentials or define redirects.
+Use `renewal-guide` for before/after notices in one to five sections.
+Уточните место показа командой `node src/cli.mjs slots`. Для экранов входа и
+регистрации берите `entry-layout`, для блоков в разделах — `renewal-guide`.
+Проверьте совместимость в панели. Тексты экрана входа видны без авторизации.
 
 Start a project with `node src/cli.mjs create <folder> <example>`.
 Use station-modes for game routes and club-settings for operator fields.
@@ -57,3 +70,5 @@ Test both matching and unmatched inputs with the simulate command. Use the READM
 Уточните версию панели и доступность режима предпросмотра. Если задача требует
 недоступных данных, событий, API или кода вне compute-v1, прямо назовите недостающую
 возможность. Не имитируйте автоматическую проверку состояния статическим текстом.
+
+Use adaptive-entry for provider collapse, home-layout for built-in control order, club-tab for private saved steps and transaction-links for exact ID filtering. See README.en.md. Для входа используйте adaptive-entry, для сортировки главной home-layout, для опросов club-tab и для фильтра по ID transaction-links. См. README.md.

@@ -1,0 +1,77 @@
+{
+  "component": "notice",
+  "slots": [
+    "admin.tabs",
+    "cabinet.tabs"
+  ],
+  "tab": {
+    "icon": "star",
+    "order": 20,
+    "destination": "plans",
+    "questions": [
+      {
+        "label": {
+          "ru": "Что важнее при выборе тарифа?",
+          "en": "What matters most in a plan?"
+        },
+        "choices": [
+          {
+            "ru": "Срок",
+            "en": "Duration"
+          },
+          {
+            "ru": "Количество устройств",
+            "en": "Number of devices"
+          },
+          {
+            "ru": "Трафик",
+            "en": "Traffic"
+          }
+        ]
+      },
+      {
+        "label": {
+          "ru": "Где посмотреть срок действия?",
+          "en": "Where can you check the expiry date?"
+        },
+        "choices": [
+          {
+            "ru": "В карточке подписки",
+            "en": "On the subscription card"
+          },
+          {
+            "ru": "В настройках темы",
+            "en": "In theme settings"
+          }
+        ],
+        "correct": 0
+      }
+    ]
+  },
+  "fields": {
+    "title": {
+      "ru": "Название вкладки",
+      "en": "Tab title"
+    }
+  },
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Поделитесь мнением и проверьте себя. Ответы сохраняются после каждого шага.",
+      "en": "Share your opinion and test your knowledge. Each answer is saved."
+    }
+  },
+  "blocks": [
+    {
+      "type": "details",
+      "label": {
+        "ru": "Правила",
+        "en": "Rules"
+      },
+      "body": {
+        "ru": "Первый вопрос — опрос, второй — викторина. Ответ можно дать один раз.",
+        "en": "First a poll, then a quiz. You can answer each question once."
+      }
+    }
+  ]
+}

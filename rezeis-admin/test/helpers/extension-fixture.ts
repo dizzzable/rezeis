@@ -25,7 +25,7 @@ export function noticeArchive(
 }
 
 export function runtimeArchive(
-  exampleName: 'partner-links' | 'withdrawal-links' | 'data-planner' | 'capacity-planner' | 'search-fix' | 'csv-header' | 'station-modes' | 'club-settings' | 'signal-station',
+  exampleName: 'studio-entry' | 'studio-calculator' | 'studio-club' | 'studio-home' | 'home-layout' | 'transaction-links' | 'club-tab' | 'adaptive-entry' | 'entry-layout' | 'renewal-guide' | 'partner-links' | 'withdrawal-links' | 'data-planner' | 'capacity-planner' | 'search-fix' | 'csv-header' | 'station-modes' | 'club-settings' | 'signal-station',
   id: string,
   change: { manifest?: object; ui?: object } = {},
 ): Buffer {

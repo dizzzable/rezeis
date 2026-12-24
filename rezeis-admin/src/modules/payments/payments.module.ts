@@ -5,6 +5,7 @@ import { OutboundHttpModule } from '../../common/http/outbound-http.module';
 import { AddOnsModule } from '../add-ons/add-ons.module';
 import { AddOnEntitlementsModule } from '../add-on-entitlements/add-on-entitlements.module';
 import { AddOnSwitchesModule } from '../add-on-entitlements/switches/add-on-switches.module';
+import { ExtensionsModule } from '../extensions/extensions.module';
 import { AuthModule } from '../auth/auth.module';
 import { PartnersModule } from '../partners/partners.module';
 import { AdvertisingModule } from '../advertising/advertising.module';
@@ -73,6 +74,7 @@ import { YookassaPaymentVerificationService } from './services/yookassa-payment-
 @Module({
   imports: [
     AuthModule,
+    ExtensionsModule,
     OutboundHttpModule,
     AddOnEntitlementsModule,
     // The stage switches («Доп. услуги» → «Настройки»): the fulfilment, the
@@ -165,6 +167,7 @@ import { YookassaPaymentVerificationService } from './services/yookassa-payment-
     ProviderSubscriptionService,
   ],
   exports: [
+    PaymentGatewayRegistryService,
     SavedPaymentMethodService,
     PaymentMethodSetupService,
     PaymentsRenewalCheckoutService,

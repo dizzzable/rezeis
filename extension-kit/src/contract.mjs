@@ -9,11 +9,31 @@ import manifestSchema from '../schemas/manifest.schema.json' with { type: 'json'
 import uiSchema from '../schemas/ui.schema.json' with { type: 'json' };
 
 const ajv = new Ajv({ strict: true, allErrors: true });
+import skinSchema from '../schemas/skin.schema.json' with { type: 'json' };
+ajv.addSchema(skinSchema, 'skin.schema.json');
+import studioSchema from '../schemas/studio.schema.json' with { type: 'json' };
+import { studio, sdkPermissions } from './studio.ts';
+ajv.addSchema(studioSchema, 'studio.schema.json');
 const files = {
   'manifest.json': ajv.compile(manifestSchema),
   'ui.json': ajv.compile(uiSchema),
 };
-const settingsSchema = ajv.compile({ definitions: uiSchema.definitions, $ref: '#/definitions/settings' });
+const settingsSchema = ajv.compile({
+  definitions: uiSchema.definitions,
+  ...uiSchema.definitions.settings,
+  properties: {
+    ...uiSchema.definitions.settings.properties,
+    auth: uiSchema.properties.auth, placement: uiSchema.properties.placement, home: uiSchema.properties.home,
+    tabStyle: { type: 'object', additionalProperties: false, required: ['icon','order'],
+      properties: { icon: uiSchema.properties.tab.properties.icon, order: uiSchema.properties.tab.properties.order } },
+    audience: { type: 'object', additionalProperties: false, required: ['language','subscription','users'],
+      properties: {
+        language: { enum: ['RU','EN','all'] }, subscription: { enum: ['active','inactive','all'] },
+        plan: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,96}$' },
+        users: { type: 'array', maxItems: 50, items: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,96}$' } },
+      } },
+  },
+});
 const maxFile = 8192;
 export const maxPackage = 18 * 1024;
 export const slots = uiSchema.properties.slots.items.enum;
@@ -86,8 +106,9 @@ function validate(input) {
       throw new ContractError('ABI', 'logic.wat', 'Нужен модуль compute-v1', 'Expected a compute-v1 module');
     }
   }
-  if (ui.hotfix?.rules && ui.hotfix.target !== 'users.search' && ui.hotfix.rules.some(r => r.field !== 'username')) {
-    throw new ContractError('FIELD', 'ui.json/hotfix/rules', 'Доступно только имя пользователя', 'Only username is supported');
+  if (ui.hotfix?.rules && ui.hotfix.target !== 'users.search' &&
+      ui.hotfix.rules.some(r => r.field !== (ui.hotfix.target === 'transactions.search' ? 'id' : 'username'))) {
+    throw new ContractError('FIELD', 'ui.json/hotfix/rules', 'Поле не соответствует цели поиска', 'Field does not match the search target');
   }
   if (ui.hotfix?.rules && new Set(ui.hotfix.rules.map(rule => rule.prefix)).size !== ui.hotfix.rules.length) {
     throw new ContractError('DUPLICATE', 'ui.json/hotfix/rules', 'Префиксы должны различаться', 'Use unique prefixes');
@@ -116,11 +137,38 @@ function validate(input) {
   }
   if (ui.flow) checkFlow(ui.flow, 'ui.json/flow');
   options.forEach((item, index) => checkFlow(item.flow, 'ui.json/fields/scenario/options/' + index + '/flow'));
-  const required = ui.slots.map(slot => `ui.${slot}`);
+  const extended = ui.slots.filter(place => place !== 'admin.dashboard' && place !== 'cabinet.profile');
+  const entry = extended.some(place => ['cabinet.auth', 'cabinet.login', 'cabinet.register'].includes(place));
+  if ((extended.length && !notice) || (ui.placement && (!extended.length || extended.length !== ui.slots.length)) ||
+      entry !== Boolean(ui.auth) || (entry && (ui.slots.length !== 1 || ui.blocks || ui.page || ui.placement)) ||
+      (ui.auth?.collapse && ui.auth.layout !== 'providers-first')) {
+    throw new ContractError('AUDIENCE', 'ui.json/slots',
+      'Проверьте назначение и вид экрана', 'Check the destination and screen layout');
+  }
+  if (ui.home && (!notice || ui.slots.length !== Object.keys(ui.home).length ||
+      !!ui.home.admin !== ui.slots.includes('admin.dashboard') ||
+      !!ui.home.cabinet !== ui.slots.includes('cabinet.dashboard'))) {
+    throw new ContractError('BINDING', 'ui.json/home', 'Проверьте главные экраны', 'Check home destinations');
+  }
+  const tabs = ui.slots.filter(place => place.endsWith('.tabs'));
+  if (!!tabs.length !== !!ui.tab || (ui.tab && (tabs.length !== ui.slots.length || ui.placement ||
+      ((ui.tab.questions || ui.tab.destination) && !tabs.includes('cabinet.tabs')) ||
+      ui.tab.questions?.some(q => q.correct !== undefined && q.correct >= q.choices.length)))) {
+    throw new ContractError('BINDING', 'ui.json/tab', 'Проверьте вкладки и ответы', 'Check tabs and answers');
+  }
+  const additions = sdkPermissions(manifest.apiVersion, ui);
+  if (!additions || (ui.studio ? !studio.safeParse(ui.studio).success : manifest.permissions.length > 5)) {
+    throw new ContractError('BINDING', 'ui.json/studio', 'Проверьте экраны, команды и версию SDK', 'Check screens, commands and SDK version');
+  }
+  const required = [...ui.slots.map(slot => 'ui.' + slot), ...additions];
   if ((ui.pointsGoal || ui.actions) && (ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) {
     throw new ContractError('AUDIENCE', 'ui.json/slots',
       'Личные цели и кнопки доступны только в профиле', 'Personal goals and actions require a profile-only notice');
   }
+  if (ui.home?.admin) required.push('layout.admin.home');
+  if (ui.home?.cabinet) required.push('layout.cabinet.home');
+  if (ui.tab?.questions) required.push('store.self.answers');
+  if (ui.tab?.destination) required.push('open.' + ui.tab.destination);
   if (ui.hotfix) required.push('fix.' + ui.hotfix.target);
   if (ui.compute) required.push('run.module.compute');
   if (ui.flow) required.push('run.cabinet.flow');
