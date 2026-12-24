@@ -112,12 +112,12 @@ export interface UndeliveredGatePipeline {
 /**
  * The gate's connection: the ioredis client under a BullMQ queue.
  *
- * Since bullmq 5.77.0 `Queue#client` is typed as BullMQ's own `IRedisClient`,
+ * In BullMQ 6 `queue.getBackend().client` is typed as BullMQ's own `IRedisClient`,
  * which declares only what BullMQ itself sends, in BullMQ's structured form:
  * its `set` takes `{ PX }` and knows no NX, and its MULTI has no GET, INCR or
  * PEXPIRE. What the promise resolves to is still a Proxy over the ioredis client
  * BullMQ built from our `{ url }`, and it hands both of the gate's calls to that
- * client unchanged — probed on 5.81.5 against Valkey 9: `instanceof Redis`,
+ * client unchanged — checked against Valkey 9: `instanceof Redis`,
  * `SET … PX … NX` answering `OK` and then `null`, and an ioredis `Pipeline` from
  * `multi()` that runs GET/DEL and INCR/PEXPIRE. So the gate asks for ioredis by
  * name, here, instead of casting past the type.
@@ -129,8 +129,8 @@ export interface UndeliveredGatePipeline {
  * check is by class, so a second copy of ioredis in node_modules is refused too;
  * `undelivered-alert-gate.spec.ts` goes red on one.
  */
-export async function gateRedisOf(queue: Pick<Queue, 'client'>): Promise<UndeliveredGateRedis> {
-  const client: unknown = await queue.client;
+export async function gateRedisOf(queue: { getBackend(): Pick<Queue['backend'], 'client'> }): Promise<UndeliveredGateRedis> {
+  const client: unknown = await queue.getBackend().client;
   if (client instanceof Redis || client instanceof Cluster) return client;
   throw new Error(
     "the queue's Redis client is not this process's ioredis (another driver, or a second copy of " +

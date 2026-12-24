@@ -742,7 +742,7 @@ run('plan migration on PostgreSQL', () => {
     assert.ok(item.movedAt !== null);
     const fulfilled = await prisma.transaction.findUniqueOrThrow({ where: { id: payment.id } });
     assert.ok(fulfilled.fulfilledAt !== null);
-    assert.ok(item.movedAt >= payment.createdAt, 'the guard in fulfilment reads moved_at >= created_at');
+    assert.ok(item.movedAt >= payment.createdAt, 'the fixture payment must predate the move');
 
     const row = await prisma.subscription.findUniqueOrThrow({ where: { id: subscription } });
     assert.equal(row.expiresAt?.getTime(), originalExpiry.getTime() + 30 * DAY_MS, 'the renewal extended once');
@@ -1383,8 +1383,13 @@ run('plan migration on PostgreSQL', () => {
     const user = await createUser(label);
     const originalExpiry = new Date(Math.floor((Date.now() + 5 * DAY_MS) / 1000) * 1000);
     const subscription = await createSubscription(user, planP, { expiresAt: originalExpiry });
+    // The move is stamped by PostgreSQL. Use the same clock to establish the
+    // order here even when the host running Prisma is ahead of the DB host.
+    const [stamp] = await prisma.$queryRaw<Array<{ createdAt: Date }>>`SELECT date_trunc('milliseconds', clock_timestamp()) AS "createdAt"`;
+    assert.ok(stamp);
     const payment = await prisma.transaction.create({
       data: {
+        createdAt: stamp.createdAt,
         userId: user,
         subscriptionId: subscription,
         status: 'COMPLETED',

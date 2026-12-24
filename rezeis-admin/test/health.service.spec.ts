@@ -13,15 +13,12 @@ interface PrismaProbe {
   $queryRawUnsafe: (query: string) => Promise<unknown>;
 }
 
-/**
- * The queue, as far as HealthService reaches, typed from bullmq's own `Queue`:
- * a change of shape there — bullmq 6 has no `Queue#client` — stops this
- * compiling instead of leaving the fake to answer for a library that no longer
- * does. `client` resolves to what 5.81.5 resolves it to (see `queueProbe`).
- */
-type QueueProbe = Pick<Queue, 'client' | 'getJobCounts'>;
+/** Match the Redis backend accessor as well as the queue methods used by health. */
+type QueueProbe = Pick<Queue, 'getJobCounts'> & {
+  getBackend(): Pick<Queue['backend'], 'client'>;
+};
 
-/** `getJobCounts()` on 5.81.5, asked for no type in particular: every type. */
+/** `getJobCounts()` on 6.9.1, asked for no type in particular: every type. */
 const EVERY_JOB_COUNT = {
   active: 0,
   completed: 0,
@@ -428,7 +425,7 @@ function createService(
 }
 
 /**
- * `client` resolves to what bullmq 5.81.5 resolves it to: BullMQ's Proxy
+ * `client` resolves to what bullmq 6.9.1 resolves it to: BullMQ's Proxy
  * (`createIORedisClient`) over an ioredis client. PING is answered where the
  * socket would be — ioredis's `sendCommand` — so the path HealthService takes in
  * production, the Proxy forwarding PING to ioredis, is the path it takes here.
@@ -451,7 +448,7 @@ function createQueueProbe(
     return command.promise;
   };
   return {
-    client: Promise.resolve(createIORedisClient(redis)),
+    getBackend: () => ({ client: Promise.resolve(createIORedisClient(redis)) }),
     getJobCounts:
       overrides.getJobCounts ??
       (async (...types: unknown[]) => {

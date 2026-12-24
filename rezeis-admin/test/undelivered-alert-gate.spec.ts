@@ -65,8 +65,8 @@ import { OfflineBullMqQueue } from './helpers/bullmq-offline-queue';
  * Redis's semantics — TTLs included — rather than answering the gate's
  * questions for it, so the windowing logic under test is the gate's own. It
  * answers where the socket would (see `RedisDouble.connect`), so the client in
- * front of it is the real one: ioredis, under the Proxy bullmq 5.81.5 hands out
- * as `Queue#client`.
+ * front of it is the real one: ioredis, under the Proxy bullmq 6.9.1 hands out
+ * as `queue.getBackend().client`.
  */
 
 interface Clock {
@@ -202,13 +202,17 @@ function eventsSink(emitted: Emitted[]): Pick<SystemEventsService, 'warn'> {
 }
 
 /**
- * A BullMQ queue, as far as the recorder reaches: `Queue#client`, resolving to
- * what bullmq 5.81.5 resolves it to — BullMQ's Proxy over an ioredis client,
+ * A BullMQ queue, as far as the recorder reaches: `queue.getBackend().client`, resolving to
+ * what bullmq 6.9.1 resolves it to — BullMQ's Proxy over an ioredis client,
  * made by `createIORedisClient`, the call `RedisConnection` makes on the client
  * it builds from our `{ url }`.
  */
-function queueOn(redis: RedisDouble): Pick<Queue, 'client'> {
-  return { client: Promise.resolve(createIORedisClient(redis.connect())) };
+function queueOn(redis: RedisDouble): Parameters<typeof gateRedisOf>[0] {
+  return queueWithClient(createIORedisClient(redis.connect()));
+}
+
+function queueWithClient(client: Awaited<Queue['backend']['client']>): Parameters<typeof gateRedisOf>[0] {
+  return { getBackend: () => ({ client: Promise.resolve(client) }) };
 }
 
 function refusal(detail: string): NotifyDeliveryResult {
@@ -332,21 +336,21 @@ describe('the connection the gate is given', () => {
     // What `RedisConnection` does with our `{ url }`: an ioredis client, made
     // with the ioredis BullMQ itself resolves, wrapped in BullMQ's Proxy. The
     // gate recognises ioredis by class, so a second copy of ioredis in the tree
-    // — bullmq pins its own exact version — would leave every container
+    // would leave every container
     // coalescing only for itself, with one warning each. That is this case red.
     const { Redis: BullMqRedis } = createRequire(require.resolve('bullmq'))('ioredis') as typeof import('ioredis');
     const raw = new BullMqRedis('redis://127.0.0.1:6379', { lazyConnect: true });
     const built = createIORedisClient(raw);
 
     await assert.doesNotReject(
-      gateRedisOf({ client: Promise.resolve(built) }),
+      gateRedisOf(queueWithClient(built)),
       'BullMQ built its client from an ioredis the gate does not recognise: two copies of ioredis in node_modules',
     );
-    assert.equal(await gateRedisOf({ client: Promise.resolve(built) }), built);
+    assert.equal(await gateRedisOf(queueWithClient(built)), built);
   });
 
   it('is refused when BullMQ hands over any other client, whose SET would drop the NX', async () => {
-    // BullMQ 5.81.5 ships drivers besides ioredis, and one assignment to
+    // BullMQ 6.9.1 ships drivers besides ioredis, and one assignment to
     // `RedisConnection.clientFactory` swaps them in. Its node-redis adapter,
     // over node-redis's own SET (options as an object, NX honoured when asked):
     const asked: unknown[] = [];
@@ -367,7 +371,7 @@ describe('the connection the gate is given', () => {
     const record: UndeliveredRecord = { message: 'undelivered', metadata: {}, signature: 'same cause' };
     for (const build of [buildRelayUndeliveredRecorder, buildTelegramDirectUndeliveredRecorder]) {
       const emitted: Emitted[] = [];
-      const recorder = build(eventsSink(emitted), { client: Promise.resolve(adapter) });
+      const recorder = build(eventsSink(emitted), queueWithClient(adapter));
       assert.deepStrictEqual(
         [await recorder(record), await recorder(record)],
         ['alerted', 'counted'],

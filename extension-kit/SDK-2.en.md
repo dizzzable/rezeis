@@ -1,6 +1,6 @@
 # Plugin SDK 2.0 · Rezeis and Reiwa
 
-Local preview. Apply migrations through `20261224190000_extension_studio` including `20261224180000_extension_progress`, update the panel first, then Reiwa. The preview switch `REZEIS_EXTENSIONS_PREVIEW` defaults to off. Managing extensions requires DEV and `settings:edit`. All live Reiwa API peers must declare `web.extension-placements` and `web.extension-studio-v2` for cabinet plugins. Tabs also require `web.extension-tabs`. The released .89/.71 pair lacks these features.
+Preview for Rezeis 0.9.7.90 and Reiwa 0.9.7.72. Apply migrations through `20261224190000_extension_studio` including `20261224180000_extension_progress`, update the panel first, then Reiwa. The preview switch `REZEIS_EXTENSIONS_PREVIEW` defaults to off. Managing extensions requires DEV and `settings:edit`. All live Reiwa API peers must declare `web.extension-placements` and `web.extension-studio-v2` for cabinet plugins. Tabs also require `web.extension-tabs`.
 
 | Goal | Starter |
 | --- | --- |

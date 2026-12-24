@@ -49,7 +49,7 @@ docker compose logs --tail=100 rezeis rezeis-worker
 
 ## Updating
 
-[Rezeis v0.9.7.89](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.89) adds amount-based tickets, manual draws and replays. Back up PostgreSQL off the host. Update the panel and `rezeis-worker` together, check the three contest migrations and repeat the [startup checks](#docker). Install [Reiwa v0.9.7.71](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.71) for tickets and replays. [Contest settings](https://rezeiwa.rest/en/docs/modules/how-to/contests/)
+[Rezeis v0.9.7.90](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.90) adds Plugin SDK 2.0 and the NEIX Connect pilot. Back up PostgreSQL off the host. Upgrade the panel and worker together, verify the six migrations since 0.9.7.89 and repeat the [startup checks](#docker). Then update the cabinet and bot to [Reiwa v0.9.7.72](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.72). Both integrations are off by default. [Extensions](https://rezeiwa.rest/en/docs/modules/how-to/extensions/) · [NEIX Connect](https://rezeiwa.rest/en/docs/modules/how-to/neix-connect/)
 
 Extensions are opt-in. Set `REZEIS_EXTENSIONS_PREVIEW=true` only in the Rezeis API environment on a test instance. Open **System → Extensions** as DEV with `settings:edit`. A profile tab appears after activation on a compatible panel. [Extensions guide](https://rezeiwa.rest/en/docs/modules/how-to/extensions/).
 

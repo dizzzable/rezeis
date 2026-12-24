@@ -155,11 +155,11 @@ export class HealthService {
   }
 
   /**
-   * PING on the BullMQ queue's own connection. Since bullmq 5.77.0 that
+   * PING on the BullMQ queue's own connection. In BullMQ 6 that
    * connection is typed as BullMQ's `IRedisClient`, which declares only the
    * commands BullMQ itself sends, and PING is not one of them. The object is a
    * Proxy over the ioredis client BullMQ built, and it forwards PING to it
-   * (probed on 5.81.5), so the method is looked for rather than cast to. Any
+   * (via getBackend().client), so the method is looked for rather than cast to. Any
    * client that has it will do: PING means the same on every client, and the
    * reply is checked. The undelivered-alert gate insists on ioredis itself
    * (`gateRedisOf`) because its SET … NX is not portable; this is.
@@ -168,7 +168,7 @@ export class HealthService {
    * BullMQ to finish connecting, and that wait is as unbounded as the PING.
    */
   private async pingQueueConnection(): Promise<unknown> {
-    const client: unknown = await this.sampleQueue.client;
+    const client: unknown = await this.sampleQueue.getBackend().client;
     if (!answersPing(client)) throw new Error('The queue connection has no PING');
     return client.ping();
   }

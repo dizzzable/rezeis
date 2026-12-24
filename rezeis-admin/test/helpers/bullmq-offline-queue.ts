@@ -182,7 +182,7 @@ export class OfflineBullMqQueue<TData = unknown> {
   }
 
   /**
-   * `Queue.remove`, answered the way bullmq 5.81.5's `removeJob-2.lua` answers it:
+   * `Queue.remove`, answered the way bullmq 6.9.1's `removeJob-2.lua` answers it:
    * 0 for a job a worker holds the lock on, 1 for everything else — a job it
    * removed, and an id it does not have at all. (It used to answer 0 for a
    * missing id, which the library never does; `bullmq-late-enqueue.spec.ts`

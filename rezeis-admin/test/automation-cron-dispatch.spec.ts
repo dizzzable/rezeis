@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import { BadRequestException } from '@nestjs/common';
 import { AutomationTriggerKind } from '@prisma/client';
-import * as cronParser4 from 'cron-parser';
 
 import { _resetProcessRoleCacheForTests } from '../src/common/runtime/process-role.util';
 import {
@@ -28,9 +27,7 @@ import { OfflineBullMqQueue } from './helpers/bullmq-offline-queue';
  * hold the parse AND the enqueue in one `catch {}` labelled "invalid cron spec",
  * so two other failures were silent too, and both are real:
  *
- *   - cron-parser 5, which BullMQ 6 depends on, has no `parseExpression`. The
- *     panel imported cron-parser without declaring it, so upgrading BullMQ would
- *     have switched off EVERY scheduled automation with no line in the log;
+ *   - a missing or incompatible parser API stops every rule, even valid ones;
  *   - a job Redis refused, or did not take in time: the rule was due, did not
  *     run, and nothing said so.
  *
@@ -39,7 +36,7 @@ import { OfflineBullMqQueue } from './helpers/bullmq-offline-queue';
  * spec with too many fields. `61 * * * *`, `0 25 * * *`, `abc` were saved and
  * never ran.
  *
- * Everything here runs the real parts: cron-parser 4.9.0 itself, the real
+ * Everything here runs the real parts: cron-parser 5 itself, the real
  * `AutomationQueueService` over a queue with BullMQ's own admission check, and
  * a Prisma double that answers `where` and `select` rather than ignoring them.
  */
@@ -111,27 +108,8 @@ const cron = (id: string, triggerSpec: string, isEnabled = true): RuleRow => ({
   triggerSpec,
 });
 
-/**
- * cron-parser 5's module, by the names its `src/index.ts` exports:
- * `CronExpressionParser` (also the default), `CronFileParser`,
- * `CronExpression`, `CronDate`, `CronFieldCollection`. What it does not export
- * is the point: `parseExpression`.
- */
-function cronParser5(): Record<string, unknown> {
-  const notCalledHere = (): never => {
-    throw new Error('the cron-parser 5 API is not what the panel calls');
-  };
-  const CronExpressionParser = { parse: notCalledHere };
-  return {
-    __esModule: true,
-    default: CronExpressionParser,
-    CronExpressionParser,
-    CronFileParser: { parseFile: notCalledHere, parseFileSync: notCalledHere },
-    CronExpression: class CronExpression {},
-    CronDate: class CronDate {},
-    CronFieldCollection: class CronFieldCollection {},
-  };
-}
+// A stale v4 install lacks the v5 entry point used by both the editor and worker.
+const legacyParser = { parseExpression: () => { throw new Error('unexpected legacy parser call'); } };
 
 /** Runs `body` with `require('cron-parser')` answering `exports`, as if that were installed. */
 async function withCronParserInstalled(exports: unknown, body: () => Promise<void>): Promise<void> {
@@ -203,28 +181,29 @@ describe('the CRON dispatcher', () => {
     assert.match(errors[1] ?? '', /CRON rule cleanup /);
   });
 
-  it('says every rule it stopped when the installed cron-parser has no parseExpression', async () => {
+  it('says every rule it stopped when the installed cron-parser has no v5 entry point', async () => {
     const { bridge, ran, said } = buildDispatcher([cron('nightly-digest', '0 3 * * *'), cron('every-minute', '* * * * *')]);
 
-    await withCronParserInstalled(cronParser5(), () => bridge.tickCronRules());
+    await withCronParserInstalled(legacyParser, () => bridge.tickCronRules());
 
     assert.deepStrictEqual(ran(), [], 'nothing can be evaluated');
     const errors = said('error');
     assert.equal(errors.length, 1, JSON.stringify(said('error')));
     assert.match(errors[0] ?? '', /No CRON rule ran this minute \(nightly-digest, every-minute\)/);
-    assert.match(errors[0] ?? '', /has no parseExpression/);
+    assert.match(errors[0] ?? '', /has no CronExpressionParser\.parse/);
     assert.deepStrictEqual(said('warn'), [], 'not mistaken for two invalid specs');
   });
 
   it('reports a cron-parser failure that is not about the spec, instead of skipping the rule as invalid', async () => {
-    // cron-parser 4's own module, with a regression inside `parseExpression`:
+    // A regression inside CronExpressionParser.parse:
     // the kind of throw a changed library produces — a TypeError, not the plain
     // `Error` cron-parser uses for a faulty expression.
     const { bridge, ran, said } = buildDispatcher([cron('every-minute', '* * * * *')]);
     const regressed = {
-      ...cronParser4,
-      parseExpression: (): never => {
-        throw new TypeError("Cannot read properties of undefined (reading 'length')");
+      CronExpressionParser: {
+        parse: (): never => {
+          throw new TypeError("Cannot read properties of undefined (reading 'length')");
+        },
       },
     };
 
@@ -239,12 +218,21 @@ describe('the CRON dispatcher', () => {
 });
 
 describe('reading a spec', () => {
-  it('answers with cron-parser 4.9.0’s next fire, counting one due at the very instant', () => {
+  it('answers with cron-parser 5’s next fire, counting one due at the very instant', () => {
     const parser = loadCronParser();
     const minute = new Date('2026-09-18T10:07:00.000Z');
     assert.equal(nextCronFire(parser, '* * * * *', minute).toISOString(), '2026-09-18T10:07:00.000Z');
     assert.equal(nextCronFire(parser, '0 3 * * *', minute).toISOString(), '2026-09-19T03:00:00.000Z');
     assert.equal(nextCronFire(parser, '@weekly', minute).toISOString(), '2026-09-20T00:00:00.000Z');
+  });
+
+  it('keeps the hashed minute stable across editor and worker evaluations', () => {
+    const start = new Date('2026-09-18T10:00:00.000Z');
+    const due = nextCronFire(loadCronParser(), 'H * * * *', start);
+    assert.equal(due.getUTCHours(), 10);
+    assert.equal(nextCronFire(loadCronParser(), 'H * * * *', due).getTime(), due.getTime());
+    assert.equal(nextCronFire(loadCronParser(), 'H * * * *', new Date(due.getTime() + 60_000)).getTime(),
+      due.getTime() + 3_600_000);
   });
 
   it('calls a spec invalid exactly when cron-parser refuses the spec', () => {
@@ -257,7 +245,7 @@ describe('reading a spec', () => {
       ['L * * * *', 'Invalid characters, got value: L'],
       ['0 0 31 2 *', 'Invalid explicit day of month definition'],
       ['*/0 * * * *', 'Constraint error, cannot repeat at every 0 time.'],
-      ['* * * * * * *', 'Invalid cron expression'],
+      ['* * * * * * *', 'Invalid cron expression, too many fields'],
     ] as const) {
       assert.throws(
         () => nextCronFire(parser, spec, minute),
@@ -337,13 +325,13 @@ describe('the rule editor', () => {
   it('still saves when cron-parser cannot be used, as it always did, but no longer silently', async () => {
     const { save, saved, logs } = buildEditor();
 
-    await withCronParserInstalled(cronParser5(), async () => {
+    await withCronParserInstalled(legacyParser, async () => {
       await save('0 3 * * *');
     });
 
     assert.equal(saved.length, 1);
     assert.equal(logs.length, 1, JSON.stringify(logs));
     assert.equal(logs[0]?.level, 'error');
-    assert.match(logs[0]?.message ?? '', /Could not check the cron expression "0 3 \* \* \*": .*has no parseExpression/);
+    assert.match(logs[0]?.message ?? '', /Could not check the cron expression "0 3 \* \* \*": .*has no CronExpressionParser\.parse/);
   });
 });

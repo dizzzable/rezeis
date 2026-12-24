@@ -30,7 +30,7 @@ import { matchEventPattern } from './event-pattern';
  *     decoupled from individual feature modules.
  *   - `CRON` rules are dispatched by the scheduler tick below — every
  *     minute we look up enabled cron rules and check whether their
- *     `triggerSpec` matches the current minute (using `cron-parser` 4,
+ *     `triggerSpec` matches the current minute (using `cron-parser` 5,
  *     a declared dependency; see `loadCronParser`).
  *
  * The bridge intentionally stays small: it only **queues** jobs. The
@@ -210,12 +210,8 @@ export class AutomationEventBridgeService implements OnModuleInit {
    * stops a rule is an error, logged with the rule, every minute it stops
    * it — cron-parser missing or changed, the job refused or not answered.
    *
-   * This loop used to hold the parse AND the enqueue in one `catch {}`
-   * labelled "invalid cron spec". So cron-parser 5, which has no
-   * `parseExpression` and is what BullMQ 6 depends on, would have switched
-   * off every scheduled automation without a line in the log, and so did
-   * every minute Redis refused the job: the rule was due, did not run, and
-   * nothing said so.
+   * Keep parser availability, invalid expressions and queue failures separate
+   * so operators can distinguish a bad rule from a stopped dispatcher.
    */
   @Cron(CronExpression.EVERY_MINUTE)
   public async tickCronRules(): Promise<void> {
@@ -303,8 +299,7 @@ export class AutomationEventBridgeService implements OnModuleInit {
 
 // ── Reading a CRON spec ─────────────────────────────────────────────────────
 
-/** The part of cron-parser 4 a CRON rule needs. */
-export type CronParser = Pick<typeof import('cron-parser'), 'parseExpression'>;
+export type CronParser = Pick<typeof import('cron-parser').CronExpressionParser, 'parse'>;
 
 /**
  * cron-parser refused the spec itself: the one failure a CRON rule may be
@@ -318,55 +313,30 @@ export class InvalidCronSpecError extends Error {
   }
 }
 
-/**
- * cron-parser, as the dispatcher and the rule editor both use it.
- *
- * Required here rather than imported at the top, so a missing package costs
- * the CRON rules and not the module. And checked rather than trusted:
- * cron-parser 5 has no `parseExpression` (it is `CronExpressionParser.parse`
- * there), BullMQ 6 depends on 5, and a module without it used to reach the
- * dispatcher as a TypeError it read as "an invalid spec". The package is
- * declared in package.json, pinned to 4, for the same reason.
- */
+/** Load lazily so other triggers continue working if the parser is unavailable. */
 export function loadCronParser(): CronParser {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const loaded: unknown = require('cron-parser');
-  if (hasParseExpression(loaded)) return loaded;
-  throw new Error(
-    'the installed cron-parser has no parseExpression (cron-parser 5 moved it to ' +
-      'CronExpressionParser.parse); no CRON rule can run until it is 4.x again or this code is ported',
-  );
+  const loaded = require('cron-parser') as { CronExpressionParser?: CronParser } | null;
+  const parser = loaded?.CronExpressionParser;
+  if (typeof parser?.parse !== 'function') {
+    throw new Error('the installed cron-parser has no CronExpressionParser.parse');
+  }
+  return parser;
 }
 
-/**
- * When `spec` next fires at or after `notBefore`, in UTC.
- *
- * Throws `InvalidCronSpecError` when cron-parser refuses the spec. cron-parser
- * 4 reports every fault in an expression — a value out of range, an unknown
- * alias, too many fields, a day that never comes — as a plain `Error` (each
- * of those checked against 4.9.0), so a plain `Error` is the spec's fault.
- * Anything else — the `TypeError` of a library that changed under this call,
- * a bug — is rethrown as it is, for the caller to report.
- */
+/** Find the next UTC occurrence including the start of the minute. */
 export function nextCronFire(parser: CronParser, spec: string, notBefore: Date): Date {
   // A second early, because `next()` answers strictly after its start: a rule
   // due at exactly `notBefore` is due then.
   const currentDate = new Date(notBefore.getTime() - 1_000);
   try {
-    return parser.parseExpression(spec, { currentDate, tz: 'UTC' }).next().toDate();
+    return parser.parse(spec, { currentDate, tz: 'UTC', hashSeed: spec }).next().toDate();
   } catch (err: unknown) {
     if (err instanceof Error && Object.getPrototypeOf(err) === Error.prototype) {
       throw new InvalidCronSpecError(err.message);
     }
     throw err;
   }
-}
-
-function hasParseExpression(loaded: unknown): loaded is CronParser {
-  return (
-    (typeof loaded === 'function' || (typeof loaded === 'object' && loaded !== null)) &&
-    typeof (loaded as { parseExpression?: unknown }).parseExpression === 'function'
-  );
 }
 
 function describeError(err: unknown): string {

@@ -10,7 +10,7 @@
   },
   "hotfix": {
     "target": "users.csv",
-    "panelVersion": "0.9.7.89",
+    "panelVersion": "0.9.7.90",
     "bom": false
   }
 }

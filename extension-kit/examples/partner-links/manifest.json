@@ -4,7 +4,7 @@
   "type": "hotfix",
   "id": "org.example.partner-links",
   "publisher": "example",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "name": {
     "ru": "Партнёры по ссылке",
     "en": "Partner links"

@@ -85,7 +85,7 @@ describe('the harness refuses exactly what BullMQ refuses', () => {
       [`telegram.direct:sysevt:a.b:2026-09-14T10:00:00.000Z:direct-0`, /Custom Id cannot contain :/],
       [`broadcast-start:${CUID}`, /Custom Id cannot contain :/],
       ['12345', /Custom Id cannot be integers/],
-      ['0:zero', /JobId cannot be '0' or start with 0:/],
+      ['0:zero', /JobId cannot be '0' or start with '0:'/],
     ];
     for (const [jobId, message] of refusals) {
       await assert.rejects(() => admitThroughBullMq('q', 'job', {}, { jobId }), message, jobId);

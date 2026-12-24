@@ -1,6 +1,5 @@
 import { BullModule, getQueueToken } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
-import type { Queue } from 'bullmq';
 
 import { SystemEventsService } from '../../common/services/system-events.service';
 import { TELEGRAM_DIRECT_QUEUE } from './telegram-direct.constants';
@@ -21,7 +20,7 @@ import {
  */
 export function buildTelegramDirectUndeliveredRecorder(
   events: Pick<SystemEventsService, 'warn'>,
-  queue: Pick<Queue, 'client'>,
+  queue: Parameters<typeof gateRedisOf>[0],
 ): UndeliveredRecorder {
   return createUndeliveredRecorder({
     gate: new UndeliveredAlertGate(() => gateRedisOf(queue)),

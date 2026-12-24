@@ -1,6 +1,6 @@
 {
   "name": "rezeis-admin-web",
-  "version": "0.9.7.89",
+  "version": "0.9.7.90",
   "private": true,
   "type": "module",
   "engines": {
@@ -70,7 +70,7 @@
     "@use-gesture/react": "^10.3.1",
     "@xyflow/react": "^12.10.2",
     "@zxing/library": "0.23.0",
-    "axios": "^1.18.1",
+    "axios": "^1.23.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",

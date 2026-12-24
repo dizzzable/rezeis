@@ -40,6 +40,11 @@ type Floor = {
 };
 
 const FLOORS: readonly Floor[] = [
+  { package: 'axios', major: 1, min: '1.22.0', advisory: 'CVE-2026-139876 and CVE-2026-144616' },
+  { package: 'semver', major: 6, min: '6.3.2', advisory: 'CVE-2026-137201' },
+  { package: 'semver', major: 7, min: '7.8.6', advisory: 'CVE-2026-137201' },
+  { package: 'mysql2', major: 3, min: '3.25.0', advisory: 'CVE-2026-139877' },
+  { package: 'es-toolkit', major: 1, min: '1.53.1', advisory: 'CVE-2026-144776' },
   {
     package: 'socket.io-parser',
     major: 4,
@@ -203,6 +208,14 @@ describe('dependency security floor', () => {
       });
     }
   }
+
+  it('uses the fixed cron-parser API for both automation and BullMQ, including nested copies', () => {
+    const parsers = collectInstalled('package-lock.json', 'cron-parser');
+    assert.ok(parsers.length > 0);
+    for (const entry of parsers) {
+      assert.ok(compareVersions(entry.version, '5.10.1') >= 0, entry.path + ' falls below the CVE-2026-137058 fix');
+    }
+  });
 
   for (const [name, first, fixed] of WEB_SECURITY_RANGES) {
     it(`web/package-lock.json: excludes ${name} >=${first} <${fixed}`, () => {
