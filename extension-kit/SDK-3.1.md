@@ -35,3 +35,22 @@ Install the supporting host once. Signed 3.1 packages then update in place witho
 Use buildHot from src/hot.mjs. The package carries bilingual text, numeric input and output definitions and a single compute-v1 WebAssembly export. Only admin.dashboard and cabinet.profile are available. No JS, WASI, imports, linear memory or native privileges. Each computation runs in a disposable process with an empty environment, a 1.5 s deadline, a 32 MiB V8 old-space cap and bounded input/output. This is not a system-wide RSS limit or a container.
 
 Optional broker reads are initiated by the owner from trusted UI. Configure REZEIS_HOT_BROKER_URL as a literal IPv4 loopback endpoint ending in /v1/read and REZEIS_HOT_BROKER_TOKEN as a dedicated 43-character base64url token. Copy the public profile and approve a single provider scope on the broker after each activation. The host checks current authorization before and after each read. Neither the guest nor the subscriber receives broker data. Only premium.status and native.summary are supported. Credentials, sending messages, billing, authentication and changes to subscriptions stay outside this sandbox.
+
+## Пример расчёта стоимости устройств / Device quote
+
+В [исходнике карточки](recipes/device-quote.mjs) есть одно поле количества от 0 до 20. При цене 75 ₽ за устройство три устройства дадут 225 ₽. Цена задаётся при сборке, с тарифом автоматически не синхронизируется. Карточка не выполняет запросы и ничего не списывает.
+
+После `npm ci` запустите `node --test test/hot.test.mjs`. Тест использует временную пару ключей в памяти. Для своего пакета передайте в функцию ключ издателя Ed25519 как объект Node.js KeyObject из вашего доверенного сборщика. Укажите собственные идентификаторы и повышайте версию при смене цены. Храните закрытый ключ вне проекта. В настройках доверия панели укажите только соответствующий открытый ключ и пустой список операций.
+
+```js
+import { writeFileSync } from 'node:fs';
+import { buildDeviceQuote } from './recipes/device-quote.mjs';
+
+// publisherKey comes from your offline signer.
+const bytes = buildDeviceQuote(publisherKey, {
+  publisher: 'example', extensionId: 'org.example.devices', version: '1.0.0', priceRub: 75,
+});
+writeFileSync('devices.rzx', bytes, { flag: 'wx' });
+```
+
+The [example](recipes/device-quote.mjs) accepts 0–20 devices. Three devices at 75 RUB cost 225 RUB. The unit price is fixed at build time. The card does not read live pricing or make payments. Run `npm ci` and `node --test test/hot.test.mjs` to try it with an ephemeral key in memory. For your own build, supply an Ed25519 private KeyObject from your offline signer, set your own identifiers and increment the version whenever the price changes. Keep private keys outside the project. Configure the panel with the matching public key and an empty operations list.

@@ -10,7 +10,7 @@
   },
   "hotfix": {
     "target": "transactions.search",
-    "panelVersion": "0.9.7.90",
+    "panelVersion": "0.9.7.91",
     "rules": [
       {
         "prefix": "tx:",

@@ -4,7 +4,7 @@
   "type": "hotfix",
   "id": "org.example.transaction-links",
   "publisher": "example",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "name": {
     "ru": "Поиск транзакции по префиксу",
     "en": "Transaction prefix lookup"
