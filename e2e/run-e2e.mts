@@ -388,6 +388,7 @@ async function inspectImage(
   version: string | null;
   revision: string | null;
   stamp: string | null;
+  official: boolean;
   release: string | null;
 } | null> {
   const r = await docker(['image', 'inspect', '--format', '{{json .}}', ref]);
@@ -417,6 +418,7 @@ async function inspectImage(
       fromEnv('APP_VERSION') ?? fromEnv('REIWA_VERSION') ?? labels['org.opencontainers.image.version'] ?? null,
     revision:
       labels['org.opencontainers.image.revision'] ?? fromEnv('REZEIS_GIT_SHA') ?? fromEnv('REIWA_GIT_SHA') ?? null,
+    official: Boolean(labels['org.rezeiwa.official.input']),
     stamp: labels[BUILD_STAMP_LABEL] ?? null,
     release: releaseTag ?? null,
   };
@@ -793,6 +795,81 @@ function panelWantsTokenStepUp(panelVersion: string | null): boolean {
   return true;
 }
 
+/**
+ * Exercise only a freshly registered owner on the disposable local stack.
+ * The application talks to no NEIX account. Do not copy tokens or command
+ * bodies into diagnostics. Older and source-only images have no catalog.
+ */
+async function verifyOfficialCatalog(api: string, auth: Record<string, string>): Promise<void> {
+  const catalog = api + '/admin/extensions/catalog';
+  const premium = api + '/admin/neix-premium/installation';
+  const check = (ok: boolean, step: string): void => {
+    if (!ok) throw new RunFailure('Official extensions: ' + step, 1);
+  };
+  type Offer = { action: string; version: string; sha256: string; grants: string[]; review: string };
+  type Catalog = {
+    state: string; latest: string; version: string | null; generation: number;
+    actions: Offer[]; preview: boolean; publisherFingerprint: string;
+  };
+  async function read(): Promise<Catalog> {
+    const response = await http('GET', catalog, undefined, auth);
+    check(response.status === 200, 'catalog HTTP ' + response.status);
+    const value = response.body as Catalog;
+    check(value.preview === false, 'must work without third-party preview');
+    return value;
+  }
+  async function change(action: string, state: string, version?: string): Promise<Catalog> {
+    const before = await read();
+    const offer = before.actions.find(o => o.action === action && (!version || o.version === version));
+    if (!offer) throw new RunFailure('Missing catalog action ' + action, 1);
+    const command = {
+      action, requestId: randomUUID(), grants: offer.grants, sha256: offer.sha256, review: offer.review,
+      confirm: true, ...(action === 'purge' && { erase: 'erase-local-data' }),
+    };
+    if (action === 'install') {
+      const result = await http('POST', catalog + '/command', command, auth);
+      check(result.status === 401 && result.text.includes('reauth_required'), 'step-up challenge');
+      const invalid = await http('POST', catalog + '/command', {
+        ...command, confirmPassword: BOOTSTRAP_PASSWORD, sha256: '0'.repeat(64),
+      }, auth);
+      check(invalid.status >= 400 && invalid.status < 500, 'tampered review must be refused');
+    }
+    const result = await http('POST', catalog + '/command', {
+      ...command, confirmPassword: BOOTSTRAP_PASSWORD,
+    }, auth);
+    check(result.status === 200, action + ' HTTP ' + result.status);
+    const after = await read();
+    check(after.state === state && after.generation === before.generation + 1 &&
+      after.version === offer.version, 'unexpected state after ' + action);
+    return after;
+  }
+  const initial = await read();
+  check(initial.state === 'available' && initial.generation === 0, 'not a fresh registry');
+  check(initial.publisherFingerprint === '7b6a118ea65924e45b7992fc503701c09bbc2c47d9040249cb11f3395e377cc0',
+    'unexpected publisher');
+  check((await http('GET', catalog)).status === 401, 'anonymous catalog access');
+  check((await http('GET', premium, undefined, auth)).status === 403, 'not installed');
+  const offers = initial.actions.filter(o => o.action === 'install');
+  check(offers.length === 2 && offers[0].version === initial.latest, 'default and fallback profiles');
+  await change('install', 'enabled', offers[1].version);
+  const account = await http('GET', premium, undefined, auth);
+  const value = account.body as { premium: boolean; connect: boolean };
+  check(account.status === 200 && value.premium === false && value.connect === false, 'no automatic enrollment');
+  await change('disable', 'disabled');
+  check((await http('GET', premium, undefined, auth)).status === 403, 'disabled access');
+  await change('update', 'enabled', initial.latest);
+  await change('disable', 'disabled');
+  await change('rollback', 'disabled', offers[1].version);
+  await change('activate', 'enabled');
+  await change('disable', 'disabled');
+  await change('uninstall', 'removed');
+  await change('restore', 'enabled');
+  await change('disable', 'disabled');
+  await change('purge', 'removed');
+  check((await http('GET', premium, undefined, auth)).status === 403, 'erased access');
+  say(green('  Official catalog: publisher, step-up, install, update, rollback, restore and erasure passed'));
+}
+
 async function bootstrapCabinetToken(stack: Stack, panelVersion: string | null): Promise<string> {
   const api = `${stack.adminBase}/api`;
   const status = expect(await http('GET', `${api}/admin/auth/status`), 200, 'GET /admin/auth/status');
@@ -835,6 +912,9 @@ async function bootstrapCabinetToken(stack: Stack, panelVersion: string | null):
   const token = String(created.token ?? '');
   if (token === '') throw new RunFailure('POST /admin/api-tokens answered without a token', 2);
   say(green(`  API token ${String(created.id)} issued for the cabinet (${token.length} chars)`));
+  if (status.hasAdmins !== true && (await inspectImage(stack.panelImage))?.official) {
+    await verifyOfficialCatalog(api, auth);
+  }
   return token;
 }
 
