@@ -682,7 +682,9 @@ export class ExtensionRegistryService {
               conflict('EXTENSION_LAYOUT_OCCUPIED');
             }
             if (!grant.startsWith('ui.')) continue;
-            if (await tx.extensionInstallation.count({ where: { enabled: true, grants: { has: grant } } }) >= 4) {
+            // Regular and sandboxed cards share the same four places in the renderer.
+            const placements = [grant, 'sandbox.' + grant.slice('ui.'.length)];
+            if (await tx.extensionInstallation.count({ where: { enabled: true, grants: { hasSome: placements } } }) >= 4) {
               conflict('EXTENSION_LIMIT');
             }
           }

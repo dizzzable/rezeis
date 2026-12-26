@@ -1,0 +1,9 @@
+{
+  "publisher": "neix",
+  "extensionId": "cc.neix.hot",
+  "operations": [
+    "premium.status",
+    "native.summary"
+  ],
+  "publicKey": "MCowBQYDK2VwAyEAfmOp1SGscbAG0oCVuYiHpEWpXF5TJ4La9bOz_eGV7sE"
+}

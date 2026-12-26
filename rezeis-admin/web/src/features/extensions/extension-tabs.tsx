@@ -1,5 +1,8 @@
+import { lazyWithChunkRecovery as lazy } from '@/lib/lazy-chunk'
+import { Suspense, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
-import { BarChart3, BookOpen, CircleHelp, Gamepad2, Gift, Star } from 'lucide-react'
+import { BarChart3, BookOpen, ShieldCheck, CircleHelp, Gamepad2, Gift, Star } from 'lucide-react'
 import { Link, Navigate } from 'react-router'
 import { extensionsApi, type Settings, type Detail } from './extensions-api'
 import { useLabels } from './use-extensions'
@@ -77,7 +80,25 @@ export function TabReport({ row }: { row: Detail }) {
   </section>
 }
 
+const HotPanel = lazy(() => import('./hot-panel'))
+
 export function AdminTabs({ selected }: { selected?: string }) {
+  const [open, setOpen] = useState(false)
+  const { t, i18n } = useTranslation()
+  return <>
+    {!selected && <div className="space-y-3">
+      <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 text-sm font-medium hover:bg-muted"
+        aria-expanded={open} onClick={() => setOpen(v => !v)}>
+        <ShieldCheck aria-hidden className="size-4 text-primary" />
+        {t('extensions.hot.panel', { defaultValue: i18n.language.startsWith('ru') ? 'Изолированные плагины' : 'Sandboxed plugins' })}
+      </button>
+      {open && <Suspense fallback={null}><HotPanel /></Suspense>}
+    </div>}
+    <RegisteredTabs selected={selected} />
+  </>
+}
+
+function RegisteredTabs({ selected }: { selected?: string }) {
   const { locale, text } = useLabels()
   const query = useQuery({
     queryKey: ['extensions', 'placements', 'admin.tabs'], queryFn: () => extensionsApi.placement('admin.tabs'),

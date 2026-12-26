@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, relative } from 'node:path';
 import { describe, it } from 'node:test';
 
@@ -33,9 +34,9 @@ import { PANEL_COMMANDS } from '../src/modules/remnawave/services/panel-commands
  *
  * Every corpus case names its expected verdict, and the table, the vendor and
  * the case must all agree. A case only the table gets wrong fails; so does a
- * case the vendor changes in a later era. The one place two eras legitimately
- * disagree is recorded as a named exception, and the number of exceptions is
- * pinned so a new one cannot slip in quietly.
+ * case the vendor changes in a later era. All five aliases run against the same
+ * patched Zod as the application. This compares the official schema definitions
+ * with the same validator and does not emulate each old runtime's parser.
  *
  * It also guards the boundary that made the table necessary: `src/` imports no
  * `@remnawave/*` package, by value or by type, and the production dependency
@@ -205,8 +206,6 @@ interface Case {
   readonly label: string;
   readonly input: unknown;
   readonly expect: Verdict;
-  /** Eras that legitimately answer otherwise, by contract version, with the reason. */
-  readonly eraExceptions?: { readonly verdicts: Readonly<Record<string, Verdict>>; readonly reason: string };
 }
 
 const U1 = '2f1c9a44-0000-4000-8000-000000000001';
@@ -336,13 +335,15 @@ const CORPUS: readonly Case[] = [
     label: 'an expiry with Z and no seconds',
     input: { username: 'abc', expireAt: '2099-10-13T09:15Z' },
     expect: 'refuse',
-    eraExceptions: {
-      verdicts: { '3.2.0': 'accept', '3.2.3': 'accept', '3.4.2': 'accept' },
-      reason:
-        'zod 4.5 requires seconds in a datetime carrying Z or an offset; contracts up to 3.4.11 run ' +
-        'zod 4.4.3 and accept it, contracts from 3.4.12 run 4.5.4 and refuse it, as does this table. ' +
-        'Production sends toISOString(), which always has seconds.',
-    },
+  },
+  // The original Zod 4.4.3 used by contracts 3.2.0, 3.2.3 and 3.4.2
+  // also accepted minute-only input. Our caller always emits seconds.
+  {
+    command: 'CreateUserCommand',
+    schema: 'body',
+    label: 'an expiry with Z and seconds',
+    input: { username: 'abc', expireAt: '2099-10-13T09:15:00Z' },
+    expect: 'accept',
   },
   ...cases('UpdateUserCommand', 'body', [
     ['addressed by id', 'accept', { id: 4471 }],
@@ -417,11 +418,15 @@ describe('every request rule matches every era on the corpus', () => {
     }
   });
 
-  it('the recorded era exceptions are exactly the one zod-minor divergence', () => {
-    // Pinned so an exception cannot be added to make a real drift pass.
-    assert.deepStrictEqual(
-      CORPUS.filter((c) => c.eraExceptions !== undefined).map((c) => `${c.command}: ${c.label}`),
-      ['CreateUserCommand: an expiry with Z and no seconds'],
+  it('runs every contract with the application validator and keeps both expiry precision cases', () => {
+    for (const era of ERAS) {
+      const vendor = createRequire(require.resolve(era.alias));
+      assert.equal(vendor.resolve('zod'), require.resolve('zod'), era.alias);
+    }
+    assert.deepEqual(
+      CORPUS.filter(c => c.command === 'CreateUserCommand' && c.label.startsWith('an expiry with Z'))
+        .map(c => [c.label, c.expect]),
+      [['an expiry with Z and no seconds', 'refuse'], ['an expiry with Z and seconds', 'accept']],
     );
   });
 
@@ -442,7 +447,7 @@ describe('every request rule matches every era on the corpus', () => {
           | undefined;
         assert.ok(theirSchema !== undefined, `contract ${era.contract} has no ${testCase.schema} schema`);
         const theirs = theirSchema.safeParse(testCase.input);
-        const expected = testCase.eraExceptions?.verdicts[era.contract] ?? testCase.expect;
+        const expected = testCase.expect;
         assert.equal(
           theirs.success ? 'accept' : 'refuse',
           expected,

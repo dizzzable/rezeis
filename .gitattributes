@@ -20,3 +20,6 @@ Dockerfile  text eol=lf
 # Treat SVG and JSON deterministically so diffs stay tidy.
 *.svg       text eol=lf
 *.json      text eol=lf
+
+# Signed RZX payloads must be byte-identical across checkouts.
+*.rzx binary

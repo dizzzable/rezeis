@@ -16,6 +16,16 @@ export default defineConfig({
     precache.plugin,
     VitePWA({
       strategies: 'injectManifest',
+      integration: {
+        // Keep the worker in one file using Vite 8's output option.
+        configureCustomSWViteBuild({ build }) {
+          const output = build?.rollupOptions?.output
+          if (output && !Array.isArray(output) && output.inlineDynamicImports === true) {
+            delete output.inlineDynamicImports
+            output.codeSplitting = false
+          }
+        },
+      },
       srcDir: 'src',
       filename: 'sw.ts',
       registerType: 'autoUpdate',
@@ -37,7 +47,7 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './src'),
     },
   },
   build: {

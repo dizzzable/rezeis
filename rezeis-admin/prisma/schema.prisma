@@ -772,7 +772,99 @@ model AdminAuditLog {
 }
 
 /// Private notice registry. Removing an installation retains its history, never its grants.
+model NeixTabAccess {
+  project        String
+  installationId String                @map("installation_id")
+  generation     Int
+  revision       Int                   @default(1)
+  allowed        Boolean               @default(false)
+  updatedAt      DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  installation   ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@id([project, installationId])
+  @@index([installationId])
+  @@map("neix_tab_access")
+}
+
+// Deliberately separate from ExtensionInstallation.settings and package projections.
+model NeixNativeSignal {
+  installationId String @map("installation_id")
+  source String
+  batch String
+  state String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@id([installationId, source])
+  @@index([batch])
+  @@index([createdAt])
+  @@map("neix_native_signals")
+}
+
+model NeixNativeDispatch {
+  requestId String @id @map("request_id")
+  installationId String @map("installation_id")
+  provider String
+  project String
+  domain String
+  source String
+  revision Int
+  fingerprint String
+  preview String
+  state String
+  count Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([installationId, provider, project, domain, source], map: "neix_native_scope_source_key")
+  @@index([project, source])
+  @@map("neix_native_dispatches")
+}
+
+model NeixNativePlan {
+  id String @id @default(uuid())
+  installationId String @map("installation_id")
+  provider String
+  ownerId String @map("owner_id")
+  revision Int
+  broadcastId String? @map("broadcast_id")
+  projects String[]
+  snapshot String
+  preview String
+  state String
+  results Json
+  schedule Json?
+  dueAt DateTime? @map("due_at") @db.Timestamptz(3)
+  run Int @default(0)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([installationId, provider, createdAt], map: "native_plans_host_idx")
+  @@index([state, dueAt], map: "native_plans_due_idx")
+  @@index([broadcastId], map: "native_plans_broadcast_idx")
+  @@map("neix_native_plans")
+}
+
+model NeixPluginHost {
+  nativeWorkspace Json? @map("native_workspace")
+  nativeSettings Json? @map("native_settings")
+  installationId String @id @map("installation_id")
+  installation ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  ownerId String @map("owner_id")
+  revision Int @default(1)
+  providerId String? @map("provider_id")
+  project String?
+  vault String?
+  challenge String?
+  challengeUntil DateTime? @map("challenge_until") @db.Timestamptz(3)
+  imported Boolean @default(false)
+  paused Boolean @default(false)
+
+  @@map("neix_plugin_hosts")
+}
+
 model ExtensionInstallation {
+  neixHost NeixPluginHost?
+  neixTabAccess NeixTabAccess[]
+  neixLegacyGeneration Int? @map("neix_legacy_generation")
   studioStates ExtensionState[]
   id              String             @id @default(uuid())
   extensionId     String             @unique @map("extension_id")
@@ -1633,6 +1725,11 @@ model NeixConnectAlias {
   userId         String @map("user_id")
   subscriptionId String @map("subscription_id")
   ref            String @unique @default(uuid())
+  rotation       String?
+  linkHash       String? @map("link_hash")
+  approvedBy     String? @map("approved_by")
+  approvedScope  BigInt? @map("approved_scope")
+  approvedUntil  DateTime? @map("approved_until") @db.Timestamptz(3)
   user           User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([project, userId, subscriptionId])
@@ -1650,6 +1747,10 @@ model NeixConnectConsent {
   subscriberRef    String    @map("subscriber_ref")
   subscriptionRefs String[]  @map("subscription_refs")
   grants           String[]
+  deviceId         String @unique @default(uuid()) @map("device_id")
+  deviceLabel      String? @map("device_label")
+  feedRef          String? @map("feed_ref")
+  channels         String[] @default(["renewal"])
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   bindingId        String?   @map("binding_id")
   generation       BigInt?
@@ -1673,6 +1774,7 @@ model NeixConnectSession {
   attemptId       String @map("attempt_id")
   subscriptionRef String @map("subscription_ref")
   action          String
+  fullCabinet     Boolean @default(false) @map("full_cabinet")
   scopeVersion    BigInt   @default(0) @map("scope_version")
   expiresAt       DateTime @map("expires_at") @db.Timestamptz(3)
   consent         NeixConnectConsent @relation(fields: [project, attemptId], references: [project, attemptId], onDelete: Cascade)
@@ -1701,7 +1803,10 @@ model NeixConnectEvent {
   user            User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([project, eventId])
-  @@unique([project, subscriptionRef, revision])
+  stream          String @default("renewal")
+  envelope        Json?
+  @@unique([project, subscriptionRef, stream, revision], map: "neix_stream_revision")
+  @@unique([project, notificationId, subscriptionRef], map: "neix_feed_delivery")
   @@unique([project, subscriptionRef, periodRef, operation])
   @@index([project, publishedAt])
   @@index([notificationId])

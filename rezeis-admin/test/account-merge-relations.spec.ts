@@ -3,7 +3,26 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
-import { MERGE_DROPS } from '../src/modules/account-merge/services/account-merge.service';
+/**
+ * The child tables of `User` the merge leaves to the source's delete, on
+ * purpose. Everything else is moved — `test/account-merge-relations.spec.ts`
+ * holds the schema to that.
+ *
+ * For the two wallet journals, every `balance_after` in them is relative to a
+ * wallet that will no longer exist, and re-pointed they would stop the
+ * survivor's own rows summing to its balance. The balance itself moves
+ * through the wallet, journaled on both sides (`ACCOUNT_MERGE` for the points,
+ * `MANUAL_ADJUSTMENT` for the spins).
+ */
+const MERGE_DROPS: Readonly<Record<string, string>> = {
+  ExtensionProgress: 'private poll answers belong to the answering account and its audience',
+  ExtensionState: 'plugin values may include private host facts and must never overwrite the surviving account',
+  NeixConnectAlias: 'a remote identity must not grant access to the surviving account',
+  NeixConnectConsent: 'consent and limited sessions are bound to the original account',
+  NeixConnectEvent: 'personal notifications must not be delivered under a different identity',
+  PointsLedgerEntry: 'the points journal of the deleted wallet; the balance moves through PointsWalletService',
+  SpinLedgerEntry: 'the spins journal of the deleted wallet; the balance moves through SpinWalletService',
+};
 
 /**
  * Every child table of `User` is the merge's to move — or named, with a reason,

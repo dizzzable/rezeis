@@ -1,4 +1,10 @@
-# Rezeis Extension Kit · SDK 2.0 + 1-preview.1
+# Rezeis Extension Kit · SDK 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+
+[SDK 3.2](SDK-3.2.md) · signed capability profiles for previously installed adapters.
+
+[SDK 3.1 · hot installation](SDK-3.1.md) — signed, out-of-process computation and lifecycle management.
+
+[SDK 3.0 for trusted builds](SDK-3.md). Offline, test-only and pinned to a reviewed build.
 
 [Interactive screens, themes, animations and storage](SDK-2.en.md). The following legacy examples use 1-preview.1.
 
