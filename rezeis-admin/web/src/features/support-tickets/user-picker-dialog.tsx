@@ -91,13 +91,12 @@ export function UserPickerDialog({ open, onOpenChange, onPick }: UserPickerDialo
   }, [search])
 
   // Reopening should not show the previous operator's search still in the box.
-  useEffect(() => {
-    if (open) return
+  if (!open && (search || debounced || presence !== 'any' || subscription !== 'any')) {
     setSearch('')
     setDebounced('')
     setPresence('any')
     setSubscription('any')
-  }, [open])
+  }
 
   const params = useMemo(() => {
     const next: Record<string, string | number | boolean> = { limit: 40 }
@@ -144,7 +143,6 @@ export function UserPickerDialog({ open, onOpenChange, onPick }: UserPickerDialo
               placeholder={t('supportTicketsPage.userPicker.searchPlaceholder')}
               className="pl-8"
               autoComplete="off"
-              autoFocus
             />
           </div>
 

@@ -197,7 +197,7 @@ const ICON_EFFECT_CSS_DIGEST =
  * which hashes reiwa's copies the same way.
  */
 const CARD_EFFECT_COMPONENTS_DIGEST =
-  'c429c46bcdf811eaa40d2b730aa1b492fb0082ff2e8d763a3088b9f790ecf54c';
+  '94c059b6d2693f258905a7470d3f2a88db1c06601b7ea26761356ea56f7a9376';
 
 /**
  * SHA-256 of `{ files: { name: lfSha256(content) } }` over the four files of
@@ -1144,7 +1144,7 @@ describe('reiwa parity digest', () => {
     it('states the digest literal twice, over something', () => {
       assert.equal(
         CARD_EFFECT_COMPONENTS_DIGEST,
-        'c429c46bcdf811eaa40d2b730aa1b492fb0082ff2e8d763a3088b9f790ecf54c',
+        '94c059b6d2693f258905a7470d3f2a88db1c06601b7ea26761356ea56f7a9376',
       );
 
       assertCanonicaliserPinned();

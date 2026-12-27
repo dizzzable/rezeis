@@ -22,9 +22,10 @@ import { createHotReader } from '../src/modules/extensions/hot-broker';
 import { HotRegistry } from '../src/modules/extensions/hot-registry';
 
 const url = process.env.TEST_DATABASE_URL;
+const skip = url ? false : 'Requires TEST_DATABASE_URL (PostgreSQL concurrency job)';
 const fixture = (name: string) => readFileSync(join(__dirname,'fixtures/hot',name));
 
-it('loads signed hot modules, grants exact operations and revokes across running processes', { skip: !url }, async () => {
+it('loads signed hot modules, grants exact operations and revokes across running processes', { skip }, async () => {
   process.env.DATABASE_URL = url;
   const db = new PrismaService();
   const owner = { id: randomUUID(), tokenVersion: 0 };
@@ -196,7 +197,7 @@ it('loads signed hot modules, grants exact operations and revokes across running
 
 // Both registries share the same card budget and transaction lock.
 for (const slot of ['admin.dashboard', 'cabinet.profile']) {
-  it('reserves the fourth ' + slot + ' card across both package formats', { skip: !url }, async () => {
+  it('reserves the fourth ' + slot + ' card across both package formats', { skip }, async () => {
     process.env.DATABASE_URL = url;
     const db = new PrismaService();
     const owner = { id: randomUUID(), tokenVersion: 0 };

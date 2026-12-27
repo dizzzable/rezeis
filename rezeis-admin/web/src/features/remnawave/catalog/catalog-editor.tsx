@@ -192,7 +192,6 @@ export function CatalogEditor({ kind, target, open, onOpenChange }: CatalogEdito
               id="catalog-editor-name"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              autoFocus
             />
           </div>
 

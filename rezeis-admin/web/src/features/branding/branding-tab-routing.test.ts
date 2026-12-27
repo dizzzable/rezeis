@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { DEFAULT_BRANDING_DRAFT } from './branding-form-schema'
-import { BRANDING_FALLBACK_TAB, tabForBrandingField } from './branding-page'
+import { BRANDING_FALLBACK_TAB, tabForBrandingField } from './branding-tabs'
 
 /**
  * Every branding field opens the tab that actually renders it.

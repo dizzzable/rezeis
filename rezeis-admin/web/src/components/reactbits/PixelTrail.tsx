@@ -3,7 +3,7 @@ import { Canvas, CanvasProps, RootState, ThreeEvent, useThree } from '@react-thr
 import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 
-import { releaseFiberRoot } from './fiber-render-scale';
+import { releaseFiberRoot } from './fiber-cleanup';
 
 interface GooeyFilterProps {
   id?: string;

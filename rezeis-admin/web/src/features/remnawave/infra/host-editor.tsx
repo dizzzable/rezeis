@@ -153,7 +153,6 @@ export function HostEditor({ open, target, profiles, onOpenChange }: HostEditorP
               id="host-editor-remark"
               value={remark}
               onChange={(event) => setRemark(event.target.value)}
-              autoFocus
             />
           </div>
 

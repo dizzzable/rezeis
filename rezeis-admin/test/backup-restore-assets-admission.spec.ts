@@ -19,7 +19,8 @@ after(async () => {
 
 describe('BackupService assets restore admission', () => {
   it('refuses a file that is not an assets archive', async () => {
-    const service = createService({ root: await backupDir() });
+    await backupDir();
+    const service = createService();
 
     await assert.rejects(
       () => service.runRestoreAssets('rezeis-db-2026.sql.gz'),
@@ -35,7 +36,7 @@ describe('BackupService assets restore admission', () => {
     // proven ours, so extraction must not start — a tarball writes files.
     await fsp.writeFile(path.join(root, archive), zlib.gzipSync(Buffer.from('tar-ish')));
 
-    const service = createService({ root });
+    const service = createService();
 
     await assert.rejects(
       () => service.runRestoreAssets(archive),
@@ -49,7 +50,7 @@ describe('BackupService assets restore admission', () => {
     const archive = 'rezeis-assets-2026.tar.gz';
     await fsp.writeFile(path.join(root, archive), zlib.gzipSync(Buffer.from('tar-ish')));
 
-    const service = createService({ root });
+    const service = createService();
 
     // With the acknowledgement the provenance check passes over (foreign +
     // allowed), and the MEMBER check is what must still refuse: the file is not
@@ -65,7 +66,7 @@ async function backupDir(): Promise<string> {
   return root;
 }
 
-function createService(input: { readonly root: string }): BackupService {
+function createService(): BackupService {
   return new BackupService(
     {
       host: 'postgres',

@@ -172,7 +172,6 @@ export function NodeEditor({ open, target, profiles, onOpenChange }: NodeEditorP
               id="node-editor-name"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              autoFocus
             />
           </div>
 

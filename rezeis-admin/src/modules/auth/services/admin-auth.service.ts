@@ -261,7 +261,6 @@ export class AdminAuthService {
     }
     const normalizedLogin: string = loginPolicy.normalizeLogin(input.login);
     const normalizedEmail: string | null = normalizeOptionalEmail(input.email);
-    const normalizedName: string | null = normalizeName(input.name);
     assertPasswordAcceptable({
       password: input.password,
       identifiers: [normalizedLogin, normalizedEmail],

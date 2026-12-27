@@ -183,6 +183,26 @@ function userRow(over: Partial<UserRow> = {}): UserRow {
   };
 }
 
+it('counts all levels for this partner even on an empty page', async () => {
+  const prisma = {
+    ...buildPrisma({ user: userRow(), partner: partnerRow() }),
+    partnerReferral: {
+      groupBy: async (args: unknown) => {
+        assert.deepEqual(args, { by: ['level'], where: { partnerId: 'partner-1' }, _count: { _all: true } });
+        return [{ level: 3, _count: { _all: 2 } }, { level: 1, _count: { _all: 5 } }];
+      },
+      findMany: async ({ skip, take }: { skip: number; take: number }) => {
+        assert.equal(skip, 12);
+        assert.equal(take, 6);
+        return [];
+      },
+    },
+  };
+  const controller = new InternalPartnerController(prisma as never, {} as never);
+  const page = await controller.getReferrals('424242', '3', '6');
+  assert.deepEqual(page, { items: [], total: 7, page: 3, limit: 6, byLevel: { 1: 5, 2: 0, 3: 2 } });
+});
+
 describe('InternalPartnerController.getInfo — referral points', () => {
   it('CONTROL: the fake serves real rows, so an assertion below can fail', async () => {
     const controller = buildController({

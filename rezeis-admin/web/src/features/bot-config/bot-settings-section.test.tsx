@@ -5,11 +5,8 @@ import userEvent from '@testing-library/user-event'
 import { api } from '@/lib/api'
 import { renderWithProviders } from '@/test/test-utils'
 
-import {
-  BotSettingsSection,
-  SUBSCRIPTION_INFO_FORMAT_KEY,
-  normaliseSubscriptionInfoFormat,
-} from './bot-settings-section'
+import { BotSettingsSection, SUBSCRIPTION_INFO_FORMAT_KEY } from './bot-settings-section'
+import { normaliseSubscriptionInfoFormat } from './subscription-info-format'
 
 /**
  * Two controls that had no way in before: the greeting's subscription layout

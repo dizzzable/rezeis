@@ -212,7 +212,7 @@ function TelegramHtml({ text }: { readonly text: string }): JSX.Element {
  * through the emoji renderer, and a broken tag here must be distinguishable
  * from a part that never reached it.
  */
-export function renderTelegramHtml(text: string): ReactNode[] {
+function renderTelegramHtml(text: string): ReactNode[] {
   const nodes: ReactNode[] = []
   const open: string[] = []
   let last = 0

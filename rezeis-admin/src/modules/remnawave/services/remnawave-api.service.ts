@@ -80,7 +80,6 @@ import { withHwidApps } from './remnawave-hwid-stats-mapper';
 import { RemnawaveHwidStatsInterface } from '../interfaces/remnawave-hwid-stats.interface';
 import { RemnawaveConfigProfileInterface } from '../interfaces/remnawave-config-profile.interface';
 import {
-  RemnawaveConnectionFactsInterface,
   RemnawaveHealthInterface,
   RemnawaveHwidTopUserInterface,
   RemnawaveInfraBillRecordInterface,

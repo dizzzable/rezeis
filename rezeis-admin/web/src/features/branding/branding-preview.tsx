@@ -33,11 +33,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
-import {
-  DASHBOARD_ICONS,
-  EFFECT_CLASS,
-  GLYPHS,
-} from './dashboard-icons-section'
+import { DASHBOARD_ICONS, EFFECT_CLASS, GLYPHS } from './dashboard-icon-catalog'
 // The cabinet's own effect rules, mirrored. Imported here as well as in the
 // section so this file states what it depends on; the bundler emits one copy.
 import './icon-effects-preview.css'

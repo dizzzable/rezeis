@@ -67,12 +67,12 @@ interface CheckoutResult {
 }
 
 /** Whether the server would let an operator cancel THIS row (see the file's header). */
-export function canCancelInvoice(transaction: TransactionRow): boolean {
+function canCancelInvoice(transaction: TransactionRow): boolean {
   return transaction.status === 'PENDING' && (transaction.gatewayId ?? null) === null && !transaction.manualReview
 }
 
 /** Whether a payable link can be issued from this row at all. */
-export function canIssueCheckout(transaction: TransactionRow): boolean {
+function canIssueCheckout(transaction: TransactionRow): boolean {
   return (
     transaction.status !== 'COMPLETED' &&
     !transaction.manualReview &&

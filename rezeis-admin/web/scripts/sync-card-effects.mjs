@@ -119,6 +119,7 @@ const FROZEN = [
   // device-pixel budget. Identical component bytes over a drifted budget is
   // the same lie in a place nobody would think to look.
   'fiber-render-scale.tsx',
+  'fiber-cleanup.ts',
   'render-scale.ts',
 ].sort()
 

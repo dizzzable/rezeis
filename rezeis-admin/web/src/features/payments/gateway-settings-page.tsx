@@ -97,13 +97,8 @@ import { useHasPermission } from '@/features/rbac'
 
 import { AntilopayKeyCheck } from './antilopay-key-check'
 import { CURRENCY_DISPLAY_NAMES, getCurrencyIcon } from './currency-icons'
-import {
-  GatewayCustomerPresentation,
-  PRESENTATION_REFUSAL_MESSAGES,
-  presentationOf,
-  presentationPatch,
-  samePresentation,
-} from './gateway-customer-presentation'
+import { GatewayCustomerPresentation } from './gateway-customer-presentation'
+import { PRESENTATION_REFUSAL_MESSAGES, presentationOf, presentationPatch, samePresentation } from './gateway-presentation'
 import { getPaymentGatewayIcon } from './payment-gateway-icons'
 
 // ── Gateway metadata ────────────────────────────────────────────────────────

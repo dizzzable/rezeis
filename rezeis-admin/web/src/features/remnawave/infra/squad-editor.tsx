@@ -140,7 +140,6 @@ export function SquadEditor({ kind, open, target, profiles, onOpenChange }: Squa
               id="squad-editor-name"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              autoFocus
             />
           </div>
 

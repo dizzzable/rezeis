@@ -155,7 +155,7 @@ describe('frozen card-effect components', () => {
     // manifested, and shipped: bytes in a subscriber's bundle that no operator
     // can ever select. The two `render-scale` modules are the deliberate
     // exception — they are imported BY the effects rather than being effects.
-    const SUPPORT = new Set(['render-scale.ts', 'fiber-render-scale.tsx', "studio-source.ts", "studio-theme.ts"])
+    const SUPPORT = new Set(['render-scale.ts', 'fiber-render-scale.tsx', 'fiber-cleanup.ts', "studio-source.ts", "studio-theme.ts"])
     const offered = new Set(
       Object.keys(CARD_EFFECT_COMPONENTS).map((id) => id.toLowerCase()),
     )

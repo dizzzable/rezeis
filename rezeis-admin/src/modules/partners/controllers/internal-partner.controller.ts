@@ -159,8 +159,13 @@ export class InternalPartnerController {
     const parsedPage = Math.max(Number(page) || 1, 1);
     const skip = (parsedPage - 1) * parsedLimit;
 
-    const [total, referrals] = await Promise.all([
-      this.prismaService.partnerReferral.count({ where: { partnerId: partner.id } }),
+    // The counters describe the complete list, independent of the current page.
+    const [counts, referrals] = await Promise.all([
+      this.prismaService.partnerReferral.groupBy({
+        by: ['level'],
+        where: { partnerId: partner.id },
+        _count: { _all: true },
+      }),
       this.prismaService.partnerReferral.findMany({
         where: { partnerId: partner.id },
         orderBy: { createdAt: 'desc' },
@@ -201,7 +206,12 @@ export class InternalPartnerController {
       };
     });
 
-    return { items, total, page: parsedPage, limit: parsedLimit };
+    const total = counts.reduce((sum, group) => sum + group._count._all, 0);
+    const countAt = (level: number) => counts.find(group => group.level === level)?._count._all ?? 0;
+    return {
+      items, total, page: parsedPage, limit: parsedLimit,
+      byLevel: { 1: countAt(1), 2: countAt(2), 3: countAt(3) },
+    };
   }
 
   /**

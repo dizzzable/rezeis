@@ -38,7 +38,7 @@ import {
   type BrandingDeliveryEntry,
 } from './branding-delivery-fields'
 import { BRANDING_NAV_DESTINATIONS } from './branding-form-schema'
-import { DASHBOARD_ICONS } from './dashboard-icons-section'
+import { DASHBOARD_ICONS } from './dashboard-icon-catalog'
 
 async function fetchBrandingDelivery(): Promise<unknown> {
   const { data } = await api.get<unknown>('/admin/settings/branding/delivery')

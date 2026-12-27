@@ -1,6 +1,6 @@
 import { useReadAccess } from '@/lib/use-read-access'
 import { ReadProblem } from '@/components/ui/read-problem'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
@@ -1151,10 +1151,9 @@ function CreateBroadcastForm({
     staleTime: 0,
   })
 
-  const seededRef = useRef(false)
-  useEffect(() => {
-    if (editing === undefined || seededRef.current) return
-    seededRef.current = true
+  const [seeded, setSeeded] = useState(false)
+  if (editing !== undefined && !seeded) {
+    setSeeded(true)
     setAudience(editing.audience)
     setTitle(editing.payload.title ?? '')
     setText(editing.payload.text ?? '')
@@ -1209,7 +1208,7 @@ function CreateBroadcastForm({
         `${String(due.getHours()).padStart(2, '0')}:${String(due.getMinutes()).padStart(2, '0')}`,
       )
     }
-  }, [editing])
+  }
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
   const titleRef = useRef<HTMLInputElement>(null)

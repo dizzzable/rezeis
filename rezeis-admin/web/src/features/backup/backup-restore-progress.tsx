@@ -23,7 +23,7 @@ import { getBackupJob } from './backup-api'
  */
 const TERMINAL_STATES: ReadonlySet<string> = new Set(['completed', 'failed'])
 
-export function isTerminalJobState(state: string | undefined): boolean {
+function isTerminalJobState(state: string | undefined): boolean {
   return state !== undefined && TERMINAL_STATES.has(state)
 }
 
