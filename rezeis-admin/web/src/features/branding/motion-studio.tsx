@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useReducedMotion } from 'motion/react';
+import { useMotionPreference } from '@/lib/motion/use-motion-preference';
 import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
   Columns2,
   Pause,
   Play,
@@ -82,7 +83,67 @@ const labels: Record<EffectId, [string, string]> = {
 };
 
 type Words = (key: string, ru: string, en: string) => string;
-const selectClass = 'min-h-10 w-full min-w-0 rounded-lg border bg-background px-2 text-sm text-foreground';
+// Native menu surfaces can ignore background-color while keeping the
+// operator's foreground (WebKit). Keep the native picker and style its face.
+function StudioSelect({ compact, ...props }: ComponentProps<'select'> & { compact?: boolean }) {
+  return (
+    <span className={cn('relative block min-w-0', !compact && 'w-full')}>
+      <select
+        {...props}
+        className={cn(
+          'appearance-none border bg-background pl-2 pr-7 text-sm text-foreground',
+          compact ? 'h-9 rounded-md' : 'min-h-10 w-full min-w-0 rounded-lg',
+        )}
+      />
+      <ChevronDown
+        aria-hidden="true"
+        className="pointer-events-none absolute right-2 top-1/2 size-4 -translate-y-1/2 text-foreground"
+      />
+    </span>
+  );
+}
+
+function EffectColor({ value, update }: { value: string; update: (next: string) => void }) {
+  const [native] = useState(() => {
+    if (typeof document === 'undefined') return false;
+    const input = document.createElement('input');
+    input.type = 'color';
+    return input.type === 'color';
+  });
+  const [draft, setDraft] = useState<string | null>(null);
+  if (native) {
+    return (
+      <input
+        id="motion-color"
+        type="color"
+        value={value}
+        className="h-8 w-10 cursor-pointer rounded"
+        onChange={(e) => update(e.target.value)}
+      />
+    );
+  }
+  return (
+    <span className="flex items-center gap-1.5">
+      <span className="size-5 rounded border" aria-hidden="true" style={{ backgroundColor: value }} />
+      <input
+        id="motion-color"
+        type="text"
+        spellCheck={false}
+        autoComplete="off"
+        className="h-8 w-24 rounded border bg-background px-2 font-mono text-sm text-foreground"
+        maxLength={7}
+        value={draft ?? value}
+        aria-invalid={draft !== null && !/^#?[0-9a-f]{6}$/i.test(draft)}
+        onChange={(e) => {
+          const next = e.target.value;
+          setDraft(next);
+          if (/^#?[0-9a-f]{6}$/i.test(next)) update(next.startsWith('#') ? next : '#' + next);
+        }}
+        onBlur={() => setDraft(null)}
+      />
+    </span>
+  );
+}
 function Setting({
   label,
   value,
@@ -217,7 +278,7 @@ function Playback({
   card: ReactNode;
   names: string[];
 }) {
-  const reduce = useReducedMotion() || selection.reduced;
+  const reduce = useMotionPreference() || selection.reduced;
   const [position, setPosition] = useState(0.52);
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(false);
@@ -260,8 +321,17 @@ function Playback({
       }
       raf = requestAnimationFrame(tick);
     }
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    const resume = () => {
+      cancelAnimationFrame(raf);
+      previous = 0;
+      if (!document.hidden) raf = requestAnimationFrame(tick);
+    };
+    document.addEventListener('visibilitychange', resume);
+    resume();
+    return () => {
+      document.removeEventListener('visibilitychange', resume);
+      cancelAnimationFrame(raf);
+    };
   }, [duration, speed, playing, loop]);
   const frames = second ? [selection, second] : [selection];
   return (
@@ -345,8 +415,8 @@ function Playback({
         >
           <Repeat />
         </Button>
-        <select
-          className="h-9 rounded-md border bg-background px-2 text-sm"
+        <StudioSelect
+          compact
           aria-label={words('speed', 'Скорость просмотра', 'Preview speed')}
           value={speed}
           onChange={(e) => setSpeed(+e.target.value)}
@@ -356,7 +426,7 @@ function Playback({
               {n}×
             </option>
           ))}
-        </select>
+        </StudioSelect>
       </div>
       <p className="text-xs leading-relaxed text-muted-foreground">
         {reduce
@@ -625,8 +695,7 @@ export default function Studio({
             <div className="grid gap-3 md:grid-cols-3">
               <label className="grid min-w-0 gap-1 text-xs">
                 {words('event', 'Тип подписки', 'Subscription type')}
-                <select
-                  className={selectClass}
+                <StudioSelect
                   value={rule.origin}
                   onChange={(e) => changeRule({ origin: e.target.value as Origin })}
                 >
@@ -637,15 +706,11 @@ export default function Studio({
                         {originNames[key]}
                       </option>
                     ))}
-                </select>
+                </StudioSelect>
               </label>
               <label className="grid min-w-0 gap-1 text-xs">
                 {words('plan', 'Тариф', 'Plan')}
-                <select
-                  className={selectClass}
-                  value={rule.planId}
-                  onChange={(e) => changeRule({ planId: e.target.value })}
-                >
+                <StudioSelect value={rule.planId} onChange={(e) => changeRule({ planId: e.target.value })}>
                   <option value="">{words('anyPlan', 'Все тарифы', 'All plans')}</option>
                   {rule.planId && !plans?.some((p) => String(p.id) === rule.planId) && (
                     <option value={rule.planId}>{rule.planId}</option>
@@ -655,12 +720,11 @@ export default function Studio({
                       {p.name}
                     </option>
                   ))}
-                </select>
+                </StudioSelect>
               </label>
               <label className="grid min-w-0 gap-1 text-xs">
                 {words('device', 'Экран', 'Screen')}
-                <select
-                  className={selectClass}
+                <StudioSelect
                   value={rule.device}
                   onChange={(e) => changeRule({ device: e.target.value as Display })}
                 >
@@ -669,7 +733,7 @@ export default function Studio({
                       {deviceNames[key]}
                     </option>
                   ))}
-                </select>
+                </StudioSelect>
               </label>
             </div>
             <Button type="button" variant="outline" size="sm" onClick={() => switchTo(tab)}>
@@ -811,8 +875,7 @@ export default function Studio({
           </div>
           {compare && (
             <div className="flex gap-2">
-              <select
-                className={selectClass}
+              <StudioSelect
                 aria-label={words('compareWith', 'Сравнить с', 'Compare with')}
                 value={compare}
                 onChange={(e) => versus(e.target.value as EffectId)}
@@ -822,7 +885,7 @@ export default function Studio({
                     {title(id)}
                   </option>
                 ))}
-              </select>
+              </StudioSelect>
               <Button
                 type="button"
                 variant="outline"
@@ -837,8 +900,7 @@ export default function Studio({
             </div>
           )}
           {slot > 0 && (
-            <select
-              className={selectClass}
+            <StudioSelect
               aria-label={words('slot', 'Карточка для просмотра', 'Preview card')}
               value={sample}
               onChange={(e) => chooseSample(Number(e.target.value))}
@@ -850,7 +912,7 @@ export default function Studio({
                     : words('card', 'Карточка', 'Card') + ' ' + (i + 1)}
                 </option>
               ))}
-            </select>
+            </StudioSelect>
           )}
           <Playback
             key={tab + shown + String(compare) + String(sample)}
@@ -943,13 +1005,7 @@ export default function Studio({
                       <label className="text-sm" htmlFor="motion-color">
                         {words('color', 'Цвет эффекта', 'Effect color')}
                       </label>
-                      <input
-                        id="motion-color"
-                        type="color"
-                        value={color}
-                        className="h-8 w-10 cursor-pointer rounded"
-                        onChange={(e) => change({ color: e.target.value })}
-                      />
+                      <EffectColor value={color} update={(next) => change({ color: next })} />
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {palette.map((c) => (
@@ -981,15 +1037,14 @@ export default function Studio({
             <h3 className="text-sm font-semibold">{words('all', 'Для всех анимаций', 'All animations')}</h3>
             <label className="grid gap-2 text-sm">
               {words('quality', 'Качество', 'Quality')}
-              <select
-                className={selectClass}
+              <StudioSelect
                 value={studio.quality}
                 onChange={(e) => sync({ quality: e.target.value as MotionStudio['quality'] })}
               >
                 <option value="auto">{words('auto', 'Автоматически', 'Automatic')}</option>
                 <option value="eco">{words('eco', 'Экономное', 'Economy')}</option>
                 <option value="high">{words('high', 'Высокое', 'High')}</option>
-              </select>
+              </StudioSelect>
             </label>
             <Setting
               label={words('reduced', 'Меньше движения', 'Reduce motion')}
