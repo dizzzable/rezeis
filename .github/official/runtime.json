@@ -1,6 +1,6 @@
 {
   "product": "rezeis",
-  "version": "0.9.7.91",
-  "source": "37fb6da9b8987d744e2f30abcc0ba7b16a0fffdf1ddf1173def5ff09ca027bd8",
-  "image": "sha256:be0b81320135332aaa3f868b1fe07f868ef8da5f9e9b7ba07d18c45aa751402e"
+  "version": "0.9.7.92",
+  "source": "aebf280cdfd7e75c06b87809a56788f29a878dcc881d477be7f021204d8cf7c7",
+  "image": "sha256:071d7e81b507f17addd20a68a3b9d256243de0c6adeae5cebcd90adb782f8626"
 }

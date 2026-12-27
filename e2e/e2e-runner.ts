@@ -399,7 +399,7 @@ async function scenarioWebhookSubscriptionRoundtrip(ctx: ScenarioContext): Promi
     '/admin/webhooks/subscriptions',
     {
       name: 'e2e-test',
-      url: 'https://httpbin.org/status/200',
+      url: 'http://qa-webhook:8080/status/200',
       eventTypes: ['*'],
       isActive: true,
     },

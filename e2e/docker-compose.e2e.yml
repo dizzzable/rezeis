@@ -23,6 +23,7 @@
 #  noise, not a failure.
 #
 #  Services (DNS names on the project network)
+#    - qa-webhook           local delivery target for the worker (no host port)
 #    - rezeis-e2e-db        Postgres 18  (admin source of truth)
 #    - rezeis-e2e-redis     Valkey 9     (admin BullMQ + cache)
 #    - rezeis-e2e-admin     rezeis-admin NestJS HTTP server  (role: api)
@@ -63,6 +64,37 @@ x-relay-secret: &relay-secret e2eRelaySecretNotForProduction0123456789abcdef0123
 x-internal-secret: &internal-secret e2e-internal-shared-secret-0123456789abcdef0123456789abcdef
 
 services:
+  qa-webhook:
+    image: node:26-alpine
+    user: node
+    read_only: true
+    networks: [rezeis-e2e]
+    command:
+      - node
+      - -e
+      - |
+        require('node:http').createServer(async (req, res) => {
+          if (req.method === 'GET' && req.url === '/health') return res.end('ready');
+          const h = req.headers;
+          if (req.method !== 'POST' || req.url !== '/status/200' ||
+              !h['x-rezeis-signature'] || !h['x-rezeis-event'] || !h['x-rezeis-timestamp']) {
+            return res.writeHead(400).end();
+          }
+          try {
+            const chunks = [];
+            for await (const chunk of req) chunks.push(chunk);
+            JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            res.writeHead(200).end();
+          } catch {
+            res.writeHead(400).end();
+          }
+        }).listen(8080, '0.0.0.0');
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
   rezeis-e2e-db:
     image: postgres:18-alpine
     environment:

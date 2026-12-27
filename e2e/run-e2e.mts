@@ -79,6 +79,7 @@ const COMPOSE_FILE = join(HERE, 'docker-compose.e2e.yml');
 
 /** Every service docker-compose.e2e.yml declares, in start order. */
 const SERVICES = [
+  'qa-webhook',
   'rezeis-e2e-db',
   'rezeis-e2e-redis',
   'reiwa-e2e-redis',
@@ -86,7 +87,7 @@ const SERVICES = [
   'rezeis-e2e-worker',
   'reiwa-e2e-api',
 ] as const;
-const INFRA_SERVICES = ['rezeis-e2e-db', 'rezeis-e2e-redis', 'reiwa-e2e-redis'] as const;
+const INFRA_SERVICES = ['qa-webhook','rezeis-e2e-db', 'rezeis-e2e-redis', 'reiwa-e2e-redis'] as const;
 
 const LOCAL_PANEL_TAG = 'rezeis-admin:e2e';
 const LOCAL_CABINET_TAG = 'reiwa:e2e';
@@ -493,7 +494,7 @@ async function obtainImages(options: Options): Promise<{ panel: ImageInfo; cabin
   // has them never needs the network for them, and a fresh CI runner fetches
   // them while the app images are fetched rather than inside `compose up`.
   const infra = async (): Promise<void> => {
-    const refs = ['postgres:18-alpine', 'valkey/valkey:9-alpine'];
+    const refs = ['node:26-alpine', 'postgres:18-alpine', 'valkey/valkey:9-alpine'];
     for (const ref of refs) {
       if (await inspectImage(ref)) continue;
       const r = await docker(['pull', '--quiet', ref]);
