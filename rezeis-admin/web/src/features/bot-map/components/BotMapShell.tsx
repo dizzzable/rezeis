@@ -87,7 +87,7 @@ export function BotMapShell({ payload, isFetching, onRefresh }: BotMapShellProps
   return (
     <div className="flex h-[calc(100dvh-7rem)] flex-col md:min-h-[600px]">
       <header className="flex flex-wrap items-center justify-between gap-3 pb-3">
-        <div className="space-y-0.5">
+        <div className="min-w-0 space-y-0.5">
           <h1 className="text-2xl font-semibold tracking-tight">{t('botMapPage.title')}</h1>
           <p className="max-w-3xl text-sm text-muted-foreground">{t('botMapPage.subtitle')}</p>
           <FlowStateBadge meta={payload.meta} />
@@ -179,7 +179,7 @@ function FlowStateBadge({ meta }: { readonly meta: BotMapPayload['meta'] }) {
   const delivered = meta.deliveredFlowStatus ?? meta.flowStatus
   if (meta.flowStatus === 'NONE' && delivered === 'NONE') {
     return (
-      <Badge variant="outline" className="text-[10px]">
+      <Badge variant="outline" className="max-w-full whitespace-normal text-[10px]">
         {t('botMapPage.flowState.none', {
           defaultValue: 'Схема ещё не создана — бот показывает встроенные экраны',
         })}
@@ -190,7 +190,7 @@ function FlowStateBadge({ meta }: { readonly meta: BotMapPayload['meta'] }) {
     return (
       <Badge
         variant="outline"
-        className="border-amber-500/40 text-[10px] text-amber-700 dark:text-amber-500"
+        className="max-w-full whitespace-normal border-amber-500/40 text-[10px] text-amber-700 dark:text-amber-500"
       >
         {t('botMapPage.flowState.draftBehindPublished', {
           defaultValue:
@@ -203,7 +203,7 @@ function FlowStateBadge({ meta }: { readonly meta: BotMapPayload['meta'] }) {
   }
   if (meta.flowStatus === 'PUBLISHED') {
     return (
-      <Badge variant="secondary" className="text-[10px]">
+      <Badge variant="secondary" className="max-w-full whitespace-normal text-[10px]">
         {t('botMapPage.flowState.publishedServing', {
           defaultValue: 'Опубликовано — бот отдаёт эту версию',
         })}
@@ -211,7 +211,7 @@ function FlowStateBadge({ meta }: { readonly meta: BotMapPayload['meta'] }) {
     )
   }
   return (
-    <Badge variant="outline" className="text-[10px]">
+    <Badge variant="outline" className="max-w-full whitespace-normal text-[10px]">
       {t('botMapPage.flowState.draftServing', {
         defaultValue: 'Черновик v{{draft}} — публикации ещё не было, бот отдаёт его',
         draft: meta.draftVersion ?? '?',

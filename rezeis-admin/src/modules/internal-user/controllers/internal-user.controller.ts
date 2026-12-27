@@ -32,7 +32,6 @@ import { SnoozeWebAccountLinkPromptDto } from '../dto/snooze-web-account-link-pr
 import { InternalWebAccountEmailVerificationChallengeInterface } from '../interfaces/internal-web-account-email-verification-challenge.interface';
 import {
   InternalUserAddOnEntitlementInterface,
-  InternalUserNotificationInterface,
   InternalUserNotificationsPageInterface,
   InternalUserTransactionsPageInterface,
 } from '../interfaces/internal-user-notification.interface';
@@ -308,6 +307,7 @@ export class InternalUserController {
       reference: requireUserReference(query),
       page: query.page,
       limit: query.limit,
+      ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
     });
   }
 
@@ -368,6 +368,7 @@ export class InternalUserController {
       ...(query.page === undefined ? {} : { page: query.page }),
       ...(query.limit === undefined ? {} : { limit: query.limit }),
       ...(query.status === undefined ? {} : { status: query.status }),
+      ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
     });
   }
 

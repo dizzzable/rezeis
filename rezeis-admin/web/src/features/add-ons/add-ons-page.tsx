@@ -217,7 +217,7 @@ export default function AddOnsPage() {
     setEditingAddOn(null)
   }
 
-  const items = addOns ?? []
+  const items = useMemo(() => addOns ?? [], [addOns])
 
   /**
    * ── THE ORDER THE CABINET SELLS IN, WHICH THE OPERATOR COULD NOT SET ─────
@@ -274,8 +274,8 @@ export default function AddOnsPage() {
   return (
     <div className="space-y-6">
       <FadeIn>
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="min-w-0 sm:flex-1 sm:basis-60">
             <PageTitle icon={Puzzle} title={t('addOnsPage.title')} />
             <p className="text-muted-foreground">{t('addOnsPage.subtitle')}</p>
           </div>
@@ -291,7 +291,7 @@ export default function AddOnsPage() {
       </FadeIn>
 
       <Tabs defaultValue="list" className="space-y-4">
-        <TabsList>
+        <TabsList className="flex-wrap">
           <TabsTrigger value="list" className="gap-2">
             <List className="h-4 w-4" /> {t('addOnsPage.tabs.list')}
           </TabsTrigger>
@@ -355,7 +355,7 @@ export default function AddOnsPage() {
           <p className="text-xs text-muted-foreground">{t('addOnsPage.orderHint')}</p>
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
             <SortableContext items={displayedAddOns.map((a) => a.id)} strategy={rectSortingStrategy}>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 items-start">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 items-start">
                 {displayedAddOns.map((addOn) => (
                   <SortableAddOnCard
                     key={addOn.id}
@@ -491,15 +491,15 @@ function SortableAddOnCard({
       ref={setNodeRef}
       style={style}
       className={cn(
-        'rounded-lg border bg-card transition-all hover:shadow-md',
+        'min-w-0 rounded-lg border bg-card transition-all hover:shadow-md',
         !addOn.isActive && 'opacity-60',
         isDragging && 'opacity-80 shadow-lg',
       )}
     >
       <div className="px-3 py-2.5 space-y-2">
         {/* Title row */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 basis-32 items-center gap-1.5">
             <button
               type="button"
               className="shrink-0 cursor-grab touch-none text-muted-foreground hover:text-foreground active:cursor-grabbing focus:outline-none"
@@ -513,7 +513,7 @@ function SortableAddOnCard({
               {addOn.name}
             </span>
           </div>
-          <div className="flex items-center gap-0.5 shrink-0">
+          <div className="ml-auto flex flex-wrap items-center gap-0.5">
             <Switch
               checked={addOn.isActive}
               onCheckedChange={onToggleActive}

@@ -1,5 +1,7 @@
 # Режимы развертывания
 
+**Переход с PostgreSQL 17 требует отдельного окна обслуживания.** До замены Compose выполните [перенос в новый том и проверку](postgresql-18.md). Если старый том подключить напрямую к 18, запуск остановится.
+
 Пара — это два репозитория и два набора контейнеров: панель `rezeis` (этот репозиторий) и кабинет [`reiwa`](https://github.com/dizzzable/reiwa). Пошаговая установка — в [Quick Start](../reference.md#-quick-start); здесь только карта compose-файлов и сервисов. Переменные окружения — в [environment-variables.md](environment-variables.md).
 
 ## Панель: `rezeis-admin/docker-compose.yml` (production)
@@ -10,7 +12,7 @@
 |---|---|
 | `rezeis` | API и SPA панели (`RUID_PROCESS_ROLE=api`), порт `8000` только внутри docker-сети (`expose`), наружу публикует reverse proxy |
 | `rezeis-worker` | тот же образ, `node dist/worker.js` (`RUID_PROCESS_ROLE=worker`): очереди BullMQ, cron, бэкапы |
-| `rezeis-db` | `postgres:17-alpine` |
+| `rezeis-db` | `postgres:18-alpine` |
 | `rezeis-redis` | `valkey/valkey:9-alpine` (переменные сохраняют префикс `REDIS_*`) |
 
 Сети: `rezeis-private` (внутренняя, база и Redis видны только панели) и внешняя `remnawave-network` — общая с кабинетом и, если он на том же сервере, с Remnawave. Её должен создать Remnawave или оператор (`docker network create remnawave-network`).

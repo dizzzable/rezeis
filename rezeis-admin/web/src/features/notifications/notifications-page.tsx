@@ -69,7 +69,7 @@ import {
 } from './telegram-test-toast'
 import { ConnectHelpCard } from './connect-help-card'
 import { WinbackCleanupWarning } from './winback-cleanup-warning'
-import { isUserNotificationOn } from '@/lib/winback-cleanup'
+import { isUserNotificationOn, WINBACK_NOTIFICATION_KEYS } from '@/lib/winback-cleanup'
 import { NOTIFICATION_TEMPLATES_ANCHOR } from './connect-help-view'
 import { TemplatePreviewDialog, type TemplatePreviewDraft } from './template-preview-dialog'
 
@@ -178,6 +178,16 @@ const USER_NOTIFICATION_KEYS = [
   'advertising.request_rejected',
   'advertising.request_activated',
 ] as const
+
+function noticeGroup(key: typeof USER_NOTIFICATION_KEYS[number]): 'addons' | 'payments' | 'rewards' | 'contests' | 'partners' | 'advertising' | 'subscriptions' {
+  if (key.startsWith('addon_')) return 'addons'
+  if (key.startsWith('autopay_')) return 'payments'
+  if (key.startsWith('referral_') || key.startsWith('points_')) return 'rewards'
+  if (key.startsWith('contest_')) return 'contests'
+  if (key.startsWith('partner_')) return 'partners'
+  if (key.startsWith('advertising.')) return 'advertising'
+  return 'subscriptions'
+}
 
 const EVENT_CATEGORIES = ['USER', 'AUTH', 'SUBSCRIPTION', 'DEVICE', 'PAYMENT', 'REFERRAL', 'PARTNER', 'PROMOCODE', 'SUPPORT', 'FRAUD', 'NODE', 'REMNAWAVE', 'SYSTEM'] as const
 
@@ -443,6 +453,7 @@ export default function NotificationsPage() {
 // ── User Notifications Tab ───────────────────────────────────────────────────
 
 function UserNotificationsTab() {
+  const [search, setSearch] = useState('')
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [editTemplate, setEditTemplate] = useState<NotificationTemplate | null>(null)
@@ -585,6 +596,24 @@ function UserNotificationsTab() {
 
   if (settingsLoading) return <Skeleton className="h-64 w-full" />
 
+  const term = search.trim().toLowerCase()
+  const rows = USER_NOTIFICATION_KEYS.map((key) => ({
+    key,
+    group: noticeGroup(key),
+    label: t(String(`notificationsPage.userLabels.${key}`), { defaultValue: key }),
+  })).filter(({ key, label }) => !term || key.includes(term) || label.toLowerCase().includes(term))
+  const lastWinback = rows.filter(({ key }) => WINBACK_NOTIFICATION_KEYS.some((type) => type === key)).at(-1)
+  const groupLabels = {
+    subscriptions: t('notificationsPage.groups.subscriptions', { defaultValue: 'Срок и трафик подписки' }),
+    addons: t('notificationsPage.groups.addons', { defaultValue: 'Дополнительные услуги' }),
+    payments: t('notificationsPage.groups.payments', { defaultValue: 'Автоплатежи' }),
+    rewards: t('notificationsPage.groups.rewards', { defaultValue: 'Приглашения и бонусы' }),
+    contests: t('notificationsPage.groups.contests', { defaultValue: 'Конкурсы' }),
+    partners: t('notificationsPage.groups.partners', { defaultValue: 'Партнёрская программа' }),
+    advertising: t('notificationsPage.groups.advertising', { defaultValue: 'Реклама' }),
+  }
+  const searchLabel = t('notificationsPage.userNotifications.find', { defaultValue: 'Поиск по названию или коду' })
+
   return (
     <div className="space-y-6">
       {/* «Помощь с подключением»: its own switches, stored apart from the map
@@ -600,25 +629,55 @@ function UserNotificationsTab() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          {USER_NOTIFICATION_KEYS.map((key) => {
+          <Input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.currentTarget.value)}
+            aria-label={searchLabel}
+            placeholder={searchLabel}
+          />
+          {rows.length === 0 && (
+            <p role="status" className="py-4 text-center text-sm text-muted-foreground">
+              {t('notificationsPage.userNotifications.noResults', { defaultValue: 'Уведомления не найдены' })}
+            </p>
+          )}
+          {rows.map(({ key, label, group }, index) => {
             // Absent is ON, but for the «Возврат покупателя» reminders: OFF
             // until switched on, exactly as the server reads it.
             const enabled = isUserNotificationOn(notifSettings, key)
+            const example = term && templates?.find((template) => template.type === key)
             return (
               <Fragment key={key}>
-                <div className="flex items-center justify-between py-1">
-                  <div>
-                    <Label className="text-sm">{t(String(`notificationsPage.userLabels.${key}`))}</Label>
+                {rows[index - 1]?.group !== group && (
+                  <h3 className="border-t pt-4 text-sm font-semibold">{groupLabels[group]}</h3>
+                )}
+                <div className="flex items-center justify-between gap-3 py-1">
+                  <div className="min-w-0 [overflow-wrap:anywhere]">
+                    <Label htmlFor={`notice-${key}`} className="cursor-pointer text-sm">{label}</Label>
                     <p className="text-[11px] text-muted-foreground font-mono">{key}</p>
                   </div>
-                  <Switch checked={enabled} onCheckedChange={() => handleToggle(key, enabled)} />
+                  {example && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="ml-auto shrink-0"
+                      aria-label={t('notificationsPage.userNotifications.preview', { defaultValue: 'Предпросмотр «{{label}}»', label })}
+                      onClick={() => {
+                        setPreviewDraft(undefined)
+                        setPreviewTarget(example)
+                      }}
+                    >
+                      <Eye aria-hidden className="h-4 w-4" />
+                    </Button>
+                  )}
+                  <Switch id={`notice-${key}`} checked={enabled} onCheckedChange={() => handleToggle(key, enabled)} />
                 </div>
                 {key === 'expires_in_1_hour' && (
                   <p className="text-xs text-muted-foreground">{t('notificationsPage.lastHours.hint')}</p>
                 )}
                 {/* Right under the last «Возврат» switch: who they reach, and
                     the reminders the Remnawave clean-up would cut short. */}
-                {key === 'expired_14_days_ago' && (
+                {key === lastWinback?.key && (
                   <>
                     <p className="text-xs text-muted-foreground">{t('notificationsPage.winback.hint')}</p>
                     <WinbackCleanupWarning toggles={notifSettings} />
@@ -633,7 +692,7 @@ function UserNotificationsTab() {
       {/* Templates */}
       <Card id={NOTIFICATION_TEMPLATES_ANCHOR}>
         <CardHeader>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <CardTitle>{t('notificationsPage.templates.title')}</CardTitle>
               <CardDescription>
@@ -655,10 +714,10 @@ function UserNotificationsTab() {
           ) : (
             <div className="space-y-2">
               {templates.map((tpl) => (
-                <div key={tpl.id} className="flex items-center justify-between rounded-md border px-4 py-3">
+                <div key={tpl.id} className="flex flex-col items-stretch justify-between gap-2 rounded-md border px-4 py-3 lg:flex-row lg:items-center">
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline" className="font-mono text-[10px]">{tpl.type}</Badge>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="outline" className="max-w-full whitespace-normal font-mono text-[10px] [overflow-wrap:anywhere]">{tpl.type}</Badge>
                       {/* B4: editing a type nothing sends changed nothing, and
                           the list did not say so. */}
                       {tpl.neverSent === true && (
@@ -694,7 +753,7 @@ function UserNotificationsTab() {
                       {bodyPreview(tpl.body, 80)}
                     </p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
                     <Button
                       variant="ghost"
                       size="sm"

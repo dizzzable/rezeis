@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { i18n, i18nReady, loadFeatureBundle } from '@/i18n/i18n'
 import { renderWithProviders } from '@/test/test-utils'
 
+import { usePermissionStore } from '@/features/rbac/use-permission-store'
 import { dashboardApi, type DashboardPeriodMonths, type DashboardRevenue, type DashboardSummaryInterface } from './dashboard-api'
 import { DASHBOARD_PERIOD_PREFERENCE_KEY, DashboardKpiGrid } from './dashboard-kpi-grid'
 
@@ -202,4 +203,29 @@ describe('«Всё время · 1 мес · 2 мес · 3 мес» over the til
     expect(group?.getAttribute('role')).toBe('group')
     expect(group?.className).not.toMatch(/overflow-(x-|y-)?(auto|scroll)/)
   })
+})
+
+it('keeps the compact view optional and exposes payment links only to roles with read access', async () => {
+  const user = userEvent.setup()
+  const before = usePermissionStore.getState()
+  const key = 'rezeis.dashboard.compact'
+  try {
+    await loadFeatureBundle('dashboard')
+    await i18n.changeLanguage('en')
+    window.localStorage.removeItem(key)
+    usePermissionStore.setState({ loaded: true, role: 'ADMIN', granted: new Set(['payments:view']) })
+    const mounted = renderWithProviders(<DashboardKpiGrid summary={summary(MIXED)} />)
+    expect(document.querySelector('a[href="/payments?status=PENDING"]')).toBeInTheDocument()
+    expect(document.querySelector('a[href="/payments?status=FAILED"]')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Compact view' }))
+    expect(document.querySelector('[data-dashboard-kpi="broadcast-drafts"]')).toBeNull()
+    mounted.unmount()
+    usePermissionStore.setState({ loaded: true, role: 'ADMIN', granted: new Set() })
+    renderWithProviders(<DashboardKpiGrid summary={summary(MIXED)} />)
+    expect(screen.getByRole('button', { name: 'Compact view' })).toHaveAttribute('aria-pressed', 'true')
+    expect(document.querySelector('a[href^="/payments"]')).toBeNull()
+  } finally {
+    usePermissionStore.setState(before)
+    window.localStorage.removeItem(key)
+  }
 })

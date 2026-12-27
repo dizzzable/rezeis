@@ -38,7 +38,7 @@ export function ListView({ payload, visibleNodes, selectedId, onSelect }: ListVi
   const nodesById = useMemo(() => indexNodesById(payload.nodes), [payload.nodes])
 
   return (
-    <ScrollArea className="h-full">
+    <ScrollArea className="h-full [&_[data-radix-scroll-area-viewport]>div]:block!">
       <div className="space-y-6 p-3">
         {groups.length === 0 ? (
           <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
@@ -108,12 +108,12 @@ function NodeCard({ node, edges, orphan, nodesById, selected, onSelect }: NodeCa
         }
       }}
       className={cn(
-        'cursor-pointer transition-shadow hover:shadow-md',
+        'min-w-0 cursor-pointer transition-shadow hover:shadow-md [overflow-wrap:anywhere] [&_span]:max-w-full [&_span]:whitespace-normal',
         selected && 'ring-2 ring-primary',
       )}
     >
       <CardHeader className="pb-2">
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <CardTitle className="text-sm font-medium">{node.title}</CardTitle>
           <div className="flex flex-wrap items-center justify-end gap-1">
             {orphan ? (

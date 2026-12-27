@@ -21,6 +21,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Puzzle, TriangleAlert } from 'lucide-react'
 
+import { Skeleton } from '@/components/ui/skeleton'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { formatNotificationAge } from '@/features/notification-centre/notification-view'
 import { activeLocale } from '@/lib/utils'
@@ -62,7 +63,7 @@ function surfaceLine(t: Translate, surface: CabinetSurface, report: CabinetSurfa
 
 export function CabinetCompatNotice({ now = Date.now }: { readonly now?: () => number } = {}) {
   const { t } = useTranslation()
-  const { data } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: CABINET_COMPAT_QUERY_KEY,
     queryFn: fetchCabinetCompat,
     staleTime: 0,
@@ -70,6 +71,7 @@ export function CabinetCompatNotice({ now = Date.now }: { readonly now?: () => n
     retry: false,
   })
 
+  if (isLoading) return <Skeleton aria-hidden className="h-56 w-full sm:h-36" />
   const compat = readCabinetCompat(data)
   if (compat === null) return null
 
@@ -112,7 +114,10 @@ export function CabinetCompatNotice({ now = Date.now }: { readonly now?: () => n
           ))}
         </ul>
         {behind && (
-          <>
+          <details className="space-y-2">
+            <summary className="cursor-pointer font-medium">
+              {t('brandingPage.cabinetCompat.impact', { defaultValue: 'Ограничения ({{number}})', number: missing.length })}
+            </summary>
             <p>{t('brandingPage.cabinetCompat.untilUpdated')}</p>
             <ul className="list-disc space-y-1 pl-5">
               {missing.map((row) => (
@@ -127,10 +132,13 @@ export function CabinetCompatNotice({ now = Date.now }: { readonly now?: () => n
               ))}
             </ul>
             <p className="text-muted-foreground">{t('brandingPage.cabinetCompat.nothingCharged')}</p>
-          </>
+          </details>
         )}
         {withheld.length > 0 && (
-          <>
+          <details className="space-y-2">
+            <summary className="cursor-pointer font-medium">
+              {t('brandingPage.cabinetCompat.paused', { defaultValue: 'Что недоступно до подключения ({{number}})', number: withheld.length })}
+            </summary>
             <p>{t('brandingPage.cabinetCompat.untilHeard', { floor: compat.floorVersion ?? '—' })}</p>
             <ul className="list-disc space-y-1 pl-5">
               {withheld.map((row) => (
@@ -140,7 +148,7 @@ export function CabinetCompatNotice({ now = Date.now }: { readonly now?: () => n
               ))}
             </ul>
             <p className="text-muted-foreground">{t('brandingPage.cabinetCompat.untilHeardFooter')}</p>
-          </>
+          </details>
         )}
         {newer > 0 && (
           <p data-testid="cabinet-compat-newer">{t('brandingPage.cabinetCompat.newer', { count: newer })}</p>

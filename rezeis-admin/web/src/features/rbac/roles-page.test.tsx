@@ -343,7 +343,8 @@ describe('the permission matrix speaks in words', () => {
     // The box scrolls in both directions itself, so `sticky` has something
     // to stick to.
     const box = table.closest('[data-permission-matrix-scroll]')!
-    expect(box).toHaveClass('overflow-auto')
+    // Keep the sticky cells' overflow in the table rather than in the page.
+    expect(box).toHaveClass('relative', 'overflow-auto')
     expect(box.className).toMatch(/max-h-\[/)
 
     const head = [...table.querySelectorAll('thead th')]

@@ -23,7 +23,7 @@
 #  noise, not a failure.
 #
 #  Services (DNS names on the project network)
-#    - rezeis-e2e-db        Postgres 17  (admin source of truth)
+#    - rezeis-e2e-db        Postgres 18  (admin source of truth)
 #    - rezeis-e2e-redis     Valkey 9     (admin BullMQ + cache)
 #    - rezeis-e2e-admin     rezeis-admin NestJS HTTP server  (role: api)
 #    - rezeis-e2e-worker    rezeis-admin background worker   (role: worker)
@@ -64,7 +64,7 @@ x-internal-secret: &internal-secret e2e-internal-shared-secret-0123456789abcdef0
 
 services:
   rezeis-e2e-db:
-    image: postgres:17-alpine
+    image: postgres:18-alpine
     environment:
       POSTGRES_DB: rezeis
       POSTGRES_USER: rezeis

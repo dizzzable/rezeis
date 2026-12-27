@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
 
+import userEvent from '@testing-library/user-event'
 import { api } from '@/lib/api'
 import { loadFeatureBundle } from '@/i18n/i18n'
 import { renderWithProviders } from '@/test/test-utils'
@@ -49,6 +50,19 @@ function rowOf(type: string): HTMLElement {
 }
 
 describe('template list badges', () => {
+  it('previews the matching saved template from a switch search without sending it', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: { title: 'Preview title', locale: 'ru', body: 'Sample message', buttons: [] },
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<NotificationsPage />)
+    await user.type(await screen.findByRole('searchbox'), 'expires_in_3_days')
+    await user.click(await screen.findByRole('button', { name: /Preview “Subscription expires in 3 days”/ }))
+    expect(await screen.findByText('Sample message')).toBeInTheDocument()
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post).toHaveBeenCalledWith('/admin/notifications/templates/t2/preview', { locale: 'ru' })
+  })
+
   it('marks «never sent» and «also by email» from the server flags', async () => {
     renderWithProviders(<NotificationsPage />)
     await screen.findByText('user_hwid')

@@ -2921,6 +2921,8 @@ model Transaction {
   /// Analytics always filter by status + time range. Created by 20260522140000;
   /// declared here so `migrate dev` cannot silently drop it.
   @@index([status, updatedAt(sort: Desc)])
+  /// Stable per-subscriber history, including events with equal timestamps.
+  @@index([userId, createdAt(sort: Desc), id(sort: Desc)], map: "transaction_user_history_idx")
   @@map("transactions")
 }
 
@@ -3415,6 +3417,8 @@ model UserNotificationEvent {
   /// age precisely where there are most rows, because reading a notification in
   /// the Telegram bot does not stamp `read_at` at all.
   @@index([userId, readAt])
+  /// Stable per-subscriber history, including events with equal timestamps.
+  @@index([userId, createdAt(sort: Desc), id(sort: Desc)], map: "notification_user_history_idx")
   @@map("user_notification_events")
 }
 

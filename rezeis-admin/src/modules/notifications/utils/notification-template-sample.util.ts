@@ -20,17 +20,25 @@ const PLACEHOLDER = /\{\{\s*([\w.]+)\s*\}\}/g;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The keys every template preview gets, raw like an emitter's payload. */
-function baseSample(locale: NotificationLocale, now: Date): Record<string, unknown> {
+function baseSample(locale: NotificationLocale, now: Date, type: string): Record<string, unknown> {
+  const hourMs = DAY_MS / 24;
+  const expired = /^expired(?:_(1|3|7|14)_days?_ago)?$/.exec(type);
+  const reminder = /^expires_in_([123])_(days|hours?)$/.exec(type);
+  const interval = reminder?.[2].startsWith('hour') ? hourMs : DAY_MS;
+  const offset = expired
+    ? -(expired[1] ? Number(expired[1]) * DAY_MS : hourMs)
+    : Number(reminder?.[1] ?? 3) * interval;
   const ru = locale !== 'en';
   return {
     // Raw subscription facts: the renderer derives the display lines from them.
-    expiresAt: new Date(now.getTime() + 3 * DAY_MS).toISOString(),
+    expiresAt: new Date(now.getTime() + offset).toISOString(),
+    profile: 'anna',
     trafficLimitGb: 100,
-    trafficUsedGb: 42.5,
+    trafficUsedGb: type === 'limited' ? 100 : 42.5,
     deviceLimit: 3,
     devicesUsed: 1,
-    daysLeft: 3,
-    hoursLeft: 3,
+    daysLeft: Math.max(0, Math.floor(offset / DAY_MS)),
+    hoursLeft: Math.max(0, Math.floor(offset / hourMs)),
     planName: ru ? 'Стандарт' : 'Standard',
     plan: ru ? 'Стандарт' : 'Standard',
     amount: 299,
@@ -65,8 +73,9 @@ export function buildTemplateSamplePayload(
   texts: readonly (string | null | undefined)[],
   locale: NotificationLocale,
   now: Date = new Date(),
+  type = '',
 ): Record<string, unknown> {
-  const sample = baseSample(locale, now);
+  const sample = baseSample(locale, now, type);
   const derivedByRenderer = new Set(['name', 'project_name', 'projectName']);
   for (const text of texts) {
     if (typeof text !== 'string') continue;

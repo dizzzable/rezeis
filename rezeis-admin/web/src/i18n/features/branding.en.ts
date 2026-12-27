@@ -704,6 +704,8 @@ export const en = {
     // The «Reiwa cabinet» block at the top of the page: which cabinet the panel
     // talks to, and what does not work while it is older. The list comes from the panel.
     cabinetCompat: {
+      impact: 'Restrictions ({{number}})',
+      paused: 'Unavailable until connected ({{number}})',
       title: 'Reiwa cabinet',
       behindTitle: 'The cabinet is older than this panel ({{panel}})',
       surfaces: {

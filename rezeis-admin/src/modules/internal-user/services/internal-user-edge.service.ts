@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { Locale, Prisma, ReferralInviteSource, TransactionStatus } from '@prisma/client';
 
+import { listWindow } from '../../../common/prisma/list-window';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
   EVENT_TYPES,
@@ -41,6 +42,7 @@ import {
   MAX_NOTIFICATION_PAGE,
   MAX_NOTIFICATION_PAGE_SIZE,
 } from '../dto/internal-notification-list-query.dto';
+import { MAX_ACTIVITY_CURSOR_PAGE } from '../dto/activity-page';
 import { buildUserReferenceWhere } from '../utils/user-reference.util';
 import {
   readSubscriberNotificationPrefs,
@@ -52,6 +54,20 @@ import { evaluateTrialClaim, readTrialSettings, TRIAL_CLAIM_LIMIT_MESSAGE } from
 import { selectGrantableTrialPlan } from '../../subscriptions/services/grantable-trial-plan.util';
 import { countCommittedTrialClaimUnits } from '../../subscriptions/services/trial-claim-ledger.util';
 import { isInvitedUser } from '../../plans/utils/trial-invite.util';
+
+// A cursor never carries a user or a filter. Both come from the current request.
+// A strict forward boundary also works when its original row has since been deleted.
+function activityWindow(cursor: string | undefined, page: number, limit: number) {
+  if (cursor !== undefined && !cursor.startsWith('next|')) {
+    throw new BadRequestException('Invalid history cursor');
+  }
+  return listWindow(cursor, cursor ? 0 : (page - 1) * limit);
+}
+
+function nextCursor(rows: readonly { id: string; createdAt: Date }[], limit: number): string | null {
+  const last = rows[limit - 1];
+  return rows.length > limit && last ? `next|${last.createdAt.toISOString()}|${last.id}` : null;
+}
 
 /**
  * InternalUserEdgeService
@@ -501,42 +517,43 @@ export class InternalUserEdgeService {
   public async listNotifications(input: {
     readonly reference: string;
     readonly page?: number | undefined;
+    readonly cursor?: string | undefined;
     readonly limit?: number | undefined;
   }): Promise<InternalUserNotificationsPageInterface> {
     const userId = await this.resolveUserId(input.reference);
-    const page = clampInteger(input.page, 1, MAX_NOTIFICATION_PAGE, 1);
+    const page = clampInteger(input.page, 1, input.cursor ? MAX_ACTIVITY_CURSOR_PAGE : MAX_NOTIFICATION_PAGE, 1);
     const limit = clampInteger(
       input.limit,
       1,
       MAX_NOTIFICATION_PAGE_SIZE,
       DEFAULT_NOTIFICATION_PAGE_SIZE,
     );
+    const { boundary, skip } = activityWindow(input.cursor, page, limit);
     const where = { userId };
     const [events, total, support] = await Promise.all([
       this.prismaService.userNotificationEvent.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit,
+        where: { ...where, ...boundary },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip,
+        take: limit + 1,
       }),
       this.prismaService.userNotificationEvent.count({ where }),
-      page === 1
-        ? this.prismaService.userNotificationEvent.findMany({
-            where: { userId, type: 'support_reply', readAt: null },
-            select: { payload: true },
-          })
-        : [],
+      // Only the first page carries badge counts. Group in PostgreSQL so that
+      // hundreds of unread replies do not materialise whole message bodies.
+      page === 1 && !input.cursor
+        ? this.prismaService.$queryRaw<{ ticket: string; count: number }[]>`
+            SELECT payload->>'ticketId' AS ticket, COUNT(*)::int AS count
+            FROM user_notification_events
+            WHERE user_id = ${userId} AND type = 'support_reply' AND read_at IS NULL
+              AND jsonb_typeof(payload->'ticketId') = 'string' AND payload->>'ticketId' <> ''
+            GROUP BY 1
+          `
+        : undefined,
     ]);
-    const unread = new Map<string, number>();
-    for (const { payload } of support) {
-      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) continue;
-      const id = payload['ticketId'];
-      if (typeof id !== 'string' || !id) continue;
-      unread.set(id, (unread.get(id) ?? 0) + 1);
-    }
     return {
-      ...(page === 1 ? { unreadSupportByTicket: Object.fromEntries(unread) } : {}),
-      notifications: events.map((event): InternalUserNotificationInterface => ({
+      ...(support ? { unreadSupportByTicket: Object.fromEntries(support.map(row => [row.ticket, row.count])) } : {}),
+      nextCursor: nextCursor(events, limit),
+      notifications: events.slice(0, limit).map((event): InternalUserNotificationInterface => ({
         id: event.id,
         type: event.type,
         payload:
@@ -692,27 +709,30 @@ export class InternalUserEdgeService {
   public async listTransactions(input: {
     readonly reference: string;
     readonly page?: number | undefined;
+    readonly cursor?: string | undefined;
     readonly limit?: number | undefined;
     readonly status?: TransactionStatus | undefined;
   }): Promise<InternalUserTransactionsPageInterface> {
     const userId = await this.resolveUserId(input.reference);
-    const page = clampInteger(input.page, 1, MAX_TRANSACTION_PAGE, 1);
+    const page = clampInteger(input.page, 1, input.cursor ? MAX_ACTIVITY_CURSOR_PAGE : MAX_TRANSACTION_PAGE, 1);
     const limit = clampInteger(input.limit, 1, MAX_TRANSACTION_PAGE_SIZE, DEFAULT_TRANSACTION_PAGE_SIZE);
+    const { boundary, skip } = activityWindow(input.cursor, page, limit);
     const where = {
       userId,
       ...(input.status === undefined ? {} : { status: input.status }),
     };
     const [transactions, total] = await Promise.all([
       this.prismaService.transaction.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit,
+        where: { ...where, ...boundary },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip,
+        take: limit + 1,
       }),
       this.prismaService.transaction.count({ where }),
     ]);
     return {
-      transactions: transactions.map((transaction): InternalUserTransactionInterface => ({
+      nextCursor: nextCursor(transactions, limit),
+      transactions: transactions.slice(0, limit).map((transaction): InternalUserTransactionInterface => ({
         id: transaction.id,
         paymentId: transaction.paymentId,
         status: transaction.status,

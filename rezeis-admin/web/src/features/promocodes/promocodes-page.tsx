@@ -137,8 +137,8 @@ export default function PromocodesPage() {
   return (
     <div className="space-y-6">
       <FadeIn>
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="min-w-0 sm:flex-1 sm:basis-60">
             <PageTitle icon={Tag} title={t('promocodesIndex.title')} />
             <p className="text-muted-foreground">{t('promocodesIndex.subtitle')}</p>
           </div>

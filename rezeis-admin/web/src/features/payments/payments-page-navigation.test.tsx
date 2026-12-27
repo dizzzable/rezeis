@@ -211,6 +211,47 @@ beforeEach(async () => {
 })
 
 describe('links into the Payments page', () => {
+  it('keeps statuses, copy controls and the details sheet on a compact screen', async () => {
+    fakeServer()
+    grant([PAYMENTS_VIEW])
+    const match = window.matchMedia.bind(window)
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+      const result = match(query)
+      if (query === '(max-width: 767px)') Object.defineProperty(result, 'matches', { value: true })
+      return result
+    })
+    const user = renderPage('/payments')
+    const open = await screen.findByRole('button', { name: 'Open payment ' + ALICE_PAYMENT.paymentId })
+    const card = open.closest('li')
+    expect(card).not.toBeNull()
+    expect(within(card!).getByText('@alice')).toBeInTheDocument()
+    expect(within(card!).getAllByRole('button').length).toBeGreaterThan(1)
+    expect(screen.getByText('@bob')).toBeInTheDocument()
+    await user.click(open)
+    await screen.findByRole('dialog')
+    expect(address().searchParams.get('payment')).toBe(ALICE_PAYMENT.paymentId)
+  })
+
+  it('counts advanced filters from a link and keeps their request and URL while toggling', async () => {
+    const server = fakeServer()
+    grant([PAYMENTS_VIEW])
+    const user = renderPage('/payments?gatewayType=YOOKASSA&dateFrom=2026-01-01&status=COMPLETED')
+    await screen.findByText('@alice')
+    const toggle = screen.getByRole('button', { name: /Filters.*3/ })
+    const before = address().search
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await user.click(toggle)
+    expect(address().search).toBe(before)
+    expect(listRequests(server)).toHaveLength(1)
+    expect(listRequests(server)[0]?.get('gatewayType')).toBe('YOOKASSA')
+    await user.click(screen.getByRole('button', { name: 'Clear status filter' }))
+    expect(address().searchParams.has('status')).toBe(false)
+    expect(address().searchParams.get('gatewayType')).toBe('YOOKASSA')
+    expect(address().searchParams.get('dateFrom')).toBe('2026-01-01')
+  })
+
   it('uses the row boundary for adjacent pages without leaking it to the address or a new filter', async () => {
     const server = fakeServer({ total: 180 })
     grant([PAYMENTS_VIEW])

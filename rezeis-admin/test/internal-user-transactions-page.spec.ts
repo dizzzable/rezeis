@@ -95,8 +95,8 @@ describe('InternalUserEdgeService.listTransactions', () => {
     // No `page` in the request is page one of the size this endpoint always
     // answered with, so nothing that already calls it changes behaviour.
     assert.equal(calls.findMany?.skip, 0);
-    assert.equal(calls.findMany?.take, 50);
-    assert.deepStrictEqual(calls.findMany?.orderBy, { createdAt: 'desc' });
+    assert.equal(calls.findMany?.take, 51);
+    assert.deepStrictEqual(calls.findMany?.orderBy, [{ createdAt: 'desc' }, { id: 'desc' }]);
     assert.equal(page.total, 57);
     assert.equal(page.page, 1);
     assert.equal(page.limit, 50);
@@ -109,9 +109,31 @@ describe('InternalUserEdgeService.listTransactions', () => {
     const page = await service.listTransactions({ reference: USER, page: 3, limit: 20 });
 
     assert.equal(calls.findMany?.skip, 40);
-    assert.equal(calls.findMany?.take, 20);
+    assert.equal(calls.findMany?.take, 21);
     assert.equal(page.page, 3);
     assert.equal(page.limit, 20);
+  });
+
+  it('uses the last returned row, not the lookahead, and preserves filters for continuations', async () => {
+    const { service, calls } = buildService([row({ id: 'c' }), row({ id: 'b' }), row({ id: 'a' })], 3);
+    const input = { reference: USER, limit: 2, status: TransactionStatus.PENDING };
+    const first = await service.listTransactions(input);
+    assert.deepEqual(first.transactions.map(tx => tx.id), ['c', 'b']);
+    assert.equal(first.nextCursor, 'next|2026-10-01T10:00:00.000Z|b');
+    await service.listTransactions({ ...input, page: 201, cursor: first.nextCursor });
+    assert.equal(calls.findMany?.skip, 0);
+    assert.deepEqual(calls.countWhere, { userId: 'user-1', status: TransactionStatus.PENDING });
+    assert.deepEqual(calls.findMany?.where?.OR, [
+      { createdAt: { lt: row().createdAt } }, { id: { lt: 'b' } },
+    ]);
+  });
+
+  it('refuses malformed and reverse boundaries rather than skipping history', async () => {
+    const { service, calls } = buildService([]);
+    for (const cursor of ['', 'bad', 'prev|2026-10-01T10:00:00.000Z|b', 'next|2026-25-01T10:00:00.000Z|b']) {
+      await assert.rejects(service.listTransactions({ reference: USER, page: 2, cursor }), /Invalid/);
+    }
+    assert.equal(calls.findMany, undefined);
   });
 
   it('filters by state, in the query as well as the count', async () => {
@@ -135,12 +157,12 @@ describe('InternalUserEdgeService.listTransactions', () => {
     const { service, calls } = buildService([], 0);
 
     const big = await service.listTransactions({ reference: USER, page: 9_999, limit: 100_000 });
-    assert.equal(calls.findMany?.take, 100);
+    assert.equal(calls.findMany?.take, 101);
     assert.equal(big.limit, 100);
     assert.equal(big.page, 200);
 
     const zero = await service.listTransactions({ reference: USER, page: 0, limit: 0 });
-    assert.equal(calls.findMany?.take, 50);
+    assert.equal(calls.findMany?.take, 51);
     assert.equal(zero.page, 1);
   });
 

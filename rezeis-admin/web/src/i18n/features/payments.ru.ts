@@ -530,6 +530,8 @@ export const ru = {
     // Фильтры, добавленные вместе с меткой возврата и переходами из аналитики:
     // сливаются поверх `paymentsPage.filters` из основного словаря.
     filters: {
+      moreFilters: 'Фильтры',
+      clearStatus: 'Сбросить фильтр статуса',
       refunded: 'Возврат',
       refundedOnly: 'Только возвращённые',
       needsReview: 'Разбор',

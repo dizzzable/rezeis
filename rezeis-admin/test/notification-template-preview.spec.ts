@@ -67,6 +67,18 @@ function makeService(relay: { status: string; messageId?: number | null }) {
 }
 
 describe('the sample payload', () => {
+  it('uses the event clock, a synthetic profile and realistic traffic without reading a subscriber', () => {
+    const now = new Date('2026-12-27T12:00:00Z');
+    const sample = (type: string) => buildTemplateSamplePayload(['{{profile}}'], 'ru', now, type);
+    assert.equal(sample('expired')['profile'], 'anna');
+    assert.equal(sample('expired')['expiresAt'], '2026-12-27T11:00:00.000Z');
+    assert.equal(sample('expired_1_day_ago')['expiresAt'], '2026-12-26T12:00:00.000Z');
+    assert.equal(sample('expired_14_days_ago')['expiresAt'], '2026-12-13T12:00:00.000Z');
+    assert.equal(sample('expires_in_1_hour')['expiresAt'], '2026-12-27T13:00:00.000Z');
+    assert.equal(sample('expires_in_2_days')['expiresAt'], '2026-12-29T12:00:00.000Z');
+    assert.equal(sample('limited')['trafficUsedGb'], 100);
+  });
+
   it('fills an unknown placeholder with its own name, never with nothing', () => {
     const payload = buildTemplateSamplePayload(['{{secretWord}} and {{planName}} and {{name}}'], 'ru');
     assert.equal(payload['secretWord'], '‹secretWord›');

@@ -122,6 +122,8 @@ export const ru = {
       CRITICAL: 'CRITICAL',
     },
     kpis: {
+      compact: 'Компактно',
+      viewPayments: 'Посмотреть платежи',
       totalUsers: 'Всего пользователей',
       totalUsersDescription: 'Зарегистрировано за 7 дней: {{count}}',
       activeSubscriptions: 'Активные подписки',

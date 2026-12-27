@@ -144,12 +144,12 @@ export default function SubscriptionsPage() {
   return (
     <div className="space-y-6">
       <FadeIn>
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="min-w-0 sm:flex-1 sm:basis-60">
             <PageTitle icon={CreditCard} title={t('subscriptionsPage.title')} />
             <p className="text-muted-foreground">{t('subscriptionsPage.subtitle')}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {/* «Инструменты»: the merge, the dead-squad report, the link check's
                 lists and the lifetime census, in one sheet. Renders nothing for
                 an admin who may open none of its tabs. */}
@@ -170,7 +170,7 @@ export default function SubscriptionsPage() {
         <ReadProblem stale={!!(list.isError && data?.items?.length || totals.isError && stats)}
           busy={list.isFetching || totals.isFetching} retry={retryFailed} />
       )}
-      {/* Stats */}
+      {totals.isLoading && <Skeleton aria-hidden className="h-[168px] w-full sm:h-[78px]" />}
       {stats && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
@@ -180,7 +180,7 @@ export default function SubscriptionsPage() {
             { label: t('subscriptionsPage.stats.expiring7d'), value: stats.expiringIn7d },
           ].map((s) => (
             <Card key={s.label}>
-              <CardContent className="pt-4 pb-3">
+              <CardContent className="px-3 pt-4 pb-3 [overflow-wrap:anywhere] xl:px-5">
                 <p className="text-2xl font-bold tabular-nums">{s.value}</p>
                 <p className="text-xs text-muted-foreground">{s.label}</p>
               </CardContent>

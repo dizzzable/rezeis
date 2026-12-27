@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, Max, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
+import { ActivityPageLimit } from './activity-page';
 import { InternalByTelegramQueryDto } from './internal-by-telegram-query.dto';
 
 /** A deep feed is pages of 50; a page past this is not a real request. */
@@ -27,8 +28,13 @@ export class InternalNotificationListQueryDto extends InternalByTelegramQueryDto
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(MAX_NOTIFICATION_PAGE)
+  @ActivityPageLimit(MAX_NOTIFICATION_PAGE)
   public readonly page?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(320)
+  public readonly cursor?: string;
 
   @IsOptional()
   @Type(() => Number)

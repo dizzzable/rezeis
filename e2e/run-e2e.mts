@@ -493,7 +493,7 @@ async function obtainImages(options: Options): Promise<{ panel: ImageInfo; cabin
   // has them never needs the network for them, and a fresh CI runner fetches
   // them while the app images are fetched rather than inside `compose up`.
   const infra = async (): Promise<void> => {
-    const refs = ['postgres:17-alpine', 'valkey/valkey:9-alpine'];
+    const refs = ['postgres:18-alpine', 'valkey/valkey:9-alpine'];
     for (const ref of refs) {
       if (await inspectImage(ref)) continue;
       const r = await docker(['pull', '--quiet', ref]);

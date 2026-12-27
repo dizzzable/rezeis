@@ -30,6 +30,8 @@ export interface InternalUserNotificationsPageInterface {
   readonly page: number;
   /** Rows per page actually applied after clamping. */
   readonly limit: number;
+  /** A boundary for the next page, or null at the end of the filtered history. */
+  readonly nextCursor: string | null;
 }
 
 /**
@@ -91,6 +93,8 @@ export interface InternalUserTransactionsPageInterface {
   readonly page: number;
   /** Rows per page actually applied after clamping. */
   readonly limit: number;
+  /** A boundary for the next page, or null at the end of the filtered history. */
+  readonly nextCursor: string | null;
 }
 
 /**

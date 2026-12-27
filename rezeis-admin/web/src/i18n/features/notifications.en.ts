@@ -15,6 +15,15 @@ export const en = {
     },
     operatorCardsHint:
       'Which events reach the admin Telegram group as cards is chosen on the “Delivery settings” tab: turn on “Only selected events” and tick the types in the list.',
+    groups: {
+      subscriptions: 'Subscription expiry and traffic',
+      addons: 'Add-ons',
+      payments: 'Automatic payments',
+      rewards: 'Invitations and rewards',
+      contests: 'Contests',
+      partners: 'Partner programme',
+      advertising: 'Advertising',
+    },
     userLabels: {
       expires_in_3_days: 'Subscription expires in 3 days',
       expires_in_2_days: 'Subscription expires in 2 days',
@@ -269,6 +278,9 @@ export const en = {
       },
     },
     userNotifications: {
+      preview: 'Preview “{{label}}”',
+      find: 'Search by name or code',
+      noResults: 'No matching notifications',
       title: 'User notifications',
       description: 'Which notifications reach users via the Telegram bot and browser push. Turning one off keeps it in the in-app cabinet feed but stops the push. Except the «Win-back» reminders: while off, they are not written to the feed either.',
     },

@@ -1,4 +1,6 @@
 import { type JSX, useState } from 'react'
+import { Link } from 'react-router'
+import { usePermissionStore } from '@/features/rbac/use-permission-store'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -104,6 +106,10 @@ function writePeriod(period: DashboardPeriod): void {
 
 export function DashboardKpiGrid({ summary }: { readonly summary: DashboardSummaryInterface }): JSX.Element {
   const { t } = useTranslation()
+  const [compact, setCompact] = useState(() => {
+    try { return window.localStorage.getItem('rezeis.dashboard.compact') === '1' } catch { return false }
+  })
+  const canViewPayments = usePermissionStore(s => s.loaded && s.hasPermission('payments', 'view'))
   const [period, setPeriodState] = useState<DashboardPeriod>(readPeriod)
   const setPeriod = (next: DashboardPeriod): void => {
     setPeriodState(next)
@@ -206,12 +212,26 @@ export function DashboardKpiGrid({ summary }: { readonly summary: DashboardSumma
 
   return (
     <div className="space-y-2">
-      <div className="flex justify-end">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button type="button" aria-pressed={compact}
+          className="rounded-md border bg-card px-3 py-2 text-xs font-medium hover:bg-muted"
+          onClick={() => {
+            try { window.localStorage.setItem('rezeis.dashboard.compact', compact ? '0' : '1') } catch { /* optional */ }
+            setCompact(!compact)
+          }}>
+          {t('dashboardPage.kpis.compact', { defaultValue: 'Compact view' })}
+        </button>
         <PeriodSwitch value={period} busy={months !== null && inWindow === undefined} onChange={setPeriod} />
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {kpis.map((kpi) => (
-          <KpiCard key={kpi.id} {...kpi} />
+      <div className={cn("grid gap-3 sm:grid-cols-2", compact ? "lg:grid-cols-3" : "lg:grid-cols-4")}>
+        {kpis.filter(kpi => !compact || !['broadcast-drafts','finance-corrections'].includes(kpi.id)).map((kpi) => (
+          <KpiCard key={kpi.id} {...kpi}
+            href={!canViewPayments ? undefined :
+              kpi.id === 'pending-payments' ? '/payments?status=PENDING' :
+              kpi.id === 'failed-payments' && (months === null || inWindow)
+                ? '/payments?status=FAILED' + (inWindow ? '&dateFrom=' + encodeURIComponent(inWindow.from) : '')
+                : undefined}
+          />
         ))}
       </div>
     </div>
@@ -270,6 +290,7 @@ function PeriodSwitch({
 }
 
 interface KpiItem {
+  href?: string | undefined
   id: string
   title: string
   value: number | string
@@ -280,7 +301,7 @@ interface KpiItem {
   trend: 'up' | 'down' | 'neutral'
 }
 
-function KpiCard({ id, title, value, description, info, icon: Icon, trend }: KpiItem): JSX.Element {
+function KpiCard({ id, href, title, value, description, info, icon: Icon, trend }: KpiItem): JSX.Element {
   const { t } = useTranslation()
   return (
     // `HoverEffect`, not `SpotlightCard` directly: the hover category has a
@@ -289,11 +310,11 @@ function KpiCard({ id, title, value, description, info, icon: Icon, trend }: Kpi
     // changed nothing here. The wrapper keeps the same className, so
     // `spotlight` renders exactly the markup this used to.
     <HoverEffect className="h-full rounded-lg">
-      <Card className="relative flex h-full flex-col overflow-hidden p-3" data-dashboard-kpi={id}>
+      <Card className={cn("relative flex h-full flex-col overflow-hidden p-3", href && "focus-within:ring-2 focus-within:ring-ring", href && trend === 'down' && "border-destructive/40")} data-dashboard-kpi={id}>
         <Noise opacity={0.03} />
         <div className="flex items-center justify-between gap-2">
           <span className="flex min-w-0 items-center gap-1">
-            <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground line-clamp-1">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground line-clamp-2">
               {title}
             </span>
             {info !== undefined && (
@@ -312,7 +333,9 @@ function KpiCard({ id, title, value, description, info, icon: Icon, trend }: Kpi
           {trend === 'down' && <TrendingDown className="h-3.5 w-3.5 text-red-500" />}
         </div>
         <p className="mt-auto pt-1 text-[10px] leading-tight text-muted-foreground line-clamp-1" data-dashboard-kpi-description="">
-          {description ?? '\u00A0'}
+          {href ? <Link to={href} className="font-medium text-foreground after:absolute after:inset-0" aria-label={title}>
+            {t('dashboardPage.kpis.viewPayments', { defaultValue: 'View payments' })} →
+          </Link> : description ?? '\u00A0'}
         </p>
       </Card>
     </HoverEffect>

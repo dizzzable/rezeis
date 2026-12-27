@@ -1,7 +1,6 @@
 # Research: PostgreSQL 17 → 18 upgrade (rezeis)
 
-**Status:** Research / not scheduled. This is a SEPARATE maintenance task — do
-NOT bundle it with application patches. Requires a backup + maintenance window.
+**Historical research only.** Follow the [current transfer and rollback procedure](../install/postgresql-18.md). The defaults in this research predate the change.
 
 **Current stack (as of this doc):**
 - DB: `postgres:17-alpine` (docker-compose `rezeis-db`, `memory: 512M`, SSD).

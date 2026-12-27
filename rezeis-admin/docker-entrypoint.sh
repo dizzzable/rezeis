@@ -69,6 +69,9 @@ is_auto_recoverable_migration() {
     20260829120000_user_hints|20260829150000_guest_support_device|20260829170000_user_ip_observations|20260831120000_traffic_reset_addon|20260901090000_broadcast_schedule_record|20260901120000_broadcast_channel_post|20260901160000_promocode_actions|20260902120000_points_ledger_and_cashback|20260902160000_wheel_spin_wallet|20260902180000_wheel_sectors_and_spins|20260902200000_wheel_manual_prizes|20260903090000_contests|20260903120000_wheel_updated_at_defaults)
       return 0
       ;;
+    20261227010000_activity_notification_order|20261227010100_activity_transaction_order)
+      return 0
+      ;;
     20260918120000_transactions_gateway_id_index)
       return 0
       ;;
@@ -137,6 +140,24 @@ cleanup_retry_artifacts() {
         'DROP INDEX CONCURRENTLY IF EXISTS "public"."subscriptions_status_expires_at_rebuild_idx";' \
         | "${PRISMA}" db execute --stdin 2>&1; then
         echo "[entrypoint] FATAL: failed to remove the subscription expiry staging index"
+        return 1
+      fi
+      ;;
+    20261227010000_activity_notification_order)
+      echo "[entrypoint] removing a possibly incomplete notification_user_history_idx"
+      if ! printf '%s\n' \
+        'DROP INDEX CONCURRENTLY IF EXISTS "public"."notification_user_history_idx";' \
+        | "${PRISMA}" db execute --stdin 2>&1; then
+        echo "[entrypoint] FATAL: failed to remove notification_user_history_idx"
+        return 1
+      fi
+      ;;
+    20261227010100_activity_transaction_order)
+      echo "[entrypoint] removing a possibly incomplete transaction_user_history_idx"
+      if ! printf '%s\n' \
+        'DROP INDEX CONCURRENTLY IF EXISTS "public"."transaction_user_history_idx";' \
+        | "${PRISMA}" db execute --stdin 2>&1; then
+        echo "[entrypoint] FATAL: failed to remove transaction_user_history_idx"
         return 1
       fi
       ;;

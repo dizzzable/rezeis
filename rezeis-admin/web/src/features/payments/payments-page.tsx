@@ -2,9 +2,10 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useTranslation } from 'react-i18next'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router'
-import { Download, Loader2, PanelRightOpen, X } from 'lucide-react'
+import { ChevronDown, Download, Loader2, PanelRightOpen, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { useIsMobile } from '@/lib/use-is-mobile'
 import { activeLocale, truncate } from '@/lib/utils'
 import { adminQueryKeys } from '@/lib/admin-query-keys'
 import { getErrorMessage } from '@/lib/http-errors'
@@ -242,7 +243,7 @@ function PaymentsWorkspace({
   return (
     <>
       <Tabs value={activeTab} onValueChange={setTab}>
-        <TabsList>
+        <TabsList className="flex-wrap">
           <TabsTrigger value="transactions">{t('paymentsPage.tabs.transactions')}</TabsTrigger>
           <TabsTrigger value="webhooks">{t('paymentsPage.tabs.webhooks')}</TabsTrigger>
           <TabsTrigger value="autopay">{t('paymentsPage.tabs.autopay')}</TabsTrigger>
@@ -342,6 +343,85 @@ function AddressSearchInput({
   )
 }
 
+/** Keep purchase and refund qualifications identical in cards and in the table. */
+function TransactionBadges({ tx }: { readonly tx: TransactionRow }) {
+  const { t } = useTranslation()
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <Badge variant={statusVariant(tx.status)}>{String(t(`paymentsPage.statuses.${tx.status}`, tx.status))}</Badge>
+      {/* COMPLETED yet applied to nothing: without the mark
+          this row reads as an ordinary sale. */}
+      {tx.conversionWithheld ? <WithheldBadge mark={tx.conversionWithheld} /> : null}
+      {/* COMPLETED for 0 because the first SBP charge waits:
+          without the mark this row reads as a free purchase. */}
+      {tx.delayGrant ? <DelayGrantBadge grant={tx.delayGrant} /> : null}
+      {/* CANCELED covers a refund and an abandoned checkout:
+          this is what tells them apart. */}
+      {isRefunded(tx) ? (
+        <Badge variant="secondary" title={t('paymentsPage.refund.badgeHint')}>
+          {t('paymentsPage.refund.badge')}
+        </Badge>
+      ) : null}
+      {/* A refund the provider declined: the panel had already
+          booked it as money back, so the row must not read as
+          a plain sale either. */}
+      {tx.refund?.declinedAt ? (
+        <Badge variant="warning" title={t('paymentsPage.refund.watch.badgeHint')}>
+          {t('paymentsPage.refund.watch.badge')}
+        </Badge>
+      ) : null}
+      {/* Waiting for an operator — the sweep never takes it. */}
+      {tx.manualReview ? (
+        <Badge variant="warning" title={t(manualReviewReasonKey(tx.manualReview))}>
+          {t('paymentsPage.manualReview.badge')}
+        </Badge>
+      ) : null}
+    </div>
+  )
+}
+
+function TransactionCard({ tx, onOpenPayment }: {
+  readonly tx: TransactionRow
+  readonly onOpenPayment: (reference: string) => void
+}) {
+  const { t } = useTranslation()
+  const type = t(`paymentsPage.purchaseTypes.${tx.purchaseType}`, { defaultValue: tx.purchaseType })
+  const plan = readPlanName(tx.planSnapshot)
+  return (
+    <li className="space-y-2 p-4 text-xs [overflow-wrap:anywhere]">
+      <button
+        type="button"
+        onClick={() => onOpenPayment(tx.paymentId)}
+        aria-label={t('paymentsPage.transactions.open', { id: tx.paymentId })}
+        className="w-full space-y-1 rounded-md text-left focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <span className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium">
+          <span>{plan ?? type}</span>
+          <span className="tabular-nums">{formatPaymentAmount(tx.amount, tx.currency, activeLocale())}</span>
+        </span>
+        <span className="flex items-center justify-between gap-2 text-muted-foreground">
+          <span>{[plan && type, gatewayLabel(tx.gatewayType, t), new Date(tx.createdAt).toLocaleString(activeLocale())].filter(Boolean).join(' · ')}</span>
+          <PanelRightOpen className="h-4 w-4 shrink-0" aria-hidden />
+        </span>
+      </button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>{tx.userUsername ? `@${tx.userUsername}` : tx.userName?.trim() || tx.userTelegramId?.trim() || truncate(tx.userId, 8)}</span>
+        <TransactionBadges tx={tx} />
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+        <span>{t('paymentsPage.transactions.paymentId')}</span>
+        <CopyableId value={tx.paymentId} label={t('paymentsPage.transactions.paymentId')} maxLength={ID_CELL_LENGTH} ellipsis="middle" />
+      </div>
+      {tx.gatewayId && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+          <span>{t('paymentsPage.transactions.gatewayId')}</span>
+          <CopyableId value={tx.gatewayId} label={t('paymentsPage.transactions.gatewayId')} maxLength={ID_CELL_LENGTH} ellipsis="middle" />
+        </div>
+      )}
+    </li>
+  )
+}
+
 function TransactionsTab({
   filters,
   setFilters,
@@ -352,6 +432,12 @@ function TransactionsTab({
   readonly onOpenPayment: (reference: string) => void
 }) {
   const { t } = useTranslation()
+  const mobile = useIsMobile()
+  const [expanded, setExpanded] = useState(false)
+  const extraCount = [
+    filters.status, filters.gatewayType, filters.purchaseType, filters.refunded, filters.needsReview,
+    filters.stuckPending, filters.missingWebhook, filters.dateFrom, filters.dateTo,
+  ].filter(Boolean).length
   const apiParams = filtersToApiParams(filters, PAGE_SIZE)
   // Keep the address bookmarkable by page number. Only consecutive clicks have
   // a known boundary. A different filter or a direct link uses the normal offset.
@@ -424,119 +510,143 @@ function TransactionsTab({
                 onCommit={commitUserSearch}
               />
             </div>
-            <div className="space-y-1">
-              <Label className="text-xs">{t('paymentsPage.filters.status')}</Label>
-              <Select value={filters.status || ALL} onValueChange={(v) => setFilters({ status: v === ALL ? '' : v, page: '' })}>
-                <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.status')}><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
-                  {PAYMENT_STATUSES.map((status) => (
-                    <SelectItem key={status} value={status}>{t(`paymentsPage.statuses.${status}`)}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">{t('paymentsPage.filters.gateway')}</Label>
-              <Select value={filters.gatewayType || ALL} onValueChange={(v) => setFilters({ gatewayType: v === ALL ? '' : v, page: '' })}>
-                <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.gateway')}><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
-                  {GATEWAY_FILTER_VALUES.map((gateway) => (
-                    <SelectItem key={gateway} value={gateway}>{gatewayLabel(gateway, t)}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">{t('paymentsPage.filters.type')}</Label>
-              <Select value={filters.purchaseType || ALL} onValueChange={(v) => setFilters({ purchaseType: v === ALL ? '' : v, page: '' })}>
-                <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.type')}><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
-                  {PURCHASE_TYPES.map((type) => (
-                    <SelectItem key={type} value={type}>{t(`paymentsPage.purchaseTypes.${type}`)}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">{t('paymentsPage.filters.refunded')}</Label>
-              <Select
-                value={filters.refunded === 'true' ? 'true' : ALL}
-                onValueChange={(v) => setFilters({ refunded: v === ALL ? '' : v, page: '' })}
-              >
-                <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.refunded')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
-                  <SelectItem value="true">{t('paymentsPage.filters.refundedOnly')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">{t('paymentsPage.filters.needsReview')}</Label>
-              <Select
-                value={filters.needsReview === 'true' ? 'true' : ALL}
-                onValueChange={(v) => setFilters({ needsReview: v === ALL ? '' : v, page: '' })}
-              >
-                <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.needsReview')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
-                  <SelectItem value="true">{t('paymentsPage.filters.needsReviewOnly')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">{t('paymentsPage.filters.stuckPending')}</Label>
-              <Select
-                value={filters.stuckPending === 'true' ? 'true' : ALL}
-                onValueChange={(v) => setFilters({ stuckPending: v === ALL ? '' : v, page: '' })}
-              >
-                <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.stuckPending')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
-                  <SelectItem value="true">{t('paymentsPage.filters.stuckPendingOnly')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">{t('paymentsPage.filters.missingWebhook')}</Label>
-              <Select
-                value={filters.missingWebhook === 'true' ? 'true' : ALL}
-                onValueChange={(v) => setFilters({ missingWebhook: v === ALL ? '' : v, page: '' })}
-              >
-                <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.missingWebhook')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
-                  <SelectItem value="true">{t('paymentsPage.filters.missingWebhookOnly')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">{t('paymentsPage.filters.dateFrom')}</Label>
-              <DatePicker
-                value={dayToDate(filters.dateFrom)}
-                onChange={(d) => setFilters({ dateFrom: d ? dateToDay(d) : '', page: '' })}
-                placeholder={t('paymentsPage.filters.dateFrom')}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">{t('paymentsPage.filters.dateTo')}</Label>
-              <DatePicker
-                value={dayToDate(filters.dateTo)}
-                onChange={(d) => setFilters({ dateTo: d ? dateToDay(d) : '', page: '' })}
-                placeholder={t('paymentsPage.filters.dateTo')}
-              />
+            <Button
+              type="button"
+              className="h-auto min-h-10 w-full flex-wrap justify-center whitespace-normal sm:hidden"
+              aria-expanded={expanded}
+              aria-controls="payments-more-filters"
+              onClick={() => setExpanded((open) => !open)}
+            >
+              {t('paymentsPage.filters.moreFilters', { defaultValue: 'Фильтры' })}
+              {extraCount > 0 && <Badge variant="secondary">{extraCount}</Badge>}
+              <ChevronDown aria-hidden className={expanded ? 'rotate-180' : ''} />
+            </Button>
+            <div id="payments-more-filters" className={expanded ? 'contents' : 'hidden sm:contents'}>
+              <div className="space-y-1">
+                <Label className="text-xs">{t('paymentsPage.filters.status')}</Label>
+                <Select value={filters.status || ALL} onValueChange={(v) => setFilters({ status: v === ALL ? '' : v, page: '' })}>
+                  <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.status')}><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
+                    {PAYMENT_STATUSES.map((status) => (
+                      <SelectItem key={status} value={status}>{t(`paymentsPage.statuses.${status}`)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">{t('paymentsPage.filters.gateway')}</Label>
+                <Select value={filters.gatewayType || ALL} onValueChange={(v) => setFilters({ gatewayType: v === ALL ? '' : v, page: '' })}>
+                  <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.gateway')}><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
+                    {GATEWAY_FILTER_VALUES.map((gateway) => (
+                      <SelectItem key={gateway} value={gateway}>{gatewayLabel(gateway, t)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">{t('paymentsPage.filters.type')}</Label>
+                <Select value={filters.purchaseType || ALL} onValueChange={(v) => setFilters({ purchaseType: v === ALL ? '' : v, page: '' })}>
+                  <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.type')}><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
+                    {PURCHASE_TYPES.map((type) => (
+                      <SelectItem key={type} value={type}>{t(`paymentsPage.purchaseTypes.${type}`)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">{t('paymentsPage.filters.refunded')}</Label>
+                <Select
+                  value={filters.refunded === 'true' ? 'true' : ALL}
+                  onValueChange={(v) => setFilters({ refunded: v === ALL ? '' : v, page: '' })}
+                >
+                  <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.refunded')}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
+                    <SelectItem value="true">{t('paymentsPage.filters.refundedOnly')}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">{t('paymentsPage.filters.needsReview')}</Label>
+                <Select
+                  value={filters.needsReview === 'true' ? 'true' : ALL}
+                  onValueChange={(v) => setFilters({ needsReview: v === ALL ? '' : v, page: '' })}
+                >
+                  <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.needsReview')}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
+                    <SelectItem value="true">{t('paymentsPage.filters.needsReviewOnly')}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">{t('paymentsPage.filters.stuckPending')}</Label>
+                <Select
+                  value={filters.stuckPending === 'true' ? 'true' : ALL}
+                  onValueChange={(v) => setFilters({ stuckPending: v === ALL ? '' : v, page: '' })}
+                >
+                  <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.stuckPending')}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
+                    <SelectItem value="true">{t('paymentsPage.filters.stuckPendingOnly')}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">{t('paymentsPage.filters.missingWebhook')}</Label>
+                <Select
+                  value={filters.missingWebhook === 'true' ? 'true' : ALL}
+                  onValueChange={(v) => setFilters({ missingWebhook: v === ALL ? '' : v, page: '' })}
+                >
+                  <SelectTrigger className="h-9" aria-label={t('paymentsPage.filters.missingWebhook')}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL}>{t('paymentsPage.filters.all')}</SelectItem>
+                    <SelectItem value="true">{t('paymentsPage.filters.missingWebhookOnly')}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">{t('paymentsPage.filters.dateFrom')}</Label>
+                <DatePicker
+                  value={dayToDate(filters.dateFrom)}
+                  onChange={(d) => setFilters({ dateFrom: d ? dateToDay(d) : '', page: '' })}
+                  placeholder={t('paymentsPage.filters.dateFrom')}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">{t('paymentsPage.filters.dateTo')}</Label>
+                <DatePicker
+                  value={dayToDate(filters.dateTo)}
+                  onChange={(d) => setFilters({ dateTo: d ? dateToDay(d) : '', page: '' })}
+                  placeholder={t('paymentsPage.filters.dateTo')}
+                />
+              </div>
             </div>
           </div>
+          {!expanded && filters.status && (
+            <button
+              type="button"
+              className="mt-2 inline-flex max-w-full items-center gap-1 rounded-full bg-muted px-3 py-1.5 text-xs sm:hidden"
+              aria-label={t('paymentsPage.filters.clearStatus', { defaultValue: 'Сбросить фильтр статуса' })}
+              onClick={() => setFilters({ status: '', page: '' })}
+            >
+              <span className="truncate">{t(`paymentsPage.statuses.${filters.status}`, { defaultValue: filters.status })}</span>
+              <X className="size-3 shrink-0" aria-hidden />
+            </button>
+          )}
           {(filters.userId !== '' || filters.subscriptionId !== '') && (
             // The two filters a LINK sets and no control on this page can: the
             // user card's «Все платежи клиента», a subscription's payments.
@@ -560,9 +670,9 @@ function TransactionsTab({
               )}
             </div>
           )}
-          <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>{isError ? '' : t('paymentsPage.filters.totalResults', { count: total })}</span>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <ExportCsvButton filters={filters} />
               {hasActiveFilters(filters) && (
                 <button
@@ -582,148 +692,125 @@ function TransactionsTab({
       {isLoading ? <Skeleton className="h-64 w-full" /> : (
         <Card>
           <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t('paymentsPage.transactions.paymentId')}</TableHead>
-                  <TableHead>{t('paymentsPage.transactions.user')}</TableHead>
-                  <TableHead>{t('paymentsPage.transactions.status')}</TableHead>
-                  <TableHead>{t('paymentsPage.transactions.gateway')}</TableHead>
-                  <TableHead>{t('paymentsPage.transactions.amount')}</TableHead>
-                  <TableHead>{t('paymentsPage.transactions.plan')}</TableHead>
-                  <TableHead>{t('paymentsPage.transactions.type')}</TableHead>
-                  <TableHead>{t('paymentsPage.transactions.date')}</TableHead>
-                  <TableHead className="w-10"><span className="sr-only">{t('paymentsPage.transactions.details')}</span></TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {isError ? (
-                  // Not the empty-state sentence: a refused or failed request is
-                  // not "no transactions", and a malformed link must say which
-                  // part of it the server refused.
+            {mobile && !isError && items.length > 0 ? (
+              <ul className="divide-y">
+                {items.map((tx) => <TransactionCard key={tx.id} tx={tx} onOpenPayment={onOpenPayment} />)}
+              </ul>
+            ) : (
+              <Table>
+                <TableHeader className="max-md:sr-only">
                   <TableRow>
-                    <TableCell colSpan={9} className="py-8 text-center">
-                      <div role="alert" className="space-y-1">
-                        <p className="font-medium">{t('paymentsPage.transactions.loadFailed')}</p>
-                        <p className="break-words text-xs text-muted-foreground">
-                          {getErrorMessage(error, t('paymentsPage.transactions.loadFailed'))}
-                        </p>
-                      </div>
-                    </TableCell>
+                    <TableHead>{t('paymentsPage.transactions.paymentId')}</TableHead>
+                    <TableHead>{t('paymentsPage.transactions.user')}</TableHead>
+                    <TableHead>{t('paymentsPage.transactions.status')}</TableHead>
+                    <TableHead>{t('paymentsPage.transactions.gateway')}</TableHead>
+                    <TableHead>{t('paymentsPage.transactions.amount')}</TableHead>
+                    <TableHead>{t('paymentsPage.transactions.plan')}</TableHead>
+                    <TableHead>{t('paymentsPage.transactions.type')}</TableHead>
+                    <TableHead>{t('paymentsPage.transactions.date')}</TableHead>
+                    <TableHead className="w-10"><span className="sr-only">{t('paymentsPage.transactions.details')}</span></TableHead>
                   </TableRow>
-                ) : items.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
-                      {t('paymentsPage.transactions.empty')}
-                    </TableCell>
-                  </TableRow>
-                ) : items.map((tx) => (
-                  <TableRow
-                    key={tx.id}
-                    className="cursor-pointer hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    // The row opens from the mouse and, focused, from Enter or
-                    // Space. The button in the last cell stays the named control
-                    // for a screen reader.
-                    tabIndex={0}
-                    onClick={() => {
-                      if (!hasTextSelection()) onOpenPayment(tx.paymentId)
-                    }}
-                    onKeyDown={(event) => {
-                      // The row's own keys only: Enter on the copy button inside
-                      // it copies, it does not also open the payment.
-                      if (event.target !== event.currentTarget) return
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault()
-                        onOpenPayment(tx.paymentId)
-                      }
-                    }}
-                  >
-                    <TableCell className="text-xs">
-                      <CopyableId
-                        value={tx.paymentId}
-                        label={t('paymentsPage.transactions.paymentId')}
-                        maxLength={ID_CELL_LENGTH}
-                        ellipsis="middle"
-                      />
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[11px] text-muted-foreground">
-                        <span>{t('paymentsPage.transactions.gatewayId')}</span>
+                </TableHeader>
+                <TableBody>
+                  {isError ? (
+                    // Not the empty-state sentence: a refused or failed request is
+                    // not "no transactions", and a malformed link must say which
+                    // part of it the server refused.
+                    <TableRow>
+                      <TableCell colSpan={9} className="py-8 text-center">
+                        <div role="alert" className="space-y-1">
+                          <p className="font-medium">{t('paymentsPage.transactions.loadFailed')}</p>
+                          <p className="break-words text-xs text-muted-foreground">
+                            {getErrorMessage(error, t('paymentsPage.transactions.loadFailed'))}
+                          </p>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ) : items.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
+                        {t('paymentsPage.transactions.empty')}
+                      </TableCell>
+                    </TableRow>
+                  ) : items.map((tx) => (
+                    <TableRow
+                      key={tx.id}
+                      className="cursor-pointer hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      // The row opens from the mouse and, focused, from Enter or
+                      // Space. The button in the last cell stays the named control
+                      // for a screen reader.
+                      tabIndex={0}
+                      onClick={() => {
+                        if (!hasTextSelection()) onOpenPayment(tx.paymentId)
+                      }}
+                      onKeyDown={(event) => {
+                        // The row's own keys only: Enter on the copy button inside
+                        // it copies, it does not also open the payment.
+                        if (event.target !== event.currentTarget) return
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault()
+                          onOpenPayment(tx.paymentId)
+                        }
+                      }}
+                    >
+                      <TableCell className="text-xs">
                         <CopyableId
-                          value={tx.gatewayId}
-                          label={t('paymentsPage.transactions.gatewayId')}
+                          value={tx.paymentId}
+                          label={t('paymentsPage.transactions.paymentId')}
                           maxLength={ID_CELL_LENGTH}
                           ellipsis="middle"
                         />
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <div>{tx.userUsername ? `@${tx.userUsername}` : tx.userName ?? '—'}</div>
-                      {/* A transaction can carry neither identity (a gateway
-                          row imported before the customer was linked), and the
-                          bare optional chain rendered that as a blank cell —
-                          indistinguishable from a rendering bug. */}
-                      <div className="text-muted-foreground">{tx.userTelegramId ?? truncate(tx.userId, 8)}</div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap items-center gap-1">
-                        <Badge variant={statusVariant(tx.status)}>{String(t(`paymentsPage.statuses.${tx.status}`, tx.status))}</Badge>
-                        {/* COMPLETED yet applied to nothing: without the mark
-                            this row reads as an ordinary sale. */}
-                        {tx.conversionWithheld ? <WithheldBadge mark={tx.conversionWithheld} /> : null}
-                        {/* COMPLETED for 0 because the first SBP charge waits:
-                            without the mark this row reads as a free purchase. */}
-                        {tx.delayGrant ? <DelayGrantBadge grant={tx.delayGrant} /> : null}
-                        {/* CANCELED covers a refund and an abandoned checkout:
-                            this is what tells them apart. */}
-                        {isRefunded(tx) ? (
-                          <Badge variant="secondary" title={t('paymentsPage.refund.badgeHint')}>
-                            {t('paymentsPage.refund.badge')}
-                          </Badge>
-                        ) : null}
-                        {/* A refund the provider declined: the panel had already
-                            booked it as money back, so the row must not read as
-                            a plain sale either. */}
-                        {tx.refund?.declinedAt ? (
-                          <Badge variant="warning" title={t('paymentsPage.refund.watch.badgeHint')}>
-                            {t('paymentsPage.refund.watch.badge')}
-                          </Badge>
-                        ) : null}
-                        {/* Waiting for an operator — the sweep never takes it. */}
-                        {tx.manualReview ? (
-                          <Badge variant="warning" title={t(manualReviewReasonKey(tx.manualReview))}>
-                            {t('paymentsPage.manualReview.badge')}
-                          </Badge>
-                        ) : null}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs">{gatewayLabel(tx.gatewayType, t)}</TableCell>
-                    <TableCell className="whitespace-nowrap text-sm tabular-nums">
-                      {formatPaymentAmount(tx.amount, tx.currency, activeLocale())}
-                    </TableCell>
-                    <TableCell className="text-xs">{readPlanName(tx.planSnapshot) ?? '—'}</TableCell>
-                    <TableCell><Badge variant="outline" className="text-xs">{t(`paymentsPage.purchaseTypes.${tx.purchaseType}`, { defaultValue: tx.purchaseType })}</Badge></TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{new Date(tx.createdAt).toLocaleString(activeLocale())}</TableCell>
-                    <TableCell>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-7 w-7"
-                        aria-label={t('paymentsPage.transactions.open', { id: tx.paymentId })}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          onOpenPayment(tx.paymentId)
-                        }}
-                      >
-                        <PanelRightOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[11px] text-muted-foreground">
+                          <span>{t('paymentsPage.transactions.gatewayId')}</span>
+                          <CopyableId
+                            value={tx.gatewayId}
+                            label={t('paymentsPage.transactions.gatewayId')}
+                            maxLength={ID_CELL_LENGTH}
+                            ellipsis="middle"
+                          />
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        <div>{tx.userUsername ? `@${tx.userUsername}` : tx.userName ?? '—'}</div>
+                        {/* A transaction can carry neither identity (a gateway
+                            row imported before the customer was linked), and the
+                            bare optional chain rendered that as a blank cell —
+                            indistinguishable from a rendering bug. */}
+                        <div className="text-muted-foreground">{tx.userTelegramId ?? truncate(tx.userId, 8)}</div>
+                      </TableCell>
+                      <TableCell>
+                        <TransactionBadges tx={tx} />
+                      </TableCell>
+                      <TableCell className="text-xs">{gatewayLabel(tx.gatewayType, t)}</TableCell>
+                      <TableCell className="whitespace-nowrap text-sm tabular-nums">
+                        {formatPaymentAmount(tx.amount, tx.currency, activeLocale())}
+                      </TableCell>
+                      <TableCell className="text-xs">{readPlanName(tx.planSnapshot) ?? '—'}</TableCell>
+                      <TableCell><Badge variant="outline" className="text-xs">{t(`paymentsPage.purchaseTypes.${tx.purchaseType}`, { defaultValue: tx.purchaseType })}</Badge></TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{new Date(tx.createdAt).toLocaleString(activeLocale())}</TableCell>
+                      <TableCell>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7"
+                          aria-label={t('paymentsPage.transactions.open', { id: tx.paymentId })}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            onOpenPayment(tx.paymentId)
+                          }}
+                        >
+                          <PanelRightOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
           </CardContent>
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="flex items-center justify-between border-t px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3">
               <button
                 type="button"
                 disabled={currentPage === 0 || isPlaceholderData}

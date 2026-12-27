@@ -93,6 +93,8 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
   const [placement, setPlacement] = useState<NonNullable<Settings['placement']>>({ position: 'before', order: 20 })
   const [questions, setQuestions] = useState<Question[]>([])
   const [details, setDetails] = useState<Block[]>([])
+  const [previewWidth, setPreviewWidth] = useState('')
+  const [previewTheme, setPreviewTheme] = useState('')
   const [language, setLanguage] = useState(locale)
   const drag = useRef<number | null>(null)
   const [layout, setLayout] = useState<NonNullable<Settings['home']>>({
@@ -287,7 +289,22 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
           {languages.map(l => <option key={l} value={l}>{text(l)}</option>)}
         </select>
       </div>
-      <div className="max-h-[50vh] space-y-3 overflow-auto [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap gap-2">
+        <select aria-label={text('previewSize')} value={previewWidth} onChange={e => setPreviewWidth(e.target.value)}
+          className="min-w-0 flex-1 rounded-md border bg-background p-2 text-sm">
+          <option value="">{text('previewFit')}</option>
+          {[320,360,390,430,768].map(width => <option key={width} value={width}>{width} px</option>)}
+        </select>
+        <select aria-label={text('previewTheme')} value={previewTheme} onChange={e => setPreviewTheme(e.target.value)}
+          className="min-w-0 flex-1 rounded-md border bg-background p-2 text-sm">
+          <option value="">{text('previewAuto')}</option>
+          <option value="preview-light">{text('previewLight')}</option>
+          <option value="dark">{text('previewDark')}</option>
+        </select>
+      </div>
+      <div className="max-h-[50vh] min-w-0 overflow-auto">
+        <div data-extension-preview="" className={previewTheme + ' mx-auto space-y-3 bg-background text-foreground [overflow-wrap:anywhere]'}
+          style={{ width: previewWidth ? Number(previewWidth) : '100%' }}>
         {designing ? app && sdkPermissions('2.0', { slots: [side + '.tabs'], studio: { [side]: app } }) && <StudioView key={raw + side} preview
           side={side} locale={language} app={app}
           facts={{ points: 120, subscriptions: 1, deviceLimit: 3 }} /> : entry ? <EntryPreview slot={entrySlot} language={language} auth={auth} name={name} message={message} />
@@ -297,6 +314,7 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
           <strong>{i+1}. {q.label[language]}</strong>
           {q.choices.map((c,j) => <p className="rounded-lg border p-2" key={j}>{c[language]} {q.correct === j && '✓'}</p>)}
         </div>)}
+        </div>
       </div>
       {!file && <p className="text-muted-foreground">{text('draftBounds')}</p>}
       <div className="flex flex-wrap gap-2">

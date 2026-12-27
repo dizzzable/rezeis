@@ -148,7 +148,7 @@ function LegalDocumentCard({ document }: { readonly document: LegalDocument }) {
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-4">
+      <CardHeader className="flex flex-col items-start justify-between gap-4 md:flex-row">
         <div className="space-y-1">
           <CardTitle className="flex items-center gap-2">
             <FileText className="size-4" aria-hidden />
@@ -158,7 +158,7 @@ function LegalDocumentCard({ document }: { readonly document: LegalDocument }) {
             {t(`legalDocumentsPage.documents.${documentSlug(document.key)}.description`)}
           </CardDescription>
         </div>
-        <div className="flex shrink-0 flex-col items-end gap-1">
+        <div className="flex max-w-full shrink-0 flex-col items-start gap-1 md:items-end">
           <div className="flex items-center gap-2">
             <Label htmlFor={`active-${document.key}`} className="text-sm">
               {t('legalDocumentsPage.required')}
@@ -173,7 +173,7 @@ function LegalDocumentCard({ document }: { readonly document: LegalDocument }) {
             />
           </div>
           {!isPublishable && (
-            <p className="text-muted-foreground max-w-56 text-right text-xs">
+            <p className="text-muted-foreground max-w-56 text-xs md:text-right">
               {t('legalDocumentsPage.needsRussianBody')}
             </p>
           )}
@@ -207,7 +207,7 @@ function LegalDocumentCard({ document }: { readonly document: LegalDocument }) {
           />
         </div>
 
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-muted-foreground text-xs">{t('legalDocumentsPage.plainTextOnly')}</p>
           <Button
             onClick={() => mutation.mutate(draft)}

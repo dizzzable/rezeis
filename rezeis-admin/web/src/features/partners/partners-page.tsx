@@ -15,6 +15,7 @@ import { toast } from 'sonner'
 import PartnerSettingsPage from '@/features/settings/partner-settings-page'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { ReadProblem } from '@/components/ui/read-problem'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { FadeIn, StaggerList } from '@/lib/motion'
@@ -41,7 +42,8 @@ type PartnersTab = (typeof ALLOWED_TABS)[number]
 export default function PartnersPage() {
   const { t } = useTranslation()
   const { activeTab, setTab } = useTabSync<PartnersTab>(ALLOWED_TABS, 'partners')
-  const { data: stats, isLoading: statsLoading } = usePartnerStats()
+  const summary = usePartnerStats()
+  const { data: stats, isLoading: statsLoading } = summary
   const range30d = useMemo(() => {
     const to = new Date()
     const from = new Date(to.getTime() - 30 * 24 * 60 * 60 * 1000)
@@ -52,10 +54,9 @@ export default function PartnersPage() {
     () => (timeseries?.points ?? []).map((p) => p.earnings),
     [timeseries],
   )
-  const sparkApprovedValues = useMemo(
-    () => (timeseries?.points ?? []).map((p) => p.withdrawalsApproved),
-    [timeseries],
-  )
+  // The endpoint returns daily buckets in ascending order. Both tiles show
+  // earnings, while withdrawalsApproved counts individual payouts.
+  const weeklyEarnings = useMemo(() => sparkValues.slice(-7), [sparkValues])
 
   // Live partner.earning toasts while the operator has the partners
   // page open. The global hook (mounted in `<AdminShell>`) only surfaces
@@ -107,15 +108,15 @@ export default function PartnersPage() {
   return (
     <div className="space-y-6">
       <FadeIn>
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="min-w-0 sm:flex-1 sm:basis-60">
             <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
               <Handshake className="h-6 w-6" />
               {t('partnersPage.title')}
             </h1>
             <p className="text-muted-foreground">{t('partnersPage.subtitle')}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="grid gap-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end">
             <Button variant="outline" size="sm" onClick={handleExportPartners}>
               <Download className="h-3.5 w-3.5 mr-1.5" />
               {t('partnersPage.export.partners')}
@@ -128,8 +129,9 @@ export default function PartnersPage() {
         </div>
       </FadeIn>
 
-      {/* Stats hero */}
-      <StaggerList className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+      {/* AnimatedCounter rounds each frame. Keep currency in integer kopecks until formatting. */}
+      {summary.isError && <ReadProblem busy={summary.isFetching} retry={() => void summary.refetch()} />}
+      {!summary.isError && <StaggerList className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         <StatCard
           icon={<Handshake className="h-4 w-4 text-muted-foreground" />}
           label={t('partnersPage.stats.total')}
@@ -145,23 +147,23 @@ export default function PartnersPage() {
         <StatCard
           icon={<CircleDollarSign className="h-4 w-4 text-blue-500" />}
           label={t('partnersPage.stats.totalBalance')}
-          numericValue={statsLoading ? null : (stats?.totalBalance ?? 0) / 100}
-          formatter={(v) => formatKopecksCompact(v * 100)}
+          numericValue={statsLoading ? null : stats?.totalBalance ?? 0}
+          formatter={formatKopecksCompact}
         />
         <StatCard
           icon={<Activity className="h-4 w-4 text-emerald-500" />}
           label={t('partnersPage.stats.earnings30d')}
-          numericValue={statsLoading ? null : (stats?.earningsLast30d ?? 0) / 100}
-          formatter={(v) => formatKopecksCompact(v * 100)}
+          numericValue={statsLoading ? null : stats?.earningsLast30d ?? 0}
+          formatter={formatKopecksCompact}
           accent="emerald"
           sparkline={sparkValues}
         />
         <StatCard
           icon={<Activity className="h-4 w-4 text-blue-500" />}
           label={t('partnersPage.stats.earnings7d')}
-          numericValue={statsLoading ? null : (stats?.earningsLast7d ?? 0) / 100}
-          formatter={(v) => formatKopecksCompact(v * 100)}
-          sparkline={sparkApprovedValues}
+          numericValue={statsLoading ? null : stats?.earningsLast7d ?? 0}
+          formatter={formatKopecksCompact}
+          sparkline={weeklyEarnings}
         />
         <StatCard
           icon={<Clock className="h-4 w-4 text-yellow-500" />}
@@ -170,9 +172,9 @@ export default function PartnersPage() {
           formatter={formatNumber}
           accent={stats && stats.pendingWithdrawals > 0 ? 'warning' : undefined}
         />
-      </StaggerList>
+      </StaggerList>}
 
-      {stats && stats.totalEarned > 0 && (
+      {!summary.isError && stats && stats.totalEarned > 0 && (
         <Card>
           <CardContent className="pt-4 grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
             <ProgramSummaryRow
@@ -253,21 +255,22 @@ function StatCard({
         ? 'text-yellow-500'
         : ''
   return (
-    <Card>
-      <CardContent className="pt-4">
-        <div className="flex items-center gap-2 text-muted-foreground">
+    <Card className="min-w-0">
+      <CardContent className="@container px-3 pt-4 xl:px-5">
+        <div className="flex min-h-8 items-center gap-2 text-muted-foreground [overflow-wrap:anywhere]">
           {icon}
           <p className="text-[10px] uppercase tracking-wide">{label}</p>
         </div>
         {numericValue === null ? (
-          <Skeleton className="h-8 w-24 mt-2" />
+          <Skeleton className={sparkline ? "mt-1 h-14 w-full @[11rem]:h-8" : "mt-1 h-8 w-full"} />
         ) : (
-          <div className="flex items-end justify-between gap-2">
-            <p className={`text-2xl font-bold tabular-nums mt-1 ${accentClass}`}>
+          <div className="flex flex-col items-start @[11rem]:flex-row @[11rem]:items-end @[11rem]:justify-between">
+            <p className={`mt-1 text-xl leading-8 font-bold tabular-nums [overflow-wrap:anywhere] @[11rem]:text-2xl ${accentClass}`}>
               <AnimatedCounter value={numericValue} format={formatter} />
             </p>
-            {sparkline && sparkline.length > 1 && (
+            {sparkline && (
               <Sparkline
+                className="max-w-full shrink-0"
                 values={sparkline}
                 stroke={accent === 'warning' ? '#facc15' : 'var(--primary)'}
                 fill={

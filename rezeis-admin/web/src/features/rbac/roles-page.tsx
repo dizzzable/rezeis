@@ -260,7 +260,7 @@ export default function RolesPage({ embedded = false }: RolesPageProps = {}) {
             </p>
           </div>
         )}
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <ButtonTip
             disabled={syncDisabled}
             tip={
@@ -272,6 +272,7 @@ export default function RolesPage({ embedded = false }: RolesPageProps = {}) {
             <Button
               variant="outline"
               size="sm"
+              className="h-auto min-h-8 max-w-full whitespace-normal"
               onClick={() => syncMutation.mutate()}
               disabled={syncDisabled}
             >
@@ -296,7 +297,7 @@ export default function RolesPage({ embedded = false }: RolesPageProps = {}) {
           <AlertDescription>{translateRoleError(t, rolesQuery.error)}</AlertDescription>
         </Alert>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
           <RoleList
             roles={rolesQuery.data ?? []}
             loading={rolesQuery.isLoading}
@@ -372,15 +373,16 @@ function RoleList({
             <button
               key={role.id}
               type="button"
+              aria-pressed={active}
               onClick={() => onSelect(role.id)}
               className={cn(
-                'w-full text-left rounded-md px-3 py-2 transition-colors flex items-start justify-between gap-2',
+                'w-full min-w-0 rounded-md px-3 py-2 text-left transition-colors',
                 active ? 'bg-primary text-primary-foreground' : 'hover:bg-accent',
               )}
             >
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-sm truncate">{roleDisplayName(t, role)}</span>
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="text-sm font-medium [overflow-wrap:anywhere]">{roleDisplayName(t, role)}</span>
                   {role.isSystem && (
                     <Badge
                       variant={active ? 'secondary' : 'outline'}
@@ -390,11 +392,11 @@ function RoleList({
                     </Badge>
                   )}
                 </div>
-                <p className={cn('text-xs truncate mt-0.5', active ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
+                <p className={cn('mt-1 text-xs [overflow-wrap:anywhere]', active ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
                   {roleDescription(t, role) ?? '—'}
                 </p>
               </div>
-              <div className={cn('text-[11px] tabular-nums shrink-0 text-right', active ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
+              <div className={cn('mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] tabular-nums', active ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
                 <div>{t('rolesPage.counts.permissions', { count: role.permissionsCount })}</div>
                 <div>{t('rolesPage.counts.admins', { count: role.assignedAdminCount })}</div>
               </div>
@@ -550,12 +552,12 @@ function RoleEditor({
     <Card>
       <CardHeader className="space-y-1.5">
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Shield className="h-5 w-5" />
-            <CardTitle>{shownName}</CardTitle>
+            <CardTitle className="[overflow-wrap:anywhere]">{shownName}</CardTitle>
             {role.isSystem && <Badge variant="outline">{t('rolesPage.editor.systemRole')}</Badge>}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <ButtonTip disabled={saveDisabled} tip={saveTip}>
               <Button
                 size="sm"

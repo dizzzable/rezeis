@@ -65,7 +65,7 @@ describe('the CI job that has a PostgreSQL', () => {
   it('uses two independent databases with migrations and a PostgreSQL URL for each test process', () => {
     assert.deepEqual(database.strategy?.matrix, { shard: [1, 2] });
     assert.equal(database.strategy?.['fail-fast'], false);
-    assert.equal(database.services?.postgres?.image, 'postgres:17-alpine');
+    assert.equal(database.services?.postgres?.image, 'postgres:18-alpine');
     assert.ok(database.env?.TEST_DATABASE_URL);
     assert.equal(database.env.TEST_DATABASE_URL, database.env.DATABASE_URL);
     const migration = commands.indexOf('npx prisma migrate deploy');

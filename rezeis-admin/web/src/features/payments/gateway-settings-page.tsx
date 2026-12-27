@@ -946,7 +946,7 @@ export default function GatewaySettingsPage() {
   return (
     <div className="space-y-6">
       <FadeIn>
-        <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div>
             <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
               <CreditCard className="h-6 w-6" /> {t('paymentGateways.title')}
@@ -1122,7 +1122,7 @@ function GatewayRow({
   return (
     <div
       className={cn(
-        'flex items-center gap-4 px-4 py-3',
+        'grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-3 px-4 py-3 md:flex md:gap-4',
         // Left rail rather than a full tint: it survives being skimmed at the
         // edge of vision, and the 2px it takes is given back out of the
         // padding so the icons stay on the same column as every other row.
@@ -1143,9 +1143,9 @@ function GatewayRow({
         )}
       </div>
 
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-center gap-2">
-          <p className="truncate text-sm font-medium">{meta.displayName}</p>
+          <p className="text-sm font-medium">{meta.displayName}</p>
           {gateway.displayName ? (
             // The operator's name for it in the cabinet, so the row that says
             // «Wata» also says what customers press.
@@ -1197,7 +1197,7 @@ function GatewayRow({
         )}
       </div>
 
-      <div className="flex items-center gap-1.5">
+      <div className="col-span-full flex flex-wrap items-center justify-end gap-1.5 max-md:border-t max-md:pt-2">
         {canEdit ? (
           <>
             <Button

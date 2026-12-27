@@ -65,7 +65,7 @@ export default function ReferralsPage() {
   const [showAttach, setShowAttach] = useState(false)
   const [showCreateReward, setShowCreateReward] = useState(false)
 
-  const { data: stats } = useQuery<ReferralStats>({
+  const { data: stats, isLoading: loadingStats } = useQuery<ReferralStats>({
     queryKey: ['admin', 'referrals', 'stats'],
     queryFn: async () => (await api.get('/admin/referrals/stats')).data as ReferralStats,
   })
@@ -73,14 +73,14 @@ export default function ReferralsPage() {
   return (
     <div className="space-y-6">
       <FadeIn>
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="min-w-0 sm:flex-1 sm:basis-60">
             <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
               <Share2 className="h-6 w-6" /> {t('referralsPage.title')}
             </h1>
             <p className="text-muted-foreground">{t('referralsPage.subtitle')}</p>
           </div>
-          <div className="flex gap-2">
+          <div className="grid gap-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end">
             <Button variant="outline" size="sm" onClick={() => setShowAttach(true)}>
               <UserPlus className="h-4 w-4 mr-2" /> {t('referralsPage.attachReferrer')}
             </Button>
@@ -92,6 +92,11 @@ export default function ReferralsPage() {
       </FadeIn>
 
       {/* Stats */}
+      {loadingStats && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5" aria-hidden>
+          {Array.from({ length: 5 }, (_, i) => <Skeleton className="h-[78px] rounded-lg" key={i} />)}
+        </div>
+      )}
       {stats && (
         <StaggerList className="grid gap-3 grid-cols-2 sm:grid-cols-5">
           {[
@@ -105,7 +110,7 @@ export default function ReferralsPage() {
             return (
               <StaggerItem key={s.label}>
                 <Card>
-                  <CardContent className="pt-4 pb-3">
+                  <CardContent className="px-3 pt-4 pb-3 [overflow-wrap:anywhere] xl:px-5">
                     <div className="flex items-center justify-between">
                       <p className="text-2xl font-bold tabular-nums">{s.value.toLocaleString(activeLocale())}</p>
                       <Icon className="h-4 w-4 text-muted-foreground/50" />
@@ -254,7 +259,7 @@ function ReferralsTab() {
     <div className="space-y-3 mt-4">
       <FilterBar query={query} onQueryChange={setQuery} placeholder={t('referralsActions.referralsTab.searchPlaceholder')}>
         <Select value={levelFilter} onValueChange={setLevelFilter}>
-          <SelectTrigger className="w-32 h-9">
+          <SelectTrigger className="w-32 h-9" aria-label={t('referralsActions.referralsTab.filters.level', { defaultValue: 'Уровень' })}>
             <SelectValue placeholder={t('referralsActions.referralsTab.filters.level')} />
           </SelectTrigger>
           <SelectContent>
@@ -265,7 +270,7 @@ function ReferralsTab() {
           </SelectContent>
         </Select>
         <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}>
-          <SelectTrigger className="w-44 h-9">
+          <SelectTrigger className="w-44 h-9" aria-label={t('referralsActions.referralsTab.filters.allStatuses', { defaultValue: 'Все статусы' })}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -428,7 +433,7 @@ function InvitesTab() {
     <div className="space-y-3 mt-4">
       <FilterBar query={query} onQueryChange={setQuery} placeholder={t('referralsActions.invitesTab.searchPlaceholder')}>
         <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}>
-          <SelectTrigger className="w-44 h-9">
+          <SelectTrigger className="w-44 h-9" aria-label={t('referralsActions.invitesTab.filters.all', { defaultValue: 'Все приглашения' })}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -639,7 +644,7 @@ function RewardsTab() {
     <div className="space-y-3 mt-4">
       <FilterBar query={query} onQueryChange={setQuery} placeholder={t('referralsActions.rewardsTab.searchPlaceholder')}>
         <Select value={typeFilter} onValueChange={(v) => setTypeFilter(v as typeof typeFilter)}>
-          <SelectTrigger className="w-36 h-9">
+          <SelectTrigger className="w-36 h-9" aria-label={t('referralsActions.rewardsTab.filters.allTypes', { defaultValue: 'Все типы' })}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -649,7 +654,7 @@ function RewardsTab() {
           </SelectContent>
         </Select>
         <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}>
-          <SelectTrigger className="w-44 h-9">
+          <SelectTrigger className="w-44 h-9" aria-label={t('referralsActions.rewardsTab.filters.allStatuses', { defaultValue: 'Все статусы' })}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

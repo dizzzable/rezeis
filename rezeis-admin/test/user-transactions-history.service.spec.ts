@@ -44,9 +44,9 @@ describe('InternalUserEdgeService activity feed', () => {
 
     assert.deepStrictEqual(state.userFindCalls, [{ where: { telegramId: BigInt(12345) }, select: { id: true } }]);
     assert.deepStrictEqual(state.notificationFindManyCalls, [
-      { where: { userId: 'user-1' }, orderBy: { createdAt: 'desc' }, skip: 0, take: 50 },
-      { where: { userId: 'user-1', type: 'support_reply', readAt: null }, select: { payload: true } },
+      { where: { userId: 'user-1' }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: 0, take: 51 },
     ]);
+    assert.deepStrictEqual(state.supportCountUsers, ['user-1']);
     assert.deepStrictEqual(state.notificationCountCalls, [{ where: { userId: 'user-1' } }]);
     assert.deepStrictEqual(result, {
       unreadSupportByTicket: { closed: 2, open: 1 },
@@ -59,6 +59,7 @@ describe('InternalUserEdgeService activity feed', () => {
           createdAt: '2026-04-20T00:00:00.000Z',
         },
       ],
+      nextCursor: null,
       total: 1,
       page: 1,
       limit: 50,
@@ -72,8 +73,9 @@ describe('InternalUserEdgeService activity feed', () => {
     const result = await service.listNotifications({ reference: '12345', page: 3, limit: 20 });
 
     assert.deepStrictEqual(state.notificationFindManyCalls, [
-      { where: { userId: 'user-1' }, orderBy: { createdAt: 'desc' }, skip: 40, take: 20 },
+      { where: { userId: 'user-1' }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: 40, take: 21 },
     ]);
+    assert.deepEqual(state.supportCountUsers, []);
     assert.equal(result.total, 120);
     assert.equal(result.page, 3);
     assert.equal(result.limit, 20);
@@ -88,7 +90,7 @@ describe('InternalUserEdgeService activity feed', () => {
     assert.equal(result.limit, 100);
     assert.equal(
       (state.notificationFindManyCalls[0] as { take?: number } | undefined)?.take,
-      100,
+      101,
     );
   });
 
@@ -148,7 +150,7 @@ describe('InternalUserEdgeService activity feed', () => {
     // No page asked for is page one of the size this endpoint always answered
     // with, and `total` says whether another page exists.
     assert.deepStrictEqual(state.transactionFindManyCalls, [
-      { where: { userId: 'user-1' }, orderBy: { createdAt: 'desc' }, skip: 0, take: 50 },
+      { where: { userId: 'user-1' }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: 0, take: 51 },
     ]);
     assert.deepStrictEqual(result, {
       transactions: [
@@ -168,6 +170,7 @@ describe('InternalUserEdgeService activity feed', () => {
           updatedAt: '2026-04-20T00:00:00.000Z',
         },
       ],
+      nextCursor: null,
       total: 1,
       page: 1,
       limit: 50,
@@ -339,12 +342,13 @@ function createPrismaDouble(state: ReturnType<typeof createState>) {
         return state.userId === null ? null : { id: state.userId };
       },
     },
+    $queryRaw: async (_query: TemplateStringsArray, userId: string) => {
+      state.supportCountUsers.push(userId);
+      return [{ ticket: 'closed', count: 2 }, { ticket: 'open', count: 1 }];
+    },
     userNotificationEvent: {
       findMany: async (args: unknown) => {
         state.notificationFindManyCalls.push(args);
-        if (typeof args === 'object' && args && 'select' in args) {
-          return ['closed', 'open', 'closed', null].map(ticketId => ({ payload: { ticketId } }));
-        }
         return [
           {
             id: 'notification-1',
@@ -423,6 +427,7 @@ function createState(input: {
     terminalEntitlements: input.terminalEntitlements ?? [],
     userFindCalls: [] as unknown[],
     notificationFindManyCalls: [] as unknown[],
+    supportCountUsers: [] as string[],
     notificationCountCalls: [] as unknown[],
     notificationUpdateManyCalls: [] as Array<{ readonly where: unknown; readonly data: { readonly readAt: Date } }>,
     notificationFindUniqueCalls: [] as unknown[],

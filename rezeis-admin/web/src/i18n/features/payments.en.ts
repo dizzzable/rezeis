@@ -512,6 +512,8 @@ export const en = {
     // Filters added with the refund mark and the analytics drill-downs: merged
     // over the core dictionary's `paymentsPage.filters`.
     filters: {
+      moreFilters: 'Filters',
+      clearStatus: 'Clear status filter',
       refunded: 'Refund',
       refundedOnly: 'Refunded only',
       needsReview: 'Review',

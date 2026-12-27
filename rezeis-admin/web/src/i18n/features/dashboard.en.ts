@@ -122,6 +122,8 @@ export const en = {
       CRITICAL: 'CRITICAL',
     },
     kpis: {
+      compact: 'Compact view',
+      viewPayments: 'View payments',
       totalUsers: 'Total users',
       totalUsersDescription: '{{count}} registered in 7d',
       activeSubscriptions: 'Active subscriptions',

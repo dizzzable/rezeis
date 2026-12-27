@@ -93,6 +93,29 @@ const DEAD_SYSTEM_KEYS = [
   'user_hwid',
 ] as const
 
+it('names each switch and filters by label or code without changing any setting', async () => {
+  const patch = vi.spyOn(api, 'patch')
+  renderWithProviders(<NotificationsPage />)
+  const user = userEvent.setup()
+  expect(await switchFor('expired')).toHaveAccessibleName('Subscription expired')
+  const search = screen.getByRole('searchbox', { name: 'Search by name or code' })
+  for (const toggle of screen.getAllByRole('switch')) expect(toggle).toHaveAccessibleName()
+  expect(screen.getByRole('heading', { name: 'Contests' })).toBeInTheDocument()
+  await user.type(search, 'Traffic EXHAUSTED')
+  expect(screen.queryByRole('heading', { name: 'Contests' })).not.toBeInTheDocument()
+  expect(await switchFor('limited')).toHaveAttribute('aria-checked', 'false')
+  expect(screen.queryByText('expired')).not.toBeInTheDocument()
+  await user.clear(search)
+  await user.type(search, 'EXPIRED_3')
+  expect(await switchFor('expired_3_days_ago')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Subscription expiry and traffic' })).toBeInTheDocument()
+  await user.type(search, 'zzz')
+  expect(screen.getByText('No matching notifications')).toBeInTheDocument()
+  await user.clear(search)
+  expect(await switchFor('expired')).toHaveAttribute('aria-checked', 'true')
+  expect(patch).not.toHaveBeenCalled()
+})
+
 describe('the page offers no switches that nothing reads', () => {
   it('has no System tab, opens on a tab that exists, and points to the event list instead', async () => {
     renderWithProviders(<NotificationsPage />)

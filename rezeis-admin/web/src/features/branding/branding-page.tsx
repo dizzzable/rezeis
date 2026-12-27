@@ -1081,15 +1081,15 @@ export default function WebReiwaPage() {
   const gate = (id: BrandingTab): string => cn('space-y-6', tab !== id && 'hidden');
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
+    <div className="flex min-w-0 flex-col gap-6">
+      <div className="contents sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+        <div className="min-w-0 sm:flex-1 sm:basis-60">
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
             <Paintbrush className="h-6 w-6" /> {t('brandingPage.title')}
           </h1>
           <p className="text-muted-foreground">{t('brandingPage.subtitle')}</p>
         </div>
-        <div className="flex gap-2">
+        <div className={cn('flex flex-wrap items-center justify-end gap-2 max-sm:py-2', form.formState.isDirty && 'max-sm:sticky max-sm:top-0 max-sm:z-20 max-sm:shadow-sm max-sm:bg-background')}>
           <Button
             variant="outline"
             size="sm"
@@ -1136,7 +1136,7 @@ export default function WebReiwaPage() {
         </TabsList>
       </Tabs>
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-6">
           {/* ── Brand tab ─────────────────────────────────────────────── */}
           <div className={gate('brand')}>
@@ -1473,7 +1473,7 @@ export default function WebReiwaPage() {
                         />
                       </div>
 
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
                         <p className="text-[11px] text-muted-foreground">
                           {t('brandingPage.sections.brandLogo.fillHint')}
                         </p>

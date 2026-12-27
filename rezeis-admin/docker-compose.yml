@@ -159,11 +159,18 @@ services:
       - remnawave-network
 
   rezeis-db:
-    # ВАЖНО: при апгрейде сюда (например `postgres:18-alpine`) обязательно
-    # синхронно обновить `postgresql<major>-client` в Dockerfile rezeis-admin —
-    # иначе `pg_dump` упадёт с "aborting because of server version mismatch"
-    # при создании бэкапа.
-    image: postgres:17-alpine
+    image: postgres:18-alpine
+    # PG18 uses a versioned subdirectory. Refuse a legacy root or an unfinished copy.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ -e /var/lib/postgresql/PG_VERSION ] || [ -e /var/lib/postgresql/data/PG_VERSION ] || [ -e /var/lib/postgresql/.rezeis-restore ]; then
+          echo "STOP: legacy or incomplete database volume. See docs/install/postgresql-18.md" >&2
+          exit 1
+        fi
+        exec docker-entrypoint.sh "$$@"
+      - rezeis-init
     container_name: rezeis-db
     hostname: rezeis-db
     restart: unless-stopped
@@ -194,9 +201,9 @@ services:
       POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?Set DATABASE_PASSWORD in .env to a generated value}
       POSTGRES_DB: ${DATABASE_NAME:-rezeis}
     volumes:
-      - rezeis-db-data:/var/lib/postgresql/data
+      - rezeis-db-data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
       timeout: 3s
       retries: 5

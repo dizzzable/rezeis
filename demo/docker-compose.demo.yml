@@ -20,7 +20,19 @@
 
 services:
   rezeis-demo-db:
-    image: postgres:17-alpine
+    image: postgres:18-alpine
+    # PG18 uses a versioned subdirectory. Refuse a legacy root or an unfinished copy.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ -e /var/lib/postgresql/PG_VERSION ] || [ -e /var/lib/postgresql/data/PG_VERSION ] || [ -e /var/lib/postgresql/.rezeis-restore ]; then
+          echo "STOP: legacy or incomplete database volume. See docs/install/postgresql-18.md" >&2
+          exit 1
+        fi
+        exec docker-entrypoint.sh "$$@"
+      - rezeis-init
+    command: ["postgres"]
     container_name: rezeis-demo-db
     environment:
       POSTGRES_DB: rezeis
@@ -30,9 +42,9 @@ services:
     ports:
       - "127.0.0.1:35432:5432"
     volumes:
-      - rezeis-demo-db:/var/lib/postgresql/data
+      - rezeis-demo-db:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U rezeis -d rezeis"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U rezeis -d rezeis"]
       interval: 3s
       timeout: 5s
       retries: 10

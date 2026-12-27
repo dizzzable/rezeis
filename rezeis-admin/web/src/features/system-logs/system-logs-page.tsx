@@ -149,11 +149,12 @@ export default function SystemLogsPage({ embedded = false }: { readonly embedded
         <CardContent className="flex flex-wrap items-end gap-3">
           <div className="space-y-1">
             <Label id="system-log-active-level-label">{t('systemLogsPage.controls.activeLevel')}</Label>
-            <div className="flex gap-1" role="group" aria-labelledby="system-log-active-level-label">
+            <div className="flex flex-wrap gap-1" role="group" aria-labelledby="system-log-active-level-label">
               {LEVEL_ORDER.map((level) => (
                 <Button
                   key={level}
                   size="sm"
+                  aria-pressed={levelQuery.data?.level === level}
                   variant={levelQuery.data?.level === level ? 'default' : 'outline'}
                   onClick={() => setLevelMutation.mutate(level)}
                   disabled={setLevelMutation.isPending}
@@ -166,9 +167,10 @@ export default function SystemLogsPage({ embedded = false }: { readonly embedded
 
           <div className="space-y-1">
             <Label id="system-log-filter-label">{t('systemLogsPage.controls.filter')}</Label>
-            <div className="flex gap-1" role="group" aria-labelledby="system-log-filter-label">
+            <div className="flex flex-wrap gap-1" role="group" aria-labelledby="system-log-filter-label">
               <Button
                 size="sm"
+                aria-pressed={filterLevel === 'ALL'}
                 variant={filterLevel === 'ALL' ? 'default' : 'outline'}
                 onClick={() => setFilterLevel('ALL')}
               >
@@ -178,6 +180,7 @@ export default function SystemLogsPage({ embedded = false }: { readonly embedded
                 <Button
                   key={level}
                   size="sm"
+                  aria-pressed={filterLevel === level}
                   variant={filterLevel === level ? 'default' : 'outline'}
                   onClick={() => setFilterLevel(level)}
                 >
@@ -187,7 +190,7 @@ export default function SystemLogsPage({ embedded = false }: { readonly embedded
             </div>
           </div>
 
-          <div className="space-y-1 min-w-[220px] flex-1">
+          <div className="space-y-1 min-w-[min(100%,220px)] flex-1">
             <Label htmlFor="log-search">{t('systemLogsPage.controls.searchLabel')}</Label>
             <Input
               id="log-search"
@@ -197,7 +200,7 @@ export default function SystemLogsPage({ embedded = false }: { readonly embedded
             />
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={() => setPaused((p) => !p)}>
               {paused ? <Play className="mr-2 h-4 w-4" /> : <Pause className="mr-2 h-4 w-4" />}
               {paused ? t('systemLogsPage.controls.resume') : t('systemLogsPage.controls.pause')}

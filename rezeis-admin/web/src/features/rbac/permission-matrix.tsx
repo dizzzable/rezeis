@@ -206,13 +206,13 @@ export function PermissionMatrix({
         </Alert>
       )}
       {anyBlocked && <p className="text-xs text-muted-foreground">{t('rolesPage.matrix.blockedLegend')}</p>}
-      <div className="max-h-[70vh] overflow-auto rounded-md border" data-permission-matrix-scroll>
+      <div className="relative max-h-[70vh] overflow-auto rounded-md border" data-permission-matrix-scroll>
         <table className="w-full min-w-[600px] border-separate border-spacing-0 text-sm">
           <thead>
             <tr>
               <th
                 scope="col"
-                className={`${PINNED_HEAD} left-0 z-30 min-w-[13rem] border-b px-3 py-2 text-left align-bottom font-medium`}
+                className={`${PINNED_HEAD} left-0 z-30 w-32 min-w-32 border-b px-2 sm:w-auto sm:min-w-[13rem] sm:px-3 py-2 text-left align-bottom font-medium`}
               >
                 {t('rolesPage.matrix.sectionColumn')}
               </th>
@@ -257,8 +257,8 @@ export function PermissionMatrix({
                 const rowButtonText = canTickMore ? t('rolesPage.matrix.tickAll') : t('rolesPage.matrix.clearAll')
                 return (
                   <tr key={resource}>
-                    <td className={`${PINNED_COLUMN} z-10 border-b px-3 py-2 align-top`}>
-                      <div className="flex items-start justify-between gap-2">
+                    <td className={`${PINNED_COLUMN} z-10 w-32 max-w-32 border-b px-2 py-2 align-top [overflow-wrap:anywhere] sm:w-auto sm:max-w-none sm:px-3`}>
+                      <div className="flex flex-col items-start justify-between gap-2 sm:flex-row">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1">
                             <span className="font-medium">{name}</span>

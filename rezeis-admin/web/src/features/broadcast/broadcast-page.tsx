@@ -603,14 +603,14 @@ export default function BroadcastPage() {
   return (
     <div className="space-y-6">
       <FadeIn>
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="min-w-0 sm:flex-1 sm:basis-60">
             <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
               <Megaphone className="h-6 w-6" /> {t('broadcastPage.title')}
             </h1>
             <p className="text-muted-foreground">{t('broadcastPage.subtitle')}</p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
               size="icon"
@@ -626,17 +626,17 @@ export default function BroadcastPage() {
 
       {list.isError && <ReadProblem stale={!!data?.length} busy={list.isFetching} retry={() => void refetch()} />}
 
-      {/* Stats */}
+      {isLoading && <Skeleton aria-hidden className="h-24 w-full" />}
       {stats && (!list.isError || data?.length) ? (
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-3 gap-2 sm:gap-4">
         {[
           { label: t('broadcastPage.stats.total'), value: stats.total, icon: Megaphone },
           { label: t('broadcastPage.stats.completed'), value: stats.completed, icon: Send },
           { label: t('broadcastPage.stats.processing'), value: stats.processing, icon: Loader2 },
         ].map((s) => (
           <Card key={s.label}>
-            <CardContent className="pt-6">
-              <div className="flex items-center gap-3">
+            <CardContent className="px-2 pt-4 sm:px-5 sm:pt-6">
+              <div className="flex flex-col items-center gap-1 text-center [overflow-wrap:anywhere] sm:flex-row sm:gap-3 sm:text-left">
                 <s.icon className="h-5 w-5 text-muted-foreground" />
                 <div>
                   <p className="text-2xl font-bold tabular-nums">{s.value}</p>

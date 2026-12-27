@@ -367,7 +367,7 @@ function AuditLogTab() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <PermissionGate resource="audit" action="export">
           <Button
             variant="outline"
@@ -397,7 +397,7 @@ function AuditLogTab() {
       {/* Filters */}
       <Card>
         <CardHeader className="pb-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Filter className="h-4 w-4 text-muted-foreground" />
             <CardTitle className="text-base">{t('auditPage.filters.title')}</CardTitle>
             <SavedFiltersBar<{ q: string; kind: string; actorId: string; targetType: string; from: string; to: string }>
@@ -433,7 +433,7 @@ function AuditLogTab() {
               value={kind || 'all'}
               onValueChange={(v) => { setKind(v === 'all' ? '' : v); setCursor(undefined); setCursors([]); }}
             >
-              <SelectTrigger>
+              <SelectTrigger aria-label={t('auditPage.filters.kindPlaceholder')}>
                 <SelectValue placeholder={t('auditPage.filters.kindPlaceholder')} />
               </SelectTrigger>
               <SelectContent>
@@ -449,7 +449,7 @@ function AuditLogTab() {
               value={actorId || 'all'}
               onValueChange={(v) => { setActorId(v === 'all' ? '' : v); setCursor(undefined); setCursors([]); }}
             >
-              <SelectTrigger>
+              <SelectTrigger aria-label={t('auditPage.filters.actorPlaceholder')}>
                 <SelectValue placeholder={t('auditPage.filters.actorPlaceholder')} />
               </SelectTrigger>
               <SelectContent>
@@ -463,7 +463,7 @@ function AuditLogTab() {
               value={targetType || 'all'}
               onValueChange={(v) => { setTargetType(v === 'all' ? '' : v); setCursor(undefined); setCursors([]); }}
             >
-              <SelectTrigger>
+              <SelectTrigger aria-label={t('auditPage.filters.targetPlaceholder')}>
                 <SelectValue placeholder={t('auditPage.filters.targetPlaceholder')} />
               </SelectTrigger>
               <SelectContent>

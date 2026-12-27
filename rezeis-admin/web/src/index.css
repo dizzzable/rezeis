@@ -97,7 +97,8 @@
  * page (custom-theme.css block) without touching the file.
  */
 
-:root {
+:root,
+[data-extension-preview].preview-light {
   --background: #f5f5f6;
   --foreground: #0a0a0b;
   --card: #ffffff;

@@ -1971,7 +1971,7 @@ export class UserNotificationsService {
     };
     const payload = buildTemplateSamplePayload(
       [template.title, template.body, template.titleEn, template.bodyEn],
-      locale,
+      locale, new Date(), stored.type,
     );
     const rendered = await this.renderFromTemplate(template, payload, sampleUserName(locale), locale);
     return {

@@ -102,7 +102,7 @@ ENV APP_VERSION=${APP_VERSION} \
 # MUST match the major version of the postgres server (see docker-compose.yml).
 # su-exec lets the root entrypoint repair data-volume ownership, then drop
 # privileges to the unprivileged `rezeis` user before running the app.
-RUN apk add --no-cache postgresql17-client su-exec
+RUN apk add --no-cache postgresql18-client su-exec
 
 # The official Node image includes npm for build-time use. The runtime only
 # executes Node and the app-local Prisma CLI, so remove npm and npx (plus their

@@ -274,7 +274,7 @@ cd rezeis-admin && npm install && npx prisma generate && npx prisma migrate depl
 cd rezeis-admin/web && npm install && npm run dev
 ```
 
-**Системные требования:** Node.js 26, PostgreSQL 17, Redis/Valkey 8.
+**Системные требования:** Node.js 26, PostgreSQL 18, Redis/Valkey 8.
 
 ---
 
@@ -613,7 +613,7 @@ npm run check:build-graph             # проверка собранного di
 ```
 
 Спеки `test/*-postgres*.spec.ts` без `TEST_DATABASE_URL` пропускаются; в CI их
-гоняет отдельная работа «PostgreSQL concurrency» на живом PostgreSQL 17 (список
+гоняет отдельная работа «PostgreSQL concurrency» на живом PostgreSQL 18 (список
 спек — в `.github/workflows/ci.yml`).
 
 ---
