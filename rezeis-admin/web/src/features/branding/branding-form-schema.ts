@@ -1,3 +1,4 @@
+import { isMotionStudio, defaultStudio, type MotionStudio } from '../../lib/motion-studio'
 import { z } from 'zod'
 
 // Relative, never `@/`: reiwa's round-trip tests load this file by path, where `@` is the cabinet's src.
@@ -320,6 +321,7 @@ export interface BrandingFormDraft {
   readonly cornerRadii: BrandingCornerRadiiDraft
   readonly fontFamily: string
   readonly surfaceTheme: BrandingSurfaceThemeDraft
+  readonly motionStudio?: MotionStudio
   readonly planCardStyles?: Record<string, PlanCardStyleDraft>
   readonly navItems?: readonly NavItemDraft[]
   readonly navGap?: number
@@ -649,6 +651,7 @@ export const DEFAULT_BRANDING_DRAFT: BrandingFormDraft = {
   cornerRadii: DEFAULT_CORNER_RADII_DRAFT,
   fontFamily: 'Geist Variable, system-ui, sans-serif',
   surfaceTheme: DEFAULT_SURFACE_THEME_DRAFT,
+  motionStudio: defaultStudio(),
   planCardStyles: {},
   navItems: DEFAULT_NAV_ITEMS,
   navGap: 2,
@@ -931,6 +934,7 @@ export function createBrandingFormSchema(messages: BrandingFormValidationMessage
       cornerRadii: cornerRadiiSchema,
       fontFamily: z.string().trim().min(1).max(256),
       surfaceTheme: surfaceThemeSchema,
+      motionStudio: z.custom<MotionStudio>(isMotionStudio).optional(),
       planCardStyles: z
         .record(
           z.string().min(1).max(64),
@@ -1098,6 +1102,7 @@ export function createInitialBrandingDraft(input?: Partial<BrandingFormDraft> | 
       input?.borderRadius,
     ),
     surfaceTheme: normalizeSurfaceThemeDraft(input?.surfaceTheme),
+    motionStudio: isMotionStudio(input?.motionStudio) ? input.motionStudio : defaultStudio(),
     planCardStyles: isPlainRecordUnknown(input?.planCardStyles)
       ? (input.planCardStyles as Record<string, PlanCardStyleDraft>)
       : {},

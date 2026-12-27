@@ -311,7 +311,9 @@ export default defineConfig({
               return 'vendor-icons'
             }
             // Animation primitive (Motion / framer-motion-fork)
-            if (id.includes('/motion/') || id.includes('motion-dom') || id.includes('motion-utils')) {
+            // Match the package boundary, never the name of the checkout.
+            // A parent directory named "motion" otherwise bundles every dependency here.
+            if (/(?:^|\/)node_modules\/(?:motion|motion-dom|motion-utils)\//.test(id)) {
               return 'vendor-motion'
             }
             // Remaining UI utilities. Only what the login route needs anyway:

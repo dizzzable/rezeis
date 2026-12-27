@@ -13,7 +13,8 @@
 import { useReadAccess } from '@/lib/use-read-access'
 import { ReadProblem } from '@/components/ui/read-problem'
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { lazyWithChunkRecovery } from "@/lib/lazy-chunk";
 import { useForm, useWatch, Controller, type FieldPath, type Resolver, type UseFormReturn } from "react-hook-form";
 import { useTranslation } from 'react-i18next';
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -118,10 +119,12 @@ const BORDER_RADIUS_VALUES = [
 ] as const;
 
 /** Configurator tabs (category grouping). */
+const MotionStudio = lazyWithChunkRecovery(() => import('./motion-studio'));
 const BRANDING_TABS = [
   'brand',
   'colors',
   'card',
+  'motion',
   'appbg',
   'icons',
   'planCards',
@@ -213,6 +216,7 @@ export function tabForBrandingField(field: string): BrandingTab {
   if (field.startsWith('card') || field === 'subscriptionCardText' || field === 'subscriptionCardGlass') return 'card';
   if (field === 'bgEffect' || field === 'appBackground' || field === 'authBackground') return 'appbg';
   if (field.startsWith('icon')) return 'icons';
+  if (field === 'motionStudio') return 'motion';
   if (field === 'planCardStyles') return 'planCards';
   if (field.startsWith('nav') || field.startsWith('avatar')) return 'nav';
   if (field === 'serversGlobe') return 'servers';
@@ -1136,7 +1140,13 @@ export default function WebReiwaPage() {
         </TabsList>
       </Tabs>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+      {tab === 'motion' && (
+        <Suspense fallback={<div role="status">{t('brandingPage.tabs.motion', {defaultValue: 'Motion Studio'})}…</div>}>
+          <MotionStudio values={watchedValues}
+            update={value=>form.setValue('motionStudio',value,{shouldDirty:true,shouldValidate:true})}/>
+        </Suspense>
+      )}
+      <div className={cn("grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]",tab==='motion' && 'hidden')}>
         <div className="space-y-6">
           {/* ── Brand tab ─────────────────────────────────────────────── */}
           <div className={gate('brand')}>

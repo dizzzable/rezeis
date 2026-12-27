@@ -139,6 +139,7 @@ interface BrandingPreviewProps {
     iconDecor?: Record<string, { glyph?: string; effect?: string; color?: string }>
   }
   /** Active configurator tab — drives a context-aware preview view. */
+  motionSlot?: number
   focus?: string
 }
 
@@ -1001,7 +1002,7 @@ function DashboardDevicesPreview({
   )
 }
 
-export function BrandingPreview({ values, focus }: BrandingPreviewProps) {
+export function BrandingPreview({ values, focus, motionSlot = 0 }: BrandingPreviewProps) {
   const { t } = useTranslation()
   const {
     themePresetId,
@@ -1164,6 +1165,14 @@ export function BrandingPreview({ values, focus }: BrandingPreviewProps) {
     subscriptionCardGlass,
   ])
 
+  if (focus === 'motion-only') {
+    return <div style={{ fontFamily }}>
+      <PreviewSubscriptionCard visual={previewCards[Math.min(motionSlot,previewCards.length-1)]}
+        primary={primary} primaryFg={primaryFg} foundation={bgSecondary} brandName={brandName}
+        cardPattern={cardPattern} cardLogo={cardLogo} cardLogoUrl={cardLogoUrl}
+        cardLogoStyle={cardLogoStyle} radius={radius} />
+    </div>
+  }
   return (
     <div className="flex flex-col items-center">
       {/* Phone frame */}

@@ -175,7 +175,7 @@ const BRANDING_VOCABULARY_DIGEST =
  * Identical to `BRANDING_DELIVERY_DIGEST` in `reiwa/test/web/branding-delivery-panel-parity.test.ts`.
  */
 const BRANDING_DELIVERY_DIGEST =
-  '473fa2bd873b5bd78c9ce47ce4d8e22fddd48ed62e54a94d1db163b1073f500c';
+  '16a416a8ad6e6f2a4288e4642a756248237e1a4b8f99961c0783567081e5567c';
 
 /**
  * SHA-256 of the canonical form of the icon-effect CSS this panel previews
@@ -1084,7 +1084,7 @@ describe('reiwa parity digest', () => {
     it('states the digest literal twice, over something', () => {
       assert.equal(
         BRANDING_DELIVERY_DIGEST,
-        '473fa2bd873b5bd78c9ce47ce4d8e22fddd48ed62e54a94d1db163b1073f500c',
+        '16a416a8ad6e6f2a4288e4642a756248237e1a4b8f99961c0783567081e5567c',
       );
 
       assertCanonicaliserPinned();

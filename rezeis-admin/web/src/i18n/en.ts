@@ -5489,6 +5489,7 @@ export const en = {
       card: 'Subscription card',
       appbg: 'App background',
       icons: 'Menu icons',
+      motion: 'Motion Studio',
       planCards: 'Tariff cards',
       nav: 'Navigation',
       servers: 'Servers',

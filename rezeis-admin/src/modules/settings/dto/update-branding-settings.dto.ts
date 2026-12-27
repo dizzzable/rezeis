@@ -1,3 +1,4 @@
+import { isMotionStudio, type MotionStudio } from '../utils/motion-studio';
 import {
   ArrayMaxSize,
   IsArray,
@@ -1283,6 +1284,17 @@ export class UpdateBrandingSettingsDto {
   @ValidateNested()
   @Type(() => SubscriptionCardGlassDto)
   public subscriptionCardGlass?: SubscriptionCardGlassDto;
+
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsObject()
+  @ValidateBy({
+    name: 'subscriptionMotionStudio',
+    validator: {
+      validate: (value: unknown) => isMotionStudio(value),
+      defaultMessage: () => 'Invalid motionStudio settings',
+    },
+  })
+  public motionStudio?: MotionStudio;
 
   @IsOptional()
   @IsObject()

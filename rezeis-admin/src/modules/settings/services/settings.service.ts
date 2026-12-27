@@ -1978,6 +1978,7 @@ export function extractUpdatedBrandingFields(dto: UpdateBrandingSettingsDto): re
     'cardPattern',
     'subscriptionCardText',
     'subscriptionCardGlass',
+    'motionStudio',
     'cardLogo',
     'cardLogoUrl',
     'cardLogoStyle',

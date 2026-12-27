@@ -48,6 +48,7 @@ export const BRANDING_DELIVERY_FIELD_LABELS: Readonly<Record<string, BrandingDel
   'branding.cardGradientSource': onPage('brandingPage.sections.card.gradient'),
   'branding.cardPattern': onPage('brandingPage.sections.card.pattern'),
   'branding.subscriptionCardText': onPage('brandingPage.sections.card.textMode'),
+  'branding.motionStudio': onPage('brandingPage.tabs.motion'),
   'branding.subscriptionCardGlass': onPage('brandingPage.sections.card.glass.title'),
   'branding.cardLogo': onPage('brandingPage.sections.cardLogo.title'),
   'branding.cardLogoUrl': onPage('brandingPage.sections.cardLogo.customUrl'),

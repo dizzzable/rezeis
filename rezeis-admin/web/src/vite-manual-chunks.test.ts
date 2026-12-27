@@ -44,6 +44,14 @@ const manualChunks = output.manualChunks as ManualChunks
 const NM = 'V:/repo/rezeis-admin/web/node_modules/'
 
 describe('manualChunks', () => {
+  it('only groups motion packages even under a motion workspace', () => {
+    const deps = 'E:/verify/motion/project/web/node_modules/'
+    expect(manualChunks(deps + 'cmdk/dist/index.js')).not.toBe('vendor-motion')
+    for (const name of ['motion', 'motion-utils', 'motion-dom']) {
+      expect(manualChunks(deps + name + '/dist/index.js')).toBe('vendor-motion')
+    }
+  })
+
   it('is configured', () => {
     expect(typeof manualChunks).toBe('function')
   })
