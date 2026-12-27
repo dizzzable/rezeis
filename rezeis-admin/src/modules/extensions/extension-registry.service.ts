@@ -25,6 +25,7 @@ import {
   authSlots, isEntry, placementSlots, grantsSchema, inspectPackage, noticeSettings, validate, type NoticePackage,
 } from './extension-package';
 
+import { forPanel, activeGrants, archivedVersion, conflicts, measure, recovery, requestedPanel, storage, usageOf, versionPage } from './extension-operations';
 import { studioEvent, applyEvent, type StudioApp, type Facts, type StudioEvent, type Surface } from './studio';
 
 const subscriber = z.union([
@@ -59,7 +60,9 @@ const commandSchema = z.discriminatedUnion('action', [
   z.strictObject({ ...commandBase, action: z.literal('configure'), settings: noticeSettings }),
   z.strictObject({ ...commandBase, action: z.literal('activate'), grants: grantsSchema, sha256: z.hash('sha256') }),
   z.strictObject({ ...commandBase, action: z.literal('disable') }),
-  z.strictObject({ ...commandBase, action: z.literal('rollback') }),
+  z.strictObject({ ...commandBase, action: z.literal('rollback'),
+    target: z.strictObject({ version: archivedVersion, sha256: z.hash('sha256') }).optional(),
+  }),
   z.strictObject({ ...commandBase, action: z.literal('uninstall') }),
 ]);
 const confirmation = z.strictObject({
@@ -185,15 +188,30 @@ export class ExtensionRegistryService {
 
   public async inspect(actor: Actor, bytes: Buffer) {
     const pkg = inspectPackage(bytes);
+    if (recovery()) conflict('EXTENSION_RECOVERY');
     if (pkg.ui.compute) await verifyProgram(pkg.ui.compute.wasm);
     const row = await this.db.extensionInstallation.findUnique({ where: { extensionId: pkg.manifest.id } });
     const previous = row ? await this.current(this.db, row) : null;
     const effectiveSettings = resolveSettings(pkg, row?.settings).settings;
     const prior = previous && resolveSettings(previous, row?.settings);
+    const occupants = await activeGrants(this.db, pkg.ui.hotfix ? PANEL_VERSION : undefined);
+    const collisions = conflicts(pkg.manifest.permissions, occupants, row?.id);
+    const invalidUpdate = !!row && !!previous && (
+      row.publisher !== pkg.manifest.publisher ||
+      previous.manifest.type !== pkg.manifest.type ||
+      previous.ui.hotfix?.target !== pkg.ui.hotfix?.target ||
+      !!previous.ui.compute !== !!pkg.ui.compute ||
+      (row.removed ? previous.sha256 !== pkg.sha256 : !newer(pkg.manifest.version, row.currentVersion))
+    );
+    const disableFirst = !!row?.enabled && !!previous && (
+      [pkg, previous].some(p => !!(p.ui.skin || p.ui.studio || p.ui.tab || p.ui.home || p.ui.hotfix || p.ui.compute)) ||
+      pkg.manifest.permissions.length !== row.grants.length || pkg.manifest.permissions.some(g => !row.grants.includes(g))
+    );
     const deadline = Date.now() + REVIEW_MS;
     const review = `${deadline}.${row?.generation ?? 0}.${this.signature(actor, pkg.sha256, row, deadline)}`;
     return {
       ...await this.compatibility(pkg), review, expiresAt: new Date(deadline),
+      preflight: { conflicts: collisions, invalidUpdate, disableFirst },
       installationId: row?.id ?? null, currentVersion: row?.currentVersion ?? null,
       grants: row?.grants ?? [], beforePermissions: previous?.manifest.permissions ?? [],
       previousAudience: previous && prior && pkg.ui.slots.some(place => place.startsWith('cabinet.') && !previous.ui.slots.includes(place)) ? {
@@ -206,6 +224,57 @@ export class ExtensionRegistryService {
       effectiveSettings,
       operation: !row ? 'install' : row.removed ? 'restore' : 'update',
     };
+  }
+
+  // Inspection of all standard extensions is explicit. Never infer a future
+  // cabinet's capabilities from a target panel version alone.
+  public async diagnostics(target?: string) {
+    const panel = validate(requestedPanel, target ?? PANEL_VERSION, 'panelVersion');
+    const rows = await this.db.extensionInstallation.findMany({
+      orderBy: { extensionId: 'asc' }, take: 50,
+      select: { id: true, extensionId: true, generation: true, grants: true, publisher: true,
+        enabled: true, removed: true, currentVersion: true, settings: true },
+    });
+    const standard = rows.filter(r => !r.extensionId.startsWith('hot:') &&
+      !r.grants.some(g => g.startsWith('host.')) && grantsSchema.safeParse(r.grants).success);
+    const [ready, packages, totals] = await Promise.all([
+      this.profileSupport(), this.currentPackages(standard), storage(this.db, standard.map(row => row.id)),
+    ]);
+    const active = forPanel(rows.filter(r => r.enabled && !r.removed), packages, panel);
+    const items = [];
+    for (const row of standard) {
+      const { id, extensionId, currentVersion, enabled, removed, generation } = row;
+      const base = { id, extensionId, currentVersion, enabled, removed, generation,
+        ...totals.get(id), usage: usageOf(id, generation) };
+      try {
+        const pkg = checked(packages.get(id) ?? null);
+        const { manifest, ui } = pkg;
+        if (!['declarative', 'hotfix', 'module'].includes(manifest.type)) continue;
+        if (manifest.id !== row.extensionId || manifest.publisher !== row.publisher) conflict();
+        resolveSettings(pkg, row.settings);
+        if (enabled) checkGrants(pkg, row.grants);
+        items.push({
+          ...base, sdk: manifest.apiVersion, required: ui.hotfix?.panelVersion ?? null,
+          incompatible: !!ui.hotfix && ui.hotfix.panelVersion !== panel,
+          waiting: !supported(ui, ready),
+          conflicts: conflicts(manifest.permissions, active, row.id),
+        });
+      } catch (error) {
+        if (!(error instanceof HttpException)) throw error;
+        items.push({ ...base, broken: true });
+      }
+    }
+    return { current: PANEL_VERSION, target: panel, recovery: recovery(), items };
+  }
+
+  public async versions(id: string, offset?: string) {
+    const row = await this.db.extensionInstallation.findUnique({ where: { id } });
+    if (!row || row.extensionId.startsWith('hot:') || row.grants.some(g => g.startsWith('host.'))) {
+      throw new NotFoundException();
+    }
+    const current = await this.current(this.db, row);
+    if (!['declarative', 'hotfix', 'module'].includes(current.manifest.type)) throw new NotFoundException();
+    return { generation: row.generation, ...await versionPage(this.db, id, offset) };
   }
 
   public async list() {
@@ -273,7 +342,7 @@ export class ExtensionRegistryService {
   }
 
   private async activeFix(target: PanelFix['target']) {
-    if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return null;
+    if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return null;
     try {
       const fixes = await this.activeFixes(this.db, target);
       return fixes.length === 1 ? fixes[0] : null;
@@ -325,7 +394,7 @@ export class ExtensionRegistryService {
   }
 
   public async adminEvent(actor: Actor, id: string, body: unknown) {
-    if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) throw new NotFoundException();
+    if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) throw new NotFoundException();
     const { revision, event } = validate(z.strictObject({ revision: z.int().positive(), event: studioEvent }), body, 'event');
     return this.db.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM extension_installations WHERE id = ${id} FOR SHARE`;
@@ -341,7 +410,7 @@ export class ExtensionRegistryService {
   }
 
   public async placement(name: string, headers?: HeaderBag, actor?: Actor) {
-    if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return [];
+    if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return [];
     const slot = placementSlots.find(value => value === name);
     if (!slot) return [];
     if (slot === 'cabinet.tabs') return [];
@@ -362,7 +431,7 @@ export class ExtensionRegistryService {
 
   // Private per subscriber. Never put eligibility, keys or answers into shared placements.
   public async tabs(headers: HeaderBag, body: unknown) {
-    if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return null;
+    if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return null;
     const caller = readReiwaDeclaration(headers);
     if (caller?.surface !== 'api' || !caller.capabilities.includes(CABINET_CAPABILITY.extensionTabs) ||
         !caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements)) return null;
@@ -475,7 +544,7 @@ export class ExtensionRegistryService {
   }
 
   public async profile(headers: HeaderBag) {
-    if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return [];
+    if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return [];
     const caller = readReiwaDeclaration(headers);
     if (caller?.surface !== 'api' || !caller.capabilities.includes(CABINET_CAPABILITY.extensionCards)) return [];
     const support = await this.profileSupport();
@@ -498,7 +567,7 @@ export class ExtensionRegistryService {
 
   public async calculate(id: string, body: unknown, mode: 'preview' | 'profile' | 'dashboard') {
     const { revision, inputs } = validate(computeRequest, body, 'compute');
-    if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return null;
+    if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return null;
     const where = { id, enabled: mode !== 'preview', removed: false, generation: revision };
     const row = await this.db.extensionInstallation.findFirst({ where });
     if (!row) return null;
@@ -510,7 +579,8 @@ export class ExtensionRegistryService {
       if (!pkg.ui.slots.includes(slot)) return null;
     }
     const { parameters } = resolveSettings(pkg, row.settings);
-    const result = await runCompute(pkg.ui.compute, inputs, parameters);
+    const program = pkg.ui.compute;
+    const result = await measure(row.id, revision, () => runCompute(program, inputs, parameters));
     if (!result) return null;
     // Do not deliver a result for a revision revoked during the child process.
     const live = await this.db.extensionInstallation.findFirst({ where, select: { id: true } });
@@ -548,6 +618,7 @@ export class ExtensionRegistryService {
   }
 
   private async cards(grant: string, support?: ProfileSupport, actor?: Actor) {
+    if (recovery()) return [];
     const rows = await this.db.extensionInstallation.findMany({
       where: { enabled: true, removed: false, grants: { has: grant } },
       orderBy: { id: 'asc' }, take: 4,
@@ -595,6 +666,7 @@ export class ExtensionRegistryService {
   }
 
   public async confirm(actor: Actor, bytes: Buffer, body: unknown): Promise<Receipt> {
+    if (recovery()) conflict('EXTENSION_RECOVERY');
     const { requestId, review } = validate(confirmation, body, 'confirmation');
     const pkg = inspectPackage(bytes);
     const { id: extensionId, publisher, version } = pkg.manifest;
@@ -663,6 +735,7 @@ export class ExtensionRegistryService {
           break;
         }
         case 'activate': {
+          if (recovery()) conflict('EXTENSION_RECOVERY');
           if (row.enabled) conflict();
           const pkg = await this.current(tx, row);
           if (pkg.sha256 !== cmd.sha256) conflict();
@@ -694,15 +767,18 @@ export class ExtensionRegistryService {
           break;
         }
         case 'rollback': {
-          if (!row.previousVersion) conflict();
+          const version = cmd.target?.version ?? row.previousVersion;
+          if (!version || version === row.currentVersion || (cmd.target && row.enabled)) conflict();
           // Do not publish a previous profile text that the operator has not seen.
           if (row.enabled && (row.grants.some(grant => grant.startsWith('ui.cabinet.')) || row.grants.includes('run.studio') || row.grants.includes('run.module.compute') || row.grants.some(grant => grant.startsWith('fix.')))) conflict();
-          const pkg = await this.current(tx, row, row.previousVersion);
+          const pkg = await this.current(tx, row, version);
+          if (cmd.target && (pkg.sha256 !== cmd.target.sha256 ||
+            !['declarative','hotfix','module'].includes(pkg.manifest.type))) conflict();
           resolveSettings(pkg, row.settings);
           if (row.enabled) await this.authorize(pkg, row.grants);
           digest = pkg.sha256;
-          data.currentVersion = row.previousVersion;
-          data.previousVersion = null;
+          data.currentVersion = version;
+          data.previousVersion = cmd.target ? row.currentVersion : null;
           break;
         }
         case 'uninstall':

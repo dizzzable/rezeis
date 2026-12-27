@@ -1,4 +1,4 @@
-import { isMotionStudio, type MotionStudio } from '../utils/motion-studio';
+import { isMotionStudio, type MotionStudio, isInterfaceMotion, type InterfaceMotion } from '../utils/motion-studio';
 import {
   ArrayMaxSize,
   IsArray,
@@ -1295,6 +1295,17 @@ export class UpdateBrandingSettingsDto {
     },
   })
   public motionStudio?: MotionStudio;
+
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsObject()
+  @ValidateBy({
+    name: 'interfaceMotion',
+    validator: {
+      validate: (value: unknown) => isInterfaceMotion(value),
+      defaultMessage: () => 'Invalid interface motion settings',
+    },
+  })
+  public interfaceMotion?: InterfaceMotion;
 
   @IsOptional()
   @IsObject()

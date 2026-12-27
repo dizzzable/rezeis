@@ -1,3 +1,4 @@
+import { CHECKOUT_POLICY_KEY } from './gateway-checkout-policy.util';
 import { BadRequestException } from '@nestjs/common';
 import { PaymentGatewayType, Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -555,6 +556,11 @@ export function readGatewaySettings(
     return {};
   }
   const stored = value as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(stored, CHECKOUT_POLICY_KEY)) {
+    const clean = { ...stored };
+    delete clean[CHECKOUT_POLICY_KEY];
+    return readGatewaySettings(clean as Prisma.JsonValue);
+  }
   // Legacy plaintext rows are the common case on an un-migrated panel and this
   // runs on every checkout, so avoid rebuilding the object when there is
   // nothing to decrypt.

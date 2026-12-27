@@ -1,3 +1,4 @@
+import { Diagnostics } from './operations-view'
 import { AdminTabs } from './extension-tabs'
 import { placementKeys } from './extension-slots'
 import { useReadAccess } from '@/lib/use-read-access'
@@ -19,7 +20,7 @@ import { copyTextToClipboard } from '@/lib/copy-to-clipboard'
 import { extensionsApi, type Summary } from './extensions-api'
 import { PackageDialog } from './extension-review'
 import { ExtensionSettings } from './extension-settings'
-import { useLabels } from './use-extensions'
+import { useLabels, useOperationsWords } from './use-extensions'
 
 const Builder = lazy(() => import('./extension-builder'))
 
@@ -164,6 +165,7 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
 }
 
 function Workspace() {
+  const words = useOperationsWords()
   const { text } = useLabels()
   const [params, setParams] = useSearchParams()
   const id = params.get('id') ?? ''
@@ -216,6 +218,7 @@ function Workspace() {
         <Tabs value={workspaceTab} onValueChange={v => { setWorkspaceTab(v); if (v === 'builder') setBuilderOpened(true) }}>
           <TabsList className="flex-wrap">
             <TabsTrigger value="installed" className="gap-2"><Boxes className="size-4" />{text('installed')}</TabsTrigger>
+            <TabsTrigger value="diagnostics">{words('title','Диагностика','Diagnostics')}</TabsTrigger>
             <TabsTrigger value="builder">{text('builder')}</TabsTrigger>
             <TabsTrigger value="developers" className="gap-2"><CodeXml className="size-4" />{text('developers')}</TabsTrigger>
           </TabsList>
@@ -232,6 +235,9 @@ function Workspace() {
               </section>
             )}
             <DeveloperKit />
+          </TabsContent>
+          <TabsContent value="diagnostics" className="mt-5">
+            <Diagnostics open={id => setParams({ id })} />
           </TabsContent>
           {builderOpened && <TabsContent value="builder" forceMount hidden={workspaceTab !== 'builder'} className="mt-5 data-[state=inactive]:hidden">
             <Suspense fallback={null}><Builder inspect={setFile} /></Suspense>

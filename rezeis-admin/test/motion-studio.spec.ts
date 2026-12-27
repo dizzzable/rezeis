@@ -64,3 +64,19 @@ test('motion rejects mixed catalogs, executable input, unknown fields and invali
     assert(validateSync(dto(value)).some((error) => error.property === 'motionStudio'));
   }
 });
+
+test('interface effects are bounded and independent of the Studio v1 rules', () => {
+  const values = { buttons: 'soft', dialogs: 'theme', routes: 'off', navigation: 'off', numbers: 'expressive', confirmation: 'soft' } as const;
+  const patch = plainToInstance(UpdateBrandingSettingsDto, { interfaceMotion: values });
+  assert.deepEqual(validateSync(patch, { whitelist: true, forbidNonWhitelisted: true }), []);
+  assert.deepEqual(extractUpdatedBrandingFields(patch), ['interfaceMotion']);
+  const before = defaultStudio();
+  before.create.effects = ['iris'];
+  const stored = mergeBrandingSettings({ existing: { motionStudio: before }, patch: { interfaceMotion: values } });
+  const result = toCabinetBranding(readBrandingSettings(stored));
+  assert.deepEqual(result.interfaceMotion, values);
+  assert.deepEqual(result.motionStudio, before);
+  for (const bad of [null, {}, { ...values, script: 'x' }, { ...values, routes: 'url(test)' }]) {
+    assert(validateSync(plainToInstance(UpdateBrandingSettingsDto, { interfaceMotion: bad })).some(e => e.property === 'interfaceMotion'));
+  }
+});

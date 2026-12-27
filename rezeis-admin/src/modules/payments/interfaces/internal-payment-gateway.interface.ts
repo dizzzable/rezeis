@@ -1,3 +1,4 @@
+import type { GatewayAmountLimits } from '../utils/gateway-checkout-policy.util';
 import { Currency, PaymentGatewayType } from '@prisma/client';
 
 import type { AntilopayAutopayMethod, AntilopayDelay } from '../utils/antilopay-recurrent.util';
@@ -18,6 +19,7 @@ export interface InternalPaymentGatewayInterface {
   readonly id: string;
   readonly type: PaymentGatewayType;
   readonly currency: Currency;
+  readonly amountLimits?: GatewayAmountLimits;
   readonly orderIndex: number;
   /**
    * The operator's name for this gateway in the payment step («Карта или СБП»),

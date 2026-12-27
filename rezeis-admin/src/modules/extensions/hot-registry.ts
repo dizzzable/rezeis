@@ -6,6 +6,7 @@ import { runCompute, verifyProgram } from './extension-compute';
 import { httpHotReader, operation, type HotReader } from './hot-broker';
 import { hotPackage } from './hot-package';
 import { validate } from './extension-package';
+import { activeGrants, archivedVersion, conflicts, measure, recovery, storage, usageOf, versionPage } from './extension-operations';
 
 type Actor = { id: string; tokenVersion: number };
 type Tx = Prisma.TransactionClient;
@@ -18,7 +19,9 @@ const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('disable'), generation }),
   z.strictObject({ action: z.literal('remove'), generation }),
   z.strictObject({ action: z.literal('purge'), generation, confirm: z.literal('erase-local-data') }),
-  z.strictObject({ action: z.literal('rollback'), generation }),
+  z.strictObject({ action: z.literal('rollback'), generation,
+    target: z.strictObject({ version: archivedVersion, sha256: hash }).optional(),
+  }),
 ]);
 const usage = z.strictObject({ revision: generation, inputs: z.array(z.int()).min(1).max(4) });
 const query = z.strictObject({ generation, operation });
@@ -42,6 +45,10 @@ export class HotRegistry {
 
   constructor(private readonly db: PrismaService, private readonly env: NodeJS.ProcessEnv = process.env,
     private readonly reader: HotReader = httpHotReader(env)) {}
+
+  paused() {
+    return recovery(this.env.REZEIS_EXTENSIONS_SAFE_MODE);
+  }
 
   available() {
     return /^(true|1|yes|on)$/i.test(this.env.REZEIS_EXTENSIONS_PREVIEW?.trim() ?? '') &&
@@ -112,13 +119,32 @@ export class HotRegistry {
     return output;
   }
 
+  async versions(actor: Actor, id: string, offset?: string) {
+    await this.authorize(this.db, actor);
+    const row = await this.db.extensionInstallation.findUnique({ where: { id } });
+    if (!row || !isHot(row) || principal(row).ownerId !== actor.id) return denied();
+    const [page, totals] = await Promise.all([versionPage(this.db, id, offset), storage(this.db, [id])]);
+    return { generation: row.generation, ...page, totals: totals.get(id), usage: usageOf(id, row.generation) };
+  }
+
   async inspect(actor: Actor, bytes: Buffer) {
+    if (this.paused()) throw new ConflictException('Extension recovery mode');
     await this.authorize(this.db, actor);
     const { display, compute } = hotPackage(bytes, this.env);
     await verifyProgram(compute.wasm);
     const old = await this.db.extensionInstallation.findUnique({ where: { extensionId: namespace + display.extensionId } });
     if (old && principal(old).ownerId !== actor.id) denied();
-    return { ...display, generation: old?.generation ?? 0, currentVersion: old?.currentVersion ?? null };
+    const existing = old && await this.db.extensionPackage.findUnique({
+      where: { installationId_version: { installationId: old.id, version: display.version } },
+      select: { sha256: true },
+    });
+    const invalidUpdate = !!old && (
+      old.publisher !== display.publisher || (existing && existing.sha256 !== display.sha256) ||
+      (old.removed ? !existing || display.version !== old.currentVersion : !later(display.version, old.currentVersion))
+    );
+    return { ...display, generation: old?.generation ?? 0, currentVersion: old?.currentVersion ?? null,
+      preview: { action: compute.action, inputs: compute.inputs, outputs: compute.outputs },
+      preflight: { invalidUpdate, conflicts: conflicts(display.permissions, await activeGrants(this.db), old?.id) } };
   }
 
   async install(actor: Actor, bytes: Buffer, raw: unknown) {
@@ -169,6 +195,7 @@ export class HotRegistry {
         return { installationId: id, generation: row.generation, removed: true, enabled: false, profile: null };
       }
       if (cmd.action === 'activate') {
+        if (this.paused()) fail();
         const { display } = await this.current(tx, row);
         if (row.enabled || display.sha256 !== cmd.sha256 ||
             JSON.stringify(display.permissions) !== JSON.stringify(cmd.grants)) fail();
@@ -183,10 +210,12 @@ export class HotRegistry {
         data.grants = display.permissions;
       }
       if (cmd.action === 'rollback') {
-        if (!row.previousVersion) return fail();
-        await this.current(tx, row, row.previousVersion);
-        data.currentVersion = row.previousVersion;
-        data.previousVersion = null;
+        const version = cmd.target?.version ?? row.previousVersion;
+        if (!version || version === row.currentVersion) return fail();
+        const previous = await this.current(tx, row, version);
+        if (cmd.target && previous.display.sha256 !== cmd.target.sha256) fail();
+        data.currentVersion = version;
+        data.previousVersion = cmd.target ? row.currentVersion : null;
       }
       if (cmd.action === 'remove') data.removed = true;
       const updated = await tx.extensionInstallation.update({ where: { id }, data });
@@ -199,6 +228,7 @@ export class HotRegistry {
   }
 
   private async live(id: string, revision: number) {
+    if (this.paused()) return denied();
     const row = await this.db.extensionInstallation.findFirst({ where: { id, enabled: true, removed: false, generation: revision } });
     if (!row || !isHot(row)) return denied();
     const { ownerId, tokenVersion } = principal(row);
@@ -220,8 +250,10 @@ export class HotRegistry {
     this.reads.set(key, now + 1000);
     this.running++;
     try {
-      const result = await this.reader({ installationId: id, ownerId, version: display.version, sha256: display.sha256,
-        extensionId: display.extensionId, ...input });
+      const result = await measure(id, input.generation, () => this.reader({
+        installationId: id, ownerId, version: display.version, sha256: display.sha256,
+        extensionId: display.extensionId, ...input,
+      }));
       const fresh = await this.live(id, input.generation);
       if (fresh.ownerId !== actor.id || fresh.display.sha256 !== display.sha256) denied();
       return result;
@@ -229,7 +261,7 @@ export class HotRegistry {
   }
 
   async cards(slot: 'admin.dashboard' | 'cabinet.profile', available: number) {
-    if (!this.available() || available < 1) return [];
+    if (this.paused() || !this.available() || available < 1) return [];
     const rows = await this.db.extensionInstallation.findMany({
       where: { enabled: true, removed: false, extensionId: { startsWith: namespace }, grants: { has: 'sandbox.' + slot } },
       select: { id: true, generation: true }, take: available, orderBy: { id: 'asc' },
@@ -251,7 +283,7 @@ export class HotRegistry {
     const { revision, inputs } = validate(usage, body, 'compute');
     const { display, compute } = await this.live(id, revision);
     if (!display.slots.includes(mode === 'profile' ? 'cabinet.profile' : 'admin.dashboard')) return denied();
-    const results = await runCompute(compute, inputs, []);
+    const results = await measure(id, revision, () => runCompute(compute, inputs, []));
     if (!results) return null;
     const updated = await this.live(id, revision);
     return display.sha256 === updated.display.sha256 ? { revision, results } : null;

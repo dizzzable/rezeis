@@ -1,3 +1,4 @@
+import { domBackdrop } from '../../lib/card-dom-artwork'
 /**
  * BrandingPreview
  * ───────────────
@@ -139,6 +140,7 @@ interface BrandingPreviewProps {
     iconDecor?: Record<string, { glyph?: string; effect?: string; color?: string }>
   }
   /** Active configurator tab — drives a context-aware preview view. */
+  viewport?: { width: number; height: number }
   motionSlot?: number
   focus?: string
 }
@@ -439,6 +441,7 @@ function resolvePreviewCardContrast(
     mode: 'auto',
     color: null,
   },
+  continuousOverlay = false,
 ): PreviewCardContrast {
   const foundationRgb = parsePreviewHex(foundation)
   const baseSamples = Array.from(gradient.matchAll(/#[\da-f]{3,8}(?![\da-f])/gi))
@@ -456,7 +459,7 @@ function resolvePreviewCardContrast(
   const samples =
     effectSamples.length > 0 && clampedEffectOpacity > 0
       ? [
-          ...baseSamples,
+          ...(continuousOverlay ? [] : baseSamples),
           ...baseSamples.flatMap((base) =>
             effectSamples.map((effect) =>
               previewComposite(effect, base, clampedEffectOpacity),
@@ -650,17 +653,22 @@ function PreviewSubscriptionCard({
     return base
   }, [hasEffect, visual.effect, visual.effectProps, primary])
   const effectOpacity = resolveCardEffectPreviewOpacity(visual.opacity)
+  const backing = hasEffect && (visual.subscriptionCardText?.mode ?? 'auto') === 'auto'
+    ? domBackdrop(visual.effect, effectProps)
+    : undefined
   const contrast = useMemo(
     () =>
       resolvePreviewCardContrast(
         visual.gradient,
         foundation,
         primaryFg,
-        resolvePreviewEffectColors(visual.effect, effectProps),
+        backing ?? resolvePreviewEffectColors(visual.effect, effectProps),
         hasEffect ? effectOpacity : 0,
         visual.subscriptionCardText,
+        backing !== undefined,
       ),
     [
+      backing,
       effectProps,
       effectOpacity,
       foundation,
@@ -1002,7 +1010,8 @@ function DashboardDevicesPreview({
   )
 }
 
-export function BrandingPreview({ values, focus, motionSlot = 0 }: BrandingPreviewProps) {
+export function BrandingPreview({ values, focus, motionSlot = 0, viewport }: BrandingPreviewProps) {
+  const desktop = !!viewport && viewport.width >= 1024
   const { t } = useTranslation()
   const {
     themePresetId,
@@ -1178,8 +1187,10 @@ export function BrandingPreview({ values, focus, motionSlot = 0 }: BrandingPrevi
       {/* Phone frame */}
       <div
         data-preview-phone-frame
-        className="relative flex h-[560px] w-[300px] flex-col overflow-hidden rounded-[2.5rem] border-4 shadow-2xl"
+        data-preview-viewport={viewport?.width}
+        className={cn("relative flex h-[560px] w-[300px] overflow-hidden border-4 shadow-2xl", desktop ? "flex-row rounded-2xl" : "flex-col rounded-[2.5rem]")}
         style={{
+          ...viewport,
           backgroundColor: bgPrimary,
           borderColor: toRgba(surfaceTheme.borderStrong, surfaceTheme.borderStrongOpacity),
           color: surfaceTheme.foreground,
@@ -1260,24 +1271,36 @@ export function BrandingPreview({ values, focus, motionSlot = 0 }: BrandingPrevi
           </div>
         )}
 
+        {desktop && (
+          <aside className="relative flex w-52 shrink-0 flex-col gap-2 p-4" style={{ backgroundColor: toRgba(surfaceTheme.surface, surfaceTheme.surfaceOpacity) }}>
+            <strong className="mb-4 truncate text-sm">{brandName}</strong>
+            {visibleNav.map((item, index) => {
+              const Icon = NAV_ICONS[item.id]
+              return <div key={item.id} className="flex items-center gap-2 px-3 py-2 text-sm" style={{ borderRadius: itemRadius, ...(index === 0 && {backgroundColor: primary, color: primaryFg}) }}>
+                <Icon className="size-4 shrink-0" />
+                <span className="truncate">{t(`brandingPage.sections.nav.dest.${item.id}`)}</span>
+              </div>
+            })}
+          </aside>
+        )}
         {/* Status bar */}
-        <div className="relative flex items-center justify-between px-6 pt-3 pb-1">
+        {!desktop && <div className="relative flex items-center justify-between px-6 pt-3 pb-1">
           <span className="text-[10px] font-medium" style={{ color: surfaceTheme.mutedForeground }}>9:41</span>
           <span className="text-[10px]" style={{ color: surfaceTheme.mutedForeground }}>●●● ▮</span>
-        </div>
+        </div>}
 
         {/* Content area */}
-        <div className="relative flex min-h-0 flex-1 flex-col px-4 pb-0">
+        <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col px-4 pb-0", viewport && "mx-auto w-full max-w-[46rem]", desktop && "py-5")}>
           {/* Header: logo + brand + actions */}
-          <div className="flex items-center justify-between py-3">
-            <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between gap-1 py-3">
+            <div className="flex min-w-0 items-center gap-2">
               {logoUrl ? (
                 <img src={logoUrl} alt={brandName} className="h-7 w-7 rounded-lg object-contain" />
               ) : (
                 <ReiwaMark className="h-7 w-7" style={{ color: primary }} />
               )}
-              <div className="leading-tight">
-                <p className="text-xs font-semibold" style={{ color: surfaceTheme.foreground }}>{brandName}</p>
+              <div className="min-w-0 leading-tight">
+                <p className="truncate text-xs font-semibold" style={{ color: surfaceTheme.foreground }}>{brandName}</p>
                 <p className="truncate text-[9px]" style={{ color: surfaceTheme.mutedForeground }}>
                   {tagline?.trim() || t('brandingPage.sections.preview.welcome')}
                 </p>
@@ -1444,7 +1467,7 @@ export function BrandingPreview({ values, focus, motionSlot = 0 }: BrandingPrevi
             itemRadius={itemRadius}
           />
 
-          <div
+          {!desktop && <div
             data-preview-bottom-nav
             data-preview-nav-gap={navGap}
             className="mt-auto -mx-1 pb-3 pt-2"
@@ -1502,15 +1525,15 @@ export function BrandingPreview({ values, focus, motionSlot = 0 }: BrandingPrevi
                 })}
               </div>
             </div>
-          </div>
+          </div>}
             </>
           )}
         </div>
       </div>
 
-      <p className="mt-3 text-center text-xs text-muted-foreground">
+      {!viewport && <p className="mt-3 text-center text-xs text-muted-foreground">
         {t('brandingPage.sections.preview.liveLabel')}
-      </p>
+      </p>}
     </div>
   )
 }

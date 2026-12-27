@@ -1,6 +1,6 @@
 import {
   Body, CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Header,
-  HttpCode, Injectable, NotFoundException, Param, ParseUUIDPipe, Post, UploadedFile,
+  HttpCode, Injectable, NotFoundException, Param, ParseUUIDPipe, Post, Query, UploadedFile,
   UseGuards, UseInterceptors,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -44,6 +44,18 @@ function archive(file?: Express.Multer.File): Buffer {
 @RequirePermission('settings', 'edit')
 export class AdminExtensionsController {
   public constructor(private readonly registry: ExtensionRegistryService) {}
+
+  @Get('diagnostics')
+  @Header('Cache-Control', 'private, no-store')
+  public diagnostics(@Query('panelVersion') panelVersion?: string) {
+    return this.registry.diagnostics(panelVersion);
+  }
+
+  @Get('installations/:id/versions')
+  @Header('Cache-Control', 'private, no-store')
+  public versions(@Param('id', ParseUUIDPipe) id: string, @Query('offset') offset?: string) {
+    return this.registry.versions(id, offset);
+  }
 
   @Get('installations')
   @Header('Cache-Control', 'no-store')

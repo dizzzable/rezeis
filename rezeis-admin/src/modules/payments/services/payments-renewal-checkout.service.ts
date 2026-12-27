@@ -1,3 +1,4 @@
+import { assertGatewayAmount, gatewayPolicy } from '../utils/gateway-checkout-policy.util';
 import {
   BadRequestException,
   ConflictException,
@@ -282,6 +283,7 @@ export class PaymentsRenewalCheckoutService {
       return replay;
     }
 
+    assertGatewayAmount(gatewayPolicy(gateway.settings).limits, priced.total, priced.currency);
     this.assertExpectedQuote(input, priced.total, priced.currency);
 
     const draft =

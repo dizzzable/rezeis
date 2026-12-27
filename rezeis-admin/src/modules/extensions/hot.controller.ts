@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, UseGuards,
+  Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Query, UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
 import { CurrentAdmin } from '../auth/decorators/current-admin.decorator';
@@ -27,7 +27,14 @@ export class HotController {
   @Get()
   @Header('Cache-Control', 'private, no-store')
   async list(@CurrentAdmin() actor: CurrentAdminInterface) {
-    return this.hot.available() ? { items: await this.hot.list(actor) } : null;
+    return this.hot.available() ? { items: await this.hot.list(actor), recovery: this.hot.paused() } : null;
+  }
+
+  @Get(':id/versions')
+  @Header('Cache-Control', 'private, no-store')
+  versions(@CurrentAdmin() actor: CurrentAdminInterface, @Param('id', ParseUUIDPipe) id: string,
+    @Query('offset') offset?: string) {
+    return this.hot.versions(actor, id, offset);
   }
 
   @Post('inspect')

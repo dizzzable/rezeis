@@ -34,6 +34,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { BrandingPreview } from "./branding-preview";
+import { BrandingWorkspace } from "./branding-workspace";
 import { BrandingAssetField } from "./branding-asset-field";
 import { BrandingDeliveryNotice } from "./branding-delivery-notice";
 import { CabinetCompatNotice } from "./cabinet-compat-notice";
@@ -217,6 +218,7 @@ export function tabForBrandingField(field: string): BrandingTab {
   if (field === 'bgEffect' || field === 'appBackground' || field === 'authBackground') return 'appbg';
   if (field.startsWith('icon')) return 'icons';
   if (field === 'motionStudio') return 'motion';
+  if (field === 'interfaceMotion') return 'motion';
   if (field === 'planCardStyles') return 'planCards';
   if (field.startsWith('nav') || field.startsWith('avatar')) return 'nav';
   if (field === 'serversGlobe') return 'servers';
@@ -226,14 +228,23 @@ export function tabForBrandingField(field: string): BrandingTab {
 
 // ── API ─────────────────────────────────────────────────────────────────────
 
-async function fetchBranding(): Promise<BrandingFormDraft> {
-  const { data } = await api.get<Partial<BrandingFormDraft>>("/admin/settings/branding");
-  return createInitialBrandingDraft(data);
+type VersionedDraft = BrandingFormDraft & { revision?: string };
+
+function readEditorResponse(response: { data: Partial<BrandingFormDraft>; headers?: Record<string, unknown> }): VersionedDraft {
+  const revision = response.headers?.['x-branding-revision'];
+  const values = createInitialBrandingDraft(response.data);
+  return typeof revision === 'string' ? { ...values, revision } : values;
 }
 
-async function updateBranding(values: Partial<BrandingFormData>): Promise<BrandingFormDraft> {
-  const { data } = await api.patch<Partial<BrandingFormDraft>>("/admin/settings/branding", values);
-  return createInitialBrandingDraft(data);
+async function fetchBranding(): Promise<VersionedDraft> {
+  return readEditorResponse(await api.get<Partial<BrandingFormDraft>>("/admin/settings/branding"));
+}
+
+async function updateBranding(values: Partial<BrandingFormData>, revision?: string): Promise<VersionedDraft> {
+  const route = "/admin/settings/branding";
+  return readEditorResponse(revision
+    ? await api.patch(route, values, { headers: { 'X-Branding-Revision': revision } })
+    : await api.patch(route, values));
 }
 
 /** Upload a branding asset (logo / PWA icon) → returns its `/uploads/branding/...` URL. */
@@ -284,7 +295,9 @@ function qrLogoErrorMessage(
 const BRANDING_READ_KEY = ['admin', 'branding'] as const;
 
 export default function WebReiwaPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const ru = !i18n?.language?.startsWith("en");
+  const [saveConflict, setConflict] = useState(false);
   const queryClient = useQueryClient();
   const [tab, selectTab] = useState<BrandingTab>('brand');
   // Defer each section until its first visit. Once opened it owns local
@@ -320,6 +333,8 @@ export default function WebReiwaPage() {
     queryKey: BRANDING_READ_KEY,
     queryFn: ({ signal }) => access.read(fetchBranding(), signal),
     staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 
   const { data: branding, isLoading } = settings;
@@ -347,29 +362,40 @@ export default function WebReiwaPage() {
     }),
   );
 
+  // A query invalidation can race the form even without focus refetches.
+  // Keep the condition attached to the version the operator actually edited.
+  const [baseline, setBaseline] = useState<string>();
+  if (!form.formState.isDirty && branding?.revision !== baseline) setBaseline(branding?.revision);
+  const changedElsewhere = form.formState.isDirty && !!baseline && branding?.revision !== baseline;
+  const conflict = saveConflict || changedElsewhere;
   useEffect(() => {
-    if (branding) {
-      // A retry can refresh other settings while the operator still has unsaved edits.
+    if (branding && !changedElsewhere) {
+      // Old servers without a revision still support a retry that keeps local edits.
       form.reset(branding, { keepDirtyValues: true });
     }
-  }, [branding, form]);
+  }, [branding, form, changedElsewhere]);
 
   const mutation = useMutation({
-    mutationFn: updateBranding,
+    mutationFn: (values: Partial<BrandingFormData>) => updateBranding(values, baseline ?? branding?.revision),
     onSuccess: (data) => {
+      setBaseline(data.revision);
       queryClient.setQueryData(BRANDING_READ_KEY, data);
       form.reset(data);
       toast.success(t('brandingPage.saved'));
       setSavedAt(Date.now());
     },
     onError: (error) => {
+      if ((error as { response?: { status?: number } })?.response?.status === 409) {
+        setConflict(true);
+        return;
+      }
       access.onError(error);
       toast.error(t('brandingPage.saveFailed'));
     },
   });
 
   const onSubmit = (): void => {
-    if (!branding || settings.isError || access.denied || mutation.isPending) return;
+    if (!branding || settings.isError || access.denied || mutation.isPending || conflict) return;
     form.clearErrors();
     const values = form.getValues();
     const result = createBrandingDirtyPatch({
@@ -1094,6 +1120,16 @@ export default function WebReiwaPage() {
           <p className="text-muted-foreground">{t('brandingPage.subtitle')}</p>
         </div>
         <div className={cn('flex flex-wrap items-center justify-end gap-2 max-sm:py-2', form.formState.isDirty && 'max-sm:sticky max-sm:top-0 max-sm:z-20 max-sm:shadow-sm max-sm:bg-background')}>
+          <BrandingWorkspace
+            key={savedAt ?? 'initial'}
+            form={form}
+            saved={branding}
+            schema={brandingSchema}
+            focus={tab}
+            disabled={mutation.isPending}
+            beforeRestore={() => qrLogoUpload.supersede()}
+            labelOf={field => t(`brandingPage.tabs.${tabForBrandingField(field)}`, { defaultValue: field })}
+          />
           <Button
             variant="outline"
             size="sm"
@@ -1110,7 +1146,7 @@ export default function WebReiwaPage() {
           <Button
             size="sm"
             onClick={onSubmit}
-            disabled={settings.isError || mutation.isPending || !form.formState.isDirty}
+            disabled={conflict || settings.isError || mutation.isPending || !form.formState.isDirty}
           >
             <Save className="mr-2 h-4 w-4" />
             {mutation.isPending ? t('brandingPage.saving') : t('brandingPage.save')}
@@ -1123,6 +1159,21 @@ export default function WebReiwaPage() {
       <CabinetCompatNotice />
 
       {settings.isError && <ReadProblem stale busy={settings.isFetching} retry={() => void settings.refetch()} />}
+
+      {conflict && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm">
+          <span className="min-w-44 flex-1">{t('brandingPage.workspace.conflict', { defaultValue: ru
+            ? 'Другой администратор изменил оформление. Загрузите новую версию, сравните её со своими правками и сохраните ещё раз.'
+            : 'Another administrator changed the appearance. Load the latest version, compare your edits and save again.' })}</span>
+          <Button size="sm" variant="outline" disabled={settings.isFetching} onClick={async () => {
+            const result = await settings.refetch();
+            if (result.isSuccess) {
+              setBaseline(result.data.revision);
+              setConflict(false);
+            }
+          }}>{t('brandingPage.workspace.refresh', { defaultValue: ru ? 'Обновить, оставив правки' : 'Refresh and keep edits' })}</Button>
+        </div>
+      )}
 
       <BrandingDeliveryNotice
         savedAt={savedAt}
@@ -1143,6 +1194,7 @@ export default function WebReiwaPage() {
       {tab === 'motion' && (
         <Suspense fallback={<div role="status">{t('brandingPage.tabs.motion', {defaultValue: 'Motion Studio'})}…</div>}>
           <MotionStudio values={watchedValues}
+            updateInterface={value=>form.setValue('interfaceMotion',value,{shouldDirty:true,shouldValidate:true})}
             update={value=>form.setValue('motionStudio',value,{shouldDirty:true,shouldValidate:true})}/>
         </Suspense>
       )}

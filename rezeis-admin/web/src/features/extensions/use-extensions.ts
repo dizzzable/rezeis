@@ -23,6 +23,7 @@ export function errorLabel(error: unknown): Label {
   if (!isAxiosError(error)) return 'failed'
   const response = error.response
   const code = response?.data?.code
+  if (code === 'EXTENSION_RECOVERY') return 'recoveryActive'
   if (code === 'EXTENSION_LAYOUT_OCCUPIED') return 'homeOccupied'
   if (code === 'EXTENSION_ENTRY_OCCUPIED') return 'entryOccupied'
   if (code === 'EXTENSION_PANEL_VERSION') return 'incompatible'
@@ -58,4 +59,11 @@ export function useWrite(onSaved: (id: string) => void, onError: (error: unknown
       onSaved(id)
     },
   })
+}
+
+export function useOperationsWords() {
+  const { t, i18n } = useTranslation()
+  const ru = i18n.language.startsWith('ru')
+  return (key:string, russian:string, english:string) =>
+    t('extensions.operations.' + key, { defaultValue: ru ? russian : english })
 }

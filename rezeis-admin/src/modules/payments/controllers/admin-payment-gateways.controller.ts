@@ -135,6 +135,12 @@ export class AdminPaymentGatewaysController {
     return this.antilopayKeyCheckService.check(gatewayId);
   }
 
+  @Post(':gatewayId/probe')
+  @RequirePermission('payment_gateways', 'edit')
+  public probeGateway(@Param('gatewayId') gatewayId: string): Promise<import('../utils/gateway-connection-probe.util').ProbeResult> {
+    return this.paymentGatewayRegistryService.probe(gatewayId);
+  }
+
   @Post('defaults')
   @RequirePermission('payment_gateways', 'edit')
   public async createDefaults(

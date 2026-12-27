@@ -1,3 +1,4 @@
+import type { GatewayAmountLimits } from '../utils/gateway-checkout-policy.util';
 import { Currency, PaymentGatewayType } from '@prisma/client';
 
 export interface AdminPaymentGatewayInterface {
@@ -5,6 +6,8 @@ export interface AdminPaymentGatewayInterface {
   readonly type: PaymentGatewayType;
   readonly orderIndex: number;
   readonly currency: Currency;
+  readonly amountLimits?: GatewayAmountLimits;
+  readonly webhookReview?: 'UNCONFIRMED' | 'CHANGED' | 'CONFIRMED' | 'NO_HTTPS';
   readonly isActive: boolean;
   /**
    * How the cabinet's payment step shows this gateway to the customer, `null`

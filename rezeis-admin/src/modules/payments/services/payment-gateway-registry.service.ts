@@ -1,7 +1,10 @@
+import { HttpService } from '@nestjs/axios';
+import { probeGateway, type ProbeResult } from '../utils/gateway-connection-probe.util';
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigType } from '@nestjs/config';
 import { Currency, PaymentGateway, PaymentGatewayType, Prisma } from '@prisma/client';
 
+import { applyGatewayPolicy, gatewayPolicy } from '../utils/gateway-checkout-policy.util';
 import { paymentsConfig } from '../../../common/config/payments.config';
 import { normalizePanelBaseUrl } from '../../../common/config/public-site-url.util';
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -74,7 +77,22 @@ export class PaymentGatewayRegistryService {
     private readonly prismaService: PrismaService,
     @Inject(paymentsConfig.KEY)
     private readonly configuration: ConfigType<typeof paymentsConfig>,
+    private readonly httpService?: HttpService,
   ) {}
+
+  public async probe(gatewayId: string): Promise<ProbeResult> {
+    const gateway = await this.prismaService.paymentGateway.findUnique({
+      where: { id: gatewayId }, select: {type:true, settings:true},
+    });
+    if (!gateway) throw new NotFoundException('Payment gateway not found');
+    if (!this.httpService) return {status:'UNAVAILABLE'};
+    const reference = gateway.type === 'PLATEGA' ? await this.prismaService.transaction.findFirst({
+      where: { gatewayType: gateway.type, gatewayId: {not:null}, status:'COMPLETED' },
+      orderBy: [{createdAt:'desc'}, {id:'desc'}],
+      select: {gatewayId:true},
+    }) : null;
+    return probeGateway(this.httpService, gateway, reference?.gatewayId ?? null);
+  }
 
   /**
    * `revealSecrets` is the caller's `payment_gateways:view_secrets` verdict,
@@ -159,6 +177,12 @@ export class PaymentGatewayRegistryService {
       currentGatewayType: currentGateway.type,
       normalizedSettings,
     });
+    const policySettings = applyGatewayPolicy(
+      currentGateway.settings, updateData.settings,
+      typeof updateData.currency === 'string' ? updateData.currency : currentGateway.currency,
+      input, this.resolveWebhookUrl(effectiveType), effectiveType !== currentGateway.type,
+    );
+    if (policySettings !== undefined) updateData.settings = policySettings;
     if (Object.keys(updateData).length === 0) {
       return this.getGateway(gatewayId, revealSecrets);
     }
@@ -365,6 +389,8 @@ export class PaymentGatewayRegistryService {
   ): AdminPaymentGatewayInterface {
     const pricingUsage = pricingUsageByCurrency.get(gateway.currency);
     const activePlanDurationCount = pricingUsage?.size ?? 0;
+    const policy = gatewayPolicy(gateway.settings);
+    const webhookUrl = this.resolveWebhookUrl(gateway.type);
     const plainSettings = readGatewaySettings(gateway.settings);
     const masked = maskGatewaySettings(gateway.type, plainSettings);
     return {
@@ -387,7 +413,11 @@ export class PaymentGatewayRegistryService {
       // masked view, so readiness is unaffected by who is asking — an operator
       // without `view_secrets` still sees the same green badge as a superadmin.
       isConfigured: isGatewayConfigured(gateway.type, gateway.settings),
-      webhookUrl: this.resolveWebhookUrl(gateway.type),
+      webhookUrl,
+      ...(policy.limits ? { amountLimits: policy.limits } : {}),
+      webhookReview: !webhookUrl.startsWith('https://') ? 'NO_HTTPS' :
+        !policy.confirmedWebhookUrl ? 'UNCONFIRMED' :
+          policy.confirmedWebhookUrl === webhookUrl ? 'CONFIRMED' : 'CHANGED',
       isUsedInPricing: activePlanDurationCount > 0,
       activePlanDurationCount,
       updatedAt: gateway.updatedAt.toISOString(),

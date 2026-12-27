@@ -1,3 +1,4 @@
+import { gatewayPolicy } from '../utils/gateway-checkout-policy.util';
 import {
   BadRequestException,
   ConflictException,
@@ -200,6 +201,7 @@ export class PaymentsCheckoutService {
         shown: shownDelay,
       });
     }
+    const { limits } = gatewayPolicy(gateway.settings);
     const createdDraft = await this.paymentsTransactionsService.createCheckoutDraft(
       {
         userId,
@@ -211,7 +213,12 @@ export class PaymentsCheckoutService {
         channel,
         deviceType: input.deviceType,
       },
-      { providerSubscription, autopayMethod: input.autopayMethod, ...(delay === null ? {} : { delay }) },
+      {
+        ...(limits ? { amountLimits: limits } : {}),
+        providerSubscription,
+        autopayMethod: input.autopayMethod,
+        ...(delay === null ? {} : { delay }),
+      },
     );
     const transaction = await this.prismaService.transaction.findUnique({
       where: { paymentId: createdDraft.paymentId },

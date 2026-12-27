@@ -35,6 +35,8 @@ import {
   type MotionKind,
   type MotionRule,
   type MotionStudio,
+  defaultInterfaceMotion,
+  type InterfaceMotion,
 } from '@/lib/motion-studio';
 import { MotionLayer } from '@/lib/motion/motion-layer';
 import { accentColor, motionSelection, palette, type Selection } from '@/lib/motion/selection';
@@ -449,9 +451,11 @@ const favoritesKey = 'rezeis.motionStudio.favorites.v1';
 export default function Studio({
   values,
   update,
+  updateInterface,
 }: {
   values: BrandingFormDraft;
   update: (v: MotionStudio) => void;
+  updateInterface?: (value: InterfaceMotion) => void;
 }) {
   const { t, i18n } = useTranslation();
   const ru = i18n.language.startsWith('ru');
@@ -473,6 +477,12 @@ export default function Studio({
   const [compare, versus] = useState<EffectId | null>(null);
   const [sample, chooseSample] = useState(0);
   const studio = values.motionStudio ?? defaultStudio();
+  const ui = values.interfaceMotion ?? defaultInterfaceMotion();
+  const parts = [
+    ['buttons', 'Кнопки', 'Buttons'], ['routes', 'Переходы между разделами', 'Page transitions'],
+    ['dialogs', 'Окна и панели', 'Dialogs and sheets'], ['navigation', 'Навигация', 'Navigation'],
+    ['numbers', 'Баланс и статистика', 'Balance and statistics'], ['confirmation', 'Подтверждение оплаты', 'Payment confirmation'],
+  ] as const;
   const rule = studio.rules[editIndex];
   const tab = rule?.kind ?? kind;
   const track = rule?.track ?? studio[kind];
@@ -1064,6 +1074,24 @@ export default function Studio({
               )}
             </p>
           </section>
+          {updateInterface && (
+            <section className="space-y-3 rounded-xl border bg-card p-4 text-card-foreground">
+              <h3 className="text-sm font-semibold">{words('interface','Интерфейс кабинета','Cabinet interface')}</h3>
+              <p className="text-xs leading-relaxed text-muted-foreground">{words('uiHint','Эти настройки действуют независимо от анимации карточек. Системное уменьшение движения имеет приоритет.', 'These settings are separate from card effects. Device motion preferences take priority.')}</p>
+              {parts.map(([key,ruLabel,enLabel]) => (
+                <label key={key} className="grid gap-1.5 text-sm">
+                  {words('ui.'+key, ruLabel, enLabel)}
+                  <StudioSelect value={ui[key]} onChange={event => updateInterface({...ui,[key]:event.target.value})}>
+                    <option value="theme">{words('uiDefault','Как в теме','Theme default')}</option>
+                    <option value="soft">{words('soft','Плавно','Gentle')}</option>
+                    <option value="expressive">{words('expressive','Выразительно','Expressive')}</option>
+                    <option value="off">{words('disable','Без анимации','No animation')}</option>
+                  </StudioSelect>
+                </label>
+              ))}
+              <Button type="button" size="sm" variant="outline" onClick={()=>updateInterface(defaultInterfaceMotion())}><RotateCcw />{words('uiReset','Вернуть настройки темы','Restore theme defaults')}</Button>
+            </section>
+          )}
         </div>
       </div>
     </div>

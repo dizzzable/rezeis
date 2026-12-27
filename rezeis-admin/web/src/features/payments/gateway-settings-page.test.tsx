@@ -19,6 +19,31 @@ describe('GatewaySettingsPage RBAC gating', () => {
     vi.restoreAllMocks()
   })
 
+  it('saves explicit limits and an operator-checked URL while keeping webhook data gated', async () => {
+    const gateway = { ...createGateway({ settings: { shopId: 'shop-1', apiKey: 'mock' }, isConfigured: true }), webhookReview: 'CHANGED' }
+    mockGatewayList([gateway])
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: gateway })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { status: 'AUTHORIZED' } })
+    grantPermissions([{ resource: 'payment_gateways', action: 'view' }, { resource: 'payment_gateways', action: 'edit' }])
+    const user = userEvent.setup()
+    renderWithProviders(<GatewaySettingsPage />)
+    expect(await screen.findByText(/The callback URL changed/)).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Open settings' }))
+    expect(screen.queryByText('Payment callbacks')).not.toBeInTheDocument()
+    expect(post).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Check connection' }))
+    expect(post).toHaveBeenCalledWith('/admin/payments/gateways/gateway-1/probe')
+    expect(await screen.findByText('The provider confirmed API access.')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Minimum'), '100,05')
+    await user.type(screen.getByLabelText('Maximum'), '19000')
+    await user.click(screen.getByLabelText('I checked this URL against the provider settings'))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/admin/payments/gateways/gateway-1', expect.objectContaining({
+      amountLimits: { currency: 'RUB', min: '100.05', max: '19000' },
+      confirmWebhookUrl: gateway.webhookUrl,
+    })))
+  })
+
   it('does not fetch gateway settings without payment_gateways:view', async () => {
     const getSpy = vi.spyOn(api, 'get').mockResolvedValue({ data: [] })
     grantPermissions([])

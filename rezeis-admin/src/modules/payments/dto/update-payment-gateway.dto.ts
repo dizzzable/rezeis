@@ -31,6 +31,13 @@ export class UpdatePaymentGatewayDto {
   @IsOptional()
   public settings?: unknown;
 
+  @IsOptional()
+  public amountLimits?: unknown;
+
+  @IsOptional()
+  @IsString()
+  public confirmWebhookUrl?: string | null;
+
   /**
    * How the cabinet shows this gateway to the customer: the name, the line under
    * it and the SVG icon. Absent — unchanged; `null` or empty — back to the

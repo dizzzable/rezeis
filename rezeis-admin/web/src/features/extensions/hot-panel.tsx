@@ -1,3 +1,5 @@
+import type { Archive, Preflight } from './operations-data'
+import { PackagePreview, PreflightNotes, VersionHistory } from './operations-view'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -17,13 +19,15 @@ type Operation = 'premium.status' | 'native.summary'
 type Entry = {
   extensionId: string; generation: number; version: string; sha256: string; publisher: string
   title: Text; message: Text; operations: Operation[]; permissions: string[]
+  preview?: {action:Text; inputs:{ label:Text; initial:number }[]; outputs:{label:Text}[]}
+  preflight?: Preflight; currentVersion?: string
 }
 type Row = Entry & {
   installationId: string; enabled: boolean; removed: boolean; previousVersion?: string
   unavailable?: boolean; profile?: { ownerId: string }
 }
 type Intent = { action:'install'; item:Entry; file:string } |
-  { action:'activate'|'disable'|'rollback'|'remove'|'purge'; item:Row }
+  { action:'activate'|'disable'|'rollback'|'remove'|'purge'; item:Row; target?:Archive }
 
 function useWords() {
   const { t,i18n } = useTranslation()
@@ -74,6 +78,7 @@ function Confirm({ intent, close }: { intent: Intent; close: () => void }) {
         await api.post(url + '/install', { file:intent.file, approval:{generation,sha256}, ...credential },{ submitsCredential:true })
       } else {
         const command = { action, generation, ...(action === 'activate' && { grants:item.permissions, sha256 }),
+          ...(action === 'rollback' && intent.target && { target:intent.target }),
           ...(action === 'purge' && { confirm:'erase-local-data' }) }
         await api.post(url + '/' + intent.item.installationId + '/command', {command,...credential},{ submitsCredential:true })
       }
@@ -92,7 +97,20 @@ function Confirm({ intent, close }: { intent: Intent; close: () => void }) {
         <DialogDescription>{consequence}</DialogDescription>
       </DialogHeader>
       <p className="break-all text-sm">{item.extensionId} · {item.version}
-        {intent.action === 'rollback' && ' → ' + intent.item.previousVersion}</p>
+        {intent.action === 'rollback' && ' → ' + (intent.target?.version ?? intent.item.previousVersion)}</p>
+      {intent.action === 'rollback' && intent.target &&
+        <code className="break-all text-xs">SHA-256 · {intent.target.sha256}</code>}
+      {action === 'install' && <>
+        <PreflightNotes data={item.preflight}/>
+        {item.currentVersion && <p>{item.currentVersion} → {item.version}</p>}
+        {item.preview && <PackagePreview>
+          <strong>{item.title[locale]}</strong>
+          <p>{item.message[locale]}</p>
+          {item.preview.inputs.map((field,i)=><div key={i}>{field.label[locale]} · {field.initial}</div>)}
+          <Button type="button" disabled>{item.preview.action[locale]}</Button>
+          {item.preview.outputs.map((field,i)=><div key={i}>{field.label[locale]} · —</div>)}
+        </PackagePreview>}
+      </>}
       {(action === 'install' || action === 'activate') && <>
         <p className="text-sm">{item.message[locale]}</p>
         <ul className="space-y-1 text-sm">{item.permissions.map(p =>
@@ -103,7 +121,7 @@ function Confirm({ intent, close }: { intent: Intent; close: () => void }) {
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <DialogFooter>
         <Button variant="outline" disabled={busy} onClick={close}>{w('cancel','Отмена','Cancel')}</Button>
-        <Button disabled={busy || !secret} variant={action === 'purge' ? 'destructive':'default'} onClick={submit}>{names[action]}</Button>
+        <Button disabled={busy || !secret || !!item.preflight?.invalidUpdate} variant={action === 'purge' ? 'destructive':'default'} onClick={submit}>{names[action]}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>
@@ -152,9 +170,10 @@ export default function HotPanel() {
   const names = useNames()
   const [intent,setIntent] = useState<Intent>()
   const [checking,setChecking] = useState(false)
-  const list = useQuery({ queryKey:key, queryFn:async () => (await api.get<{ items:Row[] } | null>(url)).data,
+  const list = useQuery({ queryKey:key, queryFn:async () => (await api.get<{ items:Row[]; recovery?:boolean } | null>(url)).data,
     retry:false, refetchInterval:10000, gcTime:0, refetchOnWindowFocus:true })
   const rows = !list.isPaused && !list.isError && list.isFetchedAfterMount ? list.data?.items : undefined
+  const paused = list.data?.recovery === true
   async function inspect(file: File) {
     setChecking(true)
     try {
@@ -170,11 +189,13 @@ export default function HotPanel() {
   return <section className="space-y-3 rounded-xl border bg-card p-4 text-sm">
     <p>{w('intro','Установка и обновление без перезапуска. В изолированный процесс передаются только числа.',
       'Install and update without restarting. The sandbox receives numbers only.')}</p>
+    {paused && <p role="status">{w('recovery','В безопасном режиме расчёты и запросы приостановлены.',
+      'Safe mode pauses calculations and requests.')}</p>}
     {!rows ? <p role="status">{list.isFetching ? '…' : w('off','Нет доступа. Проверьте доверенных издателей на сервере.',
       'Unavailable. Check trusted publishers on the server.')}</p> : <>
       <label className="flex min-h-11 w-fit cursor-pointer items-center gap-2 rounded-lg border px-3 focus-within:ring-2">
         <FileUp className="size-4" />{checking ? '…' : w('open','Проверить .rzx','Review .rzx')}
-        <input className="sr-only" type="file" accept=".rzx" disabled={checking || !!intent} onChange={event => {
+        <input className="sr-only" type="file" accept=".rzx" disabled={paused || checking || !!intent} onChange={event => {
           const file = event.target.files?.[0]
           event.target.value = ''
           if (file) void inspect(file)
@@ -192,12 +213,15 @@ export default function HotPanel() {
           </div>
           <div className="flex flex-wrap gap-2">
             {row.enabled && act('disable')}
-            {!row.enabled && !row.removed && !row.unavailable && act('activate')}
+            {!row.enabled && !row.removed && !row.unavailable && !paused && act('activate')}
             {!row.removed && !row.unavailable && row.previousVersion && act('rollback')}
             {!row.removed && act('remove')}
             {!row.enabled && act('purge')}
           </div>
-          {row.enabled && !row.unavailable && <HostFacts row={row} />}
+          {!row.unavailable && <VersionHistory id={row.installationId} current={row.version}
+            generation={row.generation} hot locked={row.removed || !!intent}
+            onPick={target=>setIntent({ action:'rollback',item:row,target })}/>}
+          {!paused && row.enabled && !row.unavailable && <HostFacts row={row} />}
         </article>
       })}
     </>}

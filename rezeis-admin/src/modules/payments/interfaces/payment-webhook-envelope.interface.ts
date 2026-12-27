@@ -31,6 +31,8 @@ export interface PaymentWebhookNotifiedValueInterface<TValue> {
 }
 
 export interface PaymentWebhookEnvelopeInterface {
+  /** Set only after public ingress verification, never by a synthetic status read. */
+  readonly publicCallback?: true;
   readonly gatewayType: PaymentGatewayType;
   readonly paymentId: string;
   readonly providerEventId: string;

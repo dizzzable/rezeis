@@ -51,10 +51,13 @@ describe('PaymentWebhookIngressService', () => {
         }),
       } as never,
       {
-        recordReceived: async () => ({
-          duplicate: false,
-          event: { id: 'event-row-1', paymentId: 'payment-1', gatewayType: PaymentGatewayType.YOOKASSA },
-        }),
+        recordReceived: async ({ envelope }: { envelope: { publicCallback?: true } }) => {
+          assert.equal(envelope.publicCallback, true);
+          return {
+            duplicate: false,
+            event: { id: 'event-row-1', paymentId: 'payment-1', gatewayType: PaymentGatewayType.YOOKASSA },
+          };
+        },
         markEnqueued: async (eventId: string) => {
           calls.push(['markEnqueued', eventId]);
           return { id: eventId, status: 'ENQUEUED' };

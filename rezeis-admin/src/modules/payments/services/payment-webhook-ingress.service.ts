@@ -376,7 +376,9 @@ export class PaymentWebhookIngressService {
       verifySignature: input.verifySignature,
     });
 
-    const receivedEvent = await this.paymentWebhookInboxService.recordReceived({ envelope });
+    const receivedEvent = await this.paymentWebhookInboxService.recordReceived({
+      envelope: input.verifySignature ? {...envelope, publicCallback: true} : envelope,
+    });
     if (!receivedEvent.duplicate) {
       // Inside the not-a-duplicate branch on purpose: see `announceWebhook`.
       this.announceWebhook(input.gatewayType, 'payment', {

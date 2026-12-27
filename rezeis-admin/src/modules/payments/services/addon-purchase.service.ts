@@ -1,3 +1,4 @@
+import { assertGatewayAmount, gatewayPolicy } from '../utils/gateway-checkout-policy.util';
 import {
   BadRequestException,
   ConflictException,
@@ -272,6 +273,7 @@ export class AddOnPurchaseService {
       }
     }
 
+    assertGatewayAmount(gatewayPolicy(gateway.settings).limits, snapshot.price, currency);
     const transaction = await this.createDraftTransaction(
       {
         userId,

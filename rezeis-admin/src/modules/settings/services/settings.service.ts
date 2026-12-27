@@ -1,3 +1,4 @@
+import { archiveBranding, listBrandingRevisions, loadBrandingRevision } from '../utils/branding-revisions';
 import { firstValueFrom } from 'rxjs';
 import { HttpService } from '@nestjs/axios';
 import {
@@ -191,6 +192,7 @@ interface SendPaymentOpsAlertTestInput {
 }
 
 interface UpdateBrandingSettingsInput {
+  readonly expectedRevision?: string;
   readonly currentAdmin: CurrentAdminInterface;
   readonly requestMetadata: RequestMetadataInterface;
   readonly updateBrandingSettingsDto: UpdateBrandingSettingsDto;
@@ -501,6 +503,14 @@ export class SettingsService {
     return readStoredBranding(settings?.brandingSettings);
   }
 
+  public getBrandingRevisions(): ReturnType<typeof listBrandingRevisions> {
+    return listBrandingRevisions(this.prismaService);
+  }
+
+  public getBrandingRevision(id: number): ReturnType<typeof loadBrandingRevision> {
+    return loadBrandingRevision(this.prismaService, id);
+  }
+
   /**
    * Returns the typed platform-branding texts (project name, web title,
    * channel username/re-check, verification templates) stored in the
@@ -526,6 +536,7 @@ export class SettingsService {
     const settings = await mutateSettingsRow(
       this.prismaService,
       async ({ tx: transactionClient, row: existing, write }): Promise<Settings> => {
+        await archiveBranding(transactionClient, existing.brandingSettings, updatedFields, input.expectedRevision);
         const merged = mergeBrandingSettings({
           existing: existing.brandingSettings,
           patch: input.updateBrandingSettingsDto,
@@ -1979,6 +1990,7 @@ export function extractUpdatedBrandingFields(dto: UpdateBrandingSettingsDto): re
     'subscriptionCardText',
     'subscriptionCardGlass',
     'motionStudio',
+    'interfaceMotion',
     'cardLogo',
     'cardLogoUrl',
     'cardLogoStyle',

@@ -30,6 +30,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('./card-effect-registry', () => ({
   CARD_EFFECT_COMPONENTS: {
+    asciiFlame: () => <pre>fire</pre>,
+    lineRipple: () => <svg />,
+    pulseLines: () => <svg />,
+    textWave: () => <div><div><div>text</div></div></div>,
+    prismGrid: () => <div><div><div /></div></div>,
+    floatingIcons: () => <span>icon</span>,
     plasma: () => <canvas data-testid="preview-effect-canvas" />,
   },
 }))
@@ -228,4 +234,11 @@ describe("the panel's own context teardown", () => {
 
     root.remove()
   })
+})
+
+it.each(["asciiFlame","lineRipple","pulseLines","textWave","prismGrid","floatingIcons"])('keeps %s after the canvas watchdog', effect => {
+  const {container} = render(<CardEffectPreviewLayer effect={effect} props={{}} opacity={1} />)
+  act(() => vi.advanceTimersByTime(1800))
+  expect(runtimeMode(container)).toBe('native')
+  expect(container.querySelector('[data-preview-card-effect-renderer]')?.firstElementChild).toBeTruthy()
 })

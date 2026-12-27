@@ -10,7 +10,22 @@ import { adminPrecache } from './scripts/admin-precache'
 const precache = adminPrecache()
 
 export default defineConfig({
+  optimizeDeps: { exclude: ['@paper-design/shaders-react'] },
   plugins: [
+    {
+      // Paper 0.0.77 passes a freshly created Image directly to WebGL.
+      // WebKit can still be decoding it. Pass the same embedded data URL
+      // through Paper's own async image loader, without any remote fetch.
+      name: 'paper-wait-for-noise-texture',
+      enforce: 'pre',
+      transform(code, id) {
+        const file = id.replaceAll('\\', '/').split('?')[0]
+        if (!/\/@paper-design\/shaders-react\/dist\/shaders\/(warp|grain-gradient|metaballs)\.js$/.test(file)) return
+        const direct = 'u_noiseTexture: getShaderNoiseTexture()'
+        if (!code.includes(direct)) return
+        return { code: code.replace(direct, direct + '?.src'), map: null }
+      },
+    },
     tailwindcss(),
     react(),
     precache.plugin,

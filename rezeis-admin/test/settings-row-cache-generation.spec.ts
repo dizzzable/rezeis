@@ -109,6 +109,7 @@ interface FakeTransaction {
     findFirst(args?: Prisma.SettingsFindFirstArgs): Promise<Settings | null>;
     update(args: Prisma.SettingsUpdateArgs): Promise<Settings>;
   };
+  readonly brandingRevision: { create(): Promise<{ id: number }>; findMany(): Promise<[]> };
   readonly adminAuditLog: {
     create(args: Prisma.AdminAuditLogCreateArgs): Promise<unknown>;
   };
@@ -156,6 +157,7 @@ function harness(options: { readonly relay: boolean }): Harness {
         return staged;
       },
     },
+    brandingRevision: { create: async () => ({ id: 1 }), findMany: async () => [] },
     adminAuditLog: { create: async () => ({}) },
     $queryRaw: async () => [{ id: committed.id }],
   };

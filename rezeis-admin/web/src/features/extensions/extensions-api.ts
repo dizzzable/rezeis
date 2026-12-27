@@ -1,6 +1,7 @@
 import { studio, entrySkin, studioApp, studioState, studioPermissions, type StudioEvent } from './studio'
 import { z } from 'zod'
 import { placementSlots } from './extension-slots'
+import { preflight, type Archive } from './operations-data'
 import { api } from '@/lib/api'
 
 const base = '/admin/extensions'
@@ -117,6 +118,7 @@ const artifact = z.object({
   unsupported: slots,
 })
 const review = artifact.extend({
+  preflight: preflight.optional(),
   grants: grants.optional(), beforePermissions: grants.optional(),
   review: z.string(),
   installationId: z.uuid().nullable(),
@@ -150,6 +152,7 @@ export type Action = 'disable' | 'uninstall' | 'rollback' | 'activate'
 type Command =
   | { action: 'configure'; settings: Settings }
   | { action: 'activate'; grants: Detail['grants']; sha256: string }
+  | { action: 'rollback'; target: Archive }
   | { action: Exclude<Action, 'activate'> }
 
 // randomUUID requires a secure context; isolated HTTP panel installs still have getRandomValues.
@@ -198,7 +201,7 @@ export const extensionsApi = {
     form.set('requestId', requestId())
     return async () => receipt.parse((await api.post(`${base}/installations`, form)).data)
   },
-  command(row: Detail, command: Command) {
+  command(row: Pick<Detail, 'id' | 'generation'>, command: Command) {
     const body = { ...command, generation: row.generation, requestId: requestId() }
     return async () => receipt.parse((await api.post(`${base}/installations/${row.id}/commands`, body)).data)
   },

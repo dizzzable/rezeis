@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { UserRealtimeService } from '../../realtime/services/user-realtime.service';
 import { Prisma, SupportTicketStatus } from '@prisma/client';
 
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -94,7 +95,10 @@ interface CloseTicketInput {
  */
 @Injectable()
 export class SupportTicketsService {
-  public constructor(private readonly prismaService: PrismaService) {}
+  public constructor(
+    private readonly prismaService: PrismaService,
+    @Optional() private readonly realtime?: UserRealtimeService,
+  ) {}
 
   public async list(query: ListTicketsQuery) {
     const where: Prisma.SupportTicketWhereInput = {
@@ -265,7 +269,7 @@ export class SupportTicketsService {
     if (ticket === null) {
       throw new NotFoundException('Support ticket not found');
     }
-    return this.prismaService.supportTicket.update({
+    const saved = await this.prismaService.supportTicket.update({
       where: { id: ticketId },
       data: {
         status: SupportTicketStatus.OPEN,
@@ -274,16 +278,20 @@ export class SupportTicketsService {
         archivedAt: null,
       },
     });
+    this.realtime?.supportChanged(saved.userId);
+    return saved;
   }
 
   public async create(input: CreateTicketInput) {
-    return this.prismaService.supportTicket.create({
+    const saved = await this.prismaService.supportTicket.create({
       data: {
         userId: input.userId,
         subject: input.subject,
         status: SupportTicketStatus.OPEN,
       },
     });
+    this.realtime?.supportChanged(saved.userId);
+    return saved;
   }
 
   /**
@@ -303,7 +311,7 @@ export class SupportTicketsService {
    * resumes from the operator's SECOND message.
    */
   public async createByAdmin(input: CreateByAdminInput) {
-    return this.prismaService.$transaction(async (tx) => {
+    const saved = await this.prismaService.$transaction(async (tx) => {
       const ticket = await tx.supportTicket.create({
         data: {
           userId: input.userId,
@@ -321,6 +329,8 @@ export class SupportTicketsService {
       });
       return ticket;
     });
+    this.realtime?.supportChanged(saved.userId);
+    return saved;
   }
 
   /**
@@ -342,7 +352,7 @@ export class SupportTicketsService {
   public async addMessage(input: AddMessageInput) {
     const ticket = await this.prismaService.supportTicket.findUnique({
       where: { id: input.ticketId },
-      select: { id: true, status: true },
+      select: { id: true, status: true, userId: true },
     });
     if (ticket === null) {
       throw new NotFoundException('Support ticket not found');
@@ -404,6 +414,7 @@ export class SupportTicketsService {
     if (input.authorType === 'USER') {
       await this.fulfillOldestPendingRequest(input.ticketId, message.id);
     }
+    this.realtime?.supportChanged(ticket.userId);
     return message;
   }
 
@@ -459,7 +470,7 @@ export class SupportTicketsService {
     if (ticket === null) {
       throw new NotFoundException('Support ticket not found');
     }
-    return this.prismaService.supportTicket.update({
+    const saved = await this.prismaService.supportTicket.update({
       where: { id: input.ticketId },
       data: {
         status: SupportTicketStatus.CLOSED,
@@ -468,6 +479,8 @@ export class SupportTicketsService {
         closedBy: input.closedBy,
       },
     });
+    this.realtime?.supportChanged(saved.userId);
+    return saved;
   }
 
   public async getStats() {

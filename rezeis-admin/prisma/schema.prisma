@@ -6169,3 +6169,15 @@ model PlanMigrationItem {
   @@index([runId, status])
   @@map("plan_migration_items")
 }
+
+/// Prior editable cabinet appearance only. Bounded by count and byte budget,
+/// never joined to public settings or exposed by the internal branding API.
+model BrandingRevision {
+  id        Int      @id @default(autoincrement())
+  snapshot  Json
+  fields    String[]
+  byteSize  Int      @map("byte_size")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("branding_revisions")
+}

@@ -98,6 +98,22 @@ export class UserRealtimeService {
 
   // ── Internals ──────────────────────────────────────────────────────────
 
+  /** Invalidation only. No subject, ticket id, admin event or message body leaves the host. */
+  public supportChanged(ownerId: string | null | undefined): void {
+    if (!ownerId) return;
+    for (const stream of this.subscribersById.values()) {
+      if (stream.userId !== ownerId) continue;
+      try {
+        stream.handler({
+          type: 'support.changed', category: 'NOTIFICATION', severity: 'INFO',
+          message: '', metadata: {}, timestamp: new Date().toISOString(),
+        });
+      } catch {
+        // A disconnected tab cannot turn a committed reply into a failed write.
+      }
+    }
+  }
+
   private installHookOnce(): void {
     if (this.installedHook) return;
     let gateway: RealtimeGateway | null = null;

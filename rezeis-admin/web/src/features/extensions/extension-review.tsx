@@ -1,3 +1,4 @@
+import { PackagePreview, PreflightNotes } from './operations-view'
 import { useMutation } from '@tanstack/react-query'
 import { ArrowRight, Calculator, CircleCheck, Coins, FileSpreadsheet, Gamepad2, LayoutDashboard, Search, Smartphone, TriangleAlert, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -226,9 +227,10 @@ function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
         {!!added.length && <p>{text('moreGrants')} · <code>{added.join(', ')}</code></p>}
         {!!removed.length && <p>{text('lessGrants')} · <code>{removed.join(', ')}</code></p>}
       </div>}
+      <PreflightNotes data={pkg.preflight} />
       <Permissions pkg={pkg} />
       <div className="space-y-2 border-t pt-3 text-sm">
-        {pkg.ui.hotfix ? null : pkg.unsupported.length ? <p className="font-semibold">{text('unsupported')}</p>
+        {pkg.ui.hotfix || pkg.preflight?.invalidUpdate || pkg.preflight?.disableFirst || pkg.preflight?.conflicts.length ? null : pkg.unsupported.length ? <p className="font-semibold">{text('unsupported')}</p>
           : <p className="flex items-center gap-2"><CircleCheck className="size-4" />{text('ready')}</p>}
         <p className="break-all font-mono text-xs text-muted-foreground">SHA-256 <span className="block">{pkg.sha256}</span></p>
       </div>
@@ -237,7 +239,7 @@ function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
         <Messages pkg={pkg} previous={pkg.previousAudience} settings={pkg.previousAudience.settings} />
       </>}
       {pkg.ui.slots.some(place => place.startsWith('cabinet.')) && <p className="text-sm font-semibold">{text(pkg.ui.auth ? 'entryHint' : 'sectionPublish')}</p>}
-      <Messages pkg={pkg} settings={pkg.effectiveSettings} />
+      <PackagePreview><Messages pkg={pkg} settings={pkg.effectiveSettings} /></PackagePreview>
       {pkg.operation === 'update' && <p className="text-sm">{text(pkg.ui.hotfix || pkg.ui.skin || pkg.ui.studio || pkg.ui.tab || pkg.ui.home || pkg.ui.compute ? 'fixUpdate' : pkg.previousAudience?.enabled ? 'disableFirst' : 'updating')}</p>}
     </>
   )
@@ -267,7 +269,7 @@ export function PackageDialog({ file, expectedId, onCancel, onSaved, onError }: 
         <DialogFooter className="gap-2">
           <Button variant="outline" disabled={save.isPending} onClick={onCancel}>{text('cancel')}</Button>
           {!invalidFile && !mismatch && (pkg && !save.isError
-            ? <Button disabled={save.isPending || pkg.previousAudience?.enabled} onClick={() => save.mutate(extensionsApi.confirm(file, pkg.review))}>{text(pkg.operation)}</Button>
+            ? <Button disabled={save.isPending || pkg.previousAudience?.enabled || pkg.preflight?.invalidUpdate || pkg.preflight?.disableFirst} onClick={() => save.mutate(extensionsApi.confirm(file, pkg.review))}>{text(pkg.operation)}</Button>
             : <Button disabled={inspect.isPending} onClick={() => { save.reset(); inspect.mutate(file) }}>
               <Upload />{text(inspect.isPending ? 'checking' : error ? 'retry' : 'review')}
             </Button>)}

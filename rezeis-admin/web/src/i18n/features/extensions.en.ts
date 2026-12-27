@@ -1,5 +1,6 @@
 export const en = {
   extensions: {
+    recoveryActive: 'Safe mode is on. Open Diagnostics.',
     title: 'Extensions',
     subtitle: 'Manage notices, modules and temporary fixes.',
     upload: 'Install from file',

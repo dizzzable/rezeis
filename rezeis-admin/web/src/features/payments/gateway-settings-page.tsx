@@ -58,6 +58,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { GatewayDiagnostics, GatewayLimits } from './gateway-diagnostics'
+import { initialPolicy, limitPatch, type GatewayPolicy } from './gateway-policy'
 import { api } from '@/lib/api'
 import { expectArray } from '@/lib/api-utils'
 import { adminQueryKeys } from '@/lib/admin-query-keys'
@@ -813,7 +815,7 @@ const META_BY_TYPE: Record<string, GatewayMeta> = Object.fromEntries(
 )
 
 // ── Wire types ──────────────────────────────────────────────────────────────
-interface AdminGateway {
+interface AdminGateway extends GatewayPolicy {
   id: string
   type: string
   currency: string
@@ -1186,6 +1188,9 @@ function GatewayRow({
           </span>
           <span className="truncate">· {gateway.webhookUrl}</span>
         </div>
+        {gateway.webhookReview === 'CHANGED' && (
+          <p className="mt-1 text-xs font-medium text-destructive">{t('paymentGateways.diagnostics.changed', { defaultValue: 'Изменился адрес уведомлений. Обновите его у провайдера.' })}</p>
+        )}
         {isFaulted && (
           // Says what is happening and what to do, in the operator's terms.
           // A colour and a badge say "something is off"; only a sentence says
@@ -1408,6 +1413,7 @@ function GatewaySettingsForm({ gateway, onClose }: GatewaySettingsFormProps) {
   const [values, setValues] = useState<Record<string, string>>(initialValues)
   const [showSecrets, setShowSecrets] = useState<Record<string, boolean>>({})
   const [currency, setCurrency] = useState<string>(gateway.currency)
+  const [policy,setPolicy]=useState(()=>initialPolicy(gateway))
   const initialPresentation = presentationOf(gateway)
   const [presentation, setPresentation] = useState(initialPresentation)
 
@@ -1431,6 +1437,7 @@ function GatewaySettingsForm({ gateway, onClose }: GatewaySettingsFormProps) {
     setValues(initialValues)
     setShowSecrets({})
     setCurrency(gateway.currency)
+    setPolicy(initialPolicy(gateway))
     setPresentation(initialPresentation)
   }
 
@@ -1459,6 +1466,8 @@ function GatewaySettingsForm({ gateway, onClose }: GatewaySettingsFormProps) {
     mutationFn: () =>
       api.patch(`/admin/payments/gateways/${gateway.id}`, {
         settings: withoutBlankEntries(values),
+        ...limitPatch(gateway, policy, currency),
+        ...(policy.confirm ? {confirmWebhookUrl:gateway.webhookUrl} : {}),
         ...(currencyChanged ? { currency } : {}),
         // Only when changed: an operator saving new keys must not be refused
         // over an icon stored before a later, stricter check.
@@ -1474,6 +1483,11 @@ function GatewaySettingsForm({ gateway, onClose }: GatewaySettingsFormProps) {
     onError: (err: unknown) => {
       const data = (err as { response?: { data?: { message?: string; code?: string } } })
         ?.response?.data
+      const code = data?.code ?? data?.message
+      if (code === 'GATEWAY_LIMITS_INVALID' || code === 'GATEWAY_LIMITS_CURRENCY_CHANGED' || code === 'GATEWAY_CALLBACK_CHANGED') {
+        toast.error(code === 'GATEWAY_CALLBACK_CHANGED' ? t('paymentGateways.diagnostics.changed', { defaultValue: 'Изменился адрес уведомлений. Обновите его у провайдера.' }) : t('paymentGateways.diagnostics.invalid', { defaultValue: 'Проверьте границы суммы и точность валюты. Минимум не может превышать максимум.' }))
+        return
+      }
       // A key refused for what is wrong with it has a sentence of its own, and
       // so does a name, a line or an icon for customers; any other refusal is
       // shown as the panel worded it.
@@ -1552,6 +1566,7 @@ function GatewaySettingsForm({ gateway, onClose }: GatewaySettingsFormProps) {
       </div>
 
       <div className="space-y-4">
+        {gateway.webhookReview && <GatewayDiagnostics key={gateway.id + gateway.updatedAt} gateway={gateway} dirty={hasUnsavedChanges} policy={policy} update={setPolicy} />}
         {/* Default currency selector — drives both the catalog row's display
             currency and the currency the user is charged in when initiating
             a checkout from the reiwa client. The list is intersected with
@@ -1561,7 +1576,10 @@ function GatewaySettingsForm({ gateway, onClose }: GatewaySettingsFormProps) {
             <Coins className="h-3.5 w-3.5 text-muted-foreground" />
             {t('paymentGateways.fields.defaultCurrency')}
           </Label>
-          <Select value={currency} onValueChange={setCurrency}>
+          <Select value={currency} onValueChange={value=>{
+            if (value !== currency) setPolicy({...policy, min:'', max:''})
+            setCurrency(value)
+          }}>
             <SelectTrigger className="h-10">
               <SelectValue>
                 <CurrencyOption code={currency} />
@@ -1580,6 +1598,7 @@ function GatewaySettingsForm({ gateway, onClose }: GatewaySettingsFormProps) {
           </p>
         </div>
 
+        {gateway.webhookReview && <GatewayLimits currency={currency} policy={policy} update={setPolicy} changed={currencyChanged} />}
         {meta.fields.map((field) => {
           const value = values[field.key] ?? ''
           const isSecret = field.secret === true
@@ -1757,6 +1776,7 @@ function GatewaySettingsForm({ gateway, onClose }: GatewaySettingsFormProps) {
           onClick={(): void => {
             setValues(initialValues)
             setCurrency(gateway.currency)
+            setPolicy(initialPolicy(gateway))
             setPresentation(initialPresentation)
           }}
         >

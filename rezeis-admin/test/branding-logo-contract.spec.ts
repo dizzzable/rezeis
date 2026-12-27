@@ -222,6 +222,7 @@ describe('a logo-only save reaches the database', () => {
       updatedAt: new Date('2026-08-19T12:00:00.000Z'),
     };
     const transactionClient = {
+      brandingRevision: { create: async () => ({ id: 1 }), findMany: async () => [] },
       // The settings row lock (`SELECT "id" FROM "settings" FOR UPDATE`) finding the row.
       $queryRaw: async () => [{ id: existing.id }],
       settings: {

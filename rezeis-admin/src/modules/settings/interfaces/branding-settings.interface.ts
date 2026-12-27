@@ -1,4 +1,4 @@
-import { defaultStudio } from '../utils/motion-studio';
+import { defaultInterfaceMotion, defaultStudio } from '../utils/motion-studio';
 /**
  * Branding settings shape — strongly-typed view over the
  * `Settings.brandingSettings` JSON column.
@@ -968,6 +968,7 @@ export interface BrandingSettingsInterface {
   /** Optional operator-controlled glass composition above every subscription card. */
   readonly subscriptionCardGlass: SubscriptionCardGlassSettings;
   readonly motionStudio?: import('../utils/motion-studio').MotionStudio;
+  readonly interfaceMotion?: import('../utils/motion-studio').InterfaceMotion;
 
   /**
    * Watermark glyph shown on the subscription card. One of the built-in
@@ -1260,6 +1261,7 @@ export const DEFAULT_BRANDING: BrandingSettingsInterface = {
     glassBlurPx: 16,
   },
   motionStudio: defaultStudio(),
+  interfaceMotion: defaultInterfaceMotion(),
   planCardStyles: {},
   navItems: [
     { id: 'subscriptions', visible: true },

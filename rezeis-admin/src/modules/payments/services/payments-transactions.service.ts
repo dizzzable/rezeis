@@ -1,3 +1,4 @@
+import { assertGatewayAmount, type GatewayAmountLimits } from '../utils/gateway-checkout-policy.util';
 import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Readable } from 'node:stream';
 import {
@@ -398,6 +399,7 @@ export class PaymentsTransactionsService {
        * provider runs the subscription. A separate option rather than a DTO
        * field so the admin draft endpoint can never create one.
        */
+      readonly amountLimits?: GatewayAmountLimits;
       readonly providerSubscription?: boolean;
       /** Antilopay: CARD or SBP, the payer's choice for that subscription. */
       readonly autopayMethod?: unknown;
@@ -416,6 +418,7 @@ export class PaymentsTransactionsService {
       options.providerSubscription === true,
       options.autopayMethod,
       options.delay ?? null,
+      options.amountLimits,
     );
   }
 
@@ -425,6 +428,7 @@ export class PaymentsTransactionsService {
     providerSubscription = false,
     autopayMethod: unknown = undefined,
     delay: AntilopayDelay | null = null,
+    amountLimits?: GatewayAmountLimits,
   ): Promise<AdminPaymentTransactionInterface> {
     if ((input.purchaseType as unknown as string) === 'TRIAL') {
       throw new BadRequestException({
@@ -528,6 +532,7 @@ export class PaymentsTransactionsService {
     // to see the proof at the point of use, not only where it was made.
     const selectedPlan = quote.selectedPlan;
     const price = quote.price;
+    assertGatewayAmount(amountLimits, price.price, price.currency);
     if (selectedPlan.availability === PlanAvailability.TRIAL && !allowPaidTrialReservation) {
       throw trialDraftRequiresCheckout();
     }

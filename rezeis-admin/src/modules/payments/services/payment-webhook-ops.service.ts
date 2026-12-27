@@ -1,6 +1,7 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  type PaymentGatewayType,
   PaymentWebhookEvent,
   PaymentWebhookLifecycleStatus,
   Prisma,
@@ -44,6 +45,27 @@ export class PaymentWebhookOpsService {
     @InjectQueue(PAYMENT_RECONCILIATION_QUEUE)
     private readonly paymentReconciliationQueue: Queue,
   ) {}
+
+  /** Only publicly verified callbacks. Polls, internal events and old rows
+   * without a trustworthy origin must never advertise working inbound delivery. */
+  public async delivery(gatewayType: PaymentGatewayType): Promise<{
+    receivedAt: string | null; processedAt: string | null; status: string | null;
+  }> {
+    const where = {gatewayType, normalizedPayload:{path:['source'],equals:'PUBLIC_CALLBACK'}};
+    const [latest, success] = await Promise.all([
+      this.prismaService.paymentWebhookEvent.findFirst({
+        where, orderBy: {receivedAt:'desc'}, select: {receivedAt:true,status:true},
+      }),
+      this.prismaService.paymentWebhookEvent.findFirst({
+        where: {...where, status:'PROCESSED', processedAt:{not:null}},
+        orderBy: {processedAt:'desc'}, select: {processedAt:true},
+      }),
+    ]);
+    return {
+      receivedAt:latest?.receivedAt.toISOString() ?? null, status:latest?.status ?? null,
+      processedAt:success?.processedAt?.toISOString() ?? null,
+    };
+  }
 
   public async listEvents(
     query: ListPaymentWebhookEventsQueryDto,

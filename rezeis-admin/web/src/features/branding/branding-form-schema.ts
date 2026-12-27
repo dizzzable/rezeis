@@ -1,4 +1,4 @@
-import { isMotionStudio, defaultStudio, type MotionStudio } from '../../lib/motion-studio'
+import { isMotionStudio, defaultStudio, type MotionStudio, type InterfaceMotion, isInterfaceMotion, defaultInterfaceMotion } from '../../lib/motion-studio'
 import { z } from 'zod'
 
 // Relative, never `@/`: reiwa's round-trip tests load this file by path, where `@` is the cabinet's src.
@@ -322,6 +322,7 @@ export interface BrandingFormDraft {
   readonly fontFamily: string
   readonly surfaceTheme: BrandingSurfaceThemeDraft
   readonly motionStudio?: MotionStudio
+  readonly interfaceMotion?: InterfaceMotion
   readonly planCardStyles?: Record<string, PlanCardStyleDraft>
   readonly navItems?: readonly NavItemDraft[]
   readonly navGap?: number
@@ -652,6 +653,7 @@ export const DEFAULT_BRANDING_DRAFT: BrandingFormDraft = {
   fontFamily: 'Geist Variable, system-ui, sans-serif',
   surfaceTheme: DEFAULT_SURFACE_THEME_DRAFT,
   motionStudio: defaultStudio(),
+  interfaceMotion: defaultInterfaceMotion(),
   planCardStyles: {},
   navItems: DEFAULT_NAV_ITEMS,
   navGap: 2,
@@ -934,6 +936,7 @@ export function createBrandingFormSchema(messages: BrandingFormValidationMessage
       cornerRadii: cornerRadiiSchema,
       fontFamily: z.string().trim().min(1).max(256),
       surfaceTheme: surfaceThemeSchema,
+      interfaceMotion: z.custom<InterfaceMotion>(isInterfaceMotion).optional(),
       motionStudio: z.custom<MotionStudio>(isMotionStudio).optional(),
       planCardStyles: z
         .record(
@@ -1102,6 +1105,7 @@ export function createInitialBrandingDraft(input?: Partial<BrandingFormDraft> | 
       input?.borderRadius,
     ),
     surfaceTheme: normalizeSurfaceThemeDraft(input?.surfaceTheme),
+    interfaceMotion: isInterfaceMotion(input?.interfaceMotion) ? input.interfaceMotion : defaultInterfaceMotion(),
     motionStudio: isMotionStudio(input?.motionStudio) ? input.motionStudio : defaultStudio(),
     planCardStyles: isPlainRecordUnknown(input?.planCardStyles)
       ? (input.planCardStyles as Record<string, PlanCardStyleDraft>)

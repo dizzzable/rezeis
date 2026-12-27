@@ -238,6 +238,12 @@ run('extensions registry on PostgreSQL', () => {
       const results = await Promise.allSettled([activate(id), activate(otherFix.id)]);
       assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
       const active = results[0].status === 'fulfilled' ? id : otherFix.id;
+      const competitor = await registry.inspect(owner, make(key + '-third'));
+      assert.equal(competitor.preflight.conflicts[0].slot, 'fix.users.search');
+      const report = await registry.diagnostics('88.9.9.9');
+      const blocked = report.items.find(item => item.id === active);
+      assert.ok(blocked && 'incompatible' in blocked && blocked.incompatible);
+      assert.equal(blocked.required, PANEL_VERSION);
       assert.equal(await count(), 1);
       assert.equal(await count(true), 0);
       assert.equal(await registry.userCsvHeader(), undefined);
@@ -262,6 +268,7 @@ run('extensions registry on PostgreSQL', () => {
       await db.extensionInstallation.update({ where: { id: active }, data: { enabled: false } });
       await db.extensionInstallation.update({ where: { id: legacy.id }, data: { enabled: true, grants: ['fix.users.search'] } });
       assert.equal(await count(), 0);
+      assert.deepEqual((await registry.inspect(owner, make(key+'-third'))).preflight.conflicts, []);
       await db.extensionInstallation.update({ where: { id: active }, data: { enabled: true } });
       assert.equal(await count(), 1);
       await registry.command(owner, active, { requestId: randomUUID(), generation: 2, action: 'disable' });
@@ -778,6 +785,53 @@ run('extensions registry on PostgreSQL', () => {
       await db.user.deleteMany({ where: { id: { in: [user.id, second.id] } } });
       status.state = 'quiet';
       status.view = CabinetView.all();
+    }
+  });
+  it('preflights the target panel and rolls back a disabled installation by exact digest', async () => {
+    const key = prefix + '-restore';
+    const bytes = ['1.0.0', '1.0.1', '1.1.0'].map(v => noticeArchive(key, v));
+    const { id } = await registry.confirm(owner, bytes[0], await confirmation(bytes[0]));
+    for (const archive of bytes.slice(1)) await registry.confirm(owner, archive, await confirmation(archive));
+    const head = await registry.versions(id);
+    assert.equal(head.versions.length, 3);
+    const first = head.versions.find(v => v.version === '1.0.0')!;
+    assert.equal(first.bytes, bytes[0].length);
+    assert(!JSON.stringify(head).includes('archive'));
+    await assert.rejects(registry.versions(id, '-1'));
+    await assert.rejects(registry.diagnostics('v8'));
+    const check = await registry.diagnostics('9.9.9.9');
+    const item = check.items.find(r => r.id === id);
+    assert.equal(item?.bytes, bytes.reduce((n, file) => n + file.length, 0));
+    assert.equal(item?.versions, 3);
+    assert(!JSON.stringify(check).includes('settings'));
+    assert.equal((await registry.inspect(owner, bytes[0])).preflight.invalidUpdate, true);
+    const restore = (generation:number, sha256 = first.sha256) => registry.command(owner, id, {
+      requestId: randomUUID(), generation, action:'rollback', target:{ version:first.version, sha256 },
+    });
+    await assert.rejects(restore(3,'a'.repeat(64)), ConflictException);
+    const { generation } = await restore(3);
+    const restored = await registry.detail(id);
+    assert.equal(restored.currentVersion, '1.0.0');
+    assert.equal(restored.previousVersion, '1.1.0');
+    assert.equal(restored.enabled, false);
+    await assert.rejects(restore(3), ConflictException);
+    await registry.command(owner, id, {
+      requestId: randomUUID(), generation, action:'activate', grants, sha256:first.sha256,
+    });
+    const old = process.env.REZEIS_EXTENSIONS_SAFE_MODE;
+    process.env.REZEIS_EXTENSIONS_SAFE_MODE = '1';
+    try {
+      assert.deepEqual(await registry.dashboard(), []);
+      assert.equal((await registry.diagnostics()).recovery, true);
+      assert.equal((await registry.detail(id)).enabled, true);
+      await assert.rejects(registry.inspect(owner, bytes[0]), ConflictException);
+      await registry.command(owner, id, { action:'disable', generation:generation+1, requestId:randomUUID() });
+      await assert.rejects(registry.command(owner, id, {
+        requestId:randomUUID(), generation:generation+2, action:'activate', grants, sha256:first.sha256,
+      }), ConflictException);
+    } finally {
+      if (old === undefined) delete process.env.REZEIS_EXTENSIONS_SAFE_MODE;
+      else process.env.REZEIS_EXTENSIONS_SAFE_MODE = old;
     }
   });
 });

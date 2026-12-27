@@ -43,7 +43,10 @@ describe('AdminPaymentGatewaysController', () => {
     // connectivity probe, anything carrying no `@RequirePermission` at all —
     // was added past a test whose entire purpose is to prove that cannot
     // happen.
+    assertRoute(AdminPaymentGatewaysController.prototype.probeGateway, { method: RequestMethod.POST, path:':gatewayId/probe' }, 'probeGateway');
+    assertRoutePermission(AdminPaymentGatewaysController.prototype.probeGateway, { resource:'payment_gateways', action:'edit' }, 'probeGateway');
     assertRouteHandlers(AdminPaymentGatewaysController, [
+      'probeGateway',
       'listGateways',
       'getSupportedCurrencies',
       'providerSubscriptionSummary',

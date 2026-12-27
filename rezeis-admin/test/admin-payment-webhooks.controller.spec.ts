@@ -36,7 +36,10 @@ describe('AdminPaymentWebhooksController', () => {
     // provider callbacks and reveal raw payloads, and a fourth one added later
     // — a bulk replay, a purge — would otherwise inherit this test's blessing
     // without ever being looked at.
+    assertRoute(AdminPaymentWebhooksController.prototype.delivery, { method: RequestMethod.GET, path:'delivery/:gatewayType' }, 'delivery');
+    assertRoutePermission(AdminPaymentWebhooksController.prototype.delivery, { resource:'payment_webhooks', action:'view' }, 'delivery');
     assertRouteHandlers(AdminPaymentWebhooksController, [
+      'delivery',
       'listEvents',
       'getEventDetail',
       'replayEvent',

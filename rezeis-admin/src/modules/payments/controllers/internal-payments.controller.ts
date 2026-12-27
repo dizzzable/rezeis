@@ -166,6 +166,7 @@ export class InternalPaymentsController {
             type: gateway.type,
             currency: gateway.currency,
             orderIndex: gateway.orderIndex,
+            ...(gateway.amountLimits ? { amountLimits: gateway.amountLimits } : {}),
             // What the customer is shown instead of the provider's own, only
             // where the operator set it.
             ...(gateway.displayName ? { displayName: gateway.displayName } : {}),

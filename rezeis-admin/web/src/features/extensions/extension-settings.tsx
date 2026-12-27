@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ArchiveTools } from './operations-view'
 import { ArrowLeft, History, Power, SlidersHorizontal, Trash2, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -192,6 +193,7 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
               <span>{text('version')} <code>{row.currentVersion}</code></span>
               <Button disabled={busy || dirty} onClick={upload}><Upload />{text('replace')}</Button>
             </div>
+            <ArchiveTools key={row.generation} row={row} locked={busy || dirty} onError={onError} />
             {row.previousVersion && <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
               <code>{row.previousVersion}</code>
               {publicNotice ? <p className="text-sm">{text(fix || program ? 'fixUpdate' : 'rollbackDisabled')}</p>

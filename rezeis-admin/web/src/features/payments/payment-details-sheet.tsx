@@ -20,7 +20,7 @@
  * hand out the same one. That case is said out loud and handed to the list,
  * rather than resolved by picking whichever row came back first.
  */
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -448,7 +448,27 @@ function PaymentWebhookEvents({ transaction }: { readonly transaction: Transacti
     enabled: canList,
   })
 
+  const delivery = describeDelivery(transaction)
+  const timeline = [
+    { at: transaction.createdAt, text: t('paymentGateways.diagnostics.invoice', { defaultValue: 'Счёт создан' }) },
+    ...(canList && !events.isError ? (events.data ?? []).flatMap(event => [
+      { at: event.receivedAt, text: t('paymentGateways.diagnostics.callback', { defaultValue: 'Событие шлюза' }) },
+      ...(event.processedAt && event.status === 'PROCESSED' ? [{ at: event.processedAt, text: t('paymentGateways.diagnostics.processed', { defaultValue: 'Обработано' }) }] : []),
+    ]) : []),
+    ...(delivery.kind === 'delivered' ? [{ at: delivery.at, text: t('paymentGateways.diagnostics.delivered', { defaultValue: 'Покупка выдана' }) }] : []),
+  ].sort((a,b)=>Date.parse(a.at)-Date.parse(b.at))
+
   return (
+    <>
+    <section className="space-y-2" aria-labelledby="payment-journey">
+      <h3 id="payment-journey" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('paymentGateways.diagnostics.history', { defaultValue: 'Путь платежа' })}</h3>
+      <ol className="max-h-52 space-y-2 overflow-auto border-l pl-3 text-xs">
+        {timeline.map((item, index)=><li className="flex flex-wrap justify-between gap-1" key={index}>
+          <span>{item.text}</span><time dateTime={item.at} className="text-muted-foreground">{formatInstant(item.at)}</time>
+        </li>)}
+      </ol>
+      <p className="text-xs">{t('paymentGateways.diagnostics.current', { defaultValue: 'Текущий статус' })} · {t('paymentsPage.statuses.'+transaction.status,{defaultValue:transaction.status})}</p>
+    </section>
     <section aria-labelledby="payment-details-webhooks" className="space-y-2">
       <h3 id="payment-details-webhooks" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         {t('paymentsPage.details.webhooksTitle')}
@@ -505,6 +525,7 @@ function PaymentWebhookEvents({ transaction }: { readonly transaction: Transacti
         </ul>
       )}
     </section>
+    </>
   )
 }
 

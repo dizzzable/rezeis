@@ -92,6 +92,17 @@ describe('PaymentsTransactionsService', () => {
     assert.equal(state.transactionCountCalls.length, 0);
   });
 
+  it('rejects a quoted eight after discount under a minimum of nine before any draft', async () => {
+    const {service, state} = createService({quoteResult:createEligibleQuote()});
+    const error = await captureRejection(() => service.createCheckoutDraft({
+      userId:'user-1',purchaseType:PurchaseType.NEW,planId:'plan-1',
+      durationDays:30,gatewayType:PaymentGatewayType.YOOKASSA,channel:PurchaseChannel.WEB,
+    },{amountLimits:{min:'9',max:null,currency:Currency.USD}}));
+    assert.ok(error instanceof BadRequestException);
+    assert.equal(runSafeFilter(error).body['code'],'GATEWAY_AMOUNT_BELOW_MIN');
+    assert.equal(state.transactionCreateCalls.length,0);
+  });
+
   it('creates pending transaction draft from eligible quote', async () => {
     const { service, state } = createService({
       quoteResult: createEligibleQuote(),

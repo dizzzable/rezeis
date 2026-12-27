@@ -7,7 +7,7 @@
  * row was migrated.
  */
 
-import { defaultStudio, isMotionStudio } from './motion-studio';
+import { defaultStudio, isMotionStudio, defaultInterfaceMotion, isInterfaceMotion } from './motion-studio';
 import { isDeepStrictEqual } from 'node:util';
 
 import { standardReiwa } from './reiwa-standard';
@@ -186,6 +186,7 @@ export function readBrandingSettings(value: unknown): BrandingSettingsInterface 
     cardPattern: readNullableGradient(record, 'cardPattern'),
     subscriptionCardText: readSubscriptionCardText(record),
     subscriptionCardGlass: readSubscriptionCardGlass(record),
+    interfaceMotion: isInterfaceMotion(record['interfaceMotion']) ? record['interfaceMotion'] : defaultInterfaceMotion(),
     motionStudio: isMotionStudio(record['motionStudio']) ? record['motionStudio'] : defaultStudio(),
     cardLogo: readCardLogo(record, DEFAULT_BRANDING.cardLogo),
     cardLogoUrl: readNullableImageUrl(record, 'cardLogoUrl'),

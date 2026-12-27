@@ -103,7 +103,21 @@ it('loads signed hot modules, grants exact operations and revokes across running
     assert.deepEqual((await calculate(updated.generation))?.results,[17]);
     assert.deepEqual((await registry.profileCompute(headers,{id, revision:updated.generation,inputs:[50,3]}))?.results,[17]);
     assert.equal(await registry.profileCompute(headers,{id, revision:active.generation,inputs:[50,3]}),null);
-    const rollback = await command('rollback',updated.generation);
+    await assert.rejects(hot.versions(other, id));
+    await assert.rejects(registry.versions(id));
+    const history = await hot.versions(owner,id);
+    assert.equal(history.versions.length, 2);
+    assert((history.usage?.calls ?? 0) >= 2);
+    assert.equal(history.totals?.bytes, first.length + second.length);
+    assert.equal((await registry.diagnostics()).items.some(row => row.id === id), false);
+    const recoveryHot = new HotRegistry(db, { ...env, REZEIS_EXTENSIONS_SAFE_MODE:'true' });
+    assert.deepEqual(await recoveryHot.cards('cabinet.profile',4),[]);
+    await assert.rejects(recoveryHot.read(owner,id,{...read,generation:updated.generation}));
+    await assert.rejects(recoveryHot.inspect(owner,first));
+    assert.equal((await recoveryHot.list(owner))[0].enabled,true);
+    const target = { version:installed.version,sha256:installed.sha256 };
+    await assert.rejects(command('rollback',updated.generation,{target:{...target,sha256:update.sha256}}));
+    const rollback = await command('rollback',updated.generation,{target});
     assert(!rollback.enabled);
     const previous = await activate({ ...installed,generation:rollback.generation });
     assert.deepEqual((await calculate(previous.generation))?.results,[16]);
@@ -220,6 +234,11 @@ for (const slot of ['admin.dashboard', 'cabinet.profile']) {
       for (let i = 0; i < 3; i++) await (await add())();
       const last = await add();
       const enabled = await enableHot(sandbox.generation);
+      const collision = (await registry.inspect(owner,
+        noticeArchive('org.example.p' + randomUUID(), '1.0.0', [slot]))).preflight.conflicts[0];
+      assert.equal(collision.used, 4);
+      assert.equal(collision.occupants.length, 3);
+      assert(!JSON.stringify(collision).includes(sandbox.extensionId));
       await assert.rejects(last(), ConflictException);
       const off = await hot.command(owner, sandbox.installationId, { action: 'disable', generation: enabled.generation });
       await last();

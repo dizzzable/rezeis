@@ -235,6 +235,17 @@ const baseInput = {
 };
 
 describe('PaymentsRenewalCheckoutService idempotency (T-007)', () => {
+  it('stops a renewal above the gateway ceiling before the provider or draft', async () => {
+    const {service,created,providerCalls} = build({
+      existing:null,
+      paymentGatewayFindUnique:async()=>({type:'YOOKASSA',currency:'USD',isActive:true,
+        settings:{shopId:'test',apiKey:'stub',_rezeisCheckout:{limits:{currency:'USD',max:'9.99',min:null}}}}),
+    });
+    await assert.rejects(service.renewalCheckout(baseInput),/GATEWAY_AMOUNT_ABOVE_MAX/);
+    assert.equal(created.length,0);
+    assert.equal(providerCalls(),0);
+  });
+
   it('persists the idempotency key + renewal fingerprint on a fresh keyed checkout', async () => {
     const { service, created } = build({ existing: null });
     const result = await service.renewalCheckout(baseInput);

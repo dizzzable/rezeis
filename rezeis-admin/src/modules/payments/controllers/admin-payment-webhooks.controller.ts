@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseEnumPipe, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { PaymentGatewayType } from '@prisma/client';
 import { Request } from 'express';
 
 import { CurrentAdmin } from '../../auth/decorators/current-admin.decorator';
@@ -32,6 +33,14 @@ export class AdminPaymentWebhooksController {
     @Query() query: ListPaymentWebhookEventsQueryDto,
   ): Promise<readonly AdminPaymentWebhookEventListItemInterface[]> {
     return this.paymentWebhookOpsService.listEvents(query);
+  }
+
+  @Get('delivery/:gatewayType')
+  @RequirePermission('payment_webhooks', 'view')
+  public delivery(
+    @Param('gatewayType', new ParseEnumPipe(PaymentGatewayType)) gatewayType: PaymentGatewayType,
+  ): Promise<{ receivedAt: string | null; processedAt: string | null; status: string | null }> {
+    return this.paymentWebhookOpsService.delivery(gatewayType);
   }
 
   @Get(':eventId')

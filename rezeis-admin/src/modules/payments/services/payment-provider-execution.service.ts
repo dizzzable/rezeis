@@ -1,3 +1,4 @@
+import { assertGatewayAmount, gatewayPolicy } from '../utils/gateway-checkout-policy.util';
 import { Buffer } from 'node:buffer';
 import { isIP } from 'node:net';
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException, Optional } from '@nestjs/common';
@@ -269,6 +270,7 @@ export class PaymentProviderExecutionService {
      */
     readonly signal?: AbortSignal;
   }): Promise<ProviderCheckoutResult> {
+    assertGatewayAmount(gatewayPolicy(input.gateway.settings).limits, input.transaction.amount, input.transaction.currency);
     try {
       switch (input.gateway.type) {
         case PaymentGatewayType.YOOKASSA:

@@ -1,3 +1,4 @@
+import { UserRealtimeService } from '../../realtime/services/user-realtime.service';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { SupportTicketStatus } from '@prisma/client';
 
@@ -63,6 +64,7 @@ export class SupportNotificationsService {
      */
     @Optional()
     private readonly cabinetLinks?: ReiwaAdvertisingLinkConfigService,
+    @Optional() private readonly realtime?: UserRealtimeService,
   ) {}
 
   /**
@@ -170,6 +172,7 @@ export class SupportNotificationsService {
         preRenderedText: html,
         buttons: buttons.length > 0 ? buttons : undefined,
       });
+      this.realtime?.supportChanged(input.user.id);
     } catch (err: unknown) {
       // Never surface to the operator; the message itself is already saved.
       this.logger.warn(

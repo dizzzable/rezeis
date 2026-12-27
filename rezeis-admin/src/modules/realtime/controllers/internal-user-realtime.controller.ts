@@ -118,7 +118,7 @@ export class InternalUserRealtimeController {
       category: 'NOTIFICATION',
       severity: 'INFO',
       message: 'Realtime stream connected',
-      metadata: {},
+      metadata: { supportChanges: true },
       timestamp: new Date().toISOString(),
     });
 

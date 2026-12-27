@@ -11,6 +11,25 @@ import { PaymentGatewayRegistryService } from '../src/modules/payments/services/
 process.env.REZEIS_CRYPT_KEY ??= 'registry-spec-crypt-key-that-is-32plus!!';
 
 describe('PaymentGatewayRegistryService', () => {
+  it('keeps limits and confirmed address outside provider settings and flags a domain change', async () => {
+    const row = createGateway({id:'limits',type:PaymentGatewayType.VALUTIX,currency:Currency.RUB,isActive:false,orderIndex:1});
+    const {service,rows} = createService([row]);
+    const old = await service.getGateway('limits');
+    const limits = {min:'100',max:'19000',currency:Currency.RUB};
+    const updated = await service.updateGateway('limits',{amountLimits:limits,confirmWebhookUrl:old.webhookUrl});
+    assert.equal(updated.webhookReview,'CONFIRMED');
+    assert.deepEqual(updated.amountLimits, limits);
+    assert.deepEqual(updated.settings,{});
+    const kept = await service.updateGateway('limits',{settings:{}});
+    assert.deepEqual(kept.amountLimits,limits);
+    const changed = createService(rows, 'https://another.example.com').service;
+    assert.equal((await changed.getGateway('limits')).webhookReview,'CHANGED');
+    await assert.rejects(changed.updateGateway('limits',{confirmWebhookUrl:old.webhookUrl}),/GATEWAY_CALLBACK_CHANGED/);
+    const cleared = await changed.updateGateway('limits',{amountLimits:null});
+    assert.equal(cleared.amountLimits,undefined);
+    assert.equal(cleared.webhookReview,'CHANGED');
+  });
+
   it('creates default gateways idempotently', async () => {
     const { service } = createService([]);
     const expectedDefaultTypes = [

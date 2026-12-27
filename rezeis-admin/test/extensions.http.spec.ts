@@ -114,7 +114,7 @@ describe('extension preview HTTP contract', () => {
         ExtensionRegistryService, ExtensionPreviewGuard,
         { provide: ReiwaPeerRegistry, useValue: { surfaceStatus: async () => ({ state: 'quiet' }) } },
         { provide: ConfigService, useValue: config },
-        { provide: PrismaService, useValue: { extensionInstallation: { findUnique: async () => null } } },
+        { provide: PrismaService, useValue: { extensionInstallation: { findUnique: async () => null, findMany: async () => [] } } },
         { provide: RbacService, useValue: { hasPermission: async () => permission } },
       ],
     }).overrideGuard(AdminJwtAuthGuard).useValue({
@@ -139,12 +139,14 @@ describe('extension preview HTTP contract', () => {
     const post = () => request(app.getHttpServer()).post(path);
     flags.REZEIS_EXTENSIONS_PREVIEW = false;
     await post().expect(404);
+    await request(app.getHttpServer()).get('/admin/extensions/diagnostics').expect(404);
     flags.REZEIS_EXTENSIONS_PREVIEW = true;
     actor.role = UserRole.ADMIN;
     await post().expect(403);
     actor.role = UserRole.DEV;
     permission = false;
     await post().expect(403);
+    await request(app.getHttpServer()).get('/admin/extensions/diagnostics').expect(403);
   });
 
   it('returns the real kit digest, but does not report support for a missing Reiwa renderer', async () => {

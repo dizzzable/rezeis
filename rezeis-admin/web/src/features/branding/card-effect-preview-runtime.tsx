@@ -1,3 +1,4 @@
+import { domArtwork } from '../../lib/card-dom-artwork';
 /** Runtime-safe renderer for the WEB Reiwa card preview. */
 
 import {
@@ -263,6 +264,15 @@ export function CardEffectPreviewLayer({
     if (root === null || typeof MutationObserver === 'undefined') return
 
     const markFailed = () => setFailedScope(scope)
+    // These effects intentionally render HTML or SVG. Looking for a canvas
+    // replaced healthy artwork with the fallback after the readiness timeout.
+    const element = domArtwork(effect);
+    if (element) {
+      const timer = window.setTimeout(() => {
+        if (!root.querySelector(`[data-preview-card-effect-renderer] ${element}`)) markFailed();
+      }, 1_200);
+      return () => window.clearTimeout(timer);
+    }
     return observePreviewCardEffectCanvases(
       root,
       markFailed,

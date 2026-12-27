@@ -1,7 +1,8 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, HttpStatus, Patch, Post, Put, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, ParseIntPipe, Res, HttpCode, HttpStatus, Patch, Post, Put, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiOperation } from '@nestjs/swagger';
-import { Request } from 'express';
+import { Request, type Response } from 'express';
+import { brandingRevision } from '../utils/branding-revisions';
 
 import { CurrentAdmin } from '../../auth/decorators/current-admin.decorator';
 import { AdminJwtAuthGuard } from '../../auth/guards/admin-jwt-auth.guard';
@@ -300,8 +301,24 @@ export class SettingsController {
    * for the admin configurator UI.
    */
   @Get('branding')
-  public async getBrandingSettings(): Promise<BrandingSettingsInterface> {
-    return this.settingsService.getBrandingSettings();
+  public async getBrandingSettings(
+    @Res({ passthrough: true }) response?: Response,
+  ): Promise<BrandingSettingsInterface> {
+    const value = await this.settingsService.getBrandingSettings();
+    if (response) writeBrandingRevision(response, value);
+    return value;
+  }
+
+  @Get('branding/revisions')
+  @RequirePermission('settings', 'edit')
+  public getBrandingRevisions(): ReturnType<SettingsService['getBrandingRevisions']> {
+    return this.settingsService.getBrandingRevisions();
+  }
+
+  @Get('branding/revisions/:id')
+  @RequirePermission('settings', 'edit')
+  public getBrandingRevision(@Param('id', ParseIntPipe) id: number): ReturnType<SettingsService['getBrandingRevision']> {
+    return this.settingsService.getBrandingRevision(id);
   }
 
   /** The raw `pointsSettings` JSON — the global points-cashback rule. */
@@ -436,12 +453,20 @@ export class SettingsController {
     @Body() updateBrandingSettingsDto: UpdateBrandingSettingsDto,
     @CurrentAdmin() currentAdmin: CurrentAdminInterface,
     @Req() request: Request,
+    @Res({ passthrough: true }) response?: Response,
   ): Promise<BrandingSettingsInterface> {
-    return this.settingsService.updateBrandingSettings({
+    const revision = request.headers['x-branding-revision'];
+    if (revision !== undefined && (typeof revision !== 'string' || !/^[0-9a-f]{64}$/.test(revision))) {
+      throw new BadRequestException('invalid_branding_revision');
+    }
+    const value = await this.settingsService.updateBrandingSettings({
+      ...(revision === undefined ? {} : { expectedRevision: revision }),
       currentAdmin,
       requestMetadata: extractRequestMetadata(request),
       updateBrandingSettingsDto,
     });
+    if (response) writeBrandingRevision(response, value);
+    return value;
   }
 
   // ── Custom icon library ────────────────────────────────────────────────
@@ -598,4 +623,9 @@ export class SettingsController {
  */
 function toPlainPatch(body: object): Record<string, unknown> {
   return JSON.parse(JSON.stringify(body)) as Record<string, unknown>;
+}
+
+function writeBrandingRevision(response: Response, value: BrandingSettingsInterface): void {
+  response.setHeader('X-Branding-Revision', brandingRevision(value));
+  response.append('Access-Control-Expose-Headers', 'X-Branding-Revision');
 }

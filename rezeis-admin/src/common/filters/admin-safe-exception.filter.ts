@@ -107,6 +107,11 @@ export const SAFE_PRODUCT_CODES: ReadonlySet<string> = new Set<string>([
   'LEGAL_CONSENT_REQUIRED',
   'SERVICE_RESTRICTED',
   'PURCHASES_DISABLED',
+  'GATEWAY_CALLBACK_CHANGED',
+  'GATEWAY_LIMITS_INVALID',
+  'GATEWAY_AMOUNT_BELOW_MIN',
+  'GATEWAY_AMOUNT_ABOVE_MAX',
+  'GATEWAY_LIMITS_CURRENCY_CHANGED',
   'PAYMENT_DRAFT_QUOTE_NOT_ELIGIBLE',
   // The one ineligible quote a client answers differently: the plan or its term
   // is no longer offered, so the cabinet drops its stale plan list and sends the
