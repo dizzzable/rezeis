@@ -112,6 +112,9 @@ const FROZEN = [
   'PlasmaWave.tsx',
   'PrismaticBurst.tsx',
   'ShapeGrid.tsx',
+  'StudioShader.tsx',
+  'studio-source.ts',
+  'studio-theme.ts',
   // Not effects, but every effect above imports one of them for its
   // device-pixel budget. Identical component bytes over a drifted budget is
   // the same lie in a place nobody would think to look.

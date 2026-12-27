@@ -1379,6 +1379,17 @@ function readPlanCardStyles(record: Record<string, unknown>): Record<string, Pla
       style.cardEffectProps = readJsonRecord(slot, 'cardEffectProps');
       style.cardEffectOpacity = readClampedNumber(slot, 'cardEffectOpacity', 0.05, 1, 1);
     }
+    // Store membership and storefront artwork independently. NONE is an
+    // explicit opt-out, while an absent subscriptionEffect inherits the slot.
+    const assignment = readRecord(slot['subscriptionEffect']);
+    const id = assignment['cardEffect'];
+    if (typeof id === 'string' && (CARD_EFFECTS as readonly string[]).includes(id)) {
+      style.subscriptionEffect = {
+        cardEffect: id as CardEffect,
+        cardEffectProps: id === 'NONE' ? {} : readJsonRecord(assignment, 'cardEffectProps'),
+        cardEffectOpacity: readClampedNumber(assignment, 'cardEffectOpacity', 0.05, 1, 1),
+      };
+    }
     const text = readPlanCardText(slot['text']);
     if (text) {
       style.text = text;

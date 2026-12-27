@@ -137,6 +137,46 @@ export const CARD_EFFECTS = [
   'magicRings',
   'laserFlow',
   'antigravity',
+  'studioLiquidGlass',
+  'studioFlutedGlass',
+  'studioLiquidMetal',
+  'studioHolographic',
+  'studioDiamond',
+  'studioPearl',
+  'studioCarbon',
+  'studioBrushedGold',
+  'studioWater',
+  'studioOcean',
+  'studioRainGlass',
+  'studioClouds',
+  'studioLava',
+  'studioInkFlow',
+  'studioSandDunes',
+  'studioGodRays',
+  'studioNebula',
+  'studioSupernova',
+  'studioWormhole',
+  'studioSolarFlare',
+  'studioPlanetHorizon',
+  'studioQuantumField',
+  'studioSmokeRing',
+  'studioMeteorShower',
+  'studioNeuroNoise',
+  'studioCircuitBoard',
+  'studioVoronoi',
+  'studioTopography',
+  'studioDataStream',
+  'studioHexShield',
+  'studioDotOrbit',
+  'studioColorPanels',
+  'studioGemSmoke',
+  'studioMetalLogo',
+  'studioNeonLogo',
+  'studioParticleLogo',
+  'studioLogoPattern',
+  'studioEmbossedLogo',
+  'studioHeatmap',
+  'studioPulsingBorder',
 ] as const;
 export type CardEffect = (typeof CARD_EFFECTS)[number];
 
@@ -499,6 +539,7 @@ export interface AppBackgroundSettings {
  * `texturePreset` (built-in CSS pattern, reuses `APP_BACKGROUND_TEXTURES`).
  */
 export interface PlanCardStyle {
+  readonly subscriptionEffect?: { readonly cardEffect: CardEffect; readonly cardEffectProps: Record<string, unknown>; readonly cardEffectOpacity: number };
   /** CSS background gradient for the card (reuses the card-gradient controls). */
   readonly gradient?: string | null;
   /** Accent hex for price/name highlights on the card. */

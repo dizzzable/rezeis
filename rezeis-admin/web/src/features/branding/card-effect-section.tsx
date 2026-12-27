@@ -1,5 +1,5 @@
 /**
- * CardEffectSection — WEB Reiwa configurator block for the animated card
+ * CardEffectPicker — WEB Reiwa configurator block for the animated card
  * background. Lets the operator pick a ReactBits effect to render behind the
  * subscription card, tune its parameters, set the layer opacity, and preview
  * it live inside a mini card frame.
@@ -10,16 +10,18 @@
  *   - opacity: 0.05–1
  */
 
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
-import { Check } from 'lucide-react'
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { useMotionPreference } from '@/lib/motion/use-motion-preference'
+import { Check, Heart, RotateCcw, ChevronLeft, ChevronRight, Eye, EyeOff, Pause, Play, GalleryHorizontalEnd } from 'lucide-react'
 
 import {
   CARD_EFFECT_REGISTRY,
@@ -40,7 +42,70 @@ import { CardEffectPreviewLayer } from './card-effect-preview-runtime'
 import './card-effect-preview-runtime.css'
 import type { ControlDef } from '@/features/appearance/background-controls'
 
-interface CardEffectSectionProps {
+import { usesStudioMark } from '@/components/reactbits/studio-theme'
+
+const collections = [
+  ['all', 'Все', 'All'],
+  ['starred', 'Избранное', 'Favorites'],
+  ['classic', 'Классика', 'Classic'],
+  ['materials', 'Материалы', 'Materials'],
+  ['nature', 'Природа', 'Nature'],
+  ['space', 'Космос', 'Space'],
+  ['tech', 'Технологии', 'Tech'],
+  ['brand', 'Бренд', 'Brand'],
+] as const
+const categories: Record<string, string> = {
+  studioLiquidGlass: 'materials',
+  studioFlutedGlass: 'materials',
+  studioLiquidMetal: 'materials',
+  studioHolographic: 'materials',
+  studioDiamond: 'materials',
+  studioPearl: 'materials',
+  studioCarbon: 'materials',
+  studioBrushedGold: 'materials',
+  studioWater: 'nature',
+  studioOcean: 'nature',
+  studioRainGlass: 'nature',
+  studioClouds: 'nature',
+  studioLava: 'nature',
+  studioInkFlow: 'nature',
+  studioSandDunes: 'nature',
+  studioGodRays: 'nature',
+  studioNebula: 'space',
+  studioSupernova: 'space',
+  studioWormhole: 'space',
+  studioSolarFlare: 'space',
+  studioPlanetHorizon: 'space',
+  studioQuantumField: 'space',
+  studioSmokeRing: 'space',
+  studioMeteorShower: 'space',
+  studioNeuroNoise: 'tech',
+  studioCircuitBoard: 'tech',
+  studioVoronoi: 'tech',
+  studioTopography: 'tech',
+  studioDataStream: 'tech',
+  studioHexShield: 'tech',
+  studioDotOrbit: 'tech',
+  studioColorPanels: 'tech',
+  studioGemSmoke: 'brand',
+  studioMetalLogo: 'brand',
+  studioNeonLogo: 'brand',
+  studioParticleLogo: 'brand',
+  studioLogoPattern: 'brand',
+  studioEmbossedLogo: 'brand',
+  studioHeatmap: 'brand',
+  studioPulsingBorder: 'brand',
+}
+
+const favoritesKey = 'reiwa.shader.favorites.v1'
+function readFavorites(): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(favoritesKey) ?? '[]')
+    return Array.isArray(ids) ? ids.filter(id => typeof id === 'string' && getCardEffectDef(id)) : []
+  } catch { return [] }
+}
+
+interface CardEffectPickerProps {
   effect: string
   props: Record<string, unknown>
   opacity: number
@@ -49,28 +114,10 @@ interface CardEffectSectionProps {
   onOpacityChange: (opacity: number) => void
   /** Render the actual selected renderer in its tile, rather than only artwork. */
   livePreview?: boolean
+  renderSample?: (id: string, values: Record<string, unknown>, opacity: number) => ReactNode
 }
 
-export function CardEffectSection(props: CardEffectSectionProps) {
-  const { t } = useTranslation()
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('brandingPage.sections.cardEffect.title')}</CardTitle>
-        <CardDescription>{t('brandingPage.sections.cardEffect.description')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <CardEffectPicker {...props} livePreview={props.livePreview ?? true} />
-      </CardContent>
-    </Card>
-  )
-}
-
-/**
- * CardEffectPicker — the picker body (effect grid + opacity + per-effect
- * controls) WITHOUT the surrounding Card/title. Reused both by the global
- * `CardEffectSection` and by each per-position slot in the slots section.
- */
+/** One picker for global artwork, per-plan assignments, slots and the storefront. */
 export function CardEffectPicker({
   effect,
   props,
@@ -79,8 +126,50 @@ export function CardEffectPicker({
   onPropsChange,
   onOpacityChange,
   livePreview = false,
-}: CardEffectSectionProps) {
-  const { t } = useTranslation()
+  renderSample,
+}: CardEffectPickerProps) {
+  const { t, i18n } = useTranslation()
+  const words = (key: string, ru: string, en: string) => t('brandingPage.shaderStudio.' + key, {
+    defaultValue: i18n.language.startsWith('ru') ? ru : en,
+  })
+  const [slide, setSlide] = useState<number | null>(null)
+  const [cycling, setCycling] = useState(false)
+  const [artOnly, setArtOnly] = useState(false)
+  const reduced = useMotionPreference()
+  const [query, search] = useState('')
+  const [group, setGroup] = useState('all')
+  const [favorites, setFavorites] = useState(readFavorites)
+  function toggle() {
+    const ids = favorites
+    const next = ids.includes(effect) ? ids.filter(id => id !== effect) : [...ids, effect]
+    setFavorites(next)
+    try { localStorage.setItem(favoritesKey, JSON.stringify(next)) } catch { /* session only */ }
+  }
+  // Updating an active slider must not re-translate or rebuild a hundred
+  // inactive palettes. Lazy dictionary updates still change t.
+  const tiles = useMemo(() => CARD_EFFECT_REGISTRY.map(e => {
+    const title = t('brandingPage.cardEffects.' + e.id, { defaultValue: e.name })
+    const artwork = buildCardEffectThumbnailArtwork(
+      resolveCardEffectPreviewColors(e.id, getCardEffectDefaults(e.id)),
+    )
+    return { id: e.id, title, artwork, search: (title + ' ' + e.name + ' ' + e.id).toLowerCase() }
+  }), [t])
+  const filter = query.trim().toLowerCase()
+  const visible = tiles.filter(e => {
+    const collection = categories[e.id] ?? 'classic'
+    if (group === 'starred' ? !favorites.includes(e.id) : group !== 'all' && collection !== group) return false
+    return e.search.includes(filter)
+  })
+  const candidate = slide !== null && livePreview ? visible[slide] : undefined
+  const candidateProps = useMemo(() => candidate && candidate.id !== effect
+    ? getCardEffectDefaults(candidate.id) : props, [candidate, effect, props])
+  useEffect(() => {
+    if (!cycling || !candidate || reduced || visible.length < 2) return
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setSlide(current => current === null ? null : (current + 1) % visible.length)
+    }, 6000)
+    return () => window.clearInterval(timer)
+  }, [cycling, candidate, reduced, visible.length])
   const def = effect !== 'NONE' ? getCardEffectDef(effect) : undefined
   const mergedProps = useMemo(
     () => (def ? { ...getCardEffectDefaults(effect), ...props } : {}),
@@ -100,8 +189,69 @@ export function CardEffectPicker({
 
   return (
     <>
-      {/* Effect grid: NONE + all effects */}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] gap-2">
+      <div className="space-y-2" data-shader-library="">
+        <div className="flex items-center gap-3">
+          <Input type="search" value={query} onChange={(e) => search(e.target.value)}
+            aria-label={words('search', 'Поиск фона', 'Find a background')}
+            placeholder={words('placeholder', 'Поиск по названию или ID', 'Search by name or ID')} />
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{visible.length} / {CARD_EFFECT_REGISTRY.length}</span>
+          {renderSample && livePreview && visible.length > 0 && (
+            <Dialog open={!!candidate} onOpenChange={open => {
+              setSlide(open ? Math.max(0, visible.findIndex(e => e.id === effect)) : null)
+              setCycling(false)
+              setArtOnly(false)
+            }}>
+              <DialogTrigger asChild>
+                <Button type="button" size="sm" variant="outline" aria-label={words('present', 'Просмотр коллекции', 'Preview collection')} data-shader-tour="">
+                  <GalleryHorizontalEnd /><span className="hidden sm:inline">{words('tour', 'Просмотр', 'Preview')}</span>
+                </Button>
+              </DialogTrigger>
+              {candidate && slide !== null && (
+                <DialogContent className="max-w-[min(94vw,30rem)] rounded-xl p-5" data-shader-slide={candidate.id}>
+                  <DialogTitle className="pr-8">{candidate.title}</DialogTitle>
+                  <DialogDescription>{words('sample', 'Просмотр не меняет настройки. Нажмите «Выбрать», чтобы добавить фон в черновик.', 'Previewing leaves your settings unchanged. Choose a background to add it to the draft.')}</DialogDescription>
+                  {artOnly
+                    ? <div className="relative aspect-video overflow-hidden rounded-xl bg-muted">
+                      <CardEffectPreviewLayer effect={candidate.id} props={candidateProps} opacity={1} />
+                    </div>
+                    : renderSample(candidate.id, candidateProps, opacity)}
+                  <div className="flex items-center justify-between gap-1">
+                    <Button type="button" size="icon" variant="outline" aria-label={words('prev', 'Предыдущий фон', 'Previous background')}
+                      onClick={() => setSlide((slide + visible.length - 1) % visible.length)}><ChevronLeft /></Button>
+                    <span className="text-xs tabular-nums">{slide + 1} / {visible.length}</span>
+                    <Button type="button" size="icon" variant="outline" aria-label={words('next', 'Следующий фон', 'Next background')}
+                      onClick={() => setSlide((slide + 1) % visible.length)}><ChevronRight /></Button>
+                    <Button type="button" size="icon" variant="outline" aria-pressed={artOnly} aria-label={words('art', 'Только фон', 'Artwork only')}
+                      onClick={() => setArtOnly(!artOnly)}>{artOnly ? <EyeOff /> : <Eye />}</Button>
+                    {!reduced && visible.length > 1 && <Button type="button" size="sm" variant="outline" data-shader-play="" onClick={() => setCycling(!cycling)}>
+                      {cycling ? <Pause /> : <Play />}{cycling ? words('stop', 'Пауза', 'Pause') : words('play', 'Автопоказ', 'Slideshow')}
+                    </Button>}
+                  </div>
+                  <Button type="button" data-shader-apply="" onClick={() => { handleSelect(candidate.id); setSlide(null); setCycling(false) }}>
+                    {words('apply', 'Выбрать', 'Choose')}
+                  </Button>
+                </DialogContent>
+              )}
+            </Dialog>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {collections.map(([key, ru, en]) => (
+            <button type="button" key={key} aria-pressed={key === group}
+              className="rounded-md border px-2 py-1.5 text-xs hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary/10"
+              onClick={() => { setGroup(key) }}>
+              {words(key, ru, en)}
+            </button>
+          ))}
+        </div>
+        {visible.length === 0 && <p className="text-sm text-muted-foreground">
+          {group === 'starred' ? words('empty', 'Выберите фон и нажмите на сердце рядом с названием.', 'Choose a background and press the heart next to its name.') : words('absent', 'Попробуйте другое название или категорию.', 'Try another name or category.')}
+        </p>}
+      </div>
+      {/* Keep the scroll height off the grid. WebKit otherwise shrinks the
+          implicit rows below their aspect-ratio tiles, overlapping hit areas. */}
+      <div className="max-h-80 overflow-y-auto overscroll-contain p-1">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(126px,100%),1fr))] gap-2">
         <button
           type="button"
           onClick={() => handleSelect('NONE')}
@@ -117,19 +267,20 @@ export function CardEffectPicker({
             </span>
           )}
         </button>
-        {CARD_EFFECT_REGISTRY.map((e) => {
+        {visible.map((e) => {
           const isActive = effect === e.id
-          const thumbnailProps = isActive ? mergedProps : getCardEffectDefaults(e.id)
-          const thumbnailArtwork = buildCardEffectThumbnailArtwork(
-            resolveCardEffectPreviewColors(e.id, thumbnailProps),
-          )
+          const thumbnailArtwork = isActive
+            ? buildCardEffectThumbnailArtwork(resolveCardEffectPreviewColors(e.id, mergedProps))
+            : e.artwork
           return (
             <button
               key={e.id}
+              data-shader-choice={e.id}
+              aria-pressed={isActive}
               type="button"
               onClick={() => handleSelect(e.id)}
-              aria-label={t(`brandingPage.cardEffects.${e.id}`, { defaultValue: e.name })}
-              title={t(`brandingPage.cardEffects.${e.id}`, { defaultValue: e.name })}
+              aria-label={e.title}
+              title={e.title}
               className={`relative aspect-video overflow-hidden rounded-lg border bg-zinc-950 transition-all hover:scale-[1.03] ${
                 isActive ? 'border-primary ring-2 ring-primary/40' : 'border-border hover:border-primary/40'
               }`}
@@ -147,20 +298,23 @@ export function CardEffectPicker({
                 }`}
                 style={{ backgroundImage: thumbnailArtwork }}
               />
-              {isActive && livePreview && (
+              {(!isActive || !livePreview || candidate) && (
+                <img src={'/shader-studio/' + e.id + '.jpg'} alt="" loading="lazy" decoding="async" className="pointer-events-none absolute inset-0 size-full object-cover" />
+              )}
+              {isActive && livePreview && !candidate && (
                 <div
                   data-card-effect-thumbnail-renderer
                   className="pointer-events-none absolute inset-0"
                 >
                   <CardEffectPreviewLayer
                     effect={e.id}
-                    props={thumbnailProps}
+                    props={mergedProps}
                     opacity={opacity}
                   />
                 </div>
               )}
-              <span className="absolute inset-x-0 bottom-0 bg-black/55 px-1 py-0.5 text-center text-[9px] font-medium text-white">
-                {t(`brandingPage.cardEffects.${e.id}`, { defaultValue: e.name })}
+              <span className="absolute inset-x-0 bottom-0 bg-black/55 px-1 py-0.5 text-center text-[11px] font-medium text-white">
+                {e.title}
               </span>
               {isActive && (
                 <span className="absolute right-1 top-1 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground">
@@ -171,10 +325,24 @@ export function CardEffectPicker({
           )
         })}
       </div>
+      </div>
 
       {def && (
         <>
-          {/* Hint: the real effect renders in the live phone preview → */}
+          <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+            <strong className="mr-auto text-sm">{t('brandingPage.cardEffects.' + effect, { defaultValue: def.name })}</strong>
+            <button type="button" className="rounded-md border p-2 text-primary" aria-pressed={favorites.includes(effect)}
+              aria-label={words('fav', 'Добавить в избранное или убрать', 'Toggle favorite')} onClick={toggle}>
+              <Heart className="size-4" fill={favorites.includes(effect) ? 'currentColor' : 'none'} />
+            </button>
+            <button type="button" className="flex items-center gap-1 rounded-md border p-2 text-xs"
+              onClick={() => { onPropsChange(getCardEffectDefaults(effect)); onOpacityChange(1) }}>
+              <RotateCcw className="size-3" />{words('reset', 'Сбросить параметры', 'Reset settings')}
+            </button>
+          </div>
+          {usesStudioMark(effect) && <p className="text-xs text-muted-foreground">
+            {words('mark', 'Используется логотип карточки или проекта. Лучше всего подходит прозрачный PNG. Если файл недоступен, появится знак Reiwa.', 'Uses the card or project logo. A transparent PNG works best. If unavailable, the Reiwa mark is used.')}
+          </p>}
           <p className="text-[11px] text-muted-foreground">
             {t('brandingPage.sections.cardEffect.previewHint')}
           </p>
@@ -197,7 +365,7 @@ export function CardEffectPicker({
 
           {/* Dynamic per-effect controls */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {def.controls.map((control) => (
+            {def.controls.filter(control => !(categories[effect] && mergedProps.themeColors === true && control.prop === 'colors')).map((control) => (
               <DynamicControl
                 key={control.prop}
                 effect={effect}

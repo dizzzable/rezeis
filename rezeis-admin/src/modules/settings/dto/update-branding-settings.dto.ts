@@ -1473,6 +1473,20 @@ export class UpdateBrandingSettingsDto {
   @HasSafePlanGradients()
   @HasHexPlanAccents()
   @HasAllowedPlanTexturePresets()
+  @ValidateBy({
+    name: 'subscriptionEffect',
+    validator: {
+      validate: (value: unknown) => everyPlanCardStyle(value, (style) => {
+        const rule = style['subscriptionEffect'];
+        if (rule == null) return true;
+        if (typeof rule !== 'object' || Array.isArray(rule)) return false;
+        const { cardEffect, cardEffectProps, cardEffectOpacity } = rule as Record<string, unknown>;
+        return typeof cardEffect === 'string' && (CARD_EFFECTS as readonly string[]).includes(cardEffect)
+          && typeof cardEffectProps === 'object' && cardEffectProps !== null && !Array.isArray(cardEffectProps)
+          && typeof cardEffectOpacity === 'number' && cardEffectOpacity >= 0.05 && cardEffectOpacity <= 1;
+      }),
+    },
+  })
   public planCardStyles?: Record<string, unknown>;
 
   /**

@@ -3,8 +3,8 @@
 /**
  * Every WebGL card effect hands its context back, proved by running it.
  * ─────────────────────────────────────────────────────────────────────────────
- * WHY A FILE THAT LOOKS LIKE IT ALREADY EXISTS. The catalog ships 38 WebGL
- * effects, and until this file the claim "all 38 release their context" rested
+ * WHY A FILE THAT LOOKS LIKE IT ALREADY EXISTS. The catalog ships 78 WebGL
+ * effects, and until this file the claim "all 78 release their context" rested
  * on three different kinds of evidence of very different strength:
  *
  *   • 20 were driven for real by `reactbits-repaired-lifecycle.test.tsx`;
@@ -21,7 +21,7 @@
  * `paper.tsx` existed, read a ref React had already cleared, and never ran, and
  * the audit had nothing to say about it.
  *
- * WHAT THIS FILE ADDS ON TOP OF THE LIFECYCLE SUITE. One uniform list of all 38
+ * WHAT THIS FILE ADDS ON TOP OF THE LIFECYCLE SUITE. One uniform list of all 78
  * — so a new effect that is added to the catalog and forgotten here is visible
  * as a gap in one place — and the property the older suite never asserted:
  *
@@ -44,7 +44,7 @@
  * `paper-context-release.test.tsx` — one in `src/features/branding/`, one in
  * the cabinet — mock the package, and both name that as their blind spot.
  *
- * A DEFECT THIS SUITE FOUND AND DELIBERATELY DOES NOT COVER. All 38 release
+ * A DEFECT THIS SUITE FOUND AND DELIBERATELY DOES NOT COVER. All 78 release
  * their context. Three of them — `chromaticWaves`, `dotMatrix` (both OGL, both
  * vendored under `originkit/`) and `thunderstrike` (raw WebGL) — register no
  * `webglcontextlost` listener at all, so they never call `preventDefault()` and
@@ -113,7 +113,56 @@ import Tornado from './originkit/Tornado'
  * The six `paper*` ids are covered next door and are named in
  * `COVERED_ELSEWHERE` rather than left silently missing.
  */
+import { shaderFor } from './StudioShader'
+import type { ShaderId } from './studio-source'
+const STUDIO_EFFECTS = [
+  'studioLiquidGlass',
+  'studioFlutedGlass',
+  'studioLiquidMetal',
+  'studioHolographic',
+  'studioDiamond',
+  'studioPearl',
+  'studioCarbon',
+  'studioBrushedGold',
+  'studioWater',
+  'studioOcean',
+  'studioRainGlass',
+  'studioClouds',
+  'studioLava',
+  'studioInkFlow',
+  'studioSandDunes',
+  'studioGodRays',
+  'studioNebula',
+  'studioSupernova',
+  'studioWormhole',
+  'studioSolarFlare',
+  'studioPlanetHorizon',
+  'studioQuantumField',
+  'studioSmokeRing',
+  'studioMeteorShower',
+  'studioNeuroNoise',
+  'studioCircuitBoard',
+  'studioVoronoi',
+  'studioTopography',
+  'studioDataStream',
+  'studioHexShield',
+  'studioDotOrbit',
+  'studioColorPanels',
+  'studioGemSmoke',
+  'studioMetalLogo',
+  'studioNeonLogo',
+  'studioParticleLogo',
+  'studioLogoPattern',
+  'studioEmbossedLogo',
+  'studioHeatmap',
+  'studioPulsingBorder',
+] as const satisfies readonly ShaderId[]
+
 const WEBGL_EFFECTS = [
+  ...STUDIO_EFFECTS.map(id => {
+    const Shader = shaderFor(id)
+    return [id, <Shader key="e" />] as const
+  }),
   ['antigravity', <Antigravity key="e" />],
   ['aurora', <Aurora key="e" />],
   ['balatro', <Balatro key="e" />],
@@ -244,6 +293,7 @@ beforeEach(() => {
   // react-three-fiber renders through `createRoot` from its own reconciler and
   // warns — then behaves differently — outside an act environment.
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('Path2D', class {})
 })
 
 afterEach(() => {
@@ -539,7 +589,7 @@ describe('the list itself', () => {
         'context. Every one of them costs a slot out of WebKit’s sixteen, so ' +
         'a new one needs its release driven here before it ships',
     ).toEqual(webglIds)
-    expect(webglIds.length, 'the catalog no longer holds 38 WebGL effects').toBe(38)
+    expect(webglIds.length, 'the catalog no longer holds 78 WebGL effects').toBe(78)
   })
 
   /**

@@ -157,7 +157,7 @@ const UPLOAD_POLICY_DIGEST =
  * Identical to `CARD_EFFECT_PARITY_DIGEST` in `reiwa/test/web/card-effect-catalog-parity.test.ts`.
  */
 const CARD_EFFECT_PARITY_DIGEST =
-  '69ffc62564630a2eb08bc5973930057b0599d573cc1896c4f46fd603de459ba2';
+  '1116b332a82c8c5074782bb4d4b8310bda1030a85822a8ca1b0cbbd94129fbd5';
 
 /**
  * SHA-256 of the canonical form of the branding vocabularies (the interface,
@@ -197,7 +197,7 @@ const ICON_EFFECT_CSS_DIGEST =
  * which hashes reiwa's copies the same way.
  */
 const CARD_EFFECT_COMPONENTS_DIGEST =
-  '1d14bccbb7f272a50259c57a004ec0bc8ca1a815639af418e61e700e1ee0d797';
+  'c429c46bcdf811eaa40d2b730aa1b492fb0082ff2e8d763a3088b9f790ecf54c';
 
 /**
  * SHA-256 of `{ files: { name: lfSha256(content) } }` over the four files of
@@ -1001,7 +1001,7 @@ describe('reiwa parity digest', () => {
     it('states the digest literal twice, over something', () => {
       assert.equal(
         CARD_EFFECT_PARITY_DIGEST,
-        '69ffc62564630a2eb08bc5973930057b0599d573cc1896c4f46fd603de459ba2',
+        '1116b332a82c8c5074782bb4d4b8310bda1030a85822a8ca1b0cbbd94129fbd5',
       );
 
       assertCanonicaliserPinned();
@@ -1144,7 +1144,7 @@ describe('reiwa parity digest', () => {
     it('states the digest literal twice, over something', () => {
       assert.equal(
         CARD_EFFECT_COMPONENTS_DIGEST,
-        '1d14bccbb7f272a50259c57a004ec0bc8ca1a815639af418e61e700e1ee0d797',
+        'c429c46bcdf811eaa40d2b730aa1b492fb0082ff2e8d763a3088b9f790ecf54c',
       );
 
       assertCanonicaliserPinned();

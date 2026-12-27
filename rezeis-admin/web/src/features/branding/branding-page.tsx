@@ -1,3 +1,4 @@
+import { StudioTheme } from '@/components/reactbits/studio-theme';
 /**
  * WEB Reiwa — visual configurator for the user-facing reiwa cabinet.
  *
@@ -75,7 +76,8 @@ import {
   type NavItemDraft,
   DEFAULT_SERVERS_GLOBE,
 } from "./branding-form-schema";
-import { CardEffectSection } from "./card-effect-section";
+import { ShaderStudio } from "./shader-studio";
+import { previewFor } from "./shader-settings";
 import { ServersGlobeSection } from "./servers-globe-section";
 import { QrStylePreview, QrStyleSection } from "./qr-style-section";
 import { createQrLogoCheckStore, qrLogoSaveRefusal } from "./qr-logo-check";
@@ -300,6 +302,7 @@ export default function WebReiwaPage() {
   const [saveConflict, setConflict] = useState(false);
   const queryClient = useQueryClient();
   const [tab, selectTab] = useState<BrandingTab>('brand');
+  const [shaderPlan, setShaderPlan] = useState('');
   // Defer each section until its first visit. Once opened it owns local
   // controls, expanded rows and uploads that must survive future tab changes.
   const [visited, setVisited] = useState<ReadonlySet<BrandingTab>>(() => new Set(['brand']));
@@ -1111,6 +1114,7 @@ export default function WebReiwaPage() {
   const gate = (id: BrandingTab): string => cn('space-y-6', tab !== id && 'hidden');
 
   return (
+    <StudioTheme.Provider value={{ primary: watchedValues.primary, logo: watchedValues.cardLogoUrl || watchedValues.logoUrl }}>
     <div className="flex min-w-0 flex-col gap-6">
       <div className="contents sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
         <div className="min-w-0 sm:flex-1 sm:basis-60">
@@ -2282,27 +2286,18 @@ export default function WebReiwaPage() {
               </CardContent>
             </Card>
 
-            {/* Animated card background effect.
-                This is the ONE place a live tile renderer is allowed: the
-                global effect exists once, so `livePreview` here costs a single
-                context. The per-position slots below deliberately take no such
-                prop — passing the same flag to a section that renders one
-                picker per slot is what put ~23 live WebGL contexts on this tab
-                and pushed iOS past its ceiling. */}
-            <Controller
-              name="cardEffect"
-              control={form.control}
-              render={({ field }) => (
-                <CardEffectSection
-                  effect={field.value}
-                  props={watchedValues.cardEffectProps ?? {}}
-                  opacity={watchedValues.cardEffectOpacity ?? 1}
-                  livePreview={tab === 'card'}
-                  onEffectChange={(e) => field.onChange(e)}
-                  onPropsChange={(p) => form.setValue("cardEffectProps", p, { shouldDirty: true })}
-                  onOpacityChange={(o) => form.setValue("cardEffectOpacity", o, { shouldDirty: true })}
-                />
-              )}
+            <ShaderStudio
+              values={watchedValues}
+              active={tab === 'card'}
+              planId={shaderPlan}
+              selectPlan={setShaderPlan}
+              readStyles={() => form.getValues('planCardStyles') ?? {}}
+              saveStyles={(next) => form.setValue('planCardStyles', next, { shouldDirty: true })}
+              update={(patch) => {
+                if (patch.cardEffect !== undefined) form.setValue('cardEffect', patch.cardEffect, { shouldDirty: true })
+                if (patch.cardEffectProps) form.setValue('cardEffectProps', patch.cardEffectProps, { shouldDirty: true })
+                if (patch.cardEffectOpacity !== undefined) form.setValue('cardEffectOpacity', patch.cardEffectOpacity, { shouldDirty: true })
+              }}
             />
 
             {/* Per-position card backgrounds (slot N → Nth subscription card) */}
@@ -2522,12 +2517,15 @@ export default function WebReiwaPage() {
               <CardDescription>{t('brandingPage.sections.preview.description')}</CardDescription>
             </CardHeader>
             <CardContent>
-              <BrandingPreview values={watchedValues} focus={tab} />
+              <BrandingPreview values={tab === 'card' && shaderPlan
+                ? previewFor(watchedValues, watchedValues.planCardStyles?.[shaderPlan]?.subscriptionEffect)
+                : watchedValues} focus={tab} />
             </CardContent>
           </Card>
         </div>
       </div>
     </div>
+    </StudioTheme.Provider>
   );
 }
 

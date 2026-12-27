@@ -86,7 +86,9 @@ export function PlanCardStylesSection({
   const setStyle = (planId: string, patch: Partial<PlanCardStyleDraft> | null) => {
     const next: PlanCardStyleMap = { ...valueRef.current }
     if (patch === null) {
-      delete next[planId]
+      const subscriptionEffect = next[planId]?.subscriptionEffect
+      if (subscriptionEffect) next[planId] = { subscriptionEffect }
+      else delete next[planId]
     } else {
       const merged = { ...(next[planId] ?? {}), ...patch }
       // Drop empty entry entirely so an "all-cleared" plan reverts to auto.
@@ -97,6 +99,7 @@ export function PlanCardStylesSection({
       // with nothing to show for it, and the stored payload of an operator who
       // chose inherit would differ from one who never opened the control.
       const hasAny =
+        merged.subscriptionEffect !== undefined ||
         (merged.gradient && merged.gradient.length > 0) ||
         (merged.accent && merged.accent.length > 0) ||
         (merged.texturePreset && merged.texturePreset.length > 0) ||
@@ -200,7 +203,7 @@ function PlanStyleRow({
 }: PlanStyleRowProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const configured = style !== undefined
+  const configured = !!style && Object.keys(style).some(key => key !== 'subscriptionEffect')
 
   return (
     <div className="rounded-lg border">

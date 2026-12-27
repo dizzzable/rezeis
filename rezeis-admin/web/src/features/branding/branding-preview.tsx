@@ -1,3 +1,4 @@
+import { usesStudioMark, studioBackdrop } from "@/components/reactbits/studio-theme";
 import { domBackdrop } from '../../lib/card-dom-artwork'
 /**
  * BrandingPreview
@@ -654,7 +655,7 @@ function PreviewSubscriptionCard({
   }, [hasEffect, visual.effect, visual.effectProps, primary])
   const effectOpacity = resolveCardEffectPreviewOpacity(visual.opacity)
   const backing = hasEffect && (visual.subscriptionCardText?.mode ?? 'auto') === 'auto'
-    ? domBackdrop(visual.effect, effectProps)
+    ? domBackdrop(visual.effect, effectProps) ?? studioBackdrop(visual.effect, effectProps, primary)
     : undefined
   const contrast = useMemo(
     () =>
@@ -755,7 +756,7 @@ function PreviewSubscriptionCard({
         />
       )}
       {/* Watermark — operator-configurable glyph or custom image */}
-      <CardLogoMark
+      {!usesStudioMark(visual.effect) && (<CardLogoMark
         preset={cardLogo}
         customUrl={cardLogoUrl}
         className="pointer-events-none absolute -right-4 -bottom-6"
@@ -767,7 +768,7 @@ function PreviewSubscriptionCard({
           width: `${PREVIEW_CARD_WATERMARK_BASE_PX * cardLogoStyle.scale}px`,
           height: `${PREVIEW_CARD_WATERMARK_BASE_PX * cardLogoStyle.scale}px`,
         }}
-      />
+      />)}
       {contrast.weakManualContrast && (
         <span
           data-preview-card-contrast-warning
@@ -1801,7 +1802,7 @@ function TariffPreviewCard({
             backgroundImage: `linear-gradient(to bottom right, rgb(${contrast.veilChannels} / 0.3) 0%, transparent 50%, rgb(${contrast.veilChannels} / 0.55) 100%)`,
           }}
         />
-        <CardLogoMark
+        {(!drawsOverlay || !usesStudioMark(effect)) && (<CardLogoMark
           preset={cardLogo}
           customUrl={cardLogoUrl}
           className="pointer-events-none absolute -right-3 -bottom-4"
@@ -1811,7 +1812,7 @@ function TariffPreviewCard({
             width: `${PREVIEW_TARIFF_WATERMARK_BASE_PX * cardLogoStyle.scale}px`,
             height: `${PREVIEW_TARIFF_WATERMARK_BASE_PX * cardLogoStyle.scale}px`,
           }}
-        />
+        />)}
         <div className="relative flex items-center gap-2.5">
           <span className="shrink-0 leading-none drop-shadow" style={{ color: accent }}>
             <PlanIconView value={plan.icon} className="h-5 w-5 text-xl" />

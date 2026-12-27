@@ -158,6 +158,7 @@ export function readAppearance(text: string, schema: BrandingFormSchema, current
   for (const plan of Object.values(values.planCardStyles ?? {})) {
     checkAsset(plan.textureUrl, hosts)
     checkEffect(plan.cardEffect, plan.cardEffectProps)
+    checkEffect(plan.subscriptionEffect?.cardEffect, plan.subscriptionEffect?.cardEffectProps)
   }
   return { values: appearance(createInitialBrandingDraft(values)), hosts: [...hosts] }
 }

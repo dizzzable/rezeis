@@ -426,6 +426,7 @@ export interface PlanCardTextDraft {
 
 /** Per-plan tariff-card style draft (mirrors backend `PlanCardStyle`). */
 export interface PlanCardStyleDraft {
+  readonly subscriptionEffect?: { readonly cardEffect: string; readonly cardEffectProps: Record<string, unknown>; readonly cardEffectOpacity: number };
   readonly gradient?: string | null
   readonly accent?: string | null
   readonly texturePreset?: (typeof BRANDING_APP_BG_TEXTURES)[number] | null
@@ -949,6 +950,11 @@ export function createBrandingFormSchema(messages: BrandingFormValidationMessage
             cardEffect: cardEffectField().nullish(),
             cardEffectProps: z.record(z.string(), z.unknown()).optional(),
             cardEffectOpacity: z.number().min(0.05).max(1).nullish(),
+            subscriptionEffect: z.object({
+              cardEffect: cardEffectField(),
+              cardEffectProps: z.record(z.string(), z.unknown()),
+              cardEffectOpacity: z.number().min(0.05).max(1),
+            }).optional(),
             text: planCardTextSchema,
           }),
         )

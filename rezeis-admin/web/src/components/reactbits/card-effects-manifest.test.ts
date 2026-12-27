@@ -1,3 +1,4 @@
+import { fragmentFor, type ShaderId } from "./studio-source";
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -154,12 +155,17 @@ describe('frozen card-effect components', () => {
     // manifested, and shipped: bytes in a subscriber's bundle that no operator
     // can ever select. The two `render-scale` modules are the deliberate
     // exception — they are imported BY the effects rather than being effects.
-    const SUPPORT = new Set(['render-scale.ts', 'fiber-render-scale.tsx'])
+    const SUPPORT = new Set(['render-scale.ts', 'fiber-render-scale.tsx', "studio-source.ts", "studio-theme.ts"])
     const offered = new Set(
       Object.keys(CARD_EFFECT_COMPONENTS).map((id) => id.toLowerCase()),
     )
     // `paperMesh` and friends come out of `paper.tsx`, which is not frozen, so
     // matching by file stem is enough here.
+    const studioIds = Object.keys(CARD_EFFECT_COMPONENTS).filter(id => id.startsWith("studio"))
+    expect(studioIds).toHaveLength(40)
+    expect(new Set(studioIds.map(id => fragmentFor(id as ShaderId))).size).toBe(40)
+    expect(frozen).toContain("StudioShader.tsx")
+    offered.add("studioshader")
     const orphans = frozen
       .filter((file) => !SUPPORT.has(file))
       .filter((file) => !offered.has(file.replace(/\.tsx$/, '').toLowerCase()))

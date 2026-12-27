@@ -145,3 +145,24 @@ test('planCardStyles survives a merge patch round-trip', () => {
     gradient: 'linear-gradient(0deg,#000,#fff)',
   });
 });
+
+test('subscription assignment survives unrelated branding edits and clears independently of storefront', () => {
+  const subscriptionEffect = { cardEffect: 'studioWater', cardEffectProps: { speed: 0.6, themeColors: true }, cardEffectOpacity: 0.62 };
+  const existing = { planCardStyles: { pro: { cardEffect: 'silk', subscriptionEffect } } };
+  const merged = mergeBrandingSettings({ existing, patch: { brandName: 'Sample' } });
+  assert.deepEqual(readBrandingSettings(merged).planCardStyles.pro?.subscriptionEffect, subscriptionEffect);
+  const cleared = mergeBrandingSettings({ existing: merged, patch: { planCardStyles: { pro: { cardEffect: 'silk' } } } });
+  assert.equal(readBrandingSettings(cleared).planCardStyles.pro?.subscriptionEffect, undefined);
+  assert.equal(readBrandingSettings(cleared).planCardStyles.pro?.cardEffect, 'silk');
+});
+
+test('plan effects normalize NONE, ignore unknown shaders and bound opacity', () => {
+  const styles = readBrandingSettings({ planCardStyles: {
+    a: { subscriptionEffect: { cardEffect: 'NONE', cardEffectProps: { speed: 1 } } },
+    b: { subscriptionEffect: { cardEffect: 'x-invalid' } },
+    c: { subscriptionEffect: { cardEffect: 'studioNeonLogo', cardEffectOpacity: 2 } },
+  } }).planCardStyles;
+  assert.deepEqual(styles.a?.subscriptionEffect, { cardEffect: 'NONE', cardEffectProps: {}, cardEffectOpacity: 1 });
+  assert.equal(styles.b, undefined);
+  assert.equal(styles.c?.subscriptionEffect?.cardEffectOpacity, 1);
+});

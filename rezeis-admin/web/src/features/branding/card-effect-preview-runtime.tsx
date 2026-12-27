@@ -1,3 +1,5 @@
+import { StudioTheme, studioPalette } from '@/components/reactbits/studio-theme';
+import { useContext } from 'react';
 import { domArtwork } from '../../lib/card-dom-artwork';
 /** Runtime-safe renderer for the WEB Reiwa card preview. */
 
@@ -167,7 +169,10 @@ export function CardEffectPreviewLayer({
   const [failedScope, setFailedScope] = useState<string | null>(null)
   const [readyKey, setReadyKey] = useState<string | null>(null)
   const propsKey = useMemo(() => JSON.stringify(props), [props])
-  const scope = `${effect}:${propsKey}`
+  const theme = useContext(StudioTheme)
+  // These renderers only update uniforms. Never hide an already running card
+  // for another readiness handshake while the operator drags a slider.
+  const scope = effect.startsWith('studio') ? effect : `${effect}:${propsKey}`
   const valid = isPreviewCardEffect(effect)
 
   /**
@@ -310,7 +315,9 @@ export function CardEffectPreviewLayer({
           className="card-effect-preview__css-artwork absolute inset-0"
           style={{
             backgroundImage: buildCardEffectPreviewArtwork(
-              resolveCardEffectPreviewColors(effect, props),
+              effect.startsWith('studio') && props.themeColors === true
+                ? studioPalette(theme.primary, props.colors)
+                : resolveCardEffectPreviewColors(effect, props),
             ),
             opacity: overlayOpacity,
           }}
