@@ -19,3 +19,9 @@
 Install an audited compatible adapter once. The normal registry accepts signed data profiles on a compatible build. No source code or installation scripts run on upload. Version changes within the supported catalog do not require a restart. SDK 3.0 still handles native code delivery. SDK 3.1 remains a separate numeric sandbox.
 
 The envelope is capped at 18 KiB. Sign the ASCII prefix RZX/PROFILE/3.2 plus LF and the UTF-8 JSON.stringify({manifest,ui}) bytes with Ed25519. Append the 64-byte signature. Use buildProfile and readProfile in src/profile.mjs. Verifying the envelope alone does not grant permissions. Each adapter must enforce its own closed schema, version and publisher pin, require informed activation, invalidate old generations and check provider-side access independently.
+
+## NEIX Premium и Connect
+
+Штатные образы Rezeis 0.9.7.92 и Reiwa 0.9.7.74 содержат совместимый адаптер. [Установка и возврат версии](https://rezeiwa.rest/docs/modules/how-to/neix-connect/). В панели доступен профиль 2.2.0. Для обновления предыдущей установки используйте только подписанный файл из официального выпуска. Другие примеры из Extension Kit устанавливаются отдельно. Доступ к функциям зависит от активного Premium и подтверждения владельца.
+
+The official Rezeis 0.9.7.92 and Reiwa 0.9.7.74 images include the adapter. See [installation and rollback](https://rezeiwa.rest/en/docs/modules/how-to/neix-connect/). Use the built-in 2.2.0 profile or the signed update from the official release. Other examples use a separate installation flow. Premium must be active and the owner must approve access.
