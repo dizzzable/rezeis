@@ -50,10 +50,10 @@ GitHub Container Registry публикует образ при каждом push
 docker pull ghcr.io/dizzzable/rezeis:latest
 
 # Pin to a specific release
-docker pull ghcr.io/dizzzable/rezeis:v0.9.7.92
+docker pull ghcr.io/dizzzable/rezeis:v0.9.7.93
 ```
 
-Доступные теги: `latest` (последний выпуск — двигается только push'ем тега `v*`), `v0.9.7.92` (текущий тег релиза), `main` (текущая ветка `main`, ещё не выпуск), плюс `sha-<short>` для каждого собранного коммита. Для воспроизводимого развёртывания указывайте версию релиза, а не `latest`.
+Доступные теги: `latest` (последний выпуск — двигается только push'ем тега `v*`), `v0.9.7.93` (текущий тег релиза), `main` (текущая ветка `main`, ещё не выпуск), плюс `sha-<short>` для каждого собранного коммита. Для воспроизводимого развёртывания указывайте версию релиза, а не `latest`.
 
 ---
 
@@ -98,7 +98,7 @@ docker compose up -d
 
 **Обновление:**
 
-> [Rezeis 0.9.7.92](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.92) + [Reiwa 0.9.7.74](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.74) — Motion Studio, Shader Studio и [официальный каталог NEIX](reiwa/neix-connect.md). Сохраните копию PostgreSQL, обновите панель и worker, проверьте три миграции после 0.9.7.91. Затем обновите Reiwa и бота.
+> [Rezeis 0.9.7.93](https://github.com/dizzzable/rezeis/releases/tag/v0.9.7.93) + [Reiwa 0.9.7.75](https://github.com/dizzzable/reiwa/releases/tag/v0.9.7.75) — Motion Studio, Shader Studio и [официальный каталог NEIX](reiwa/neix-connect.md). Сохраните копию PostgreSQL, обновите панель и worker, проверьте три миграции после 0.9.7.91. Затем обновите Reiwa и бота.
 
 Расширения выключены по умолчанию. На тестовом стенде задайте `REZEIS_EXTENSIONS_PREVIEW=true` в окружении API панели. Откройте **Система → Расширения** под DEV с правом `settings:edit`. Вкладки в профиле появятся после включения соответствующих пакетов. [Инструкция по расширениям](https://rezeiwa.rest/docs/modules/how-to/extensions/).
 
