@@ -17,6 +17,6 @@ const cabinet = '../../reiwa/web/src/features/extensions/';
 for (const path of ['../rezeis-admin/src/modules/extensions/', panel, '../../reiwa/src/api/lib/', cabinet]) {
   sync(path + 'studio.ts', readFileSync(file('src/studio.ts'), 'utf8'));
 }
-for (const name of ['studio-view.tsx','studio.css']) {
+for (const name of ['studio-view.tsx','studio.css','studio-assets.ts']) {
   if (existsSync(file(panel + name))) sync(cabinet + name, readFileSync(file(panel + name), 'utf8'));
 }

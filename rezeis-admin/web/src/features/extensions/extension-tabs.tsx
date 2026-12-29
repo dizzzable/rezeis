@@ -125,6 +125,7 @@ function RegisteredTabs({ selected }: { selected?: string }) {
     </nav>
     {current && <>
       {current.app && current.revision ? <StudioView key={current.id + ':' + current.revision}
+        scope={{ id: current.id, revision: current.revision, slot: 'admin.tabs' }}
         side="admin" locale={locale} app={current.app} state={current.state}
         save={async event => {
           try { return await extensionsApi.event(current.id, current.revision!, event) }

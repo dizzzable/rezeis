@@ -7,6 +7,7 @@ import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  PayloadTooLargeException,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -302,6 +303,24 @@ describe('AdminSafeExceptionFilter', () => {
       assert.equal(body.code, 'reauth_failed');
       assert.equal(body.factor, factor);
     }
+  });
+
+  it('only carries bounded package limits for the matching upload refusal', () => {
+    const read = (exception: unknown) => assertResponseBody(
+      runFilter(exception, { originalUrl: '/api/admin/extensions/inspect', headers: {} }).body,
+    );
+    const value = { code: 'EXTENSION_PACKAGE_LIMIT', kind: 'page', limit: 32768, archive: 'hidden' };
+    const accepted = read(new PayloadTooLargeException(value));
+    assert.equal(accepted.code, value.code);
+    assert.equal(accepted.kind, 'page');
+    assert.equal(accepted.limit, 32768);
+    assert.equal(accepted.archive, undefined);
+    for (const other of [{ kind: '../bad' }, { limit: 0 }, { limit: '32768' }, { code: 'EXTENSION_INVALID' }]) {
+      const rejected = read(new PayloadTooLargeException({ ...value, ...other }));
+      assert.equal(rejected.kind, undefined);
+      assert.equal(rejected.limit, undefined);
+    }
+    assert.equal(read(new BadRequestException(value)).limit, undefined);
   });
 
   it('forwards both the code and the factor for totp_enroll_reauth_required, so 2FA can be switched on', () => {

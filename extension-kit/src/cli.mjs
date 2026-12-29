@@ -1,13 +1,15 @@
 #!/usr/bin/env node
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { build, ContractError, inspect, maxPackage, slots } from './contract.mjs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { build, ContractError, inspect, slots } from './contract.mjs';
+import { MAX_PACKAGE33 } from './package33.ts';
 import { validPng } from './png.mjs';
 import { Preview, preview } from './preview.mjs';
 
-const formulas = ['data-planner', 'capacity-planner'];
+const formulas = ['data-planner', 'capacity-planner', 'compute-example'];
+const gallery = ['pages/home.json', 'pages/info.json', 'components/hero.json', 'assets/art/hills.png'];
 const templates = [
-  ...formulas, 'studio-entry', 'studio-club', 'studio-home', 'studio-calculator', 'home-layout', 'club-tab', 'adaptive-entry', 'split-entry', 'transaction-links', 'entry-layout', 'renewal-guide', 'partner-links', 'withdrawal-links',
+  ...formulas, 'entry-theme', 'trail-game', 'studio-gallery', 'studio-entry', 'studio-club', 'studio-home', 'studio-calculator', 'home-layout', 'club-tab', 'adaptive-entry', 'split-entry', 'transaction-links', 'entry-layout', 'renewal-guide', 'partner-links', 'withdrawal-links',
   'service-status', 'operator-notes', 'support-hours', 'loyalty-demo', 'summit-club',
   'personal-goal', 'club-actions', 'search-fix', 'csv-header', 'signal-station', 'station-modes', 'club-settings',
 ];
@@ -25,7 +27,7 @@ function run(command, target, ...extra) {
   const invalidArgs = command === 'simulate' ? extra.length < 1 || extra.length > 2
     : command === 'create' ? extra.length > 1 : extra.length !== 0;
   if (!target || invalidArgs ||
-      !['simulate', 'create', 'validate', 'build', 'preview', 'image'].includes(command)) {
+      !['simulate', 'create', 'validate', 'inspect', 'build', 'preview', 'image'].includes(command)) {
     throw new ContractError('USAGE', 'args',
       'Укажите команду и путь, для simulate добавьте ввод', 'Specify a command and path, plus input for simulate');
   }
@@ -38,7 +40,13 @@ function run(command, target, ...extra) {
     }
     if (existsSync(path)) throw new ContractError('EXISTS', 'path', 'Выберите новую папку', 'Choose a new directory');
     mkdirSync(path);
-    for (const file of ['manifest.json', 'ui.json', ...(formulas.includes(template) ? ['logic.wat'] : [])]) {
+    const extras = formulas.includes(template) ? ['logic.wat'] : template === 'studio-gallery' ? gallery :
+      template === 'entry-theme' ? ['assets/art/hills.png'] :
+      template === 'trail-game' ? ['assets/art/hills.png', 'components/hero.json', 'components/distance.json',
+        'components/trail.json', 'components/game.json', 'pages/home.json', 'pages/ridge.json',
+        'pages/summit.json', 'pages/done.json'] : [];
+    for (const file of ['manifest.json', 'ui.json', ...extras]) {
+      mkdirSync(dirname(join(path, file)), { recursive: true });
       copyFileSync(new URL(`../examples/${template}/${file}`, import.meta.url), join(path, file));
     }
     return { directory: path, template };
@@ -54,13 +62,18 @@ function run(command, target, ...extra) {
     }
     return { png };
   }
-  const source = statSync(path);
-  if (!source.isDirectory() && (!source.isFile() || source.size > maxPackage)) {
-    throw new ContractError('INPUT', 'path', 'Нужен файл до 18 КиБ или папка', 'Expected a file up to 18 KiB or a directory');
+  const source = lstatSync(path);
+  if (!source.isDirectory() && (!source.isFile() || source.size > MAX_PACKAGE33)) {
+    throw new ContractError('INPUT', 'path', 'Нужен файл до 50 МиБ или папка', 'Expected a file up to 50 MiB or a directory');
   }
   const bytes = source.isDirectory() ? build(path) : readFileSync(path);
-  const { manifest, ui, sha256 } = inspect(bytes);
+  const { manifest, ui, sha256, packageStats } = inspect(bytes);
   const result = { id: manifest.id, version: manifest.version, permissions: manifest.permissions, sha256 };
+  if (command === 'inspect') {
+    return { ...result, manifest, slots: ui.slots, publisherVerified: false,
+      packageStats: packageStats ?? { bytes: bytes.length, files: 2, assets: 0 } };
+  }
+  if (packageStats) Object.assign(result, { kind: manifest.kind, bytes: bytes.length, files: packageStats.files });
   if (command === 'simulate') {
     const policy = { grants: manifest.permissions, supported: ui.slots, panelVersion: ui.hotfix?.panelVersion };
     const demo = new Preview(bytes);
@@ -91,6 +104,7 @@ function run(command, target, ...extra) {
     if (!source.isDirectory()) throw new ContractError('INPUT', 'path', 'Нужна папка проекта', 'Expected a project directory');
     const dir = join(path, 'dist');
     mkdirSync(dir, { recursive: true });
+    if (!lstatSync(dir).isDirectory()) throw new ContractError('PATH', 'dist', 'Нужна обычная папка', 'Use a regular directory');
     result.file = join(dir, `${manifest.id}-${manifest.version}.rzx`);
     try {
       writeFileSync(result.file, bytes, { flag: 'wx' });

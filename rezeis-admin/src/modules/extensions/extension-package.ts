@@ -1,10 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 import { PayloadTooLargeException, UnprocessableEntityException } from '@nestjs/common';
 import { zipSync } from 'fflate';
 import { z } from 'zod';
 
 import { validPng } from './extension-png';
+import { MAX_PACKAGE33, Package33Error, parsePackage33 } from './package33';
 
 import { studio, entrySkin, studioPermissions, sdkPermissions } from './studio';
 
@@ -143,6 +144,21 @@ const manifestSchema = z.strictObject({
   name: localized(64),
   permissions: grantsSchema,
 });
+const kind33 = z.enum(['fix', 'theme', 'page', 'game', 'module']);
+const manifest33 = manifestSchema.extend({ apiVersion: z.literal('3.3'), kind: kind33 });
+const index33 = z.strictObject({
+  bytes: z.int().positive().max(MAX_PACKAGE33),
+  unpackedBytes: z.int().positive().max(MAX_PACKAGE33),
+  entries: z.array(z.strictObject({ path: z.string().max(180), bytes: z.int().nonnegative() })).max(256),
+  assets: z.array(z.strictObject({
+    path: z.string().max(180), mime: z.enum(['image/png', 'image/jpeg', 'image/webp', 'font/woff2']),
+    offset: z.int().positive().max(MAX_PACKAGE33), bytes: z.int().positive().max(8 * 1024 * 1024),
+    sha256: z.hash('sha256'),
+  })).max(256),
+});
+type Index33 = z.infer<typeof index33>;
+const prefix = Buffer.from('RZX/INDEX/3.3\n');
+const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 const blockLabel = localized(64);
 const blocks = z.array(z.discriminatedUnion('type', [
@@ -262,7 +278,7 @@ export function validate<T extends z.ZodType>(schema: T, value: unknown, path: s
   return parsed.data;
 }
 
-export function inspectPackage(archive: Buffer) {
+function legacy(archive: Buffer) {
   if (archive.length > MAX_RZX_BYTES) throw new PayloadTooLargeException();
 
   // The preview accepts ONLY the two consecutive stored entries produced by the kit.
@@ -294,6 +310,11 @@ export function inspectPackage(archive: Buffer) {
   if (!archive.equals(zipSync(entries, { level: 0, mtime: new Date(2000, 0, 1) }))) {
     invalid('package', 'PACKAGE');
   }
+  return checked(manifest, ui, sha(archive));
+}
+
+function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manifest33>,
+  ui: z.infer<typeof uiSchema>, sha256: string, index?: Index33) {
   const notice = manifest.type === 'declarative';
   const module = manifest.type === 'module';
   const fix = manifest.type === 'hotfix';
@@ -350,12 +371,54 @@ export function inspectPackage(archive: Buffer) {
   if (manifest.permissions.length !== required.size || manifest.permissions.some(key => !required.has(key))) {
     invalid('manifest.json/permissions', 'GRANTS');
   }
-  return {
-    manifest,
-    ui,
-    sha256: createHash('sha256').update(archive).digest('hex'),
-    publisherVerified: false,
-  };
+  const packageStats = manifest.apiVersion === '3.3' && index ? {
+    kind: manifest.kind, bytes: index.bytes, files: index.entries.length, unpackedBytes: index.unpackedBytes,
+    entries: index.entries, assets: index.assets.length,
+    metadataBytes: prefix.length + 32 + Buffer.byteLength(JSON.stringify({ manifest, ui, index })),
+  } : undefined;
+  return { manifest, ui, sha256, publisherVerified: false, ...(packageStats && { packageStats }), index };
 }
 
-export type NoticePackage = ReturnType<typeof inspectPackage>;
+export type NoticePackage = ReturnType<typeof checked>;
+
+export function inspectPackage(archive: Buffer): NoticePackage {
+  if (archive.length > MAX_PACKAGE33) throw new PayloadTooLargeException();
+  let bundle;
+  try {
+    bundle = parsePackage33(archive);
+  } catch (error) {
+    if (error instanceof Package33Error) invalid(error.path, error.reason);
+    throw error;
+  }
+  if (!bundle) return legacy(archive);
+  const { manifest, ui, entries, unpackedBytes, assets } = bundle;
+  return checked(validate(manifest33, manifest, 'manifest.json'), validate(uiSchema, ui, 'ui.json'), sha(archive),
+    validate(index33, {
+      bytes: archive.length, entries, unpackedBytes,
+      assets: assets.map(({ path, mime, bytes, offset }) => ({ path, mime, offset, bytes: bytes.length, sha256: sha(bytes) })),
+    }, 'index'));
+}
+
+// Only the installer can mint a compact index. An uploaded file can never
+// supply one. Bind the exact original digest to offsets, MIME types and UI.
+function seal(key: string | undefined, digest: string, payload: Buffer) {
+  if (!key) invalid('index', 'KEY');
+  return createHmac('sha256', key).update(prefix).update(digest).update(payload).digest();
+}
+
+export function registryBytes(pkg: NoticePackage, archive: Buffer, key?: string) {
+  if (!pkg.index) return new Uint8Array(archive);
+  const { manifest, ui, index } = pkg;
+  const payload = Buffer.from(JSON.stringify({ manifest, ui, index }));
+  return new Uint8Array(Buffer.concat([prefix, seal(key, pkg.sha256, payload), payload]));
+}
+
+export function readRegistered(archive: Buffer, digest: string, key?: string): NoticePackage {
+  if (!archive.subarray(0, prefix.length).equals(prefix)) return legacy(archive);
+  const tag = archive.subarray(prefix.length, prefix.length + 32);
+  const payload = archive.subarray(prefix.length + 32);
+  if (tag.length !== 32 || !timingSafeEqual(tag, seal(key, digest, payload))) invalid('index', 'INTEGRITY');
+  const data = JSON.parse(payload.toString('utf8'));
+  return checked(validate(manifest33, data.manifest, 'manifest.json'), validate(uiSchema, data.ui, 'ui.json'),
+    digest, validate(index33, data.index, 'index'));
+}

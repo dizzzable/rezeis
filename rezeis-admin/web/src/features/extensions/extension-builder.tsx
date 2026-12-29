@@ -10,7 +10,8 @@ import { HomeFields } from './home-fields'
 import { TabStyle } from './extension-tabs'
 import { LayoutFields } from './layout-fields'
 import { NoticeCard } from './notice-card'
-import { useLabels } from './use-extensions'
+import { useLabels, type Label } from './use-extensions'
+import { prepareStudioArchive, selectAssets, studioFiles, studioKinds, type Assets, type StudioKind } from './studio-package'
 import type { Detail, Settings } from './extensions-api'
 
 type Text = Settings['message']
@@ -41,24 +42,28 @@ function CopyFields({ label, value, set, max = 64 }: {
 }
 
 function buildDraft(id: string, publisher: string, version: string, name: Text,
-  ui: Pick<Ui, 'slots' | 'component' | 'studio' | 'home' | 'tab' | 'auth' | 'blocks' | 'placement'> & { defaults: Settings }) {
+  ui: Pick<Ui, 'slots' | 'component' | 'studio' | 'home' | 'tab' | 'auth' | 'blocks' | 'placement'> & { defaults: Settings },
+  multi?: { kind: StudioKind; files: ReturnType<typeof studioFiles>; assets: Assets }) {
   const permissions: string[] = ui.slots.map(slot => 'ui.' + slot)
   if (ui.home?.admin) permissions.push('layout.admin.home')
   if (ui.home?.cabinet) permissions.push('layout.cabinet.home')
   if (ui.tab?.questions) permissions.push('store.self.answers')
   if (ui.tab?.destination) permissions.push('open.' + ui.tab.destination)
-  const apiVersion = ui.studio ? '2.0' : '1-preview.1'
+  const apiVersion = multi ? '3.3' : ui.studio ? '2.0' : '1-preview.1'
   const extra = sdkPermissions(apiVersion, ui)
   if (!extra) return
   permissions.push(...extra)
   const manifest = { manifestVersion: 1, apiVersion, type: 'declarative', id, publisher, version, name, permissions }
+  const descriptor = { ...ui, fields: { title: { ru: 'Название', en: 'Title' } } }
+  const filename = id + '-' + version + '.rzx'
+  if (multi) return prepareStudioArchive(filename, multi.kind, { ...manifest, kind: multi.kind }, descriptor, multi.files, multi.assets)
   const contents = {
     'manifest.json': strToU8(JSON.stringify(manifest)),
-    'ui.json': strToU8(JSON.stringify({ ...ui, fields: { title: { ru: 'Название', en: 'Title' } } })),
+    'ui.json': strToU8(JSON.stringify(descriptor)),
   }
   if (Object.values(contents).some(b => b.length > 8192)) return
   const bytes = zipSync(contents, { level: 0, mtime: new Date(2000, 0, 1) })
-  return new File([new Uint8Array(bytes)], id + '-' + version + '.rzx', { type: 'application/zip' })
+  return new File([new Uint8Array(bytes)], filename, { type: 'application/zip' })
 }
 
 const starter: StudioApp = {
@@ -110,6 +115,11 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
     return { admin: raw, cabinet: raw }
   })
   const [editor, setEditor] = useState<'admin' | 'cabinet'>('cabinet')
+  const [sdk, setSdk] = useState('2.0')
+  const [studioKind, setStudioKind] = useState<StudioKind>('page')
+  const [assets, setAssets] = useState<Assets>(() => new Map())
+  const [assetError, setAssetError] = useState<Label>()
+  const [packing, setPacking] = useState(false)
   const side = target === 'admin' || target === 'cabinet' ? target : editor
   const raw = drafts[side]
   const setRaw = (value: string) => setDrafts(previous => ({ ...previous, [side]: value }))
@@ -119,6 +129,8 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
     ...(target !== 'cabinet' && { admin: parseStudio(drafts.admin) }),
   } : undefined
   const app = studio?.[side]
+  const files = studio && sdk === '3.3' ? studioFiles(studio, assets) : undefined
+  const needsAction = files && !files.interactive && (studioKind === 'module' || studioKind === 'game')
   function updateStudio(patch: Partial<StudioApp>) {
     setRaw(JSON.stringify({ ...app, ...patch }, null, 2))
   }
@@ -139,11 +151,11 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
   }
   const ready = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*){2,5}$/.test(id) &&
     /^[a-z][a-z0-9-]*$/.test(publisher) && /^(0|[1-9]\d{0,5})(\.(0|[1-9]\d{0,5})){2}$/.test(version) &&
-    (!designing || !!app) && valid(name) && valid(message) && (!entry || !auth.registerMessage || valid(auth.registerMessage)) &&
+    !needsAction && (!designing || !!app) && valid(name) && valid(message) && (!entry || !auth.registerMessage || valid(auth.registerMessage)) &&
     (!entry || !auth.registerTitle || valid(auth.registerTitle)) &&
     (!blocks || blocks.every(b => valid(b.label) && valid(b.body))) &&
     (!interactive || questions.every(q => valid(q.label) && q.choices.every(valid)))
-  const file = ready ? buildDraft(id, publisher, version, name, ui) : undefined
+  const file = ready ? buildDraft(id, publisher, version, name, ui, files && { kind: studioKind, files, assets }) : undefined
   function changeLayout(next: Settings) {
     if (next.auth) {
       setEntryDraft(entrySlot === 'cabinet.login' ? {
@@ -160,8 +172,16 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
   function change(index: number, patch: Partial<Question>) {
     setQuestions(questions.map((q, i) => index === i ? { ...q, ...patch } : q))
   }
-  function download() {
-    if (!file) return
+  async function submit(action: (output: File) => void) {
+    if (!file || packing) return
+    if (file instanceof File) return action(file)
+    setPacking(true)
+    setAssetError(undefined)
+    try { action(await file.pack()) }
+    catch { setAssetError('assetReadError') }
+    finally { setPacking(false) }
+  }
+  function download(file: File) {
     const a = document.createElement('a')
     a.href = URL.createObjectURL(file)
     a.download = file.name
@@ -169,7 +189,7 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
     setTimeout(() => URL.revokeObjectURL(a.href), 5000)
   }
   return <div className="grid min-w-0 items-start gap-4 text-sm xl:grid-cols-[1.25fr_1fr]">
-    <div className="grid min-w-0 gap-4 rounded-xl border bg-card p-4">
+    <fieldset disabled={packing} className="grid min-w-0 gap-4 rounded-xl border bg-card p-4">
       <p className="text-muted-foreground">{text('startDraft')}</p>
       <label>{text('template')}
         <select className={input} value={kind} onChange={e => setKind(e.target.value as Kind)}>
@@ -195,10 +215,62 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
       {native ? <HomeFields home={home} update={patch => setLayout({ ...layout,...patch })} /> : tab ? <TabStyle value={style} update={setStyle} /> :
         <LayoutFields ui={ui} draft={defaults} change={changeLayout} />}
       {designing && <>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label>{text('sdkFormat')}
+            <select className={input} value={sdk} onChange={event => setSdk(event.target.value)}>
+              <option value="2.0">SDK 2.0</option>
+              <option value="3.3">SDK 3.3 · {text('multipleFiles')}</option>
+            </select>
+          </label>
+          {files && <label>{text('typeOfPackage')}
+            <select className={input} value={studioKind} onChange={event => setStudioKind(event.target.value as StudioKind)}>
+              {studioKinds.map(item => <option key={item} value={item}>{text(`${item}Package`)}</option>)}
+            </select>
+          </label>}
+        </div>
+        {needsAction && <p role="alert">{text('studioNeedsAction')}</p>}
         {target === 'both' && <div className="flex flex-wrap gap-2">
           {(['cabinet', 'admin'] as const).map(item => <Button key={item} variant={item === side ? 'default' : 'outline'}
             aria-pressed={item === side} onClick={() => setEditor(item)}>{item === 'admin' ? 'Rezeis' : 'Reiwa'}</Button>)}
         </div>}
+        {files && <section className="grid min-w-0 gap-3 rounded-lg border p-3">
+          <label className="min-w-0 font-medium">{text('addAssets')}
+            <input type="file" multiple accept=".png,.jpg,.jpeg,.webp,.woff2" className={input}
+              onChange={event => {
+                const next = selectAssets(assets, Array.from(event.target.files ?? []))
+                event.target.value = ''
+                if (typeof next === 'string') setAssetError(next)
+                else { setAssets(next); setAssetError(undefined) }
+              }} />
+          </label>
+          <p className="text-xs text-muted-foreground">{text('assetRules')}</p>
+          <p className="text-xs text-muted-foreground">{text('assetUsage')}</p>
+          {assetError && <p role="alert">{text(assetError)}</p>}
+          {[...assets.keys()].map(path => <div key={path} className="flex flex-wrap items-center justify-between gap-1">
+            <div className="min-w-0">
+              <code className="text-xs [overflow-wrap:anywhere]">{path}</code>
+              {!files.paths.has(path) && <p className="text-xs text-muted-foreground">{text('assetUnused')}</p>}
+            </div>
+            <Button variant="ghost" size="sm" aria-label={text('removeItem') + ' ' + path} onClick={() => {
+              const next = new Map(assets)
+              next.delete(path)
+              setAssets(next)
+              setAssetError(undefined)
+            }}><Trash2 aria-hidden />{text('removeItem')}</Button>
+          </div>)}
+          {!!files.missing.length && <p role="alert" className="[overflow-wrap:anywhere]">{text('assetMissing')} {files.missing.join(', ')}</p>}
+          {app && <div className="grid gap-3 sm:grid-cols-2">
+            {(['backgroundAsset','fontAsset'] as const).map(field => <label key={field} className="min-w-0">{text(field)}
+              <select value={app.theme?.[field] ?? ''} className={input} onChange={event => updateStudio({
+                theme: { ...app.theme, [field]: event.target.value || undefined },
+              })}>
+                <option value="">{text('assetNone')}</option>
+                {[...new Set([...assets.keys(), ...files.missing])].filter(path => path.endsWith('.woff2') === (field === 'fontAsset'))
+                  .map(path => <option value={path} key={path}>{path}</option>)}
+              </select>
+            </label>)}
+          </div>}
+        </section>}
         {app && <div className="grid gap-3 sm:grid-cols-2">
           <label>{text('studioSurface')}
             <select className={input} value={app.theme?.surface ?? 'plain'} onChange={event => updateStudio({
@@ -233,10 +305,10 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
           </label>
         </div>}
         <label>{text('studioInput')} · {side === 'admin' ? 'Rezeis' : 'Reiwa'}
-          <textarea spellCheck={false} rows={16} maxLength={8192} className={input + ' font-mono text-xs'}
+          <textarea spellCheck={false} rows={16} maxLength={files ? 1024 * 1024 : 8192} className={input + ' font-mono text-xs'}
             value={raw} onChange={event => setRaw(event.target.value)} />
         </label>
-        {(!app || !sdkPermissions('2.0', ui)) && <p role="alert">{text('studioInvalid')}</p>}
+        {(!app || !sdkPermissions(sdk, ui)) && <p role="alert">{text('studioInvalid')}</p>}
         {app && <div className="grid gap-3 sm:grid-cols-2">
           <label>{text('studioRadius')} · {app.theme?.radius ?? 16}
             <input type="range" min="0" max="32" className="block w-full" value={app.theme?.radius ?? 16}
@@ -294,7 +366,7 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
           <Plus />{text('addQuestion')}
         </Button>
       </>}
-    </div>
+    </fieldset>
     <aside className="grid min-w-0 gap-4 rounded-xl border bg-card p-4 xl:sticky xl:top-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold">{text('preview')}</h3>
@@ -318,8 +390,8 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
       <div className="max-h-[50vh] min-w-0 overflow-auto">
         <div data-extension-preview="" className={previewTheme + ' mx-auto space-y-3 bg-background text-foreground [overflow-wrap:anywhere]'}
           style={{ width: previewWidth ? Number(previewWidth) : '100%' }}>
-        {designing ? app && sdkPermissions('2.0', { slots: [side + '.tabs'], studio: { [side]: app } }) && <StudioView key={raw + side} preview
-          side={side} locale={language} app={app}
+        {designing ? app && sdkPermissions(sdk, { slots: [side + '.tabs'], studio: { [side]: app } }) && <StudioView key={raw + side} preview
+          side={side} locale={language} app={app} assetFiles={files ? assets : undefined}
           facts={{ points: 120, subscriptions: 1, deviceLimit: 3 }} /> : entry ? <EntryPreview slot={entrySlot} language={language} auth={auth} name={name} message={message} />
           : <NoticeCard {...defaults} title={name} blocks={blocks} language={language} />}
         {native && <HomeFields home={home} />}
@@ -329,10 +401,13 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
         </div>)}
         </div>
       </div>
-      {!file && <p className="text-muted-foreground">{text('draftBounds')}</p>}
+      {!file && <p className="text-muted-foreground">{text(files ? 'multiBounds' : 'draftBounds')}</p>}
+      {file && !(file instanceof File) && <p className="text-muted-foreground">
+        SDK 3.3 · {text('fileCount')} {file.count} · {Math.ceil(file.length / 1024)} {text('kib')}
+      </p>}
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={!file} onClick={download}>{text('downloadKit')}</Button>
-        <Button disabled={!file} onClick={() => file && inspect(file)}>{text('reviewDraft')}</Button>
+        <Button variant="outline" disabled={!file || packing} onClick={() => void submit(download)}>{text('downloadKit')}</Button>
+        <Button disabled={!file || packing} onClick={() => void submit(inspect)}>{text('reviewDraft')}</Button>
       </div>
     </aside>
   </div>

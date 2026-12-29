@@ -1,4 +1,5 @@
 import { Diagnostics } from './operations-view'
+import { Resources } from './package-resources'
 import { AdminTabs } from './extension-tabs'
 import { placementLabel } from './extension-slots'
 import { useReadAccess } from '@/lib/use-read-access'
@@ -104,6 +105,8 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
   const { text } = useLabels()
   const [template, setTemplate] = useState('station-modes')
   const examples = {
+    'studio-gallery': text('galleryTemplate'),
+    'compute-example': text('computeTemplate'),
     'entry-layout': text('placeCabinetAuth'),
     'renewal-guide': text('placeCabinetRenew'),
     'data-planner': text('dataPlanner'),
@@ -224,6 +227,7 @@ function Workspace() {
           <TabsList className="flex-wrap">
             <TabsTrigger value="installed" className="gap-2"><Boxes className="size-4" />{text('installed')}</TabsTrigger>
             <TabsTrigger value="diagnostics">{words('title','Диагностика','Diagnostics')}</TabsTrigger>
+            <TabsTrigger value="resources">{text('packageResources')}</TabsTrigger>
             <TabsTrigger value="builder">{text('builder')}</TabsTrigger>
             <TabsTrigger value="developers" className="gap-2"><CodeXml className="size-4" />{text('developers')}</TabsTrigger>
           </TabsList>
@@ -244,6 +248,7 @@ function Workspace() {
           <TabsContent value="diagnostics" className="mt-5">
             <Diagnostics open={id => setParams({ id })} />
           </TabsContent>
+          <TabsContent value="resources" className="mt-5"><Resources /></TabsContent>
           {builderOpened && <TabsContent value="builder" forceMount hidden={workspaceTab !== 'builder'} className="mt-5 data-[state=inactive]:hidden">
             <Suspense fallback={null}><Builder inspect={setFile} /></Suspense>
           </TabsContent>}

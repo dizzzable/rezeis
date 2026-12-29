@@ -1,0 +1,26 @@
+{
+  "component": "notice",
+  "slots": [
+    "admin.tabs",
+    "cabinet.tabs"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Доберитесь до вершины за три перехода.",
+      "en": "Reach the summit in three stages."
+    }
+  },
+  "tab": {
+    "icon": "game",
+    "order": 15
+  },
+  "studio": {
+    "admin": {
+      "$ref": "components/game.json"
+    },
+    "cabinet": {
+      "$ref": "components/game.json"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "3.3",
+  "type": "module",
+  "kind": "module",
+  "id": "org.example.compute-example",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": { "ru": "Калькулятор дней", "en": "Day calculator" },
+  "permissions": ["ui.admin.dashboard", "run.module.compute"]
+}

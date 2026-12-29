@@ -21,6 +21,8 @@ import { ExtensionRegistryService } from '../src/modules/extensions/extension-re
 import { RbacService } from '../src/modules/rbac/services/rbac.service';
 import { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-registry.service';
 import { noticeArchive, runtimeArchive } from './helpers/extension-fixture';
+import { bundleArchive } from './helpers/extension-bundle-fixture';
+import { limits33 } from '../src/modules/extensions/package33';
 
 it('rejects ambiguous targets, executable fields, mixed package types and invalid flow edges', () => {
   const id = 'org.example.runtime';
@@ -114,7 +116,10 @@ describe('extension preview HTTP contract', () => {
         ExtensionRegistryService, ExtensionPreviewGuard,
         { provide: ReiwaPeerRegistry, useValue: { surfaceStatus: async () => ({ state: 'quiet' }) } },
         { provide: ConfigService, useValue: config },
-        { provide: PrismaService, useValue: { extensionInstallation: { findUnique: async () => null, findMany: async () => [] } } },
+        { provide: PrismaService, useValue: {
+          extensionInstallation: { findUnique: async () => null, findMany: async () => [] },
+          extensionPackageLimits: { findUniqueOrThrow: async () => ({ ...limits33, revision: 1 }) },
+        } },
         { provide: RbacService, useValue: { hasPermission: async () => permission } },
       ],
     }).overrideGuard(AdminJwtAuthGuard).useValue({
@@ -147,6 +152,20 @@ describe('extension preview HTTP contract', () => {
     permission = false;
     await post().expect(403);
     await request(app.getHttpServer()).get('/admin/extensions/diagnostics').expect(403);
+    await request(app.getHttpServer()).get('/admin/extensions/limits').expect(403);
+    await request(app.getHttpServer()).post('/admin/extensions/limits').send({}).expect(403);
+  });
+
+  it('accepts a multi-part SDK 3.3 archive with a small response and rejects excess operator limits', async () => {
+    const { body: limits } = await request(app.getHttpServer()).get('/admin/extensions/limits').expect(200);
+    assert.deepEqual(limits, { limits: limits33, maximum: limits33, revision: 1 });
+    await request(app.getHttpServer()).post('/admin/extensions/limits')
+      .send({ revision: 1, limits: { ...limits33, game: limits33.game + 1 } }).expect(422);
+    const bytes = bundleArchive('org.test.bundle');
+    const { body, text } = await request(app.getHttpServer()).post(path).attach('file', bytes, 'bundle.rzx').expect(200);
+    assert.equal(body.packageStats.bytes, bytes.length);
+    assert.ok(!('index' in body) && text.length < 4096);
+    assert.deepEqual(body.unsupported, ['cabinet.tabs']);
   });
 
   it('returns the real kit digest, but does not report support for a missing Reiwa renderer', async () => {

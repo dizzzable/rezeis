@@ -66,6 +66,7 @@ export const HOSTED_CAPABILITY_SURFACES: Readonly<Record<ReiwaProcessSurface, re
 };
 
 export const CABINET_CAPABILITY = {
+  extensionPackages: 'web.extension-packages-v33',
   extensionStudio: 'web.extension-studio-v2',
   extensionTabs: 'web.extension-tabs',
   extensionPlacements: 'web.extension-placements',
@@ -197,6 +198,16 @@ export const CABINET_CAPABILITY_REGISTRY: readonly CabinetCapabilityRow[] = [
     previewOnly: true,
     operatorText: 'в профиле не показываются личные цели по баллам',
     operatorTextEn: 'personal points goals are hidden in the profile',
+    gatedIn: ['src/modules/extensions/extension-registry.service.ts'],
+  },
+  {
+    id: CABINET_CAPABILITY.extensionPackages,
+    surface: 'web',
+    since: '0.9.7.76',
+    kind: 'gate',
+    previewOnly: true,
+    operatorText: 'недоступны многофайловые пакеты SDK 3.3',
+    operatorTextEn: 'multi-file SDK 3.3 packages are unavailable',
     gatedIn: ['src/modules/extensions/extension-registry.service.ts'],
   },
   {

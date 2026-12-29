@@ -1,0 +1,8 @@
+{
+  "title": { "ru": "На рассвете", "en": "At dawn" },
+  "items": [
+    { "$ref": "components/hero.json" },
+    { "type": "text", "label": { "ru": "Тропа вдоль хребта", "en": "Ridge trail" }, "style": "heading" },
+    { "type": "button", "label": { "ru": "О маршруте", "en": "Trail details" }, "page": 1 }
+  ]
+}

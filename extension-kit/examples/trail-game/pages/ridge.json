@@ -1,0 +1,56 @@
+{
+  "title": {
+    "ru": "По хребту",
+    "en": "Along the ridge"
+  },
+  "columns": 2,
+  "items": [
+    {
+      "$ref": "components/hero.json"
+    },
+    {
+      "type": "text",
+      "label": {
+        "ru": "Второй переход. Успеете обогнуть скалы до заката?",
+        "en": "Stage two. Can you get around the rocks before sunset?"
+      },
+      "wide": true
+    },
+    {
+      "$ref": "components/distance.json"
+    },
+    {
+      "$ref": "components/trail.json"
+    },
+    {
+      "type": "button",
+      "label": {
+        "ru": "Тропа · +1",
+        "en": "Trail · +1"
+      },
+      "page": 2,
+      "run": [
+        {
+          "target": 0,
+          "op": "add",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "type": "button",
+      "label": {
+        "ru": "Срез · 0–3",
+        "en": "Shortcut · 0–3"
+      },
+      "page": 2,
+      "run": [
+        {
+          "target": 0,
+          "op": "roll",
+          "value": 4
+        }
+      ]
+    }
+  ]
+}

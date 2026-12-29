@@ -2,6 +2,17 @@ import { z } from 'zod'
 import { api } from '@/lib/api'
 
 const base = '/admin/extensions'
+export const packageKinds = ['fix', 'theme', 'page', 'game', 'module'] as const
+const bytes = z.int().nonnegative()
+export const packageStats = z.object({
+  kind: z.enum(packageKinds), bytes, files: z.int().positive(), unpackedBytes: bytes,
+  assets: z.int().nonnegative(), metadataBytes: bytes.optional(),
+  entries: z.array(z.object({ path: z.string(), bytes })).max(256).optional(),
+})
+const limits = z.record(z.enum(packageKinds), z.int().min(1024).max(50 * 1024 * 1024))
+const policy = z.object({ revision: z.int().positive(), limits, maximum: limits })
+export type PackageStats = z.infer<typeof packageStats>
+export type Policy = z.infer<typeof policy>
 const usage = z.object({
   calls: z.int(),
   errors: z.int(),
@@ -22,6 +33,10 @@ export const preflight = z.object({
 })
 export type Preflight = z.infer<typeof preflight>
 const diagnostics = z.object({
+  memory: z.object({
+    rss: bytes, heapUsed: bytes, arrayBuffers: bytes, peakUploadBytes: bytes,
+    peakValidationRss: bytes, peakValidationArrayBuffers: bytes,
+  }).optional(),
   recovery: z.boolean(),
   current: z.string(),
   target: z.string(),
@@ -39,6 +54,7 @@ const diagnostics = z.object({
       waiting: z.boolean().optional(),
       conflicts: z.array(collision).optional(),
       sdk: z.string().optional(),
+      packageStats: packageStats.optional(),
       bytes: z.number().optional(),
       versions: z.int().optional(),
       usage: usage.nullable(),
@@ -63,6 +79,12 @@ export type Archive = Pick<z.infer<typeof version>, 'version' | 'sha256'>
 export type Sample = z.infer<typeof usage>
 export const panelPattern = /^(0|[1-9]\d{0,5})(\.(0|[1-9]\d{0,5})){3}$/
 export const operations = {
+  async limits(signal: AbortSignal) {
+    return policy.parse((await api.get(base + '/limits', { signal })).data)
+  },
+  async setLimits(body: Pick<Policy, 'limits' | 'revision'>) {
+    return policy.parse((await api.post(base + '/limits', body)).data)
+  },
   async check(target: string, signal: AbortSignal) {
     return diagnostics.parse(
       (

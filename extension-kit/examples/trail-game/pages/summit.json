@@ -1,0 +1,56 @@
+{
+  "title": {
+    "ru": "На перевале",
+    "en": "At the pass"
+  },
+  "columns": 2,
+  "items": [
+    {
+      "$ref": "components/hero.json"
+    },
+    {
+      "type": "text",
+      "label": {
+        "ru": "Остался один переход. Выберите последний участок.",
+        "en": "One stage left. Choose the last stretch."
+      },
+      "wide": true
+    },
+    {
+      "$ref": "components/distance.json"
+    },
+    {
+      "$ref": "components/trail.json"
+    },
+    {
+      "type": "button",
+      "label": {
+        "ru": "Тропа · +1",
+        "en": "Trail · +1"
+      },
+      "page": 3,
+      "run": [
+        {
+          "target": 0,
+          "op": "add",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "type": "button",
+      "label": {
+        "ru": "Срез · 0–3",
+        "en": "Shortcut · 0–3"
+      },
+      "page": 3,
+      "run": [
+        {
+          "target": 0,
+          "op": "roll",
+          "value": 4
+        }
+      ]
+    }
+  ]
+}

@@ -16,6 +16,7 @@ import type { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-re
 import { PANEL_VERSION } from '../src/modules/reiwa-peers/panel-capabilities';
 import { buildUserListWhere } from '../src/modules/users/services/admin-users.service';
 import { noticeArchive, runtimeArchive } from './helpers/extension-fixture';
+import { bundleArchive, bundleHeaders, testPng } from './helpers/extension-bundle-fixture';
 
 const url = process.env.TEST_DATABASE_URL;
 const run = url ? describe : describe.skip;
@@ -803,6 +804,75 @@ run('extensions registry on PostgreSQL', () => {
       status.view = CabinetView.all();
     }
   });
+  it('stores SDK 3.3 parts, checks changed limits and revokes both surfaces across rollback', async () => {
+    const user = await db.user.create({ data: { language: 'RU' } });
+    const second = await db.user.create({ data: { language: 'EN' } });
+    const original = await registry.limits();
+    status.state = 'live';
+    status.view = CabinetView.all();
+    try {
+      const key = prefix + '-bundle';
+      const bytes = bundleArchive(key);
+      const ticket = await confirmation(bytes);
+      const edit = { revision: original.revision, limits: { ...original.limits, page: 1024 } };
+      await assert.rejects(registry.setLimits({ ...owner, tokenVersion: 1 }, edit), ForbiddenException);
+      const saved = await registry.setLimits(owner, edit);
+      await assert.rejects(registry.setLimits(owner, edit), ConflictException);
+      await assert.rejects(registry.inspect(owner, bytes));
+      await assert.rejects(registry.confirm(owner, bytes, ticket));
+      await registry.setLimits(owner, { revision: saved.revision, limits: original.limits });
+      const { id } = await registry.confirm(owner, bytes, ticket);
+      assert.equal(await db.extensionPackagePart.count({ where: { installationId: id } }), 2);
+      assert.equal((await registry.versions(id)).versions[0].bytes, bytes.length);
+      const details = (await registry.detail(id)).current;
+      assert.ok(!('index' in details));
+      assert.equal(details.packageStats?.files, 6);
+      assert.equal((await registry.diagnostics()).items.find(r => r.id === id)?.bytes, bytes.length);
+      const command = (generation: number, action: string, more = {}) => registry.command(owner, id, {
+        requestId: randomUUID(), generation, action, ...more,
+      });
+      const activate = (generation: number) => command(generation, 'activate', {
+        sha256: details.sha256, grants: details.manifest.permissions,
+      });
+      await command(1, 'configure', { settings: {
+        ...details.ui.defaults, audience: { language: 'all', users: [user.id], subscription: 'all' },
+      } });
+      status.view = CabinetView.of(['web.extension-tabs', 'web.extension-placements', 'web.extension-studio-v2'], 'old');
+      await assert.rejects(activate(2));
+      status.view = CabinetView.all();
+      await activate(2);
+      const admin = (revision: number, path = 'assets/admin.png') =>
+        registry.adminAsset(id, { slot: 'admin.tabs', revision: String(revision), path });
+      const cabinet = (userId: string, path = 'assets/user.png') => registry.cabinetAsset(bundleHeaders, {
+        id, slot: 'cabinet.tabs', identity: { userId }, revision: 3, path,
+      });
+      assert.deepEqual((await admin(3)).bytes, testPng());
+      assert.equal((await cabinet(user.id)).base64, testPng(8).toString('base64'));
+      await assert.rejects(cabinet(second.id));
+      await assert.rejects(cabinet(user.id, 'assets/admin.png'));
+      await assert.rejects(admin(3, 'assets/user.png'));
+      await command(3, 'disable');
+      await assert.rejects(cabinet(user.id));
+      await assert.rejects(admin(3));
+      const update = bundleArchive(key, false, '1.1.0', testPng(16));
+      await registry.confirm(owner, update, await confirmation(update));
+      await command(5, 'rollback');
+      await activate(6);
+      await assert.rejects(admin(3));
+      assert.deepEqual((await admin(7)).bytes, testPng());
+      await command(7, 'uninstall');
+      await assert.rejects(admin(7));
+    } finally {
+      const current = await registry.limits();
+      if (current.limits.page !== original.limits.page) {
+        await registry.setLimits(owner, { revision: current.revision, limits: original.limits });
+      }
+      await db.user.deleteMany({ where: { id: { in: [user.id, second.id] } } });
+      status.state = 'quiet';
+      status.view = CabinetView.all();
+    }
+  });
+
   it('preflights the target panel and rolls back a disabled installation by exact digest', async () => {
     const key = prefix + '-restore';
     const bytes = ['1.0.0', '1.0.1', '1.1.0'].map(v => noticeArchive(key, v));

@@ -917,6 +917,7 @@ model ExtensionProgress {
 }
 
 model ExtensionPackage {
+  parts          ExtensionPackagePart[]
   installationId String                @map("installation_id")
   version        String
   sha256         String
@@ -926,6 +927,29 @@ model ExtensionPackage {
 
   @@id([installationId, version])
   @@map("extension_packages")
+}
+
+model ExtensionPackagePart {
+  installationId String @map("installation_id")
+  version        String
+  part           Int
+  data           Bytes
+  extension      ExtensionPackage @relation(fields: [installationId, version], references: [installationId, version], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([installationId, version, part])
+  @@map("extension_package_parts")
+}
+
+model ExtensionPackageLimits {
+  id       Int @id
+  revision Int
+  fix      Int
+  theme    Int
+  page     Int
+  game     Int
+  module   Int
+
+  @@map("extension_package_limits")
 }
 
 /// Store only an operation fingerprint and its acknowledgement, never the submission.

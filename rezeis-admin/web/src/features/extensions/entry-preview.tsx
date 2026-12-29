@@ -6,8 +6,9 @@ import { useLabels } from './use-extensions'
 
 const names = { TELEGRAM: 'Telegram', GOOGLE: 'Google', YANDEX: 'Yandex', MAILRU: 'Mail.ru' }
 
-export function EntryPreview({ auth, name, message, language, slot, skin }: {
+export function EntryPreview({ auth, name, message, language, slot, skin, banner }: {
   skin?: Detail['current']['ui']['skin']
+  banner?: Blob
   auth: NonNullable<Settings['auth']>; name: Settings['message']; message: Settings['message']
   language: 'ru' | 'en'; slot: string
 }) {
@@ -57,6 +58,13 @@ export function EntryPreview({ auth, name, message, language, slot, skin }: {
       (auth.width === 'wide' ? 'max-w-lg ' : auth.width === 'medium' ? 'max-w-md ' : 'max-w-sm ') +
       (auth.sheet === 'none' ? '' : 'border bg-background ') +
       (auth.density === 'compact' ? 'space-y-2' : 'space-y-4')}>
+      {banner && typeof URL.createObjectURL === 'function' && <img alt="" className="max-h-40 w-full rounded-lg object-cover"
+        ref={node => {
+          if (!node) return
+          const url = URL.createObjectURL(banner)
+          node.src = url
+          return () => URL.revokeObjectURL(url)
+        }} />}
       <div>
         <h4 className="text-xl font-semibold">{(register && auth.registerTitle || name)[language]}</h4>
         <p className="text-muted-foreground">{(register && auth.registerMessage || message)[language]}</p>

@@ -11,6 +11,13 @@ import { ExtensionRegistryService } from './extension-registry.service';
 export class InternalExtensionsController {
   public constructor(private readonly registry: ExtensionRegistryService) {}
 
+  @Post('asset')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  public asset(@Headers() headers: HeaderBag, @Body() body: unknown) {
+    return this.registry.cabinetAsset(headers, body);
+  }
+
   @Post('tabs')
   @HttpCode(200)
   @Header('Cache-Control', 'private, no-store')

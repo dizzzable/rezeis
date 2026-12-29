@@ -1,0 +1,9 @@
+{
+  "type": "metric",
+  "source": 0,
+  "label": {
+    "ru": "Пройдено, км",
+    "en": "Distance, km"
+  },
+  "wide": true
+}

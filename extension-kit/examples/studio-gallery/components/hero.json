@@ -1,0 +1,7 @@
+{
+  "type": "image",
+  "label": { "ru": "Солнце над горными хребтами", "en": "Sun above the ridges" },
+  "asset": "assets/art/hills.png",
+  "fit": "cover",
+  "wide": true
+}

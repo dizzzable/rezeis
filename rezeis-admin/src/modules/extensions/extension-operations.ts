@@ -2,7 +2,7 @@ import type { ExtensionInstallation, ExtensionPackage } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import type { PrismaService } from '../../common/prisma/prisma.service';
-import { authSlots, inspectPackage, validate } from './extension-package';
+import { authSlots, readRegistered, validate } from './extension-package';
 
 export const archivedVersion = z.string().regex(/^(0|[1-9]\d{0,5})(\.(0|[1-9]\d{0,5})){2}$/);
 export const requestedPanel = z.string().regex(/^(0|[1-9]\d{0,5})(\.(0|[1-9]\d{0,5})){3}$/);
@@ -16,13 +16,13 @@ export function recovery(value: unknown = process.env.REZEIS_EXTENSIONS_SAFE_MOD
 type Occupant = Pick<ExtensionInstallation, 'id' | 'grants' | 'extensionId'>;
 // A fix for an earlier panel is dormant. Its permission may still be
 // stored, but only fixes targeting the selected release reserve a place.
-export function forPanel<T extends Occupant>(rows: T[], files: Map<string, ExtensionPackage>, panel: string) {
+export function forPanel<T extends Occupant>(rows: T[], files: Map<string, ExtensionPackage>, panel: string, key?: string) {
   return rows.filter((row) => {
     if (!row.grants.some((g) => g.startsWith('fix.'))) return true;
     const saved = files.get(row.id);
     if (!saved) return true;
     try {
-      const pkg = inspectPackage(Buffer.from(saved.archive));
+      const pkg = readRegistered(Buffer.from(saved.archive), saved.sha256, key);
       if (pkg.sha256 !== saved.sha256 || pkg.manifest.id !== row.extensionId || !pkg.ui.hotfix) return true;
       return pkg.ui.hotfix.panelVersion === panel;
     } catch {
@@ -31,7 +31,7 @@ export function forPanel<T extends Occupant>(rows: T[], files: Map<string, Exten
   });
 }
 
-export async function activeGrants(db: PrismaService, panel?: string) {
+export async function activeGrants(db: PrismaService, panel?: string, key?: string) {
   const rows = await db.extensionInstallation.findMany({
     where: { enabled: true, removed: false },
     select: { id: true, extensionId: true, currentVersion: true, grants: true },
@@ -43,7 +43,7 @@ export async function activeGrants(db: PrismaService, panel?: string) {
       OR: fixes.map((row) => ({ installationId: row.id, version: row.currentVersion })),
     },
   });
-  return forPanel(rows, new Map(files.map((f) => [f.installationId, f])), panel);
+  return forPanel(rows, new Map(files.map((f) => [f.installationId, f])), panel, key);
 }
 
 // Report only the count for a private sandbox owned by somebody else.
@@ -116,8 +116,11 @@ export async function versionPage(db: PrismaService, id: string, offset: unknown
       createdAt: Date;
     }[]
   >(Prisma.sql`
-    SELECT version, sha256, octet_length(archive) AS bytes, created_at AS "createdAt"
-    FROM extension_packages WHERE installation_id = ${id}
+    SELECT version, sha256, COALESCE((
+      SELECT SUM(octet_length(data))::int FROM extension_package_parts p
+      WHERE p.installation_id = a.installation_id AND p.version = a.version
+    ), octet_length(archive)) AS bytes, created_at AS "createdAt"
+    FROM extension_packages a WHERE installation_id = ${id}
     ORDER BY created_at DESC, version DESC LIMIT 17 OFFSET ${Number(skip)}
   `);
   return { versions: versions.slice(0, 16), next: versions.length > 16 ? Number(skip) + 16 : null };
@@ -126,8 +129,11 @@ export async function versionPage(db: PrismaService, id: string, offset: unknown
 export async function storage(db: PrismaService, ids: string[]) {
   if (!ids.length) return new Map<string, { bytes: number; versions: number }>();
   const totals = await db.$queryRaw<{ id: string; bytes: number; versions: number }[]>(Prisma.sql`
-    SELECT installation_id AS id, SUM(octet_length(archive))::float8 AS bytes, COUNT(*)::int AS versions
-    FROM extension_packages WHERE installation_id IN (${Prisma.join(ids)}) GROUP BY installation_id
+    SELECT installation_id AS id, SUM(COALESCE((
+      SELECT SUM(octet_length(data))::int FROM extension_package_parts p
+      WHERE p.installation_id = a.installation_id AND p.version = a.version
+    ), octet_length(archive)))::float8 AS bytes, COUNT(*)::int AS versions
+    FROM extension_packages a WHERE installation_id IN (${Prisma.join(ids)}) GROUP BY installation_id
   `);
   return new Map(totals.map(({ id, ...total }) => [id, total]));
 }

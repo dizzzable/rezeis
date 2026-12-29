@@ -1,0 +1,10 @@
+{
+  "type": "progress",
+  "source": 0,
+  "max": 5,
+  "label": {
+    "ru": "Цель — 5 км",
+    "en": "Goal · 5 km"
+  },
+  "wide": true
+}

@@ -1,19 +1,21 @@
 import {
-  Body, CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Header,
+  Body, CallHandler, CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Header,
   HttpCode, Injectable, NotFoundException, Param, ParseUUIDPipe, Post, Query, UploadedFile,
-  UseGuards, UseInterceptors,
+  NestInterceptor, ServiceUnavailableException, StreamableFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
+import { finalize } from 'rxjs';
 
 import { CurrentAdmin } from '../auth/decorators/current-admin.decorator';
 import { AdminJwtAuthGuard } from '../auth/guards/admin-jwt-auth.guard';
 import { CurrentAdminInterface } from '../auth/interfaces/current-admin.interface';
 import { RequirePermission } from '../rbac/decorators/require-permission.decorator';
 import { RbacGuard } from '../rbac/guards/rbac.guard';
-import { invalid, MAX_RZX_BYTES } from './extension-package';
+import { invalid } from './extension-package';
+import { MAX_PACKAGE33 } from './package33';
 import { ExtensionRegistryService } from './extension-registry.service';
 
 @Injectable()
@@ -29,8 +31,20 @@ export class ExtensionPreviewGuard implements CanActivate {
 }
 
 const Upload = FileInterceptor('file', {
-  limits: { files: 1, fields: 2, parts: 4, fieldSize: 128, fieldNameSize: 32, fileSize: MAX_RZX_BYTES },
+  // Multer rejects the boundary itself. inspectPackage enforces the inclusive ceiling.
+  limits: { files: 1, fields: 2, parts: 4, fieldSize: 128, fieldNameSize: 32, fileSize: MAX_PACKAGE33 + 1 },
 });
+
+// Bound concurrent in-memory multipart uploads before allocating their buffers.
+let uploading = false;
+@Injectable()
+class UploadBudget implements NestInterceptor {
+  intercept(_ctx: ExecutionContext, next: CallHandler) {
+    if (uploading) throw new ServiceUnavailableException({ code: 'EXTENSION_UPLOAD_BUSY' });
+    uploading = true;
+    return next.handle().pipe(finalize(() => { uploading = false; }));
+  }
+}
 
 function archive(file?: Express.Multer.File): Buffer {
   if (!file?.buffer) invalid('file', 'MISSING');
@@ -44,6 +58,27 @@ function archive(file?: Express.Multer.File): Buffer {
 @RequirePermission('settings', 'edit')
 export class AdminExtensionsController {
   public constructor(private readonly registry: ExtensionRegistryService) {}
+
+  @Get('limits')
+  @Header('Cache-Control', 'private, no-store')
+  public limits() {
+    return this.registry.limits();
+  }
+
+  @Post('limits')
+  @HttpCode(200)
+  public setLimits(@CurrentAdmin() actor: CurrentAdminInterface, @Body() body: unknown) {
+    return this.registry.setLimits(actor, body);
+  }
+
+  @Get('installations/:id/assets')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  @Header('Cross-Origin-Resource-Policy', 'same-origin')
+  public async asset(@Param('id', ParseUUIDPipe) id: string, @Query() query: unknown) {
+    const file = await this.registry.adminAsset(id, query);
+    return new StreamableFile(file.bytes, { type: file.mime, length: file.bytes.length });
+  }
 
   @Get('diagnostics')
   @Header('Cache-Control', 'private, no-store')
@@ -111,7 +146,7 @@ export class AdminExtensionsController {
   @Post('inspect')
   @HttpCode(200)
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(Upload)
+  @UseInterceptors(UploadBudget, Upload)
   public inspect(@CurrentAdmin() actor: CurrentAdminInterface, @UploadedFile() file?: Express.Multer.File) {
     return this.registry.inspect(actor, archive(file));
   }
@@ -119,7 +154,7 @@ export class AdminExtensionsController {
   @Post('installations')
   @HttpCode(200)
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(Upload)
+  @UseInterceptors(UploadBudget, Upload)
   public confirm(
     @CurrentAdmin() actor: CurrentAdminInterface,
     @Body() body: unknown,

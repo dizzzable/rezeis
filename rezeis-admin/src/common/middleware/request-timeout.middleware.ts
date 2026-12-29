@@ -21,7 +21,7 @@ import { Request, Response, NextFunction } from 'express';
 const DEFAULT_TIMEOUT_MS = 30_000;
 const UPLOAD_TIMEOUT_MS = 120_000;
 /**
- * The one upload that can now be 100 MB (`AUTH_BACKGROUND_VIDEO_MAX_FILE_SIZE`).
+ * A branding video can be 100 MB (`AUTH_BACKGROUND_VIDEO_MAX_FILE_SIZE`).
  * At 120 s it fits only links above ~7 Mbps, and a phone-recorded clip is
  * exactly the file somebody uploads from a home connection: the request would
  * die mid-body and the operator would see a timeout for an upload that was
@@ -109,7 +109,7 @@ const INFINITE_TIMEOUT_PATTERNS = [/\/internal\/user\/[^/]+\/stream(?:[/?]|$)/, 
 export class RequestTimeoutMiddleware implements NestMiddleware {
   public use(req: Request, res: Response, next: NextFunction): void {
     const path = req.originalUrl ?? req.url;
-    const timeout = resolveRequestTimeoutMs(path);
+    const timeout = resolveRequestTimeoutMs(path, req.method);
 
     // SSE/WebSocket streams — no timeout
     if (timeout === null) {
@@ -138,7 +138,11 @@ export class RequestTimeoutMiddleware implements NestMiddleware {
 }
 
 /** Resolve timeout policy independently so special routes are regression-testable. */
-export function resolveRequestTimeoutMs(path: string): number | null {
+export function resolveRequestTimeoutMs(path: string, method?: string): number | null {
+  // Both phases upload the same SDK 3.3 archive, up to 50 MiB.
+  if (method === 'POST' && /^\/(?:api\/)?admin\/extensions\/(?:inspect|installations)\/?(?:\?|$)/.test(path)) {
+    return LARGE_UPLOAD_TIMEOUT_MS;
+  }
   if (INFINITE_TIMEOUT_PATTERNS.some((pattern) => pattern.test(path))) return null;
   if (LARGE_UPLOAD_PATTERNS.some((pattern) => pattern.test(path))) return LARGE_UPLOAD_TIMEOUT_MS;
   if (LONG_TIMEOUT_PATTERNS.some((pattern) => pattern.test(path))) return UPLOAD_TIMEOUT_MS;

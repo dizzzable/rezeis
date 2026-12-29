@@ -1,0 +1,18 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "3.3",
+  "kind": "game",
+  "type": "declarative",
+  "id": "org.example.trail-game",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "До заката",
+    "en": "Before sunset"
+  },
+  "permissions": [
+    "ui.admin.tabs",
+    "ui.cabinet.tabs",
+    "run.studio"
+  ]
+}

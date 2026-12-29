@@ -18,6 +18,9 @@ interface SafeErrorResponse {
    * never forwards arbitrary exception fields.
    */
   code?: string;
+  /** Only a known SDK 3.3 category and its configured byte ceiling on a 413. */
+  kind?: string;
+  limit?: number;
   /**
    * Which credential a re-authentication refusal is asking for. Carried only
    * by the codes in `CODES_CARRYING_REAUTH_FACTOR`, and only with one of the
@@ -91,6 +94,16 @@ export const SAFE_PRODUCT_CODES: ReadonlySet<string> = new Set<string>([
   'EXTENSION_UNSUPPORTED',
   'EXTENSION_GRANTS_REQUIRED',
   'EXTENSION_LIMIT',
+  'EXTENSION_PACKAGE_LIMIT',
+  'EXTENSION_UPLOAD_BUSY',
+  'EXTENSION_RECOVERY',
+  'EXTENSION_LAYOUT_OCCUPIED',
+  'EXTENSION_ENTRY_OCCUPIED',
+  'EXTENSION_PANEL_VERSION',
+  'EXTENSION_FIX_OCCUPIED',
+  'EXTENSION_DISABLE_FIRST',
+  'EXTENSION_SETTINGS',
+  'EXTENSION_KIND',
   'SUBSCRIPTION_LIMIT_REACHED',
   // Its sibling at the same draft guard: the buyer holds a trial, so the
   // purchase has to UPGRADE it rather than create a subscription. The cabinet
@@ -796,6 +809,11 @@ export class AdminSafeExceptionFilter implements ExceptionFilter {
       const productCode = payload?.code;
       const factor = extractSafeReauthFactor(payload);
       const issues = extractSafeIssues(payload);
+      const { kind, limit } = payload?.body ?? {};
+      const ceiling = statusCode === 413 && productCode === 'EXTENSION_PACKAGE_LIMIT' &&
+        typeof kind === 'string' && ['fix', 'theme', 'page', 'game', 'module'].includes(kind) &&
+        typeof limit === 'number' && Number.isSafeInteger(limit) && limit >= 1024 && limit <= 50 * 1024 * 1024
+        ? { kind, limit } : undefined;
       const holdUntil = extractSafeHoldUntil(payload);
       const minWithdrawalAmount = extractSafeMinWithdrawalAmount(payload);
       const reason = extractSafeReason(payload);
@@ -812,6 +830,7 @@ export class AdminSafeExceptionFilter implements ExceptionFilter {
         ...(productCode ? { code: productCode } : {}),
         ...(factor ? { factor } : {}),
         ...(issues ? { issues } : {}),
+        ...ceiling,
         ...(holdUntil ? { holdUntil } : {}),
         ...(minWithdrawalAmount !== undefined ? { minWithdrawalAmount } : {}),
         ...(reason ? { reason } : {}),

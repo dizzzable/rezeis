@@ -1,0 +1,46 @@
+{
+  "title": {
+    "ru": "Закат",
+    "en": "Sunset"
+  },
+  "items": [
+    {
+      "$ref": "components/hero.json"
+    },
+    {
+      "$ref": "components/distance.json"
+    },
+    {
+      "type": "text",
+      "label": {
+        "ru": "Вы на вершине!",
+        "en": "You reached the summit!"
+      },
+      "style": "heading",
+      "when": {
+        "source": 0,
+        "op": "gte",
+        "value": 5
+      }
+    },
+    {
+      "type": "text",
+      "label": {
+        "ru": "Солнце село раньше. Попробуйте другой путь.",
+        "en": "The sun went down. Try a different route."
+      },
+      "when": {
+        "source": 0,
+        "op": "lt",
+        "value": 5
+      }
+    },
+    {
+      "type": "reset",
+      "label": {
+        "ru": "В путь заново",
+        "en": "Play again"
+      }
+    }
+  ]
+}

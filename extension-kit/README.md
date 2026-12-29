@@ -1,4 +1,8 @@
-# Rezeis Extension Kit · SDK 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+# Rezeis Extension Kit · SDK 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+
+[SDK 3.3](SDK-3.3.md) · страницы, компоненты и локальные ресурсы в одном `.rzx`. Начните с `node src/cli.mjs create my-guide studio-gallery`.
+
+Попробуйте [игру на три хода](examples/trail-game/ui.json), [тему входа](examples/entry-theme/ui.json), [галерею](examples/studio-gallery/ui.json) или [калькулятор](examples/compute-example/ui.json). Перед установкой проверьте ограничения в «Расширения → Ресурсы».
 
 [SDK 3.2](SDK-3.2.md) · подписанные профили заранее установленных адаптеров.
 
@@ -390,7 +394,7 @@ node src/cli.mjs build examples/summit-club
 | `CONFLICT`, `VERSION` | Увеличьте версию; прошлую ревизию восстанавливают отдельной операцией |
 | `IDENTITY` | Не подменяйте ID или автора при обновлении |
 
-Формат эксперимента: только `manifest.json` и `ui.json` в корне ZIP без сжатия
+В SDK 1-preview.1 и 2.0 допустимы только `manifest.json` и `ui.json` в корне ZIP без сжатия
 (по 8 КиБ, архив до 18 КиБ). Другие исходные файлы не включаются. Вводите
 уникальные ключи JSON: `JSON.parse` выбирает последнее значение при повторе.
 Используйте закреплённую версию сборщика. Проверка совпадения формата и SHA-256

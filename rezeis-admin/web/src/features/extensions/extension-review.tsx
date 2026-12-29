@@ -1,4 +1,7 @@
 import { PackagePreview, PreflightNotes } from './operations-view'
+import { PackageFiles, PackageIssue } from './package-resources'
+import { reviewedAssets } from './reviewed-assets'
+import { useMemo } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { ArrowRight, Calculator, CircleCheck, Coins, FileSpreadsheet, Gamepad2, LayoutDashboard, Search, Smartphone, TriangleAlert, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -7,7 +10,7 @@ import { extensionsApi, type Detail, type Review, type Settings } from './extens
 import { fixScope } from './extension-values'
 import { TestFlow, TestSearch } from './extension-test'
 import { NoticeCard } from './notice-card'
-import { errorLabel, useLabels, useWrite } from './use-extensions'
+import { useLabels, useWrite } from './use-extensions'
 import { EntryPreview } from './entry-preview'
 import StudioView from './studio-view'
 import { HomeFields } from './home-fields'
@@ -33,7 +36,8 @@ const permissionLabels = {
   'open.exchange': 'exchange',
 } as const
 
-export function Messages({ pkg, settings, previous }: {
+export function Messages({ pkg, settings, previous, assetFiles }: {
+  assetFiles?: ReadonlyMap<string, Blob>
   pkg: Detail['current']; settings: Settings; previous?: Review['previousAudience']
 }) {
   const { text, translated, locale } = useLabels()
@@ -121,8 +125,8 @@ export function Messages({ pkg, settings, previous }: {
       {!previous && pkg.ui.studio && (['admin', 'cabinet'] as const).map(side => {
         const app = pkg.ui.studio?.[side]
         return app && <div key={side} className="space-y-2">
-          <h4>{side === 'admin' ? 'Rezeis' : 'Reiwa'} · SDK 2.0</h4>
-          <StudioView preview app={app} side={side} locale={locale} facts={{ points: 120, subscriptions: 1, deviceLimit: 3 }} />
+          <h4>{side === 'admin' ? 'Rezeis' : 'Reiwa'} · SDK {pkg.manifest.apiVersion ?? '2.0'}</h4>
+          <StudioView preview assetFiles={assetFiles} app={app} side={side} locale={locale} facts={{ points: 120, subscriptions: 1, deviceLimit: 3 }} />
           <details><summary>{text('studioInput')}</summary><pre className="whitespace-pre-wrap text-xs">{JSON.stringify(app, null, 2)}</pre></details>
         </div>
       })}
@@ -137,7 +141,8 @@ export function Messages({ pkg, settings, previous }: {
       </div>}
       {placement && <p>{text(placement.position === 'before' ? 'placeBefore' : 'placeAfter')} · {text('placeOrder')} {placement.order}</p>}
       {auth && <div className="space-y-1 text-sm">
-        <EntryPreview skin={pkg.ui.skin} auth={auth} name={title} message={settings.message} language={locale} slot={pkg.ui.slots[0]} />
+        <EntryPreview skin={pkg.ui.skin} banner={pkg.ui.skin?.bannerAsset ? assetFiles?.get(pkg.ui.skin.bannerAsset) : undefined}
+          auth={auth} name={title} message={settings.message} language={locale} slot={pkg.ui.slots[0]} />
         <p>{text(auth.layout === 'providers-first' ? 'providersFirst' : 'formFirst')} · {text(auth.buttons)}</p>
         <p>{auth.order.join(' → ')}</p>
         {auth.accountButton === 'accent' && <p>{text('accentAccount')}</p>}
@@ -188,6 +193,7 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
   return (
     <section className="space-y-3 text-sm">
       <h3 className="font-semibold">{text('permissions')}</h3>
+      {pkg.packageStats && <PackageFiles stats={pkg.packageStats} />}
       {pkg.manifest.permissions.map(grant => {
         const Icon = grant.startsWith('open.') ? ArrowRight : grant === 'display.self.points' ? Coins
           : grant === 'fix.users.csv' ? FileSpreadsheet
@@ -210,6 +216,7 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
 
 function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
   const { text, locale } = useLabels()
+  const assetFiles = useMemo(() => reviewedAssets(file, pkg.packageStats), [file, pkg.packageStats])
   const before = pkg.beforePermissions ?? []
   const added = pkg.manifest.permissions.filter(key => !before.includes(key))
   const removed = before.filter(key => !pkg.manifest.permissions.includes(key))
@@ -218,7 +225,8 @@ function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
       <div className="space-y-1 [overflow-wrap:anywhere]">
         <h3 className="font-semibold">{pkg.manifest.name[locale]} · {pkg.currentVersion && `${pkg.currentVersion} → `}{pkg.manifest.version}</h3>
         <code className="text-xs text-muted-foreground">{pkg.manifest.id}</code>
-        <p className="text-xs text-muted-foreground">{text('source')} · {file.name}</p>
+        <p className="text-xs text-muted-foreground">{text('source')} · <bdi>{file.name}</bdi>
+          {pkg.manifest.apiVersion && <> · SDK {pkg.manifest.apiVersion}</>}</p>
       </div>
       <div className="rounded-lg border bg-muted/50 p-3 text-sm">
         <p className="flex items-center gap-2 font-medium"><TriangleAlert className="size-4 shrink-0" /><bdi>{text('unverified')}: {pkg.manifest.publisher}</bdi></p>
@@ -240,7 +248,7 @@ function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
         <Messages pkg={pkg} previous={pkg.previousAudience} settings={pkg.previousAudience.settings} />
       </>}
       {pkg.ui.slots.some(place => place.startsWith('cabinet.')) && <p className="text-sm font-semibold">{text(pkg.ui.auth ? 'entryHint' : 'sectionPublish')}</p>}
-      <PackagePreview><Messages pkg={pkg} settings={pkg.effectiveSettings} /></PackagePreview>
+      <PackagePreview><Messages pkg={pkg} settings={pkg.effectiveSettings} assetFiles={assetFiles} /></PackagePreview>
       {pkg.operation === 'update' && <p className="text-sm">{text(pkg.ui.hotfix || pkg.ui.skin || pkg.ui.studio || pkg.ui.tab || pkg.ui.home || pkg.ui.compute ? 'fixUpdate' : pkg.previousAudience?.enabled ? 'disableFirst' : 'updating')}</p>}
     </>
   )
@@ -256,7 +264,7 @@ export function PackageDialog({ file, expectedId, onCancel, onSaved, onError }: 
   const pkg = inspect.data
   const mismatch = pkg && expectedId && pkg.installationId !== expectedId
   const error = inspect.error ?? save.error
-  const invalidFile = file.size > 18 * 1024 || !file.name.toLowerCase().endsWith('.rzx')
+  const invalidFile = !file.size || file.size > 50 * 1024 * 1024 || !file.name.toLowerCase().endsWith('.rzx')
   return (
     <Dialog open onOpenChange={open => { if (!open && !save.isPending) onCancel() }}>
       <DialogContent className="max-h-[92dvh] w-[95vw] max-w-xl grid-cols-[minmax(0,1fr)] overflow-y-auto rounded-xl p-4 sm:p-6">
@@ -266,7 +274,7 @@ export function PackageDialog({ file, expectedId, onCancel, onSaved, onError }: 
         </DialogHeader>
         {invalidFile ? <p role="alert">{text('oversized')}</p> : mismatch ? <p role="alert">{text('wrongId')}</p>
           : pkg ? <PackageReview pkg={pkg} file={file} /> : <p className="text-sm">{text('initial')}</p>}
-        {error && <p role="alert" className="text-sm text-destructive">{text(errorLabel(error))}</p>}
+        {error && <PackageIssue error={error} />}
         <DialogFooter className="gap-2">
           <Button variant="outline" disabled={save.isPending} onClick={onCancel}>{text('cancel')}</Button>
           {!invalidFile && !mismatch && (pkg && !save.isError

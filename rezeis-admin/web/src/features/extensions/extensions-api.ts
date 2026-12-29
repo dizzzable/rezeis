@@ -1,7 +1,7 @@
 import { studio, entrySkin, studioApp, studioState, studioPermissions, type StudioEvent } from './studio'
 import { z } from 'zod'
 import { placementSlots } from './extension-slots'
-import { preflight, type Archive } from './operations-data'
+import { packageStats, preflight, type Archive } from './operations-data'
 import { api } from '@/lib/api'
 
 const base = '/admin/extensions'
@@ -96,8 +96,10 @@ const fields = z.strictObject({
   }).optional(),
 })
 const artifact = z.object({
+  packageStats: packageStats.optional(),
   panelVersion: z.string().optional(),
   manifest: z.object({
+    apiVersion: z.string().optional(),
     id: z.string(), version: z.string(), publisher: z.string(), name: localized, permissions: grants,
   }),
   ui: z.object({
@@ -197,14 +199,14 @@ export const extensionsApi = {
   async inspect(file: File) {
     const form = new FormData()
     form.set('file', file)
-    return review.parse((await api.post(`${base}/inspect`, form)).data)
+    return review.parse((await api.post(`${base}/inspect`, form, { timeout: 300_000 })).data)
   },
   confirm(file: File, ticket: string) {
     const form = new FormData()
     form.set('file', file)
     form.set('review', ticket)
     form.set('requestId', requestId())
-    return async () => receipt.parse((await api.post(`${base}/installations`, form)).data)
+    return async () => receipt.parse((await api.post(`${base}/installations`, form, { timeout: 300_000 })).data)
   },
   command(row: Pick<Detail, 'id' | 'generation'>, command: Command) {
     const body = { ...command, generation: row.generation, requestId: requestId() }

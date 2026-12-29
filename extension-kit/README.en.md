@@ -1,4 +1,8 @@
-# Rezeis Extension Kit · SDK 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+# Rezeis Extension Kit · SDK 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+
+[SDK 3.3](SDK-3.3.en.md) · pages, reusable components and local assets in one `.rzx`. Start with `node src/cli.mjs create my-guide studio-gallery`.
+
+Try the [three-turn game](examples/trail-game/ui.json), [sign-in theme](examples/entry-theme/ui.json), [gallery](examples/studio-gallery/ui.json) or [calculator](examples/compute-example/ui.json). Check Extensions → Resources before installing.
 
 [SDK 3.2](SDK-3.2.md) · signed capability profiles for previously installed adapters.
 
@@ -377,7 +381,7 @@ the operator has not granted access.
 | `CONFLICT`, `VERSION` | Bump the version; restoring the previous revision is a separate operation |
 | `IDENTITY` | Do not replace the ID or publisher during an update |
 
-Preview format: a stored ZIP with exactly `manifest.json` and `ui.json` at the
+SDK 1-preview.1 and 2.0 use a stored ZIP with exactly `manifest.json` and `ui.json` at the
 root (8 KiB each, 18 KiB total archive limit). Other source files are not bundled.
 Use unique JSON keys: `JSON.parse` keeps the last value for duplicate keys.
 Use the pinned builder. Format validation and SHA-256 neither authenticate the

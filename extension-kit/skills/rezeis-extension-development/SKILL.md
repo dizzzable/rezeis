@@ -3,6 +3,12 @@ name: rezeis-extension-development
 description: Create and check bilingual notices, game modules and version-specific fixes for Rezeis Extensions preview. Создание и проверка карточек, игр и временных исправлений Rezeis на двух языках.
 ---
 
+## SDK 3.3
+
+Before authoring a multi-file package, read SDK-3.3.en.md or SDK-3.3.md. Use studio-gallery for reusable pages, trail-game for events, entry-theme for the public form and compute-example for isolated arithmetic. Select the matching manifest kind and check the operator's byte limit in Extensions → Resources. Build with the CLI, then inspect the finished .rzx. Review what each surface can read. A hash identifies bytes and does not prove who published them.
+
+Перед сборкой многофайлового пакета изучите SDK-3.3.md. Для страниц используйте studio-gallery, для игровых событий — trail-game, для оформления входа — entry-theme, для изолированных вычислений — compute-example. Укажите подходящий kind, сверьтесь с лимитами в «Расширения → Ресурсы» и проверьте готовый .rzx командой inspect. Убедитесь, что каждому экрану доступны только его ресурсы. SHA-256 позволяет сравнить файлы и не подтверждает личность издателя.
+
 ## SDK 2.0
 
 Start with SDK-2.en.md or SDK-2.md for interactive screens, themes and host facts. Use examples/studio-club, studio-entry, studio-calculator and studio-home. Keep v1 packages on their declared API. For SDK 2.0 insert only the exact permissions required by the CLI. Never include user credentials, arbitrary scripts or external URLs.

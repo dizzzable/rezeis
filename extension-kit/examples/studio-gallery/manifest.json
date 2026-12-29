@@ -1,0 +1,11 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "3.3",
+  "type": "declarative",
+  "kind": "page",
+  "id": "org.example.studio-gallery",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": { "ru": "Путеводитель", "en": "Field guide" },
+  "permissions": ["ui.cabinet.tabs", "run.studio"]
+}

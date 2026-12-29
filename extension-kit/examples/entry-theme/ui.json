@@ -1,0 +1,55 @@
+{
+  "component": "notice",
+  "slots": [
+    "cabinet.auth"
+  ],
+  "auth": {
+    "layout": "providers-first",
+    "buttons": "adaptive",
+    "order": [
+      "TELEGRAM",
+      "GOOGLE",
+      "YANDEX",
+      "MAILRU"
+    ],
+    "collapse": true,
+    "width": "medium",
+    "sheet": "glass",
+    "density": "compact",
+    "accountButton": "accent",
+    "registerMessage": {
+      "ru": "Выберите способ регистрации",
+      "en": "Choose how to register"
+    },
+    "registerTitle": {
+      "ru": "Создать аккаунт",
+      "en": "Create an account"
+    },
+    "format": "split",
+    "side": "right",
+    "visual": "globe-mesh",
+    "providerShape": "soft"
+  },
+  "fields": {
+    "title": {
+      "ru": "Заголовок",
+      "en": "Heading"
+    }
+  },
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Выберите способ входа",
+      "en": "Choose how to sign in"
+    }
+  },
+  "skin": {
+    "accent": "#9466EA",
+    "gradient": "#613AD0",
+    "radius": 22,
+    "font": "rounded",
+    "duration": 260,
+    "easing": "ease-out",
+    "bannerAsset": "assets/art/hills.png"
+  }
+}

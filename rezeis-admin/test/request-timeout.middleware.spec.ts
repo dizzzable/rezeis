@@ -4,6 +4,13 @@ import { describe, it } from 'node:test';
 import { resolveRequestTimeoutMs } from '../src/common/middleware/request-timeout.middleware';
 
 describe('request timeout route policy', () => {
+  it('extends only the two SDK package uploads, not installation list or command calls', () => {
+    assert.equal(resolveRequestTimeoutMs('/api/admin/extensions/inspect', 'POST'), 300_000);
+    assert.equal(resolveRequestTimeoutMs('/api/admin/extensions/installations?review=1', 'POST'), 300_000);
+    assert.equal(resolveRequestTimeoutMs('/api/admin/extensions/installations', 'GET'), 30_000);
+    assert.equal(resolveRequestTimeoutMs('/api/admin/extensions/installations/id/commands', 'POST'), 30_000);
+  });
+
   it('gives the entry background upload the large-upload budget, not just the upload one', () => {
     // 100 MB (`AUTH_BACKGROUND_VIDEO_MAX_FILE_SIZE`) does not fit 120 s below
     // ~7 Mbps, and a phone-recorded clip is exactly the file somebody uploads

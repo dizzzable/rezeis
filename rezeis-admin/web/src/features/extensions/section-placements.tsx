@@ -21,6 +21,7 @@ function Placement({slot, position}: {slot: string; position: string}) {
   const cards = query.isFetchedAfterMount && !query.isError && !query.isPaused ? query.data : undefined
   return cards?.filter(card => (card.placement?.position ?? 'before') === position)
       .map(card => <div key={card.id + ':' + card.revision} className="my-3">
-        {card.app ? <StudioView app={card.app} side="admin" locale={locale} /> : <NoticeCard {...card} inline />}
+        {card.app ? <StudioView app={card.app} side="admin" locale={locale}
+          scope={card.revision ? { id: card.id, revision: card.revision, slot } : undefined} /> : <NoticeCard {...card} inline />}
       </div>)
 }

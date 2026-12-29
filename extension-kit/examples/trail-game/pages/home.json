@@ -1,0 +1,66 @@
+{
+  "title": {
+    "ru": "До заката",
+    "en": "Before sunset"
+  },
+  "columns": 2,
+  "items": [
+    {
+      "$ref": "components/hero.json"
+    },
+    {
+      "type": "text",
+      "label": {
+        "ru": "Пройдите 5 км за три перехода. Тропа всегда даёт 1 км. На срезе можно пройти до 3 км или потерять ход.",
+        "en": "Travel 5 km in three stages. The trail always adds 1 km. A shortcut adds 0 to 3 km."
+      },
+      "wide": true
+    },
+    {
+      "$ref": "components/distance.json"
+    },
+    {
+      "$ref": "components/trail.json"
+    },
+    {
+      "type": "button",
+      "label": {
+        "ru": "Тропа · +1",
+        "en": "Trail · +1"
+      },
+      "page": 1,
+      "run": [
+        {
+          "target": 0,
+          "op": "set",
+          "value": 0
+        },
+        {
+          "target": 0,
+          "op": "add",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "type": "button",
+      "label": {
+        "ru": "Срез · 0–3",
+        "en": "Shortcut · 0–3"
+      },
+      "page": 1,
+      "run": [
+        {
+          "target": 0,
+          "op": "set",
+          "value": 0
+        },
+        {
+          "target": 0,
+          "op": "roll",
+          "value": 4
+        }
+      ]
+    }
+  ]
+}

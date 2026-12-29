@@ -1,0 +1,16 @@
+{
+  "component": "compute",
+  "slots": ["admin.dashboard"],
+  "defaults": {
+    "tone": "info",
+    "message": { "ru": "Перевести недели в дни", "en": "Convert weeks to days" }
+  },
+  "compute": {
+    "action": { "ru": "Перевести", "en": "Convert" },
+    "inputs": [
+      { "label": { "ru": "Недель", "en": "Weeks" }, "min": 1, "max": 52, "initial": 4 }
+    ],
+    "parameters": [],
+    "outputs": [{ "label": { "ru": "Дней", "en": "Days" } }]
+  }
+}

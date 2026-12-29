@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "3.3",
+  "type": "declarative",
+  "id": "org.example.entry-theme",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Личный кабинет",
+    "en": "My account"
+  },
+  "permissions": [
+    "ui.cabinet.auth"
+  ],
+  "kind": "theme"
+}

@@ -2,7 +2,6 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 import {
   ConflictException,
-  ForbiddenException,
   HttpException,
   Injectable,
   NotFoundException,
@@ -22,8 +21,11 @@ import { ReiwaPeerRegistry } from '../reiwa-peers/reiwa-peer-registry.service';
 import { NOT_ANONYMIZED_USER } from '../users/utils/anonymized-user.util';
 import { readReiwaDeclaration, type HeaderBag } from '../reiwa-peers/reiwa-client-headers';
 import {
-  authSlots, isEntry, projectEntry, placementSlots, grantsSchema, inspectPackage, noticeSettings, validate, type NoticePackage,
+  authSlots, isEntry, projectEntry, placementSlots, grantsSchema, readRegistered, registryBytes, noticeSettings, validate, type NoticePackage,
 } from './extension-package';
+import {
+  checkLimits, inspectUpload, lockRegistry, readAsset, readLimits, referencesAsset, saveParts, updateLimits, validationMemory,
+} from './extension-storage';
 
 import { forPanel, activeGrants, archivedVersion, conflicts, measure, recovery, requestedPanel, storage, usageOf, versionPage } from './extension-operations';
 import { studioEvent, applyEvent, type StudioApp, type Facts, type StudioEvent, type Surface } from './studio';
@@ -32,6 +34,15 @@ const subscriber = z.union([
   z.strictObject({ userId: z.string().min(1).max(96) }),
   z.strictObject({ telegramId: z.string().regex(/^[1-9]\d{0,17}$/) }),
 ]);
+
+const resource = { slot: z.string().max(64), path: z.string().min(1).max(180), revision: z.int().positive() };
+const cabinetResource = z.union([
+  z.strictObject({ ...resource, slot: z.enum(['cabinet.login', 'cabinet.register']), sha256: z.hash('sha256') }),
+  z.strictObject({ ...resource, id: z.uuid(), identity: subscriber }),
+]);
+const adminResource = z.strictObject({
+  ...resource, revision: z.string().regex(/^[1-9]\d{0,9}$/).transform(Number).pipe(z.int().max(2147483647)),
+});
 
 const tabRequest = z.strictObject({
   identity: subscriber,
@@ -86,16 +97,17 @@ function newer(next: string, current: string): boolean {
   return false;
 }
 
-function checked(pkg: ExtensionPackage | null): NoticePackage {
+function checked(pkg: ExtensionPackage | null, key?: string): NoticePackage {
   if (!pkg) conflict();
-  const parsed = inspectPackage(Buffer.from(pkg.archive));
+  const parsed = readRegistered(Buffer.from(pkg.archive), pkg.sha256, key);
   if (parsed.sha256 !== pkg.sha256 || parsed.manifest.version !== pkg.version) conflict();
   return parsed;
 }
 
-type ProfileSupport = { studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
+type ProfileSupport = { packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
 
-function supported(ui: NoticePackage['ui'], support: ProfileSupport): boolean {
+function supported({ ui, index }: NoticePackage, support: ProfileSupport): boolean {
+  if (index && !support.packages && ui.slots.some(place => place.startsWith('cabinet.'))) return false;
   if ((ui.studio?.cabinet || ui.skin) && !support.studio) return false;
   if (ui.slots.includes('cabinet.tabs') && !support.tabs) return false;
   if (!support.placements && ui.slots.some(place => place.startsWith('cabinet.') && place !== 'cabinet.profile')) return false;
@@ -150,11 +162,24 @@ export class ExtensionRegistryService {
     private readonly peers: ReiwaPeerRegistry,
   ) {}
 
+  private get registryKey() {
+    return this.config.get<string>('REZEIS_CRYPT_KEY');
+  }
+
+  public limits() {
+    return readLimits(this.db);
+  }
+
+  public setLimits(actor: Actor, body: unknown) {
+    return updateLimits(this.db, actor, body);
+  }
+
   private async profileSupport() {
     const status = await this.peers.surfaceStatus('api');
     const cards = status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionCards);
     return {
       cards,
+      packages: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionPackages),
       studio: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionStudio),
       tabs: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionTabs),
       placements: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionPlacements),
@@ -167,8 +192,9 @@ export class ExtensionRegistryService {
 
   private async compatibility(pkg: NoticePackage) {
     const cabinet = pkg.ui.slots.filter(slot => slot.startsWith('cabinet.'));
-    const waiting = cabinet.length && !supported(pkg.ui, await this.profileSupport());
-    return { ...pkg, ...(pkg.ui.hotfix && { panelVersion: PANEL_VERSION }), unsupported: waiting ? cabinet : [] };
+    const waiting = cabinet.length && !supported(pkg, await this.profileSupport());
+    const { index: _index, ...display } = pkg;
+    return { ...display, ...(pkg.ui.hotfix && { panelVersion: PANEL_VERSION }), unsupported: waiting ? cabinet : [] };
   }
 
   private async authorize(pkg: NoticePackage, grants: string[]) {
@@ -187,14 +213,15 @@ export class ExtensionRegistryService {
   }
 
   public async inspect(actor: Actor, bytes: Buffer) {
-    const pkg = inspectPackage(bytes);
     if (recovery()) conflict('EXTENSION_RECOVERY');
+    const pkg = inspectUpload(bytes);
+    await checkLimits(this.db, pkg);
     if (pkg.ui.compute) await verifyProgram(pkg.ui.compute.wasm);
     const row = await this.db.extensionInstallation.findUnique({ where: { extensionId: pkg.manifest.id } });
     const previous = row ? await this.current(this.db, row) : null;
     const effectiveSettings = resolveSettings(pkg, row?.settings).settings;
     const prior = previous && resolveSettings(previous, row?.settings);
-    const occupants = await activeGrants(this.db, pkg.ui.hotfix ? PANEL_VERSION : undefined);
+    const occupants = await activeGrants(this.db, pkg.ui.hotfix ? PANEL_VERSION : undefined, this.registryKey);
     const collisions = conflicts(pkg.manifest.permissions, occupants, row?.id);
     const invalidUpdate = !!row && !!previous && (
       row.publisher !== pkg.manifest.publisher ||
@@ -240,14 +267,14 @@ export class ExtensionRegistryService {
     const [ready, packages, totals] = await Promise.all([
       this.profileSupport(), this.currentPackages(standard), storage(this.db, standard.map(row => row.id)),
     ]);
-    const active = forPanel(rows.filter(r => r.enabled && !r.removed), packages, panel);
+    const active = forPanel(rows.filter(r => r.enabled && !r.removed), packages, panel, this.registryKey);
     const items = [];
     for (const row of standard) {
       const { id, extensionId, currentVersion, enabled, removed, generation } = row;
       const base = { id, extensionId, currentVersion, enabled, removed, generation,
         ...totals.get(id), usage: usageOf(id, generation) };
       try {
-        const pkg = checked(packages.get(id) ?? null);
+        const pkg = checked(packages.get(id) ?? null, this.registryKey);
         const { manifest, ui } = pkg;
         if (!['declarative', 'hotfix', 'module'].includes(manifest.type)) continue;
         if (manifest.id !== row.extensionId || manifest.publisher !== row.publisher) conflict();
@@ -256,7 +283,7 @@ export class ExtensionRegistryService {
         items.push({
           ...base, sdk: manifest.apiVersion, required: ui.hotfix?.panelVersion ?? null,
           incompatible: !!ui.hotfix && ui.hotfix.panelVersion !== panel,
-          waiting: !supported(ui, ready),
+          waiting: !supported(pkg, ready), packageStats: pkg.packageStats,
           conflicts: conflicts(manifest.permissions, active, row.id),
         });
       } catch (error) {
@@ -264,7 +291,7 @@ export class ExtensionRegistryService {
         items.push({ ...base, broken: true });
       }
     }
-    return { current: PANEL_VERSION, target: panel, recovery: recovery(), items };
+    return { current: PANEL_VERSION, target: panel, recovery: recovery(), items, memory: validationMemory() };
   }
 
   public async versions(id: string, offset?: string) {
@@ -290,10 +317,11 @@ export class ExtensionRegistryService {
     const ready = await this.profileSupport();
     return rows.map(row => {
       try {
-        const { manifest, ui } = checked(byId.get(row.id) ?? null);
+        const pkg = checked(byId.get(row.id) ?? null, this.registryKey);
+        const { manifest, ui } = pkg;
         if (manifest.id !== row.extensionId || manifest.publisher !== row.publisher) conflict();
         return {
-          ...row, name: manifest.name, slots: ui.slots, waiting: !supported(ui, ready),
+          ...row, name: manifest.name, slots: ui.slots, waiting: !supported(pkg, ready),
           kind: manifest.type, incompatible: !!ui.hotfix && ui.hotfix.panelVersion !== PANEL_VERSION,
         };
       } catch (error) {
@@ -314,7 +342,7 @@ export class ExtensionRegistryService {
   private async current(db: Registry, row: ExtensionInstallation, version = row.currentVersion) {
     const pkg = checked(await db.extensionPackage.findUnique({
       where: { installationId_version: { installationId: row.id, version } },
-    }));
+    }), this.registryKey);
     if (pkg.manifest.id !== row.extensionId || pkg.manifest.publisher !== row.publisher) conflict();
     return pkg;
   }
@@ -377,6 +405,64 @@ export class ExtensionRegistryService {
     return this.cards('ui.admin.dashboard');
   }
 
+  // Only serve a file referenced by the approved surface. Reading the same
+  // archive from the other surface is not permission to enumerate its assets.
+  private async asset(id: string, { revision, slot, path }: z.infer<typeof cabinetResource> | z.infer<typeof adminResource>,
+    expectedDigest?: string) {
+    if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) throw new NotFoundException();
+    const where = { id, enabled: true, removed: false, generation: revision };
+    const row = await this.db.extensionInstallation.findFirst({ where });
+    if (!row) throw new NotFoundException();
+    const pkg = await this.current(this.db, row);
+    checkGrants(pkg, row.grants);
+    const allowed = pkg.ui.slots.some(place => place === slot || (place === 'cabinet.auth' && isEntry(slot)));
+    if (!allowed || (expectedDigest && pkg.sha256 !== expectedDigest) ||
+        !referencesAsset(pkg, slot, path)) throw new NotFoundException();
+    const file = await readAsset(this.db, id, pkg, path);
+    if (recovery() || !await this.db.extensionInstallation.findFirst({
+      where: { ...where, currentVersion: row.currentVersion, grants: { equals: row.grants } }, select: { id: true },
+    })) throw new NotFoundException();
+    return file;
+  }
+
+  public async adminAsset(id: string, query: unknown) {
+    const args = validate(adminResource, query, 'asset');
+    if (!args.slot.startsWith('admin.')) throw new NotFoundException();
+    return this.asset(id, args);
+  }
+
+  public async cabinetAsset(headers: HeaderBag, body: unknown) {
+    const args = validate(cabinetResource, body, 'asset');
+    const { slot, revision } = args;
+    if (!slot.startsWith('cabinet.') || recovery() ||
+        this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) throw new NotFoundException();
+    let id: string;
+    if ('sha256' in args) {
+      const current = (await this.placement(slot, headers)).find(card =>
+        card.revision === revision && card.sha256 === args.sha256);
+      if (!current) throw new NotFoundException();
+      id = current.id;
+    } else {
+      if (isEntry(slot)) throw new NotFoundException();
+      id = args.id;
+      if (slot === 'cabinet.tabs') {
+        // Reuse the full audience, subscription and account eligibility check.
+        const tabs = await this.tabs(headers, { identity: args.identity });
+        if (!tabs?.cards.some(card => card.id === id && card.revision === revision)) throw new NotFoundException();
+      } else {
+        const cards = await this.placement(slot, headers);
+        if (!cards.some(card => card.id === id && card.revision === revision)) throw new NotFoundException();
+        const identity = args.identity;
+        const match = 'userId' in identity ? { id: identity.userId } : { telegramId: BigInt(identity.telegramId) };
+        if (!await this.db.user.findFirst({
+          where: { ...match, ...NOT_ANONYMIZED_USER, isBlocked: false }, select: { id: true },
+        })) throw new NotFoundException();
+      }
+    }
+    const file = await this.asset(id, args, 'sha256' in args ? args.sha256 : undefined);
+    return { mime: file.mime, base64: file.bytes.toString('base64') };
+  }
+
   private async studioState(db: Registry, row: ExtensionInstallation, side: Surface, id: string,
     app: StudioApp, facts: Facts, event?: StudioEvent) {
     const key = { installationId: row.id, version: row.currentVersion, principal: side + ':' + id };
@@ -421,6 +507,7 @@ export class ExtensionRegistryService {
     const support = await this.profileSupport();
     if (!support.placements) return [];
     support.studio &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionStudio);
+    support.packages &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPackages);
     if (slot === 'cabinet.auth') return [];
     // Login/register and their mutually exclusive fallback must see the same installation snapshot.
     return this.cards(isEntry(slot) ? ['ui.' + slot, 'ui.cabinet.auth'] : 'ui.' + slot, support);
@@ -435,6 +522,7 @@ export class ExtensionRegistryService {
     const support = await this.profileSupport();
     if (!support.tabs || !support.placements) return null;
     support.studio &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionStudio);
+    support.packages &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPackages);
     const { identity, answer } = validate(tabRequest, body, 'tabs');
     return this.db.$transaction(async tx => {
       const match = 'userId' in identity ? { id: identity.userId } : { telegramId: BigInt(identity.telegramId) };
@@ -466,7 +554,7 @@ export class ExtensionRegistryService {
           const pkg = await this.current(tx, row);
           checkGrants(pkg, row.grants);
           const tab = pkg.ui.tab;
-          if (!tab || !pkg.ui.slots.includes('cabinet.tabs') || !supported(pkg.ui, support)) continue;
+          if (!tab || !pkg.ui.slots.includes('cabinet.tabs') || !supported(pkg, support)) continue;
           const { settings, display, title, page } = resolveSettings(pkg, row.settings);
           const filter = settings.audience;
           if (filter && (
@@ -547,6 +635,7 @@ export class ExtensionRegistryService {
     const support = await this.profileSupport();
     if (!support.cards) return [];
     return this.cards('ui.cabinet.profile', {
+      packages: support.packages && caller.capabilities.includes(CABINET_CAPABILITY.extensionPackages),
       studio: false, tabs: false, cards: true, placements: support.placements && caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements),
       points: support.points && caller.capabilities.includes(CABINET_CAPABILITY.extensionPoints),
       compute: support.compute && caller.capabilities.includes(CABINET_CAPABILITY.extensionCompute),
@@ -642,10 +731,10 @@ export class ExtensionRegistryService {
     const cards = [];
     for (const row of rows) {
       try {
-        const pkg = checked(byId.get(row.id) ?? null);
+        const pkg = checked(byId.get(row.id) ?? null, this.registryKey);
         if (pkg.manifest.id !== row.extensionId || pkg.manifest.publisher !== row.publisher) conflict();
         checkGrants(pkg, row.grants);
-        if (support && !supported(pkg.ui, support)) continue;
+        if (support && !supported(pkg, support)) continue;
         const { settings, display, title, page, goal } = resolveSettings(pkg, row.settings);
         const grant = grants.find(key => pkg.ui.slots.some(place => 'ui.' + place === key));
         if (pkg.ui.hotfix || !grant) continue;
@@ -665,6 +754,7 @@ export class ExtensionRegistryService {
             : { cabinet: (settings.home ?? pkg.ui.home).cabinet } }),
           ...(pkg.ui.tab && { tabStyle: settings.tabStyle ?? { icon: pkg.ui.tab.icon, order: pkg.ui.tab.order } }),
           ...(pkg.ui.auth && projectEntry(settings.auth ?? pkg.ui.auth)),
+          ...(pkg.ui.skin?.bannerAsset && { revision: row.generation, sha256: pkg.sha256 }),
           ...(pkg.ui.skin && { skin: pkg.ui.skin }),
           ...(pkg.ui.placement && { placement: settings.placement ?? pkg.ui.placement }),
           ...(pkg.ui.actions && { actions: pkg.ui.actions }),
@@ -683,7 +773,7 @@ export class ExtensionRegistryService {
   public async confirm(actor: Actor, bytes: Buffer, body: unknown): Promise<Receipt> {
     if (recovery()) conflict('EXTENSION_RECOVERY');
     const { requestId, review } = validate(confirmation, body, 'confirmation');
-    const pkg = inspectPackage(bytes);
+    const pkg = inspectUpload(bytes);
     const { id: extensionId, publisher, version } = pkg.manifest;
     const [expiry, generation, signature] = review.split('.');
     return this.write(actor, requestId, ['confirm', pkg.sha256, review], async tx => {
@@ -693,12 +783,14 @@ export class ExtensionRegistryService {
       if (Number(expiry) <= Date.now() || !timingSafeEqual(Buffer.from(expected), Buffer.from(signature))) {
         conflict('EXTENSION_REVIEW_EXPIRED');
       }
-      const archive = { version, sha256: pkg.sha256, archive: new Uint8Array(bytes) };
+      await checkLimits(tx, pkg);
+      const archive = { version, sha256: pkg.sha256, archive: registryBytes(pkg, bytes, this.registryKey) };
       if (!row) {
         if (await tx.extensionInstallation.count() >= 50) conflict('EXTENSION_LIMIT');
         const created = await tx.extensionInstallation.create({
           data: { extensionId, publisher, currentVersion: version, packages: { create: archive } },
         });
+        if (pkg.index) await saveParts(tx, created.id, version, bytes);
         return { action: 'install', row: created, digest: pkg.sha256 };
       }
       if (row.publisher !== publisher) conflict();
@@ -720,6 +812,7 @@ export class ExtensionRegistryService {
       }
       if (!existing) {
         await tx.extensionPackage.create({ data: { ...archive, installationId: row.id } });
+        if (pkg.index) await saveParts(tx, row.id, version, bytes);
       }
       const updated = await tx.extensionInstallation.update({
         where: { id: row.id },
@@ -819,12 +912,7 @@ export class ExtensionRegistryService {
     const fingerprint = createHash('sha256').update(JSON.stringify(intent)).digest('hex');
     return this.db.$transaction(async tx => {
       // Rare operator writes share one lock: the installation and visible-card limits span rows.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('rezeis:extension-registry')::bigint)`;
-      const actors = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM admin_users WHERE id = ${actor.id} AND role = 'DEV'
-          AND is_active AND NOT must_change_password AND token_version = ${actor.tokenVersion} FOR SHARE
-      `;
-      if (!actors.length) throw new ForbiddenException();
+      await lockRegistry(tx, actor);
       const key = { actorId: actor.id, requestId };
       const receipt = await tx.extensionReceipt.findUnique({ where: { actorId_requestId: key } });
       if (receipt) {
@@ -846,6 +934,6 @@ export class ExtensionRegistryService {
         data: { ...key, fingerprint, installationId: row.id, generation: row.generation },
       });
       return { id: row.id, generation: row.generation };
-    });
+    }, { timeout: 30_000 });
   }
 }

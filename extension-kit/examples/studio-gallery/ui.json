@@ -1,0 +1,18 @@
+{
+  "component": "notice",
+  "slots": ["cabinet.tabs"],
+  "defaults": {
+    "tone": "info",
+    "message": { "ru": "Маршруты выходного дня", "en": "Weekend trails" }
+  },
+  "tab": { "icon": "book", "order": 10 },
+  "studio": {
+    "cabinet": {
+      "initial": [],
+      "pages": [
+        { "$ref": "pages/home.json" },
+        { "$ref": "pages/info.json" }
+      ]
+    }
+  }
+}

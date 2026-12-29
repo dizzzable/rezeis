@@ -2,10 +2,13 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compile, evaluate } from './compute.mjs';
+import { encode33 } from './build33.mjs';
+import { Package33Error, parsePackage33 } from './package33.ts';
 import { validPng } from './png.mjs';
 import Ajv from 'ajv';
 import { unzipSync, zipSync } from 'fflate';
 import manifestSchema from '../schemas/manifest.schema.json' with { type: 'json' };
+import manifest33Schema from '../schemas/manifest33.schema.json' with { type: 'json' };
 import uiSchema from '../schemas/ui.schema.json' with { type: 'json' };
 
 const ajv = new Ajv({ strict: true, allErrors: true });
@@ -14,10 +17,12 @@ ajv.addSchema(skinSchema, 'skin.schema.json');
 import studioSchema from '../schemas/studio.schema.json' with { type: 'json' };
 import { studio, sdkPermissions } from './studio.ts';
 ajv.addSchema(studioSchema, 'studio.schema.json');
+ajv.addSchema(manifestSchema, 'manifest.schema.json');
 const files = {
   'manifest.json': ajv.compile(manifestSchema),
   'ui.json': ajv.compile(uiSchema),
 };
+const manifest33 = ajv.compile(manifest33Schema);
 const settingsSchema = ajv.compile({
   definitions: uiSchema.definitions,
   ...uiSchema.definitions.settings,
@@ -42,6 +47,24 @@ export class ContractError extends Error {
   constructor(code, path, ru, en) {
     super(en);
     this.issue = { code, path, ru, en };
+  }
+}
+
+const messages33 = {
+  ASSET: ['Проверьте тип, размеры и путь ресурса', 'Check the asset type, size and path'],
+  PATH: ['Нужны уникальные локальные пути и обычные файлы', 'Use unique local paths and regular files'],
+  JSON: ['Проверьте JSON в UTF-8 и повторяющиеся ключи', 'Check UTF-8 JSON and duplicate keys'],
+  KIND: ['Проверьте соответствие kind содержимому', 'Check that kind matches the content'],
+  PACKAGE: ['Нужен неизменённый архив из CLI', 'Use an unmodified CLI archive'],
+  SIZE: ['Превышено ограничение пакета или файла', 'Package or file limit exceeded'],
+  REFERENCE: ['Проверьте ссылки, циклы и лишние файлы', 'Check references, cycles and unused files'],
+  SOURCE: ['Нужен корректный logic.wat, без wasm в JSON', 'Use a valid logic.wat and omit wasm in JSON'],
+};
+
+function packageStep(fn) {
+  try { return fn(); } catch (e) {
+    if (!(e instanceof Package33Error)) throw e;
+    throw new ContractError(e.reason, e.path, ...messages33[e.reason]);
   }
 }
 
@@ -77,8 +100,10 @@ function validate(input) {
     data[file] = parse(input[file], file);
     check(schema, data[file], file);
   }
-  const manifest = data['manifest.json'];
-  const ui = data['ui.json'];
+  return checkContent(data['manifest.json'], data['ui.json']);
+}
+
+function checkContent(manifest, ui) {
   if (ui.page?.image && !validPng(ui.page.image.png)) {
     throw new ContractError('PNG', 'ui.json/page/image/png', 'Проверьте размер и формат PNG', 'Check PNG dimensions and format');
   }
@@ -198,6 +223,11 @@ export function build(dir) {
     if (!stat?.isFile()) throw new ContractError('MISSING', file, 'Нужен обычный файл', 'Expected a regular file');
     if (stat.size > maxFile) throw new ContractError('SIZE', file, 'Допустимо до 8 КиБ', 'Maximum size is 8 KiB');
     input[file] = readFileSync(path);
+    if (file === 'manifest.json' && parse(input[file], file)?.apiVersion === '3.3') {
+      const bytes = packageStep(() => encode33(dir));
+      inspect(bytes);
+      return bytes;
+    }
   }
   const ui = parse(input['ui.json'], 'ui.json');
   const source = join(dir, 'logic.wat');
@@ -220,6 +250,18 @@ export function build(dir) {
 }
 
 export function inspect(bytes) {
+  if (!Buffer.isBuffer(bytes)) bytes = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const bundle = packageStep(() => parsePackage33(bytes));
+  if (bundle) {
+    const { manifest, ui, entries, assets, unpackedBytes, files: count } = bundle;
+    check(manifest33, manifest, 'manifest.json');
+    check(files['ui.json'], ui, 'ui.json');
+    checkContent(manifest, ui);
+    return {
+      manifest, ui, sha256: createHash('sha256').update(bytes).digest('hex'),
+      packageStats: { kind: manifest.kind, bytes: bytes.length, files: count, unpackedBytes, entries, assets: assets.length },
+    };
+  }
   if (bytes.length > maxPackage) {
     throw new ContractError('SIZE', 'package', 'Допустимо до 18 КиБ', 'Maximum size is 18 KiB');
   }

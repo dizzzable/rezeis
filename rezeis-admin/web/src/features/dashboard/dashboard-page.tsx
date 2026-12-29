@@ -178,6 +178,7 @@ function DashboardContent({
       <AnimatedContent key="actions" delay={delay('actions')}>
         {replacement?.component === 'notice' && replacement.app ?
           <StudioView key={replacement.id + ':' + replacement.revision} app={replacement.app} side="admin"
+            scope={replacement.revision ? { id: replacement.id, revision: replacement.revision, slot: 'admin.dashboard' } : undefined}
             locale={i18n.language.startsWith('ru') ? 'ru' : 'en'} /> : <DashboardQuickActions />}
       </AnimatedContent>
     ),
@@ -306,6 +307,7 @@ function NoticeGrid({ enabled, notices }: ReturnType<typeof useDashboardNotices>
       {notices.data.map(notice => notice.component === 'compute'
         ? <ComputeCard key={notice.id + ':' + notice.revision} {...notice} />
         : notice.app ? !notice.app.replaceActions && <StudioView key={notice.id + ':' + notice.revision}
+          scope={notice.revision ? { id: notice.id, revision: notice.revision, slot: 'admin.dashboard' } : undefined}
           app={notice.app} side="admin" locale={i18n.language.startsWith('ru') ? 'ru' : 'en'} />
         : <NoticeCard key={notice.id + ':' + notice.revision} {...notice} />)}
     </div>

@@ -1,0 +1,8 @@
+{
+  "title": { "ru": "О маршруте", "en": "Trail details" },
+  "items": [
+    { "$ref": "components/hero.json" },
+    { "type": "text", "label": { "ru": "До смотровой площадки 2 км. Обратно ведёт лесная тропа.", "en": "Walk 2 km to the viewpoint. Follow the forest path back." } },
+    { "type": "button", "label": { "ru": "К началу", "en": "Back to start" }, "page": 0 }
+  ]
+}

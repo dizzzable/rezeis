@@ -23,6 +23,16 @@ export function errorLabel(error: unknown): Label {
   if (!isAxiosError(error)) return 'failed'
   const response = error.response
   const code = response?.data?.code
+  if (code === 'EXTENSION_INVALID') {
+    switch (response?.data?.issues?.[0]?.message) {
+      case 'PATH': return 'invalidPath'
+      case 'ASSET': return 'assetRules'
+      case 'REFERENCE': return 'invalidRef'
+      case 'KIND': return 'invalidKind'
+      case 'SIZE': return 'invalidPackageSize'
+    }
+  }
+  if (code === 'EXTENSION_UPLOAD_BUSY' || response?.data?.message === 'EXTENSION_UPLOAD_BUSY') return 'uploadBusy'
   if (code === 'EXTENSION_RECOVERY') return 'recoveryActive'
   if (code === 'EXTENSION_LAYOUT_OCCUPIED') return 'homeOccupied'
   if (code === 'EXTENSION_ENTRY_OCCUPIED') return 'entryOccupied'
@@ -37,7 +47,7 @@ export function errorLabel(error: unknown): Label {
   if (code === 'EXTENSION_GRANTS_REQUIRED' || response?.data?.issues?.[0]?.message === 'GRANTS') return 'grantError'
   switch (response?.status) {
     case 403: case 404: return 'denied'
-    case 413: return 'oversized'
+    case 413: return 'policyExceeded'
     case 409: return 'conflict'
     case 400: case 422: return 'invalid'
     default: return 'failed'
