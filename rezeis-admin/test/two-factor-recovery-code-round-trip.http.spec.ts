@@ -180,6 +180,31 @@ async function withApp(
 }
 
 describe('a printed recovery code is a code the wire accepts', () => {
+  it('keeps the password challenge separate from enrollment and accepts the next authenticator code at login', async () => {
+    await withApp({}, async ({ app, port, row }) => {
+      const probe = await call(port, 'POST', '/admin/2fa/enroll', {});
+      assert.equal(probe.status, 401);
+      assert.equal(probe.body['code'], 'totp_enroll_reauth_required');
+      assert.equal(probe.body['factor'], 'password');
+      assert.equal(row.totpSecretEncrypted, null);
+      const refused = await call(port, 'POST', '/admin/2fa/enroll', { password: 'wrong' });
+      assert.equal(refused.status, 401);
+      assert.equal(row.totpSecretEncrypted, null);
+      const enrolled = await call(port, 'POST', '/admin/2fa/enroll', { password: PASSWORD });
+      assert.equal(enrolled.status, 200);
+      const uri = new URL(String(enrolled.body['otpauthUri']));
+      assert.equal(uri.protocol, 'otpauth:');
+      assert.equal(uri.hostname, 'totp');
+      const secret = base32Decode(uri.searchParams.get('secret')!);
+      const at = Math.floor(Date.now() / 1000);
+      assert.equal(row.totpEnabled, false);
+      const confirmed = await call(port, 'POST', '/admin/2fa/confirm', { code: computeTotpCode(secret, at) });
+      assert.equal(confirmed.status, 200);
+      assert.equal(row.totpEnabled, true);
+      assert.equal(await app.get(TwoFactorService).verifyForLogin('admin-1', computeTotpCode(secret, at + 30)), true);
+    });
+  });
+
   it('enrol -> confirm -> disable with a code taken out of the response body', async () => {
     await withApp({}, async (context) => {
       const enrolled = await call(context.port, 'POST', '/admin/2fa/enroll', {

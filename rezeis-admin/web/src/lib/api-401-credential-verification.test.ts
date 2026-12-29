@@ -128,6 +128,12 @@ describe('a 401 on a credential-verification request leaves the session alone', 
     })
   }
 
+  it('expires the session for a bare 401 on the initial 2FA enrollment probe', async () => {
+    expect(await fireAndObserve('/admin/2fa/enroll')).toEqual({
+      sessionDestroyed: true, cachedQuerySurvived: false,
+    })
+  })
+
   it('survives a 401 from the auth probe, which the auth provider handles itself', async () => {
     seedSession()
     await expect(api.get('/admin/auth/me')).rejects.toBeInstanceOf(AxiosError)

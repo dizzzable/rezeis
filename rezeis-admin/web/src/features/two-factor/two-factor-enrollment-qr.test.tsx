@@ -33,7 +33,8 @@
  * The plate is asserted as well. Authenticator apps scan dark-on-light; the
  * old plate was `bg-background`, which is near-black in the dark theme.
  */
-import { fireEvent, screen } from '@testing-library/react'
+import { AxiosError } from 'axios'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import {
   type AxiosAdapter,
   type AxiosResponse,
@@ -118,6 +119,52 @@ afterEach(() => {
 })
 
 describe('the enrollment QR code is drawn locally', () => {
+  it('keeps the session through the password challenge, a retry, QR and first code', async () => {
+    let confirmed = false
+    const passwords: unknown[] = []
+    api.defaults.adapter = async config => {
+      if (config.url === '/admin/2fa/enroll') {
+        const { password } = JSON.parse(config.data)
+        passwords.push(password)
+        if (password !== 'test-only') {
+          const problem = password === undefined
+            ? { code: 'totp_enroll_reauth_required', factor: 'password' }
+            : { message: 'Re-authentication failed' }
+          throw new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, undefined, {
+            ...ok(config, problem), status: 401,
+          })
+        }
+      }
+      if (config.url === '/admin/2fa/confirm') {
+        expect(JSON.parse(config.data)).toEqual({ code: '012345' })
+        confirmed = true
+      }
+      if (confirmed && ['/admin/2fa/status', '/admin/2fa/confirm'].includes(config.url ?? '')) {
+        return ok(config, { enabled: true, enrolledAt: new Date().toISOString(), recoveryCodesRemaining: 8 })
+      }
+      return adapter(config)
+    }
+    renderWithProviders(<TwoFactorPage />)
+    const start = await screen.findByRole('button', { name: i18n.t('twoFactorPage.enableButton') })
+    fireEvent.click(start)
+    const field = await screen.findByLabelText(i18n.t('twoFactorPage.enrollReauth.passwordLabel'))
+    expect(authStorage.getToken()).toBe('a-live-session-token')
+    fireEvent.change(field, { target: { value: 'incorrect' } })
+    fireEvent.click(start)
+    await waitFor(() => expect(field).toHaveValue(''))
+    expect(authStorage.getToken()).toBe('a-live-session-token')
+    fireEvent.change(field, { target: { value: 'test-only' } })
+    fireEvent.click(start)
+    await screen.findByAltText(i18n.t('twoFactorPage.confirm.qrAlt'))
+    expect(passwords).toEqual([undefined, 'incorrect', 'test-only'])
+    const code = screen.getByLabelText(i18n.t('twoFactorPage.confirm.codeLabel'))
+    fireEvent.change(code, { target: { value: '012 345' } })
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('twoFactorPage.confirm.confirmButton') }))
+    await waitFor(() => expect(confirmed).toBe(true))
+    await waitFor(() => expect(code).not.toBeInTheDocument())
+    expect(authStorage.getToken()).toBe('a-live-session-token')
+  })
+
   it('is the panel kit’s own plain rendering of exactly the otpauth URI', async () => {
     const image = await enrollmentQr()
     const src = image.getAttribute('src') ?? ''

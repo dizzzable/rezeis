@@ -104,7 +104,9 @@ export async function getTwoFactorStatus(): Promise<TwoFactorStatus> {
 export async function enrollTwoFactor(
   payload?: { readonly password: string },
 ): Promise<TwoFactorEnrollment> {
-  const response = await api.post<TwoFactorEnrollment>('/admin/2fa/enroll', payload ?? {})
+  const response = await api.post<TwoFactorEnrollment>('/admin/2fa/enroll', payload ?? {}, {
+    submitsCredential: payload !== undefined,
+  })
   return response.data
 }
 

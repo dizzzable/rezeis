@@ -92,6 +92,8 @@ export default function TwoFactorPage(): JSX.Element {
 
   const enrollMutation = useMutation({
     mutationFn: enrollTwoFactor,
+    gcTime: 0,
+    retry: false,
     onSuccess: (data) => {
       setPending(data)
       setError(null)
@@ -639,9 +641,13 @@ function EnrollmentPendingCard({
               <Input
                 id="enroll-code"
                 inputMode="numeric"
-                maxLength={6}
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
                 value={confirmCode}
-                onChange={(e) => onCodeChange(e.target.value)}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/[\s-]/gu, '')
+                  if (/^[0-9]{0,6}$/.test(digits)) onCodeChange(digits)
+                }}
               />
             </div>
             <Button

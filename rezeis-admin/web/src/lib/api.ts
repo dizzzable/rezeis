@@ -138,7 +138,13 @@ api.interceptors.response.use(
       // there is "wrong password", or the `totp_required` pivot to the second
       // factor, never an expired session, because there is no session yet. It
       // is now one entry among the several that behave identically.
-      if (!isAuthProbe && !submitsOwnCredential(original)) {
+      // Enrollment first asks which credential is needed. A bare 401 on
+      // this same probe still means the bearer session has expired.
+      const challenge = error.response.data as { code?: unknown; factor?: unknown } | undefined;
+      const isEnrollmentChallenge =
+        normalizeRequestPath(original?.url) === "/admin/2fa/enroll" &&
+        challenge?.code === "totp_enroll_reauth_required" && challenge.factor === "password";
+      if (!isAuthProbe && !isEnrollmentChallenge && !submitsOwnCredential(original)) {
         forceEndAdminSession();
       }
     }
