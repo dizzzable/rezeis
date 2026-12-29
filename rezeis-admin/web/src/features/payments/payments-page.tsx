@@ -26,6 +26,7 @@ import { downloadCsv } from '@/features/partners/csv-download'
 import { HUB_TABS } from '@/components/layout/admin-nav-config'
 import { useTabSync } from '@/lib/use-tab-sync'
 import { WebhooksTab } from './webhooks-tab'
+import { InvoiceBadge } from './invoice-operations'
 import { PaymentDetailsSheet } from './payment-details-sheet'
 import { DelayGrantBadge } from './delay-grant'
 import { WithheldBadge } from './withheld-conversion'
@@ -370,6 +371,7 @@ function TransactionBadges({ tx }: { readonly tx: TransactionRow }) {
           {t('paymentsPage.refund.watch.badge')}
         </Badge>
       ) : null}
+      <InvoiceBadge row={tx} />
       {/* Waiting for an operator — the sweep never takes it. */}
       {tx.manualReview ? (
         <Badge variant="warning" title={t(manualReviewReasonKey(tx.manualReview))}>

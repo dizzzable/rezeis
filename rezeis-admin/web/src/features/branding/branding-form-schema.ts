@@ -115,6 +115,9 @@ export function isBrandingCardEffect(value: unknown): value is BrandingCardEffec
 
 const cardEffectField = () => z.custom<BrandingCardEffect>(isBrandingCardEffect)
 
+export const HEADER_ACTIONS = ['promo', 'quests', 'wheel', 'contests'] as const
+export type HeaderAction = (typeof HEADER_ACTIONS)[number]
+
 /** Cabinet nav destinations (mirrors backend `NAV_DESTINATIONS`). */
 export const BRANDING_NAV_DESTINATIONS = [
   'subscriptions',
@@ -328,6 +331,7 @@ export interface BrandingFormDraft {
   readonly navGap?: number
   readonly navMode?: 'classic' | 'dynamic'
   readonly navCollapseOnScroll?: boolean
+  readonly headerActions?: readonly HeaderAction[]
   readonly avatarPhotos?: boolean
   readonly avatarTelegram?: boolean
   readonly avatarUpload?: boolean
@@ -660,6 +664,7 @@ export const DEFAULT_BRANDING_DRAFT: BrandingFormDraft = {
   navGap: 2,
   navMode: 'classic',
   navCollapseOnScroll: true,
+  headerActions: HEADER_ACTIONS,
   avatarPhotos: true,
   avatarTelegram: true,
   avatarUpload: true,
@@ -971,6 +976,8 @@ export function createBrandingFormSchema(messages: BrandingFormValidationMessage
       navGap: z.number().min(0).max(24).optional(),
       navMode: z.enum(['classic', 'dynamic']).optional(),
       navCollapseOnScroll: z.boolean().optional(),
+      headerActions: z.array(z.enum(HEADER_ACTIONS)).max(HEADER_ACTIONS.length)
+        .refine((items) => items.length === new Set(items).size).optional(),
       avatarPhotos: z.boolean().optional(),
       avatarTelegram: z.boolean().optional(),
       avatarUpload: z.boolean().optional(),
@@ -990,6 +997,7 @@ export function createBrandingFormSchema(messages: BrandingFormValidationMessage
       navGap: values.navGap ?? 2,
       navMode: values.navMode ?? 'classic',
       navCollapseOnScroll: values.navCollapseOnScroll ?? true,
+      headerActions: values.headerActions ?? HEADER_ACTIONS,
     }))
 }
 
@@ -1120,6 +1128,9 @@ export function createInitialBrandingDraft(input?: Partial<BrandingFormDraft> | 
     navGap: typeof input?.navGap === 'number' ? input.navGap : 2,
     navMode: input?.navMode === 'dynamic' ? 'dynamic' : 'classic',
     navCollapseOnScroll: input?.navCollapseOnScroll !== false,
+    headerActions: Array.isArray(input?.headerActions)
+      ? [...new Set(input.headerActions.filter((id): id is HeaderAction => HEADER_ACTIONS.includes(id)))]
+      : HEADER_ACTIONS,
     avatarPhotos: input?.avatarPhotos !== false,
     avatarTelegram: input?.avatarTelegram !== false,
     avatarUpload: input?.avatarUpload !== false,

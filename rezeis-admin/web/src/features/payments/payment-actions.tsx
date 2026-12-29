@@ -11,8 +11,8 @@
  * `CancelInvoiceAction` is offered only where the server would accept it: a
  * PENDING row with NO provider invoice yet, and not one on the manual-review
  * queue. A row the payment system already holds an invoice for cannot be
- * killed from here — no gateway exposes a cancel API — and its own answer says
- * to ask the provider instead («Перепросить статус»).
+ * killed locally. The separate YooKassa authorization control is remote. Use
+ * «Перепросить статус» for previously issued invoices.
  */
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -75,6 +75,7 @@ function canCancelInvoice(transaction: TransactionRow): boolean {
 function canIssueCheckout(transaction: TransactionRow): boolean {
   return (
     transaction.status !== 'COMPLETED' &&
+    !transaction.invoice?.authorizationHeld &&
     !transaction.manualReview &&
     transaction.purchaseType !== 'ADDITIONAL'
   )
@@ -98,7 +99,10 @@ export function CancelInvoiceAction({ transaction }: { readonly transaction: Tra
       )
       await queryClient.invalidateQueries({ queryKey: adminQueryKeys.payments.transactions.all })
     },
-    onError: (error) => toast.error(getErrorMessage(error, t('paymentsPage.cancelInvoice.failed'))),
+    onError: (error) => {
+      void queryClient.invalidateQueries({ queryKey: adminQueryKeys.payments.transactions.all })
+      toast.error(getErrorMessage(error, t('paymentsPage.cancelInvoice.failed')))
+    },
   })
   if (!canEdit || !canCancelInvoice(transaction)) return null
 

@@ -57,6 +57,13 @@ export interface TransactionRow {
    * provider refused to confirm. Such a row is never expired by the sweep.
    */
   readonly manualReview?: ManualReview | null
+  readonly invoice?: {
+    readonly recheckAt: string
+    readonly checkedAt: string | null
+    readonly authorizationHeld: boolean
+    readonly latePaidAt: string | null
+    readonly unverified: boolean
+  } | null
 }
 
 /** `AdminPaymentRefundSummaryInterface` on the server. */

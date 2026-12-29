@@ -2447,6 +2447,8 @@ export default function WebReiwaPage() {
                     gap={watchedValues.navGap ?? 2}
                     mode={watchedValues.navMode ?? 'classic'}
                     onModeChange={(next) => form.setValue('navMode', next, { shouldDirty: true })}
+                    headerActions={watchedValues.headerActions}
+                    onHeaderChange={(next) => form.setValue('headerActions', next, { shouldDirty: true })}
                     collapse={watchedValues.navCollapseOnScroll !== false}
                     onCollapseChange={(next) => form.setValue('navCollapseOnScroll', next, { shouldDirty: true })}
                     onGapChange={(next) => form.setValue('navGap', next, { shouldDirty: true })}

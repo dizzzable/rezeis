@@ -46,6 +46,7 @@ export interface Quest {
   readonly endAt: string | null
   readonly maxCompletionsGlobal: number | null
   readonly issuedCount: number
+  readonly engagement?: { readonly completed: number; readonly claimed: number; readonly issued: number }
   readonly params: Record<string, unknown> | null
   readonly order: number
   readonly enabled: boolean

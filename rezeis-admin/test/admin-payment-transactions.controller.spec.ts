@@ -97,6 +97,8 @@ describe('AdminPaymentTransactionsController', () => {
       'exportTransactionsCsv',
       'getRefundEligibility',
       'cancelTransaction',
+      'invoiceHistory',
+      'releaseAuthorization',
       'checkoutTransaction',
       'recheckTransaction',
       'recheckRefund',
@@ -173,6 +175,11 @@ describe('AdminPaymentTransactionsController', () => {
       { resource: 'payments', action: 'edit' },
       cancelRoute,
     );
+
+    assertRoutePermission(AdminPaymentTransactionsController.prototype.invoiceHistory,
+      { resource: 'payments', action: 'view' }, 'view invoice history');
+    assertRoutePermission(AdminPaymentTransactionsController.prototype.releaseAuthorization,
+      { resource: 'payments', action: 'refund' }, 'release provider authorization');
 
     // «Выставить счёт» CREATES a checkout — the same permission as `draft`, and
     // deliberately not `edit`: nothing about an existing row is changed by it.
@@ -361,8 +368,12 @@ describe('AdminPaymentTransactionsController', () => {
     // signature the stubs claim to implement is still compiler-checked.
     const recheckService: Pick<
       PaymentPendingExpiryService,
-      'recheckPendingPayment' | 'cancelPendingPayment'
+      'recheckPendingPayment' | 'cancelPendingPayment' | 'recordOperation'
     > = {
+      recordOperation: async (_id, actorId, _action, run) => {
+        assert.equal(actorId, CURRENT_ADMIN.id);
+        return run();
+      },
       recheckPendingPayment: async (transactionId: string) => {
         calls.push(['recheck', transactionId]);
         return {
@@ -452,9 +463,9 @@ describe('AdminPaymentTransactionsController', () => {
       (await controller.recordProviderRefund('transaction-3', CURRENT_ADMIN, buildRefundRequest())).recorded,
       true,
     );
-    assert.equal((await controller.recheckTransaction('transaction-1')).outcome, 'STILL_PENDING');
+    assert.equal((await controller.recheckTransaction('transaction-1', CURRENT_ADMIN)).outcome, 'STILL_PENDING');
     assert.equal((await controller.recheckRefund('transaction-1')).outcome, 'WAITING');
-    assert.equal((await controller.cancelTransaction('transaction-9')).canceled, true);
+    assert.equal((await controller.cancelTransaction('transaction-9', CURRENT_ADMIN)).canceled, true);
     assert.equal(
       (await controller.checkoutTransaction('transaction-9', { gatewayType: PaymentGatewayType.YOOKASSA }))
         .checkoutUrl,

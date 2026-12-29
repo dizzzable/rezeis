@@ -439,7 +439,7 @@ function world(
   const expiry = new PaymentPendingExpiryService(
     prisma as never,
     systemEvents as never,
-    { get: () => of({ status: 200, data: { id: 'provider-second', status: 'succeeded', paid: true } }) } as never,
+    { get: () => of({ status: 200, data: { id: 'provider-second', status: 'succeeded', paid: true, amount: { value: '299.00', currency: 'RUB' } } }) } as never,
     mutation,
     { enqueue: async () => undefined } as never,
     reconciliation,

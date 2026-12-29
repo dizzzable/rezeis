@@ -2015,6 +2015,7 @@ export function extractUpdatedBrandingFields(dto: UpdateBrandingSettingsDto): re
     'navGap',
     'navMode',
     'navCollapseOnScroll',
+    'headerActions',
     'avatarPhotos',
     'avatarTelegram',
     'avatarUpload',

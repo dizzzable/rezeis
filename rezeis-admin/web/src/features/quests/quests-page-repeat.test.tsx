@@ -38,6 +38,7 @@ describe('Quest form: repeat and cooldown', () => {
     await openForm()
 
     expect(screen.getByRole('combobox', { name: 'Repeatability' })).toHaveTextContent('Once')
+    expect(screen.getByRole('button', { name: 'Install app' })).toBeVisible()
     expect(screen.queryByLabelText(/Cooldown between completions/)).toBeNull()
   })
 

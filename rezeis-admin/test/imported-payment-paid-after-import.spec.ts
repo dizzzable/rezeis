@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { NotFoundException } from '@nestjs/common';
-import { PaymentGatewayType, TransactionStatus } from '@prisma/client';
+import { PaymentGatewayType, Prisma, TransactionStatus } from '@prisma/client';
 import { of } from 'rxjs';
 
 import { EVENT_PRESENTATION } from '../src/common/services/system-events.service';
@@ -184,6 +184,9 @@ function matches(row: StoredRow, where: Record<string, unknown>): boolean {
     const actual = (row as unknown as Record<string, unknown>)[key];
     if (key === 'createdAt') return row.createdAt < (expected as { lt: Date }).lt;
     if (expected === null) return actual === null || actual === undefined;
+    if (key === 'gatewayData' && expected && typeof expected === 'object' && 'equals' in expected) {
+      return JSON.stringify(actual) === JSON.stringify(expected.equals) || (actual == null && expected.equals === Prisma.AnyNull);
+    }
     if (expected instanceof Date) return actual instanceof Date && actual.getTime() === expected.getTime();
     return actual === expected;
   });
@@ -253,7 +256,7 @@ function sweepOver(
     { info: record('INFO'), warn: record('WARNING'), error: record('ERROR') } as never,
     {
       get: (url: string) =>
-        of({ status: 200, data: { id: decodeURIComponent(url.split('/').pop() ?? ''), status: providerStatus } }),
+        of({ status: 200, data: { id: decodeURIComponent(url.split('/').pop() ?? ''), status: providerStatus, paid: providerStatus === 'succeeded', amount: { value: '299.00', currency: 'RUB' } } }),
     } as never,
     {
       // What the real one does with an importer's snapshot: it names no plan

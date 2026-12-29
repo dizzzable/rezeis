@@ -602,6 +602,9 @@ export interface ProfileNamingSettings {
  *   2. the reiwa `useNavTabs` registry (route + icon + label),
  *   3. the admin "Навигация" configurator list.
  */
+export const HEADER_ACTIONS = ['promo', 'quests', 'wheel', 'contests'] as const;
+export type HeaderAction = (typeof HEADER_ACTIONS)[number];
+
 export const NAV_DESTINATIONS = [
   'subscriptions',
   'plans',
@@ -1184,6 +1187,8 @@ export interface BrandingSettingsInterface {
   readonly navGap: number;
   readonly navMode: 'classic' | 'dynamic';
   readonly navCollapseOnScroll: boolean;
+  /** Ordered shortcuts between Buy and Notifications. [] keeps the two anchors only. */
+  readonly headerActions?: readonly HeaderAction[];
   readonly avatarPhotos: boolean;
   readonly avatarTelegram: boolean;
   readonly avatarUpload: boolean;
@@ -1317,6 +1322,7 @@ export const DEFAULT_BRANDING: BrandingSettingsInterface = {
   navGap: 2,
   navMode: 'classic',
   navCollapseOnScroll: true,
+  headerActions: HEADER_ACTIONS,
   avatarPhotos: true,
   avatarTelegram: true,
   avatarUpload: true,

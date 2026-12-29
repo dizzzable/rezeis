@@ -10,6 +10,18 @@ import {
   type NavItemSetting,
 } from '../src/modules/settings/interfaces/branding-settings.interface';
 
+describe('dashboard header shortcuts', () => {
+  it('distinguishes a legacy default from an empty header and keeps order on a separate edit', () => {
+    assert.deepEqual(readBrandingSettings({}).headerActions, ['promo', 'quests', 'wheel', 'contests']);
+    const saved = mergeBrandingSettings({ existing: {}, patch: { headerActions: ['wheel','promo'] } });
+    const themeEdit = mergeBrandingSettings({ existing: saved, patch: { navGap: 5 } });
+    assert.deepEqual(toCabinetBranding(readStoredBranding(themeEdit)).headerActions, ['wheel','promo']);
+    const cleared = mergeBrandingSettings({ existing: saved, patch: { headerActions: [] } });
+    assert.deepEqual(readStoredBranding(cleared).headerActions, []);
+    assert.deepEqual(readStoredBranding({ headerActions: ['wheel', {}, 'wheel', 'unsupported'] }).headerActions, ['wheel']);
+  });
+});
+
 /**
  * The rule the cabinet actually draws, restated as an oracle.
  *

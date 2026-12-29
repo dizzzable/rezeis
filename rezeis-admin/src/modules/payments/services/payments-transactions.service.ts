@@ -29,6 +29,7 @@ import {
   reservePaidTrialClaim,
 } from '../../subscriptions/services/trial-claim-ledger.util';
 import { CreateTransactionDraftDto } from '../dto/create-transaction-draft.dto';
+import { invoiceState } from '../utils/invoice-state.util';
 import { ListTransactionsQueryDto } from '../dto/list-transactions-query.dto';
 import {
   AdminPaymentManualReviewInterface,
@@ -914,6 +915,7 @@ function mapAdminPaymentTransactionListItem(
     delayGrant: readDelayGrantMark(transaction.gatewayData),
     refund: readRefundSummary(transaction.gatewayData),
     manualReview: readManualReview(transaction.gatewayData),
+    invoice: invoiceState(transaction),
   };
 }
 

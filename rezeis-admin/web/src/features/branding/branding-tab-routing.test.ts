@@ -77,6 +77,7 @@ describe('branding tab routing', () => {
     expect(tabForBrandingField('appBackground')).toBe('appbg')
     expect(tabForBrandingField('iconDecor')).toBe('icons')
     expect(tabForBrandingField('planCardStyles')).toBe('planCards')
+    expect(tabForBrandingField('headerActions')).toBe('nav')
     expect(tabForBrandingField('navItems')).toBe('nav')
   })
 })

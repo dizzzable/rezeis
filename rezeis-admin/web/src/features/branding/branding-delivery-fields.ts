@@ -67,6 +67,7 @@ export const BRANDING_DELIVERY_FIELD_LABELS: Readonly<Record<string, BrandingDel
   'branding.fontFamily': onPage('brandingPage.sections.effects.fontFamily'),
   'branding.surfaceTheme': onPage('brandingPage.sections.surfaces.title'),
   'branding.planCardStyles': onPage('brandingPage.sections.planCards.title'),
+  'branding.headerActions': onPage('brandingPage.sections.nav.headerActions'),
   'branding.navItems': onPage('brandingPage.sections.nav.title'),
   'branding.navGap': onPage('brandingPage.sections.nav.gap.label'),
   'branding.navMode': onPage('brandingPage.sections.nav.mode'),

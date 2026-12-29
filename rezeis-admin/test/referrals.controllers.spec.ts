@@ -267,7 +267,11 @@ describe('Referral controllers', () => {
     // Form shape, switched on with a level-1 reward configured.
     assert.deepStrictEqual(
       await summaryWith({ enabled: true, rewardType: 'POINTS', level1Reward: 50, level2Reward: 10 }),
-      { enabled: true, reward: { type: 'POINTS', amount: 50 } },
+      { enabled: true, reward: { type: 'POINTS', amount: 50 }, secondReward: { type: 'POINTS', amount: 10 } },
+    );
+    assert.deepStrictEqual(
+      await summaryWith({ rewardType: 'POINTS', level1Reward: 0, level2Reward: 3 }),
+      { enabled: true, reward: null, secondReward: { type: 'POINTS', amount: 3 } },
     );
 
     // Days, not points: the unit is the operator’s choice and a client that
@@ -299,7 +303,7 @@ describe('Referral controllers', () => {
       }),
       // `strategy` is absent on purpose: the engine parses it and never reads
       // it, spending `FIRST` as an absolute either way.
-      { enabled: true, reward: { type: 'EXTRA_DAYS', amount: 3 } },
+      { enabled: true, reward: { type: 'EXTRA_DAYS', amount: 3 }, secondReward: { type: 'EXTRA_DAYS', amount: 1 } },
     );
 
     // No user resolved: the key is still present, so a client can tell "off"

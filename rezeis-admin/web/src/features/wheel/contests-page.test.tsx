@@ -125,6 +125,30 @@ describe('ContestsPage', () => {
     vi.restoreAllMocks()
   })
 
+  it.each(['publish', 'blocked', 'lost response'])('reviews without writes and keeps a single draft on %s', async mode => {
+    serve([])
+    const post = vi.spyOn(api, 'post').mockImplementation(async (url: string) => {
+      if (url === '/admin/contests') return { data: contest({ status: 'DRAFT', problems: mode === 'blocked' ? ['check'] : [] }) }
+      if (url === '/admin/contests/c1/publish' && mode === 'lost response') throw new Error('timeout')
+      return { data: {} }
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<ContestsPage />)
+    await user.click(await screen.findByRole('button', { name: 'New contest' }))
+    const form = within(await screen.findByRole('dialog'))
+    await user.type(form.getByLabelText('Title (RU)'), 'Зима')
+    await user.type(form.getByLabelText('Title (EN)'), 'Winter')
+    await user.click(form.getByRole('button', { name: 'Preview' }))
+    expect(form.getByText('Winter')).toBeInTheDocument()
+    await user.click(form.getByRole('button', { name: 'RU' }))
+    expect(await form.findByText('Зима')).toBeInTheDocument()
+    expect(post.mock.calls.some(([url]) => url === '/admin/contests')).toBe(false)
+    await user.click(form.getByRole('button', { name: 'Save and publish' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(post.mock.calls.filter(([url]) => url === '/admin/contests')).toHaveLength(1)
+    expect(post.mock.calls.filter(([url]) => url === '/admin/contests/c1/publish')).toHaveLength(mode === 'blocked' ? 0 : 1)
+  })
+
   it('saves progressive per-payment tickets in minor units, recommends review and blocks invalid thresholds', async () => {
     serve([])
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: contest({ status: 'DRAFT' }) })
@@ -150,7 +174,7 @@ describe('ContestsPage', () => {
     const price = form.getAllByLabelText('Amount per ticket')[1]!
     await user.clear(price)
     await user.type(price, '50')
-    const save = form.getByRole('button', { name: 'Save' })
+    const save = form.getByRole('button', { name: 'Save draft' })
     expect(save).toBeDisabled()
     await user.clear(price)
     await user.type(price, '200,50')
@@ -180,7 +204,7 @@ describe('ContestsPage', () => {
     await user.clear(perPurchase)
     await user.type(perPurchase, '2')
     await user.type(within(dialog).getByLabelText('Prize title (EN)'), '100 points')
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Save draft' }))
 
     await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/contests', expect.anything()))
     const payload = created(post)
@@ -212,7 +236,7 @@ describe('ContestsPage', () => {
     expect(within(dialog).queryByLabelText('Channel link'), 'a leaderboard has no entries to gate').not.toBeInTheDocument()
     expect(within(dialog).getByText('Places 4–10')).toBeInTheDocument()
     await user.type(within(dialog).getByLabelText('Minimum for a prize place, GB'), '5')
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Save draft' }))
 
     await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/contests', expect.anything()))
     const payload = created(post)
@@ -297,7 +321,7 @@ describe('ContestsPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Copy' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('New contest')).toBeInTheDocument()
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Save draft' }))
 
     await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/contests', expect.anything()))
     const payload = created(post)

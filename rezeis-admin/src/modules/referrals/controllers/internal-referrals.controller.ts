@@ -122,6 +122,7 @@ export class InternalReferralsController {
     // shipping PERCENT would invite a client to render a "%" the payout path
     // does not honour.
     const level1Reward = program.reward?.config.FIRST ?? 0;
+    const level2Reward = program.reward?.config.SECOND ?? 0;
 
     return {
       totalReferrals,
@@ -151,6 +152,10 @@ export class InternalReferralsController {
         // disables, an absent flag stays on. A stricter reading here would
         // hide the program in the cabinet while rewards kept being paid.
         enabled: program.enabled !== false,
+        // A second level can be funded independently, including L1 = 0.
+        ...(level2Reward > 0 && program.reward && {
+          secondReward: { type: program.reward.type, amount: level2Reward },
+        }),
         reward:
           level1Reward > 0 && program.reward
             ? { type: program.reward.type, amount: level1Reward }

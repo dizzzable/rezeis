@@ -5,6 +5,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 
 import { appConfig } from '../../../common/config/app.config';
 import { InternalAdminAuthGuard } from '../../auth/guards/internal-admin-auth.guard';
+import { cabinetEmailEnabled } from '../../email/utils/cabinet-email';
 import { EmailDeliveryService } from '../../email/services/email-delivery.service';
 import { CustomIconInterface } from '../interfaces/custom-icon.interface';
 import type {
@@ -130,7 +131,7 @@ export class InternalBrandingController {
         webTitle: platformBranding.webTitle,
         entry: platformBranding.entry,
       },
-      emailEnabled: smtp.enabled === true && typeof smtp.host === 'string' && smtp.host.trim().length > 0,
+      emailEnabled: cabinetEmailEnabled(smtp),
       telegramSupportButton: support.cabinetTelegramButton,
       pricingDisplay: platformBranding.pricingDisplay,
     };

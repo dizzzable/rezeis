@@ -125,8 +125,29 @@ export class AdminPaymentTransactionsController {
   @HttpCode(HttpStatus.OK)
   public async cancelTransaction(
     @Param('transactionId') transactionId: string,
+    @CurrentAdmin() actor: CurrentAdminInterface,
   ): Promise<PaymentCancelResultInterface> {
-    return this.paymentPendingExpiryService.cancelPendingPayment(transactionId);
+    return this.paymentPendingExpiryService.recordOperation(transactionId, actor.id, 'cancelDraft',
+      () => this.paymentPendingExpiryService.cancelPendingPayment(transactionId));
+  }
+
+  @Get(':transactionId/invoice-history')
+  @RequirePermission('payments', 'view')
+  @Header('Cache-Control', 'private, no-store')
+  public async invoiceHistory(@Param('transactionId') transactionId: string) {
+    return this.paymentPendingExpiryService.invoiceHistory(transactionId);
+  }
+
+  /** Releasing reserved funds requires the same permission as issuing a refund. */
+  @Post(':transactionId/release-authorization')
+  @RequirePermission('payments', 'refund')
+  @HttpCode(HttpStatus.OK)
+  public async releaseAuthorization(
+    @Param('transactionId') transactionId: string,
+    @CurrentAdmin() actor: CurrentAdminInterface,
+  ): Promise<PaymentCancelResultInterface> {
+    return this.paymentPendingExpiryService.recordOperation(transactionId, actor.id, 'releaseHold',
+      () => this.paymentPendingExpiryService.releaseAuthorization(transactionId));
   }
 
   /**
@@ -168,8 +189,10 @@ export class AdminPaymentTransactionsController {
   @HttpCode(HttpStatus.OK)
   public async recheckTransaction(
     @Param('transactionId') transactionId: string,
+    @CurrentAdmin() actor: CurrentAdminInterface,
   ): Promise<PaymentRecheckResultInterface> {
-    return this.paymentPendingExpiryService.recheckPendingPayment(transactionId);
+    return this.paymentPendingExpiryService.recordOperation(transactionId, actor.id, 'recheck',
+      () => this.paymentPendingExpiryService.recheckPendingPayment(transactionId));
   }
 
   /**

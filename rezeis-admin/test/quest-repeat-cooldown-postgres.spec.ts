@@ -9,6 +9,7 @@ import { PrismaService } from '../src/common/prisma/prisma.service';
 import { PointsWalletService } from '../src/modules/points/services/points-wallet.service';
 import { QuestProgressService } from '../src/modules/quests/services/quest-progress.service';
 import { QuestQueryService } from '../src/modules/quests/services/quest-query.service';
+import { QuestService } from '../src/modules/quests/services/quest.service';
 import { QuestRewardService } from '../src/modules/quests/services/quest-reward.service';
 import { RewardGrantService } from '../src/modules/rewards/reward-grant.service';
 
@@ -99,6 +100,23 @@ run('repeatable quests and their cooldown — PostgreSQL', () => {
     created.quests.push(quest.id);
     return quest.id;
   }
+
+  it('reports completed cycles, pending claims and confirmed payouts independently of the quota counter', async () => {
+    const userId = await newUser('stats');
+    const questId = await inviteQuest(QuestRepeat.REPEATABLE, 1);
+    const now = new Date();
+    await prisma.questCompletion.createMany({ data: [
+      { questId, userId, periodKey: 'one', status: 'IN_PROGRESS' },
+      { questId, userId, periodKey: 'two', status: 'COMPLETED' },
+      { questId, userId, periodKey: 'three', status: 'CLAIMED' },
+      { questId, userId, periodKey: 'four', status: 'CLAIMED', rewardIssuedAt: now },
+      { questId, userId, periodKey: 'five', status: 'CLAIMED', rewardIssuedAt: now, rewardSnapshot: { amount: 5 } },
+    ] });
+    const row = (await new QuestService(prisma).list()).find(item => item.id === questId);
+    assert.deepEqual(row?.engagement, { completed: 4, claimed: 3, issued: 1 });
+    assert.equal(row?.issuedCount, 0);
+    await prisma.quest.update({ where: { id: questId }, data: { enabled: false } });
+  });
 
   const points = async (userId: string): Promise<number> =>
     (await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { points: true } })).points;

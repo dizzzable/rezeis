@@ -316,6 +316,7 @@ export const EVENT_TYPES = {
    */
   PAYMENT_AUTOPAY_ATTENTION: 'payment.autopay_attention',
   PAYMENT_EXPIRED: 'payment.expired',
+  PAYMENT_LATE_SUCCESS: 'payment.late_success',
   PAYMENT_WEBHOOK_RECEIVED: 'payment.webhook_received',
   PAYMENT_FULFILLMENT_RECOVERED: 'payment.fulfillment_recovered',
   PAYMENT_METHOD_SAVED: 'payment.method_saved',
@@ -681,6 +682,7 @@ export const OPERATOR_ONLY_EVENT_TYPES: ReadonlySet<string> = new Set<string>([
   // A gateway setting to fix, or a charge to place by hand: not news for a
   // customer, and not a payment for any rule or integration to read.
   EVENT_TYPES.PAYMENT_AUTOPAY_ATTENTION,
+  EVENT_TYPES.PAYMENT_LATE_SUCCESS,
   // The shop's own tax paperwork is behind: an operator files the receipt
   // again. Nothing a customer is told, and no money moved.
   EVENT_TYPES.PAYMENT_RECEIPT_FAILED,
@@ -3984,6 +3986,7 @@ export const EVENT_PRESENTATION: Record<string, EventPresentation> = {
   // The operator's own switch, from the user's card; the note says what the provider did.
   'payment.autopay_stopped_by_operator': { emoji: '⏹', title: 'Автосписание отключено в панели' },
   // A task for the operator on an autopay; the note says which and what to do.
+  'payment.late_success': { emoji: '🔔', title: 'Оплата после закрытия счёта' },
   'payment.autopay_attention': { emoji: '🔔', title: 'Автоплатёж: нужно внимание оператора' },
   // Not an error and not a completion: the charge is parked until the customer
   // passes 3DS. Titled as a wait, so it does not read like `payment.failed`.

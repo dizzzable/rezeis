@@ -41,7 +41,7 @@ export class AdminReferralAnalyticsService {
     readonly to?: string;
   }): Promise<ReferralFunnelInterface> {
     const range = resolveRange(input);
-    const [invitesCreated, invitesConsumed, referralsQualified, rewardsIssued] =
+    const [invitesCreated, invitesConsumed, referralsQualified, rewardsIssued, [cohort]] =
       await Promise.all([
         this.prismaService.referralInvite.count({
           where: { createdAt: { gte: range.from, lte: range.to } },
@@ -59,9 +59,18 @@ export class AdminReferralAnalyticsService {
             revokedAt: null,
           },
         }),
+        // Permanent links do not consume invite tokens. Compare sign-ups
+        // with their own qualifications, never with unrelated payouts.
+        this.prismaService.$queryRaw<Array<{ referred: number; qualified: number }>>(Prisma.sql`
+          SELECT count(*)::int AS referred,
+                 (count(*) FILTER (WHERE qualified_at <= ${range.to}::timestamptz))::int AS qualified
+          FROM referrals
+          WHERE created_at BETWEEN ${range.from}::timestamptz AND ${range.to}::timestamptz
+        `),
       ]);
 
     return {
+      cohort: { ...cohort, conversion: safeRatio(cohort.qualified, cohort.referred) },
       invitesCreated,
       invitesConsumed,
       referralsQualified,
@@ -245,44 +254,43 @@ export class AdminReferralAnalyticsService {
 
   // ── Reward distribution ───────────────────────────────────────────────
 
-  public async getRewardDistribution(): Promise<ReferralRewardDistributionInterface> {
-    const groups = await this.prismaService.referralReward.groupBy({
-      by: ['type', 'isIssued'],
-      _count: { _all: true },
-      where: { revokedAt: null },
-    });
-    const revokedCount = await this.prismaService.referralReward.count({
-      where: { revokedAt: { not: null } },
-    });
+  public async getRewardDistribution(input: { from?: string; to?: string } = {}): Promise<ReferralRewardDistributionInterface> {
+    const groups = await this.prismaService.$queryRaw<Array<{
+      type: ReferralRewardType; issued: number; pending: number; revoked: number;
+    }>>(Prisma.sql`
+      SELECT type,
+        (count(*) FILTER (WHERE is_issued AND revoked_at IS NULL))::int AS issued,
+        (count(*) FILTER (WHERE NOT is_issued AND revoked_at IS NULL))::int AS pending,
+        (count(*) FILTER (WHERE revoked_at IS NOT NULL))::int AS revoked
+      FROM referral_rewards
+      WHERE true
+        ${input.from ? Prisma.sql`AND created_at >= ${new Date(input.from)}::timestamptz` : Prisma.empty}
+        ${input.to ? Prisma.sql`AND created_at <= ${new Date(input.to)}::timestamptz` : Prisma.empty}
+      GROUP BY type
+    `);
     const byType: Record<string, { issued: number; pending: number; revoked: number }> = {};
-    for (const enumValue of Object.values(ReferralRewardType)) {
-      byType[enumValue] = { issued: 0, pending: 0, revoked: 0 };
+    for (const type of Object.values(ReferralRewardType)) {
+      byType[type] = { issued: 0, pending: 0, revoked: 0 };
     }
-    let totalIssued = 0;
-    let totalPending = 0;
-    for (const group of groups) {
-      const slot = group.isIssued ? 'issued' : 'pending';
-      const bucket = byType[group.type] ?? { issued: 0, pending: 0, revoked: 0 };
-      bucket[slot] = group._count._all;
-      byType[group.type] = bucket;
-      if (slot === 'issued') totalIssued += group._count._all;
-      else totalPending += group._count._all;
+    const totals = { issued: 0, pending: 0, revoked: 0 };
+    for (const { type, issued, pending, revoked } of groups) {
+      byType[type] = { issued, pending, revoked };
+      totals.issued += issued;
+      totals.pending += pending;
+      totals.revoked += revoked;
     }
-    return {
-      byType,
-      totals: {
-        issued: totalIssued,
-        pending: totalPending,
-        revoked: revokedCount,
-      },
-    };
+    return { byType, totals };
   }
 
   // ── Invite source breakdown ───────────────────────────────────────────
 
-  public async getSourceBreakdown(): Promise<ReferralSourceBreakdownInterface> {
+  public async getSourceBreakdown(input: { from?: string; to?: string } = {}): Promise<ReferralSourceBreakdownInterface> {
     const groups = await this.prismaService.referral.groupBy({
       by: ['inviteSource'],
+      where: { createdAt: {
+        ...(input.from && { gte: new Date(input.from) }),
+        ...(input.to && { lte: new Date(input.to) }),
+      } },
       _count: { _all: true },
     });
     const bySource: Record<string, number> = {};

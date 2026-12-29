@@ -350,14 +350,14 @@ export class AdminReferralsController {
 
   @Get('analytics/reward-distribution')
   @ApiOperation({ summary: 'Reward distribution by type × issued/pending/revoked' })
-  public getRewardDistribution(): Promise<ReferralRewardDistributionInterface> {
-    return this.analyticsService.getRewardDistribution();
+  public getRewardDistribution(@Query() query: AnalyticsRangeQueryDto = {}): Promise<ReferralRewardDistributionInterface> {
+    return this.analyticsService.getRewardDistribution(query);
   }
 
   @Get('analytics/source-breakdown')
   @ApiOperation({ summary: 'Referral graph breakdown by `inviteSource`' })
-  public getSourceBreakdown(): Promise<ReferralSourceBreakdownInterface> {
-    return this.analyticsService.getSourceBreakdown();
+  public getSourceBreakdown(@Query() query: AnalyticsRangeQueryDto = {}): Promise<ReferralSourceBreakdownInterface> {
+    return this.analyticsService.getSourceBreakdown(query);
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────

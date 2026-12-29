@@ -17,12 +17,16 @@ describe('QuestService', () => {
             orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
             take: 200,
           });
-          return [questRecord()];
+          return [questRecord(), questRecord({ id: 'q2' })];
         },
       },
+      $queryRaw: async () => [{ questId: 'q1', completed: 276, claimed: 40, issued: 39 }],
     } as never);
 
-    const [quest] = await service.list();
+    const [quest, empty] = await service.list();
+    assert.deepEqual(quest.engagement, { completed: 276, claimed: 40, issued: 39 });
+    assert.equal(quest.issuedCount, 0);
+    assert.deepEqual(empty.engagement, { completed: 0, claimed: 0, issued: 0 });
     assert.equal(quest.type, QuestType.LINK_TELEGRAM);
     assert.deepStrictEqual(quest.title, { ru: 'Привяжи Telegram', en: 'Link Telegram' });
     assert.equal(quest.rewardAmount, 3);

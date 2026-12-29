@@ -39,7 +39,23 @@ export class QuestService {
       orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
       take: 200,
     });
-    return quests.map(mapQuest);
+    if (!quests.length) return [];
+    // Count cycles, including repeat claims, in one aggregate. The issuance
+    // timestamp alone can be a provisional lock while days are being applied.
+    const counts = await this.prismaService.$queryRaw<Array<{
+      questId: string; completed: number; claimed: number; issued: number;
+    }>>(Prisma.sql`SELECT quest_id AS "questId", COUNT(*)::int AS completed,
+        (COUNT(*) FILTER (WHERE status = 'CLAIMED'))::int AS claimed,
+        (COUNT(*) FILTER (WHERE status = 'CLAIMED' AND reward_issued_at IS NOT NULL
+          AND jsonb_typeof(reward_snapshot) = 'object'))::int AS issued
+      FROM quest_completions
+      WHERE quest_id IN (${Prisma.join(quests.map(quest => quest.id))}) AND status IN ('COMPLETED', 'CLAIMED')
+      GROUP BY quest_id`);
+    const byId = new Map(counts.map(({ questId, ...stats }) => [questId, stats]));
+    return quests.map(quest => ({
+      ...mapQuest(quest),
+      engagement: byId.get(quest.id) ?? { completed: 0, claimed: 0, issued: 0 },
+    }));
   }
 
   public async getById(questId: string): Promise<QuestInterface> {

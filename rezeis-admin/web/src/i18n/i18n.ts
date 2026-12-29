@@ -245,8 +245,8 @@ async function fetchFeatureBundle(
   }
 }
 
-export async function loadFeatureBundle(feature: I18nFeature): Promise<void> {
-  const lng = (i18n.language as SupportedLocale) ?? initialLocale;
+export async function loadFeatureBundle(feature: I18nFeature, locale?: SupportedLocale): Promise<void> {
+  const lng = locale ?? (i18n.language as SupportedLocale) ?? initialLocale;
   const cacheKey = `${feature}|${lng}`;
   const existing = featureLoadPromises.get(cacheKey);
   if (existing) return existing;

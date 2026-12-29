@@ -7,11 +7,17 @@
  */
 
 export interface ReferralFunnelInterface {
+  /** Rates for comparable cohorts, independent of the legacy event ratios. */
+  readonly cohort: {
+    readonly referred: number;
+    readonly qualified: number;
+    readonly conversion: number;
+  };
   readonly invitesCreated: number;
   readonly invitesConsumed: number;
   readonly referralsQualified: number;
   readonly rewardsIssued: number;
-  /** Fractional 0..1, computed against the previous step. */
+  /** Legacy event ratios. Different denominators can produce more than 100%. */
   readonly conversion: {
     readonly invitesToConsumed: number;
     readonly consumedToQualified: number;

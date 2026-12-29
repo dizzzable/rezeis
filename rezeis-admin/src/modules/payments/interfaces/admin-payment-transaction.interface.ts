@@ -135,4 +135,5 @@ export interface AdminPaymentTransactionListItemInterface extends AdminPaymentTr
    * exempt from the expiry sweep, so the list has to show it. Null otherwise.
    */
   readonly manualReview?: AdminPaymentManualReviewInterface | null;
+  readonly invoice?: import('../utils/invoice-state.util').InvoiceState | null;
 }

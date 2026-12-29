@@ -16,6 +16,7 @@ import {
 
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { PointsWalletService } from '../src/modules/points/services/points-wallet.service';
+import { AdminReferralAnalyticsService } from '../src/modules/referrals/services/admin-referral-analytics.service';
 import { AdminRewardsService } from '../src/modules/referrals/services/admin-rewards.service';
 import {
   referralPaymentRewardSourceKey,
@@ -113,6 +114,32 @@ run('Referral rewards on PostgreSQL', () => {
     });
     return referral.id;
   }
+
+  it('counts referral cohorts once, ignores late qualifications and separates revoked grants by type', async () => {
+    const svc = new AdminReferralAnalyticsService(prisma);
+    const referrerId = await user('analytics-parent');
+    const createdAt = new Date('2002-05-04T12:00:00Z');
+    const range = { from: '2002-05-04T11:00:00Z', to: '2002-05-04T13:00:00Z' };
+    const referralId = await invite(referrerId, await user('analytics-one'));
+    await prisma.referral.update({ where: { id: referralId }, data: { createdAt, qualifiedAt: createdAt } });
+    const late = await invite(referrerId, await user('analytics-two'));
+    await prisma.referral.update({ where: { id: late }, data: { createdAt, qualifiedAt: new Date('2002-05-05T00:00:00Z') } });
+    const base = { referralId, userId: referrerId, createdAt, amount: 5, type: ReferralRewardType.POINTS };
+    await prisma.referralReward.createMany({ data: [
+      { ...base, isIssued: true, issuedAt: createdAt },
+      { ...base, isIssued: true, issuedAt: createdAt },
+      { ...base, type: ReferralRewardType.EXTRA_DAYS, revokedAt: createdAt },
+      { ...base, isIssued: false },
+      { ...base, createdAt: new Date('2002-05-03T00:00:00Z') },
+    ] });
+    const funnel = await svc.getFunnel(range);
+    assert.deepEqual(funnel.cohort, { referred: 2, qualified: 1, conversion: 0.5 });
+    assert.equal(funnel.rewardsIssued, 2);
+    const rewards = await svc.getRewardDistribution(range);
+    assert.deepEqual(rewards.totals, { issued: 2, pending: 1, revoked: 1 });
+    assert.equal(rewards.byType.EXTRA_DAYS.revoked, 1);
+    assert.equal((await svc.getSourceBreakdown(range)).total, 2);
+  });
 
   async function payment(input: {
     readonly suffix: string;

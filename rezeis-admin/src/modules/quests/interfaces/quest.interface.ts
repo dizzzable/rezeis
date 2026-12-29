@@ -46,7 +46,14 @@ export interface QuestInterface {
   readonly startAt: string | null;
   readonly endAt: string | null;
   readonly maxCompletionsGlobal: number | null;
+  /** Capacity counter reserved by the reward engine for limited quests only. */
   readonly issuedCount: number;
+  /** Admin list only. A row is a completed cycle, not a unique user. */
+  readonly engagement?: {
+    readonly completed: number;
+    readonly claimed: number;
+    readonly issued: number;
+  };
   readonly params: QuestParams | null;
   readonly order: number;
   readonly enabled: boolean;

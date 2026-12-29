@@ -4,6 +4,22 @@
  */
 export const en = {
   contestsPage: {
+    editor: {
+      "draftSave": "Save draft",
+      "draftNote": "Only admins can see a draft. Review the card and rules before publishing.",
+      "review": "Preview",
+      "back": "Back to editing",
+      "launch": "Save and publish",
+      "announce": "Publishing may notify participants.",
+      "noAnnounce": "Announcements are off.",
+      "blocked": "Draft saved. Fix the issues in the list before publishing.",
+      "uncertain": "Changes saved. Check the contest status in the list before trying to publish again.",
+      "language": "Card language",
+      "limit": "Tickets per participant",
+      "spend": "Tickets for payments",
+      "period": "Contest dates",
+      "prizes": "Prizes"
+    },
     replay: {
       enable: 'Show the draw in the cabinet',
       auto: 'Play on first visit to contests',

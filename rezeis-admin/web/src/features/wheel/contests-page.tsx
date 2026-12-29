@@ -24,6 +24,7 @@ import {
 import { ReplayFields } from './contest-replay-fields'
 import { SpendFields } from './contest-spend-fields'
 import { parseSpendDraft, spendDraft, spendValid, type SpendDraft } from './contest-spend-draft'
+import { coreDictionaryReady, loadFeatureBundle } from '@/i18n/i18n'
 import { getErrorMessage } from '@/lib/http-errors'
 import {
   AlertDialog,
@@ -39,7 +40,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -446,6 +447,7 @@ export default function ContestsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState<{ id: string | null; draft: Draft } | null>(null)
+  const [review, setReview] = useState(false)
   const [removing, setRemoving] = useState<Contest | null>(null)
   const [cancelling, setCancelling] = useState<Contest | null>(null)
   const [winnersOf, setWinnersOf] = useState<Contest | null>(null)
@@ -482,12 +484,27 @@ export default function ContestsPage() {
   }, [contests.data, refresh])
 
   const save = useMutation({
-    mutationFn: ({ id, draft }: { id: string | null; draft: Draft }) =>
-      id === null ? createContest(toPayload(draft)) : updateContest(id, toPayload(draft)),
-    onSuccess: () => {
-      refresh()
+    mutationFn: async ({ id, draft, launch }: { id: string | null; draft: Draft; launch?: boolean }) => {
+      const payload = toPayload(draft)
+      const saved = await (id === null ? createContest(payload) : updateContest(id, payload))
+      if (!launch) return 'saved'
+      if (saved.status !== 'DRAFT' || saved.problems.length > 0) return 'blocked'
+      try {
+        await publishContest(saved.id)
+        return 'published'
+      } catch {
+        // A lost response must not resubmit a create or send a second announcement.
+        return 'uncertain'
+      }
+    },
+    onSuccess: (outcome) => {
+      void refresh()
       setEditing(null)
-      toast.success(t('contestsPage.toast.saved'))
+      setReview(false)
+      if (outcome === 'blocked') toast.warning(t('contestsPage.editor.blocked', { defaultValue: 'Черновик сохранён. Перед публикацией исправьте замечания в списке.' }))
+      else if (outcome === 'uncertain') toast.warning(t('contestsPage.editor.uncertain', { defaultValue: 'Изменения сохранены. Проверьте статус конкурса в списке перед повторной публикацией.' }))
+      else if (outcome === 'published') toast.success(t('contestsPage.toast.published'))
+      else toast.success(t('contestsPage.toast.saved'))
     },
     onError: fail,
   })
@@ -548,6 +565,22 @@ export default function ContestsPage() {
   const items = contests.data ?? []
   const editingStatus =
     editing === null || editing.id === null ? 'DRAFT' : (items.find((c) => c.id === editing.id)?.status ?? 'DRAFT')
+
+  const isDraft = editingStatus === 'DRAFT'
+  const closeEditor = () => {
+    setEditing(null)
+    setReview(false)
+  }
+  const saveDisabled =
+    save.isPending ||
+    (editingStatus === 'DRAFT' && editing?.draft.kind === 'DRAW' && editing.draft.maxTicketsPerUser !== '' &&
+      (!/^\d+$/.test(editing.draft.maxTicketsPerUser) || Number(editing.draft.maxTicketsPerUser) < 1 || Number(editing.draft.maxTicketsPerUser) > 10000)) ||
+    (editingStatus === 'DRAFT' && editing?.draft.kind === 'DRAW' && !!editing.draft.spend &&
+      !spendValid(editing.draft.spend, editing.draft.maxTicketsPerUser, editing.draft.ticketsPerReferral)) ||
+    (editing?.draft.titleRu.trim() ?? '') === '' ||
+    !isValidLocalDate(editing?.draft.startAt ?? '') ||
+    !isValidLocalDate(editing?.draft.endAt ?? '') ||
+    (editing !== null && new Date(editing.draft.endAt) <= new Date(editing.draft.startAt))
 
   return (
     <div className="space-y-6">
@@ -794,46 +827,52 @@ export default function ContestsPage() {
         </CardContent>
       </Card>
 
-      <Dialog open={editing !== null} onOpenChange={(open) => (open ? undefined : setEditing(null))}>
-        <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
+      <Dialog open={editing !== null} onOpenChange={open => { if (!open && !save.isPending) closeEditor() }}>
+        <DialogContent className="max-h-[85dvh] w-[calc(100%-1rem)] max-w-2xl overflow-y-auto rounded-xl p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>
-              {editing?.id === null ? t('contestsPage.actions.new') : t('contestsPage.actions.edit')}
+              {review ? t('contestsPage.editor.review', { defaultValue: 'Предпросмотр' }) : editing?.id === null ? t('contestsPage.actions.new') : t('contestsPage.actions.edit')}
             </DialogTitle>
+            <DialogDescription>
+              {isDraft
+                ? t('contestsPage.editor.draftNote', { defaultValue: 'Черновик виден только в панели. Проверьте карточку и условия перед публикацией.' })
+                : t('contestsPage.form.lockedLive', { defaultValue: 'Конкурс уже идёт. Можно поправить текст и продлить срок.' })}
+            </DialogDescription>
           </DialogHeader>
-          {editing !== null ? (
-            <ContestForm
-              draft={editing.draft}
-              isNew={editing.id === null}
-              locked={editingStatus !== 'DRAFT'}
-              pools={(pools.data ?? []).map((pool) => ({ id: pool.id, name: pool.name, available: pool.available }))}
-              onChange={(draft) => setEditing({ id: editing.id, draft })}
-            />
-          ) : null}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditing(null)}>
-              {t('common.cancel')}
-            </Button>
-            <Button
-              // A cleared date is `''`, and `new Date('').toISOString()` throws
-              // — the operator saw "Invalid time value" instead of a form that
-              // simply would not submit yet.
-              disabled={
-                save.isPending ||
-                (editingStatus === 'DRAFT' && editing?.draft.kind === 'DRAW' && editing.draft.maxTicketsPerUser !== '' &&
-                  (!/^\d+$/.test(editing.draft.maxTicketsPerUser) || Number(editing.draft.maxTicketsPerUser) < 1 || Number(editing.draft.maxTicketsPerUser) > 10000)) ||
-                (editingStatus === 'DRAFT' && editing?.draft.kind === 'DRAW' && !!editing.draft.spend &&
-                  !spendValid(editing.draft.spend, editing.draft.maxTicketsPerUser, editing.draft.ticketsPerReferral)) ||
-                (editing?.draft.titleRu.trim() ?? '') === '' ||
-                !isValidLocalDate(editing?.draft.startAt ?? '') ||
-                !isValidLocalDate(editing?.draft.endAt ?? '')
-              }
-              onClick={() => {
-                if (editing !== null) save.mutate(editing)
-              }}
-            >
-              {t('common.save')}
-            </Button>
+          {editing !== null && (review && isDraft ? (
+            <ContestPreview draft={editing.draft} />
+          ) : (
+            <fieldset disabled={save.isPending} className="min-w-0">
+              <ContestForm
+                draft={editing.draft}
+                isNew={editing.id === null}
+                locked={editingStatus !== 'DRAFT'}
+                pools={(pools.data ?? []).map((pool) => ({ id: pool.id, name: pool.name, available: pool.available }))}
+                onChange={(draft) => setEditing({ id: editing.id, draft })}
+              />
+            </fieldset>
+          ))}
+          <DialogFooter className="flex-wrap gap-2">
+            {review && isDraft ? (
+              <>
+                <Button variant="outline" disabled={save.isPending} onClick={() => setReview(false)}>
+                  {t('contestsPage.editor.back', { defaultValue: 'К редактированию' })}
+                </Button>
+                <Button disabled={saveDisabled || publish.isPending}
+                  onClick={() => { if (editing && isDraft) save.mutate({ ...editing, launch: true }) }}>
+                  {t('contestsPage.editor.launch', { defaultValue: 'Сохранить и опубликовать' })}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button variant="ghost" disabled={save.isPending} onClick={closeEditor}>{t('common.cancel')}</Button>
+                <Button variant={isDraft ? 'outline' : 'default'} disabled={saveDisabled}
+                  onClick={() => { if (editing) save.mutate(editing) }}>
+                  {isDraft ? t('contestsPage.editor.draftSave', { defaultValue: 'Сохранить черновик' }) : t('common.save')}
+                </Button>
+                {isDraft && <Button disabled={saveDisabled} onClick={() => setReview(true)}>{t('contestsPage.editor.review', { defaultValue: 'Предпросмотр' })}</Button>}
+              </>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1083,6 +1122,57 @@ function RepeatToggle({ checked, onChange }: { readonly checked: boolean; readon
   )
 }
 
+function ContestPreview({ draft }: { draft: Draft }) {
+  const { t, i18n } = useTranslation()
+  const [language, choose] = useState<'ru' | 'en'>(i18n.language.startsWith('ru') ? 'ru' : 'en')
+  const translation = useMutation({
+    mutationFn: async (locale: 'ru' | 'en') => {
+      await Promise.all([coreDictionaryReady(locale), loadFeatureBundle('contests', locale)])
+      return locale
+    },
+    onSuccess: locale => choose(locale),
+    onError: () => toast.error(t('common.error', { defaultValue: 'Ошибка загрузки' })),
+  })
+  const ranges = placeRanges(draft.prizes)
+  const copy = (ru: string, en: string) => language === 'en' ? en.trim() || ru.trim() : ru.trim() || en.trim()
+  const date = (value: string) => new Date(value).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'short' })
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm text-muted-foreground">{t('contestsPage.editor.language', { defaultValue: 'Язык карточки' })}</span>
+        <div className="flex gap-1">
+          {(['ru', 'en'] as const).map(lang => (
+            <Button key={lang} size="sm" variant={lang === language ? 'default' : 'outline'}
+              aria-pressed={lang === language} disabled={translation.isPending} onClick={() => translation.mutate(lang)}>{lang.toUpperCase()}</Button>
+          ))}
+        </div>
+      </div>
+      <article lang={language} className="mx-auto max-w-sm space-y-3 rounded-2xl border bg-card p-4 text-card-foreground [overflow-wrap:anywhere]">
+        <Trophy aria-hidden className="size-6 text-primary" />
+        <h3 className="text-lg font-semibold">{copy(draft.titleRu, draft.titleEn)}</h3>
+        <p className="whitespace-pre-line text-sm">{copy(draft.descriptionRu, draft.descriptionEn)}</p>
+        <p className="text-sm text-muted-foreground"><span className="sr-only">{t('contestsPage.editor.period', { lng: language, defaultValue: 'Период конкурса' })} </span>{date(draft.startAt)} – {date(draft.endAt)}</p>
+        {draft.kind === 'LEADERBOARD' ? (
+          <Badge>{t(`contestsPage.form.metrics.${draft.metric}`, { lng: language, defaultValue: t('contestsPage.form.metric') })}</Badge>
+        ) : <>
+          {draft.spend && <Badge>{t('contestsPage.editor.spend', { lng: language, defaultValue: 'Билеты за оплату' })}</Badge>}
+          {draft.maxTicketsPerUser && <p className="text-sm">{t('contestsPage.editor.limit', { lng: language, defaultValue: 'Лимит билетов на участника' })} · {draft.maxTicketsPerUser}</p>}
+        </>}
+        <ol aria-label={t('contestsPage.editor.prizes', { lng: language, defaultValue: 'Призы' })} className="divide-y border-t">
+          {draft.prizes.map((prize, index) => {
+            const range = ranges[index]
+            return <li key={index} className="flex gap-3 py-2 text-sm">
+              <strong className="shrink-0">{range?.from}{range && range.to > range.from ? '–' + range.to : ''}</strong>
+              <span>{copy(prize.titleRu, prize.titleEn) || [t(`wheelConfigPage.kinds.${prize.kind}`, { lng: language, defaultValue: t('wheelPrizesPage.unnamedPrize') }), NEEDS_AMOUNT.has(prize.kind) && prize.amount].filter(Boolean).join(' · ')}</span>
+            </li>
+          })}
+        </ol>
+      </article>
+      <p className="text-sm font-medium">{draft.announce ? t('contestsPage.editor.announce', { defaultValue: 'После публикации участникам может прийти уведомление.' }) : t('contestsPage.editor.noAnnounce', { defaultValue: 'Анонс выключен.' })}</p>
+    </div>
+  )
+}
+
 function ContestForm({
   draft,
   isNew,
@@ -1167,7 +1257,6 @@ function ContestForm({
 
       {locked ? (
         <>
-          <p className="text-xs text-muted-foreground">{t('contestsPage.form.lockedLive')}</p>
           <div className="space-y-1.5 sm:max-w-xs">
             <Label htmlFor="contest-end">{t('contestsPage.form.endAtExtend')}</Label>
             <Input id="contest-end" type="datetime-local" value={draft.endAt} onChange={(e) => set('endAt', e.target.value)} />

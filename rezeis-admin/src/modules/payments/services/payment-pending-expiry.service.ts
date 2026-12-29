@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { HttpService } from '@nestjs/axios';
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
@@ -9,6 +10,7 @@ import { EVENT_TYPES, SystemEventsService } from '../../../common/services/syste
 import { planNamesFromTransactionSnapshot } from '../../../common/utils/plan-snapshot.util';
 import { shouldRunSchedules } from '../../../common/runtime/process-role.util';
 import { ProfileSyncQueueService } from '../../profile-sync/profile-sync-queue.service';
+import { matchesInvoice, matchesAmount } from '../utils/invoice-state.util';
 import { readGatewaySettings } from '../utils/payment-gateway-settings.util';
 import { writeTransactionGatewayData } from '../utils/transaction-gateway-data.util';
 import {
@@ -139,6 +141,7 @@ export class PaymentPendingExpiryService {
 
   /** A sweep is running: see {@link expireStalePending}. */
   private expiring = false;
+  private after: { id: string; createdAt: Date } | null = null;
 
   @Cron(CronExpression.EVERY_5_MINUTES, { name: 'payment-pending-expiry' })
   public async expireStalePending(): Promise<void> {
@@ -158,7 +161,16 @@ export class PaymentPendingExpiryService {
   private async expireOnce(): Promise<void> {
     const cutoff = new Date(Date.now() - PENDING_TTL_MS);
     const stale = await this.prismaService.transaction.findMany({
-      where: { status: TransactionStatus.PENDING, createdAt: { lt: cutoff } },
+      // Cycle over stale rows so an unresolved first batch never starves newer invoices.
+      where: {
+        status: TransactionStatus.PENDING,
+        createdAt: { lt: cutoff },
+        ...(this.after && { OR: [
+          { createdAt: { gt: this.after.createdAt } },
+          { createdAt: this.after.createdAt, id: { gt: this.after.id } },
+        ] }),
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: {
         id: true,
         paymentId: true,
@@ -174,6 +186,8 @@ export class PaymentPendingExpiryService {
       },
       take: MAX_PER_TICK,
     });
+    const last = stale[stale.length - 1];
+    this.after = last && stale.length === MAX_PER_TICK ? { id: last.id, createdAt: last.createdAt } : null;
     if (stale.length === 0) return;
 
     let cancelled = 0;
@@ -201,7 +215,7 @@ export class PaymentPendingExpiryService {
         continue;
       }
       const providerVerified = await this.isProviderTerminal(tx);
-      if (providerVerified === 'keep') continue;
+      if (providerVerified === 'keep' || providerVerified === 'unverified') continue;
       // Race guard: only cancel if still PENDING — a webhook that completed it
       // between the read and now must not be overwritten. The trial claim is
       // released in the SAME transaction: cancelling the row while leaving its
@@ -263,7 +277,7 @@ export class PaymentPendingExpiryService {
   private async cancelPendingRow(tx: StalePendingRow, releaseReason: string): Promise<boolean> {
     const result = await this.prismaService.$transaction(async (dbTx) => {
       const updated = await dbTx.transaction.updateMany({
-        where: { id: tx.id, status: TransactionStatus.PENDING },
+        where: this.cancelGuard(tx, releaseReason === CANCELED_BY_OPERATOR),
         data: { status: TransactionStatus.CANCELED },
       });
       if (updated.count === 0) return updated;
@@ -308,6 +322,9 @@ export class PaymentPendingExpiryService {
         message: 'This payment system cannot be asked about a payment; only Antilopay, Platega, Cashera and ЮKassa can.',
       });
     }
+    if (needsManualReview(row.gatewayData)) {
+      throw new ConflictException({ code: 'PAYMENT_NEEDS_REVIEW', message: 'Resolve the flagged payment first.' });
+    }
     const checked: StalePendingRow = {
       id: row.id,
       paymentId: row.paymentId,
@@ -330,7 +347,7 @@ export class PaymentPendingExpiryService {
       await this.cancelPendingRow(checked, 'LOCAL_TTL_EXPIRED');
       return this.recheckResult(row.id, 'AWAITING_CHARGE');
     }
-    if (verdict === 'local-ttl') {
+    if (verdict === 'local-ttl' || verdict === 'unverified') {
       return this.recheckResult(row.id, 'UNVERIFIED');
     }
     // `keep`: the provider still calls it open — or it took the payment and the
@@ -349,8 +366,7 @@ export class PaymentPendingExpiryService {
    *
    * What it may cancel, deliberately narrow:
    *   - ONLY a row with no provider invoice yet (`gatewayId === null`). Once a
-   *     payment system holds the invoice, no gateway here exposes a cancel API
-   *     (see `abandonPendingCheckout`), so cancelling locally would hide an
+   *     payment system holds the invoice, cancelling locally would hide an
    *     invoice a customer can still pay. The answer says to use «Перепросить
    *     статус», which cancels the row when the provider itself calls it dead.
    *   - NOT a row reconciliation handed to an operator
@@ -418,6 +434,121 @@ export class PaymentPendingExpiryService {
     return { canceled: cancelled, status: after?.status ?? TransactionStatus.PENDING };
   }
 
+  /** Operator actions only. The history exposed in the sheet never includes raw replies or credentials. */
+  public async recordOperation<T extends PaymentRecheckResultInterface | PaymentCancelResultInterface>(
+    transactionId: string,
+    actorId: string,
+    operation: 'recheck' | 'cancelDraft' | 'releaseHold',
+    perform: () => Promise<T>,
+  ): Promise<T> {
+    const record = async (result: string) => {
+      await this.prismaService.adminAuditLog.create({
+        data: { action: 'payments.invoice', adminUserId: actorId, metadata: { transactionId, operation, result } },
+      });
+    };
+    // Persist intent before allowing a remote mutation, including the uncertain response case.
+    await record('REQUESTED');
+    try {
+      const result = await perform();
+      await record('outcome' in result ? result.outcome : result.status);
+      return result;
+    } catch (error) {
+      await record('CHECK_REQUIRED');
+      throw error;
+    }
+  }
+
+  public async invoiceHistory(transactionId: string) {
+    const rows = await this.prismaService.adminAuditLog.findMany({
+      where: { action: 'payments.invoice', metadata: { path: ['transactionId'], equals: transactionId } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { metadata: true, createdAt: true },
+      take: 20,
+    });
+    return rows.map(({ metadata, createdAt }) => {
+      const entry = asRecord(metadata);
+      return { operation: entry?.['operation'], result: entry?.['result'], at: createdAt.toISOString() };
+    });
+  }
+
+  private async yookassaPayment(tx: StalePendingRow) {
+    const gateway = await this.prismaService.paymentGateway.findUnique({
+      where: { type: PaymentGatewayType.YOOKASSA }, select: { settings: true },
+    });
+    if (!gateway || !tx.gatewayId || isProviderCreationClaim(tx.gatewayId)) throw new Error('Missing invoice');
+    const settings = readGatewaySettings(gateway.settings);
+    const auth = { username: requireSetting(settings, 'shopId'), password: requireYookassaSecretKey(settings) };
+    const url = `https://api.yookassa.ru/v3/payments/${encodeURIComponent(tx.gatewayId)}`;
+    const options = { auth, validateStatus: () => true, timeout: 8000, maxRedirects: 0 };
+    const response = await firstValueFrom(this.httpService.get(url, options));
+    const data = asRecord(response.data);
+    // Legacy imports carry the donor's metadata, never our local order reference.
+    // They are matched by the stored provider id and never automatically fulfilled.
+    if (response.status !== 200 || !data || data['id'] !== tx.gatewayId ||
+        (importedPaymentSource(tx) === null && !matchesInvoice(data, tx))) throw new Error('Unverified invoice');
+    return { data, options, url };
+  }
+
+  /** YooKassa only accepts cancellation for two-stage payments before capture. */
+  public async releaseAuthorization(transactionId: string): Promise<PaymentCancelResultInterface> {
+    const row = await this.prismaService.transaction.findUnique({ where: { id: transactionId } });
+    if (!row) throw new NotFoundException('Payment not found');
+    if (row.gatewayType !== PaymentGatewayType.YOOKASSA || !row.gatewayId || isProviderCreationClaim(row.gatewayId) ||
+        importedPaymentSource(row) !== null || needsManualReview(row.gatewayData)) throw new BadRequestException();
+    if (row.status === TransactionStatus.CANCELED) return { canceled: false, status: row.status };
+    if (row.status !== TransactionStatus.PENDING || readProviderStatus(row.gatewayData) !== 'waiting_for_capture') {
+      throw new ConflictException();
+    }
+
+    try {
+      const { data, options, url } = await this.yookassaPayment(row);
+      if (!matchesAmount(data, row)) throw new ConflictException();
+      if (data['status'] === 'waiting_for_capture' && data['paid'] === true) {
+        // Fence a concurrent webhook, checkout replacement or newly flagged dispute before the provider call.
+        const current = await this.prismaService.transaction.findFirst({
+          where: { ...this.cancelGuard(row), updatedAt: row.updatedAt },
+          select: { id: true },
+        });
+        if (!current) throw new ConflictException();
+        const key = createHash('sha256').update('release-hold:' + row.id + ':' + row.gatewayId).digest('hex');
+        const response = await firstValueFrom(this.httpService.post(url + '/cancel', {}, {
+          ...options, headers: { 'Idempotence-Key': key },
+        }));
+        const confirmed = asRecord(response.data);
+        if (response.status !== 200 || !confirmed || confirmed['status'] !== 'canceled' ||
+            !matchesInvoice(confirmed, row) || !matchesAmount(confirmed, row)) throw new ConflictException();
+      } else if (data['status'] !== 'canceled') {
+        throw new ConflictException();
+      }
+    } catch {
+      // A timeout may mask a successful release. Do not retry blindly or close a still-payable invoice.
+      throw new ConflictException({ code: 'PAYMENT_HOLD_RECHECK', message: 'Recheck the payment before retrying.' });
+    }
+    const canceled = await this.cancelPendingRow(row, 'PROVIDER_TERMINAL_OPERATOR');
+    const updated = await this.prismaService.transaction.findUniqueOrThrow({
+      where: { id: transactionId }, select: { status: true },
+    });
+    if (updated.status !== TransactionStatus.CANCELED) throw new ConflictException();
+    return { canceled, status: updated.status };
+  }
+
+  private cancelGuard(tx: StalePendingRow, draft = false): Prisma.TransactionWhereInput {
+    const where = {
+      id: tx.id, status: TransactionStatus.PENDING, gatewayType: tx.gatewayType, gatewayId: tx.gatewayId,
+    };
+    if (!draft && (tx.gatewayType === PaymentGatewayType.ANTILOPAY ||
+        tx.gatewayType === PaymentGatewayType.PLATEGA || tx.gatewayType === PaymentGatewayType.CASHERA)) {
+      // These clients stamp the poll themselves, including lookups by our own payment id.
+      // Compare the review flag instead of comparing against the now-stale pre-poll JSON.
+      return { ...where, OR: [
+        { gatewayData: { path: ['paymentNeedsManualReview'], equals: Prisma.AnyNull } },
+        { gatewayData: { path: ['paymentNeedsManualReview'], equals: false } },
+      ] };
+    }
+    // A changed checkout or dispute cannot be cleared by a stale decision.
+    return { ...where, gatewayData: { equals: tx.gatewayData ?? Prisma.AnyNull } };
+  }
+
   /** The row as it stands after a recheck, with its provider's last word. */
   private async recheckResult(
     transactionId: string,
@@ -429,8 +560,9 @@ export class PaymentPendingExpiryService {
     });
     const status = after?.status ?? TransactionStatus.PENDING;
     return {
-      outcome:
-        outcome ?? (status === TransactionStatus.PENDING ? 'STILL_PENDING' : 'COMPLETED'),
+      outcome: status === TransactionStatus.COMPLETED ? 'COMPLETED' :
+        status === TransactionStatus.CANCELED ? (outcome === 'AWAITING_CHARGE' ? outcome : 'CANCELED') :
+        status !== TransactionStatus.PENDING || outcome === 'UNVERIFIED' ? 'UNVERIFIED' : 'STILL_PENDING',
       status,
       providerStatus: readProviderStatus(after?.gatewayData ?? null),
     };
@@ -458,7 +590,7 @@ export class PaymentPendingExpiryService {
    */
   private async isProviderTerminal(
     tx: StalePendingRow,
-  ): Promise<'keep' | 'provider-terminal' | 'local-ttl' | 'awaiting-charge'> {
+  ): Promise<'keep' | 'unverified' | 'provider-terminal' | 'local-ttl' | 'awaiting-charge'> {
     // Antilopay is asked by OUR payment id, so a row with no provider id yet is
     // still asked: its invoice may exist, and its callback may be the one that
     // was lost. What it says decides; see `AntilopayStatusService`.
@@ -486,18 +618,29 @@ export class PaymentPendingExpiryService {
       this.logger.warn(
         `Keeping YooKassa payment ${tx.paymentId} pending: provider-create claim placeholder (not auto-expiring)`,
       );
-      return 'keep';
+      return 'unverified';
     }
     try {
-      const gateway = await this.prismaService.paymentGateway.findUnique({ where: { type: PaymentGatewayType.YOOKASSA }, select: { settings: true } });
-      if (gateway === null) throw new Error('YooKassa gateway is not configured');
-      const settings = readGatewaySettings(gateway.settings);
-      const response = await firstValueFrom(this.httpService.get(`https://api.yookassa.ru/v3/payments/${encodeURIComponent(tx.gatewayId)}`, {
-        auth: { username: requireSetting(settings, 'shopId'), password: requireYookassaSecretKey(settings) }, validateStatus: () => true,
-      }));
-      if (response.status < 200 || response.status >= 300) throw new Error(`YooKassa GET payment returned HTTP ${response.status}`);
-      const data = asRecord(response.data);
-      const providerStatus = typeof data?.status === 'string' ? data.status.toLowerCase() : '';
+      const { data } = await this.yookassaPayment(tx);
+      const providerStatus = typeof data['status'] === 'string' ? data['status'].toLowerCase() : '';
+      if (providerStatus === 'canceled') return 'provider-terminal';
+      if (providerStatus === 'waiting_for_capture' && (!matchesAmount(data, tx) || data['paid'] !== true)) {
+        throw new Error('Unconfirmed authorization');
+      }
+      if (providerStatus === 'succeeded' && importedPaymentSource(tx) === null &&
+          (!matchesAmount(data, tx) || data['paid'] !== true)) {
+        const at = new Date().toISOString();
+        const marked = await writeTransactionGatewayData(this.prismaService, tx.id, {
+          onlyIfStatus: TransactionStatus.PENDING, onlyIfAbsent: 'amountMismatchAt',
+          merge: { providerStatus, polledAt: at, paymentNeedsManualReview: true, amountMismatchAt: at },
+        });
+        if (marked) this.systemEvents.warn(EVENT_TYPES.PAYMENT_AMOUNT_MISMATCH, 'PAYMENT',
+          'Проверьте сумму платежа ЮKassa', {
+            userId: tx.userId, paymentId: tx.paymentId, gatewayType: tx.gatewayType,
+            amount: tx.amount.toString(), currency: tx.currency, needsManualReview: true,
+          });
+        return 'unverified';
+      }
       // Still open at the provider — leave local PENDING for webhook/3DS, but
       // stamp the poll so ops can see we re-checked.
       if (providerStatus === 'pending' || providerStatus === 'waiting_for_capture') {
@@ -506,7 +649,7 @@ export class PaymentPendingExpiryService {
         // among it — was overwritten by that old copy.
         await writeTransactionGatewayData(this.prismaService, tx.id, {
           onlyIfStatus: TransactionStatus.PENDING,
-          merge: { providerStatus, polledAt: new Date().toISOString() },
+          merge: { providerStatus, pollUnverified: false, polledAt: new Date().toISOString() },
         });
         this.logger.warn(
           `Keeping YooKassa payment ${tx.paymentId} pending after provider status ${providerStatus}`,
@@ -526,7 +669,7 @@ export class PaymentPendingExpiryService {
           merge: {
             providerStatus,
             polledAt: new Date().toISOString(),
-            polledSucceededWithoutWebhook: true,
+            pollUnverified: false, polledSucceededWithoutWebhook: true,
           },
         });
         const claimedAt = await claimForImmediateFulfillment(this.prismaService, tx.id);
@@ -576,12 +719,15 @@ export class PaymentPendingExpiryService {
         }
         return 'keep';
       }
-      // canceled / failed / unknown → the provider itself calls it dead.
-      return 'provider-terminal';
-    } catch (error: unknown) {
-      this.logger.warn(`Skipping expiry for YooKassa payment ${tx.paymentId}: ${error instanceof Error ? error.message : String(error)}`);
-      return 'keep';
+    } catch {
+      this.logger.warn(`Skipping expiry for unverified YooKassa payment ${tx.paymentId}`);
     }
+    // A provider outage or a new status is never evidence of cancellation.
+    await writeTransactionGatewayData(this.prismaService, tx.id, {
+      onlyIfStatus: TransactionStatus.PENDING,
+      merge: { pollUnverified: true, polledAt: new Date().toISOString() },
+    });
+    return 'unverified';
   }
 
   /**

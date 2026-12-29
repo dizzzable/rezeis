@@ -268,7 +268,7 @@ const EVENT_TYPE_CATALOG: Readonly<Record<string, readonly string[]>> = {
     // Antilopay refused repeat charges (errors 29, 30), or took a charge of a
     // subscription the panel cannot place. Operator-only; also delivered to
     // whoever ticked payment.failed or payment.amount_mismatch.
-    'payment.autopay_attention',
+    'payment.autopay_attention', 'payment.late_success',
     'payment.autopay_confirmation_required',
     // The shop is behind on its tax paperwork: the last attempt to file a
     // receipt failed, so a paid order is undeclared. Operator-only.

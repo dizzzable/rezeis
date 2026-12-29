@@ -89,6 +89,47 @@ describe('PaymentDetailsSheet controls', () => {
     )
   })
 
+  const held: TransactionRow = row({
+    gatewayType: 'YOOKASSA',
+    gatewayId: 'yk-1',
+    invoice: {
+      recheckAt: '2026-12-05T10:30:00Z', checkedAt: '2026-12-05T10:34:00Z', authorizationHeld: true,
+      latePaidAt: null, unverified: false,
+    },
+  })
+
+  it('does not let payment editors release funds or create a duplicate link for a hold', async () => {
+    grant([{ resource: 'payments', action: 'edit' }, { resource: 'payments', action: 'create' }])
+    render(held)
+    expect(await screen.findByText(/bank has reserved/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Release hold|Issue an invoice/ })).toBeNull()
+  })
+
+  it('asks before releasing a verified hold and submits only the transaction id', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { canceled: true, status: 'CANCELED' } })
+    grant([{ resource: 'payments', action: 'view' }, { resource: 'payments', action: 'refund' }])
+    const user = userEvent.setup()
+    render(held)
+    await user.click(await screen.findByRole('button', { name: 'Release hold at YooKassa' }))
+    expect(post).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Release hold at YooKassa' }))
+    expect(post).toHaveBeenCalledWith('/admin/payments/transactions/' + held.id + '/release-authorization')
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns about a late success and loads operator history on demand', async () => {
+    const get = vi.spyOn(api, 'get').mockResolvedValue({ data: [
+      { operation: 'recheck', result: 'CANCELED', at: held.createdAt },
+    ] })
+    grant([{ resource: 'payments', action: 'view' }])
+    const user = userEvent.setup()
+    render({ ...held, status: 'COMPLETED', invoice: { ...held.invoice!, latePaidAt: held.createdAt } })
+    expect(await screen.findByText(/Paid after closure/)).toBeInTheDocument()
+    await user.click(screen.getByText('Recent invoice actions'))
+    expect(await screen.findByText(/Status check · Cancelled/)).toBeInTheDocument()
+    expect(get).toHaveBeenCalledWith('/admin/payments/transactions/' + held.id + '/invoice-history', expect.anything())
+  })
+
   it('offers no provider poll on a payment that already has an end', async () => {
     grant([
       { resource: 'payments', action: 'view' },

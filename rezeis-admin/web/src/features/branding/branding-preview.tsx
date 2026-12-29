@@ -79,6 +79,8 @@ import {
   DEFAULT_CARD_LOGO_STYLE_DRAFT,
   type BrandingCardLogoStyleDraft,
   DEFAULT_NAV_ITEMS,
+  HEADER_ACTIONS,
+  type HeaderAction,
   type PlanCardStyleDraft,
   type BrandingAppBackgroundDraft,
   type BrandingCornerRadiiDraft,
@@ -88,15 +90,6 @@ import {
   type NavItemDraft,
   type NavDestinationId,
 } from './branding-form-schema'
-
-/**
- * The header row the cabinet actually renders, in its order.
- *
- * Named here rather than taken whole from `DASHBOARD_ICONS`, which also holds
- * the two that live beside the card (`buy`, `promo`) — those are previewed in
- * the configurator section, not up here.
- */
-const HEADER_ICON_KEYS = ['quests', 'wheel', 'contests', 'bell'] as const
 
 interface BrandingPreviewProps {
   values: {
@@ -132,6 +125,7 @@ interface BrandingPreviewProps {
     planCardStyles?: Record<string, PlanCardStyleDraft>
     appBackground?: BrandingAppBackgroundDraft
     navItems?: readonly NavItemDraft[]
+    headerActions?: readonly HeaderAction[]
     navGap?: number
     navMode?: 'classic' | 'dynamic'
     iconDecor?: Record<string, { glyph?: string; effect?: string; color?: string }>
@@ -1051,6 +1045,7 @@ export function BrandingPreview({ values, focus, motionSlot = 0, viewport }: Bra
     navItems,
     navGap = 2,
     navMode = 'classic',
+    headerActions = HEADER_ACTIONS,
   } = values
 
   const radius = cornerRadii
@@ -1119,6 +1114,10 @@ export function BrandingPreview({ values, focus, motionSlot = 0, viewport }: Bra
     appReadability?.veilRgb === '0 0 0' ? 'dark' : 'light'
 
   // Configured bottom navigation (Навигация tab) → live preview pill.
+  // While decorating individual icons, show them even if the configured action is hidden.
+  const shortcuts = focus === 'icons' ? HEADER_ACTIONS : headerActions
+  const compact = focus !== 'icons' && (viewport?.width ?? 375) <= 440 && shortcuts.length > 1
+  const headerKeys = ['buy', ...(compact ? ['activity'] as const : shortcuts), 'bell'] as const
   const navSource = navItems && navItems.length > 0 ? navItems : DEFAULT_NAV_ITEMS
   const visibleNav = navSource.filter((i) => i.visible).slice(0, 5)
 
@@ -1303,16 +1302,15 @@ export function BrandingPreview({ values, focus, motionSlot = 0, viewport }: Bra
                 </p>
               </div>
             </div>
-            {/* The cabinet's own header row — quests, wheel, notifications,
-                in that order — instead of the two blank discs that stood here.
-                Each wears the operator's glyph, colour and effect, live, which
-                is the only place in this panel they are seen at the size and
-                against the surface a subscriber sees them. The cabinet hides
-                any of the three that has nothing behind it; the preview shows
-                all three, because an operator decorating an icon needs to see
-                the icon whether or not this installation has quests today. */}
-            <div className="flex gap-1.5">
-              {HEADER_ICON_KEYS.map((key) => {
+            <div className="flex shrink-0 gap-1.5" data-preview-header-actions={headerKeys.join(',')}>
+              {headerKeys.map((key) => {
+                if (key === 'activity') return (
+                  <span key={key} className="inline-flex size-6 items-center justify-center rounded-full border"
+                    style={{ color: primary, backgroundColor: toRgba(surfaceTheme.surface, surfaceTheme.surfaceOpacity),
+                      borderColor: toRgba(surfaceTheme.borderSoft, surfaceTheme.borderSoftOpacity) }}>
+                    <Activity className="size-3" />
+                  </span>
+                )
                 const def = DASHBOARD_ICONS.find((icon) => icon.key === key)
                 if (!def) return null
                 const entry = values.iconDecor?.[key] ?? {}
@@ -1474,7 +1472,7 @@ export function BrandingPreview({ values, focus, motionSlot = 0, viewport }: Bra
               style={{
                 backgroundColor: toRgba(
                   surfaceTheme.surfaceHigh,
-                  surfaceTheme.surfaceHighOpacity,
+                  0.76 + 0.24 * surfaceTheme.surfaceHighOpacity,
                 ),
                 borderColor: toRgba(
                   surfaceTheme.borderSoft,

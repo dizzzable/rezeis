@@ -142,6 +142,7 @@ export const DELIVERED_WITH: ReadonlyMap<string, readonly string[]> = new Map([
   ['payment.chargeback_unmatched', ['payment.refunded', 'payment.refund_partial']],
   ['payment.refund_declined', ['payment.refunded', 'payment.refund_partial']],
   ['payment.autopay_stopped_by_operator', ['payment.method_autopay_updated']],
+  ['payment.late_success', ['payment.amount_mismatch']],
   ['payment.autopay_attention', ['payment.failed', 'payment.amount_mismatch']],
   ['support.ticket_handed_off', ['support.ticket_created', 'support.ticket_user_reply']],
 ]);

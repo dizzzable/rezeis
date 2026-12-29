@@ -26,7 +26,7 @@ interface ReleaseCall {
 describe('PaymentPendingExpiryService YooKassa poll', () => {
   it('does not cancel when provider reports succeeded; claims and fulfills', async () => {
     const h = createService({
-      get: () => of({ status: 200, data: { id: 'yk-1', status: 'succeeded' } }),
+      get: () => of({ status: 200, data: { id: 'yk-1', status: 'succeeded', paid: true, amount: { value: '10.00', currency: 'RUB' } } }),
     });
 
     await h.service.expireStalePending();
@@ -39,7 +39,7 @@ describe('PaymentPendingExpiryService YooKassa poll', () => {
 
   it('runs the post-payment hooks of a polled success even when the sync cannot be enqueued', async () => {
     const h = createService({
-      get: () => of({ status: 200, data: { id: 'yk-1', status: 'succeeded' } }),
+      get: () => of({ status: 200, data: { id: 'yk-1', status: 'succeeded', paid: true, amount: { value: '10.00', currency: 'RUB' } } }),
       enqueueError: new Error('redis is down'),
     });
 
@@ -78,6 +78,31 @@ describe('PaymentPendingExpiryService YooKassa poll', () => {
     await h.service.expireStalePending();
 
     assert.equal(h.cancels.length, 0);
+  });
+
+  it('never expires a foreign, unknown or incomplete provider reply', async () => {
+    for (const data of [
+      { id: 'yk-1' },
+      { id: 'yk-1', status: 'new_status' },
+      { id: 'yk-foreign', status: 'canceled' },
+      { id: 'yk-1', status: 'canceled', metadata: { paymentId: 'other' } },
+    ]) {
+      const h = createService({ get: () => of({ status: 200, data }) });
+      await h.service.expireStalePending();
+      assert.equal(h.cancels.length, 0);
+      assert.equal(h.state.applyCalls, 0);
+      assert.equal((h.updates[0]?.data['gatewayData'] as Record<string, unknown>)['pollUnverified'], true);
+    }
+  });
+
+  it('puts a contradictory succeeded amount on the operator desk, without issuing anything', async () => {
+    const h = createService({ get: () => of({ status: 200, data: {
+      id: 'yk-1', status: 'succeeded', paid: true, amount: { value: '1.00', currency: 'RUB' },
+    } }) });
+    await h.service.expireStalePending();
+    assert.equal(h.state.applyCalls, 0);
+    assert.equal(h.cancels.length, 0);
+    assert.equal((h.updates[0]?.data['gatewayData'] as Record<string, unknown>)['paymentNeedsManualReview'], true);
   });
 
   it('does not auto-cancel renewal provider-create claim placeholders', async () => {
@@ -186,7 +211,7 @@ function createService(input: {
     userId: 'user-1',
     purchaseType: 'NEW',
     gatewayType: PaymentGatewayType.YOOKASSA,
-    gatewayId: input.gatewayId === undefined ? 'yk-provider-1' : input.gatewayId,
+    gatewayId: input.gatewayId === undefined ? 'yk-1' : input.gatewayId,
     gatewayData: { paymentMethodId: 'pm-1' },
     amount: { toString: () => '10.00' },
     currency: 'RUB',

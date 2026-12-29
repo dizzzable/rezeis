@@ -222,6 +222,21 @@ describe('BrandingPreview subscription card', () => {
     ).toHaveTextContent(/профиль|profile/i)
   })
 
+  it('previews grouped, ordered or empty shortcuts and always keeps the two anchors', () => {
+    for (const [width, headerActions, expected] of [
+      [375, ['wheel', 'quests'], 'buy,activity,bell'],
+      [720, ['wheel', 'quests'], 'buy,wheel,quests,bell'],
+      [375, ['contests'], 'buy,contests,bell'],
+      [375, [], 'buy,bell'],
+    ] as const) {
+      const { container, unmount } = renderWithProviders(
+        <BrandingPreview viewport={{ width, height: 900 }} values={{ headerActions }} />,
+      )
+      expect(container.querySelector('[data-preview-header-actions]')).toHaveAttribute('data-preview-header-actions', expected)
+      unmount()
+    }
+  })
+
   it('keeps every destination but labels only the selected one in dynamic mode', () => {
     const { container } = renderWithProviders(
       <BrandingPreview values={{ navMode: 'dynamic', navItems: [

@@ -41,6 +41,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useHasPermission } from '@/features/rbac'
 import { PermissionRequiredNotice } from './permission-required-notice'
 import { paymentsRoutePermissions, useRouteAccess } from './payments-route-permissions'
+import { InvoiceHistory, InvoiceInfo } from './invoice-operations'
 import { CancelInvoiceAction, IssueCheckoutAction } from './payment-actions'
 import { ProviderRefundSection } from './provider-refund'
 import { RefundPaymentAction } from './refund-payment'
@@ -186,7 +187,10 @@ function PaymentDetailsBody({ transaction }: { readonly transaction: Transaction
       {transaction.manualReview ? <ManualReviewSection review={transaction.manualReview} /> : null}
       {/* A payment still waiting for money: the provider can be asked now
           instead of waiting for the five-minute sweep. */}
-      {transaction.status === 'PENDING' ? <RecheckButton transactionId={transaction.id} /> : null}
+      <InvoiceInfo row={transaction} />
+      {transaction.status === 'PENDING' && !transaction.manualReview &&
+        ['YOOKASSA', 'ANTILOPAY', 'CASHERA', 'PLATEGA'].includes(transaction.gatewayType) &&
+        (transaction.gatewayType !== 'YOOKASSA' || !!transaction.gatewayId) ? <RecheckButton transactionId={transaction.id} /> : null}
       {/* The two things support gets asked for on an unpaid payment: clear the
           invoice the customer walked away from, or send them a new link. Each
           component decides whether the server would allow it (see its header). */}
@@ -360,6 +364,7 @@ function PaymentDetailsBody({ transaction }: { readonly transaction: Transaction
 
       <Separator />
 
+      <InvoiceHistory key={transaction.id} id={transaction.id} />
       <PaymentWebhookEvents transaction={transaction} />
     </div>
   )
@@ -680,9 +685,14 @@ function RecheckButton({ transactionId }: { readonly transactionId: string }) {
     onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: adminQueryKeys.payments.all })
       void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
-      toast.success(t(`paymentsPage.recheck.outcome.${result.outcome}`))
+      const message = t(`paymentsPage.recheck.outcome.${result.outcome}`)
+      if (result.outcome === 'UNVERIFIED') toast.warning(message)
+      else toast.success(message)
     },
-    onError: (error) => toast.error(getErrorMessage(error, t('paymentsPage.recheck.failed'))),
+    onError: (error) => {
+      void queryClient.invalidateQueries({ queryKey: adminQueryKeys.payments.all })
+      toast.error(getErrorMessage(error, t('paymentsPage.recheck.failed')))
+    },
   })
   if (!canRecheck) return null
   return (

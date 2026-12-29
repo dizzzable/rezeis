@@ -516,7 +516,18 @@ export class PaymentReconciliationService implements OnModuleDestroy {
           ? resolveNotifiedAmountShortfall(transaction, event.rawPayload)
           : null;
 
+      // Only a verified completion may trigger the operator warning. Claim it with the
+      // previous status in the same DB transaction as the status transition.
+      let late = false;
       await this.prismaService.$transaction(async (tx) => {
+        if (nextStatus === TransactionStatus.COMPLETED &&
+            (transaction.status === TransactionStatus.CANCELED || transaction.status === TransactionStatus.FAILED)) {
+          late = (await writeTransactionGatewayData(tx, transaction.id, {
+            onlyIfStatus: transaction.status,
+            onlyIfAbsent: 'lateSuccessAt',
+            merge: { lateSuccessAt: new Date().toISOString(), latePreviousStatus: transaction.status },
+          })) === 1;
+        }
         // Merged in the statement, not onto the copy read at the top: the
         // provider check above is a network call, and the expiry sweep's poll,
         // another notification for this payment or a manual-review hold can
@@ -560,6 +571,16 @@ export class PaymentReconciliationService implements OnModuleDestroy {
           );
         }
       });
+
+      if (late) {
+        this.systemEvents.warn(EVENT_TYPES.PAYMENT_LATE_SUCCESS, 'PAYMENT',
+          'Получена оплата по ранее закрытому счёту', {
+            userId: transaction.userId, paymentId: transaction.paymentId,
+            gatewayType: transaction.gatewayType, previousStatus: transaction.status,
+            amount: transaction.amount.toString(), currency: transaction.currency,
+            ...planNamesFromTransactionSnapshot(transaction.planSnapshot),
+          });
+      }
 
       // Warn once the evidence is durable, and BEFORE fulfilment — so the alert
       // exists whatever provisioning goes on to do, and an operator reading it

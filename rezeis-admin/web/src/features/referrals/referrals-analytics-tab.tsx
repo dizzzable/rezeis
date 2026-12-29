@@ -17,7 +17,6 @@ import {
   YAxis,
 } from 'recharts'
 import {
-  ArrowRight,
   BarChart3,
   Crown,
   PieChart as PieIcon,
@@ -25,6 +24,7 @@ import {
   Trophy,
 } from 'lucide-react'
 
+import { getSourceMeta } from './referrals-icons'
 import { api } from '@/lib/api'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -36,6 +36,7 @@ import { activeLocale, truncate } from '@/lib/utils'
 type Granularity = 'day' | 'week'
 
 interface FunnelData {
+  readonly cohort?: { referred: number; qualified: number; conversion: number }
   readonly invitesCreated: number
   readonly invitesConsumed: number
   readonly referralsQualified: number
@@ -101,7 +102,7 @@ const RANGE_OPTIONS = [
 
 type RangeId = (typeof RANGE_OPTIONS)[number]['id']
 
-const PIE_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4']
+const PIE_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--primary)']
 
 export default function ReferralsAnalyticsTab() {
   const { t } = useTranslation()
@@ -120,7 +121,7 @@ export default function ReferralsAnalyticsTab() {
 
   return (
     <div className="space-y-6 mt-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <h2 className="text-lg font-semibold flex items-center gap-2">
             <BarChart3 className="h-5 w-5" />
@@ -143,12 +144,12 @@ export default function ReferralsAnalyticsTab() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <TimeseriesCard from={from} to={to} granularity={granularity} />
-        <RewardDistributionCard />
+        <RewardDistributionCard from={from} to={to} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <TopReferrersCard from={from} to={to} />
-        <SourceBreakdownCard />
+        <SourceBreakdownCard from={from} to={to} />
       </div>
     </div>
   )
@@ -158,7 +159,7 @@ export default function ReferralsAnalyticsTab() {
 
 function FunnelCard({ from, to }: { readonly from: string; readonly to: string }) {
   const { t } = useTranslation()
-  const { data, isLoading } = useQuery<FunnelData>({
+  const { data, isLoading, isError } = useQuery<FunnelData>({
     queryKey: ['admin', 'referrals', 'analytics', 'funnel', from, to],
     queryFn: async () =>
       (await api.get('/admin/referrals/analytics/funnel', { params: { from, to } })).data,
@@ -174,17 +175,39 @@ function FunnelCard({ from, to }: { readonly from: string; readonly to: string }
         <CardDescription>{t('referralsAnalytics.funnel.description')}</CardDescription>
       </CardHeader>
       <CardContent>
-        {isLoading || !data ? (
+        {isError ? (
+          <p role="alert" className="py-4 text-sm text-muted-foreground">{t('referralsAnalytics.unavailable', { defaultValue: 'Could not load these metrics.' })}</p>
+        ) : isLoading || !data ? (
           <Skeleton className="h-24 w-full" />
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-7 items-stretch gap-2">
-            <FunnelStep label={t('referralsAnalytics.funnel.steps.invitesCreated')} value={data.invitesCreated} />
-            <FunnelArrow rate={data.conversion.invitesToConsumed} />
-            <FunnelStep label={t('referralsAnalytics.funnel.steps.invitesConsumed')} value={data.invitesConsumed} />
-            <FunnelArrow rate={data.conversion.consumedToQualified} />
-            <FunnelStep label={t('referralsAnalytics.funnel.steps.referralsQualified')} value={data.referralsQualified} />
-            <FunnelArrow rate={data.conversion.qualifiedToIssued} />
-            <FunnelStep label={t('referralsAnalytics.funnel.steps.rewardsIssued')} value={data.rewardsIssued} />
+          <div className="space-y-4">
+            {data.cohort && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-sm font-medium">
+                    {t('referralsAnalytics.funnel.cohort', {
+                      defaultValue: '{{qualified}} of {{referred}} new referrals qualified',
+                      qualified: data.cohort.qualified, referred: data.cohort.referred,
+                    })}
+                  </p>
+                  <span className="text-lg font-semibold tabular-nums">
+                    {data.cohort.referred ? data.cohort.conversion.toLocaleString(activeLocale(), {
+                      style: 'percent', maximumFractionDigits: 1,
+                    }) : '—'}
+                  </span>
+                </div>
+                <div aria-hidden className="h-1.5 overflow-hidden rounded-full bg-muted">
+                  <div className="h-full rounded-full bg-primary motion-safe:transition-[width]"
+                    style={{ width: (100 * data.cohort.conversion) + '%' }} />
+                </div>
+              </div>
+            )}
+            <div className="grid grid-cols-2 items-stretch gap-2 md:grid-cols-4">
+              <FunnelStep label={t('referralsAnalytics.funnel.steps.invitesCreated')} value={data.invitesCreated} />
+              <FunnelStep label={t('referralsAnalytics.funnel.steps.invitesConsumed')} value={data.invitesConsumed} />
+              <FunnelStep label={t('referralsAnalytics.funnel.steps.referralsQualified')} value={data.referralsQualified} />
+              <FunnelStep label={t('referralsAnalytics.funnel.steps.rewardsIssued')} value={data.rewardsIssued} />
+            </div>
           </div>
         )}
       </CardContent>
@@ -201,18 +224,6 @@ function FunnelStep({ label, value }: { readonly label: string; readonly value: 
   )
 }
 
-function FunnelArrow({ rate }: { readonly rate: number }) {
-  const percent = (rate * 100).toFixed(1)
-  return (
-    <div className="flex items-center justify-center md:col-span-1">
-      <div className="flex flex-col items-center text-muted-foreground">
-        <ArrowRight className="h-5 w-5" />
-        <span className="text-[11px] tabular-nums mt-1">{percent}%</span>
-      </div>
-    </div>
-  )
-}
-
 // ── Timeseries ───────────────────────────────────────────────────────────────
 
 function TimeseriesCard({
@@ -225,7 +236,7 @@ function TimeseriesCard({
   readonly granularity: Granularity
 }) {
   const { t } = useTranslation()
-  const { data, isLoading } = useQuery<TimeseriesData>({
+  const { data, isLoading, isError } = useQuery<TimeseriesData>({
     queryKey: ['admin', 'referrals', 'analytics', 'timeseries', from, to, granularity],
     queryFn: async () =>
       (
@@ -256,18 +267,20 @@ function TimeseriesCard({
         <CardDescription>{t('referralsAnalytics.timeseries.description')}</CardDescription>
       </CardHeader>
       <CardContent>
-        {isLoading || !data ? (
+        {isError ? (
+          <p role="alert" className="py-4 text-sm text-muted-foreground">{t('referralsAnalytics.unavailable', { defaultValue: 'Could not load these metrics.' })}</p>
+        ) : isLoading || !data ? (
           <Skeleton className="h-64 w-full" />
         ) : (
           <ResponsiveContainer width="100%" height={260} minWidth={0}>
             <AreaChart data={formatted}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#27272a" opacity={0.3} />
-              <XAxis dataKey="bucketLabel" stroke="#a1a1aa" fontSize={11} />
-              <YAxis stroke="#a1a1aa" fontSize={11} />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.3} />
+              <XAxis dataKey="bucketLabel" stroke="var(--muted-foreground)" fontSize={11} />
+              <YAxis stroke="var(--muted-foreground)" fontSize={11} />
               <Tooltip
                 contentStyle={{
-                  background: 'rgba(24, 24, 27, 0.9)',
-                  border: '1px solid #3f3f46',
+                  background: 'var(--popover)', color: 'var(--popover-foreground)',
+                  border: '1px solid var(--border)',
                   borderRadius: 6,
                 }}
               />
@@ -276,8 +289,8 @@ function TimeseriesCard({
                 type="monotone"
                 dataKey="invitesCreated"
                 stackId="1"
-                stroke="#3b82f6"
-                fill="#3b82f6"
+                stroke="var(--chart-1)"
+                fill="var(--chart-1)"
                 fillOpacity={0.2}
                 name={t('referralsAnalytics.timeseries.legend.invitesCreated')}
               />
@@ -285,8 +298,8 @@ function TimeseriesCard({
                 type="monotone"
                 dataKey="referralsCreated"
                 stackId="1"
-                stroke="#8b5cf6"
-                fill="#8b5cf6"
+                stroke="var(--chart-5)"
+                fill="var(--chart-5)"
                 fillOpacity={0.2}
                 name={t('referralsAnalytics.timeseries.legend.referralsCreated')}
               />
@@ -294,8 +307,8 @@ function TimeseriesCard({
                 type="monotone"
                 dataKey="referralsQualified"
                 stackId="1"
-                stroke="#10b981"
-                fill="#10b981"
+                stroke="var(--chart-2)"
+                fill="var(--chart-2)"
                 fillOpacity={0.3}
                 name={t('referralsAnalytics.timeseries.legend.referralsQualified')}
               />
@@ -303,8 +316,8 @@ function TimeseriesCard({
                 type="monotone"
                 dataKey="rewardsIssued"
                 stackId="1"
-                stroke="#f59e0b"
-                fill="#f59e0b"
+                stroke="var(--chart-3)"
+                fill="var(--chart-3)"
                 fillOpacity={0.4}
                 name={t('referralsAnalytics.timeseries.legend.rewardsIssued')}
               />
@@ -318,21 +331,24 @@ function TimeseriesCard({
 
 // ── Reward distribution ─────────────────────────────────────────────────────
 
-function RewardDistributionCard() {
+function RewardDistributionCard({ from, to }: { from: string; to: string }) {
   const { t } = useTranslation()
-  const { data, isLoading } = useQuery<RewardDistributionData>({
-    queryKey: ['admin', 'referrals', 'analytics', 'reward-distribution'],
-    queryFn: async () => (await api.get('/admin/referrals/analytics/reward-distribution')).data,
+  const { data, isLoading, isError } = useQuery<RewardDistributionData>({
+    queryKey: ['admin', 'referrals', 'analytics', 'reward-distribution', from, to],
+    queryFn: async () => (await api.get('/admin/referrals/analytics/reward-distribution', { params: { from, to } })).data,
   })
 
   const pieData = useMemo(() => {
     if (!data) return []
     const result: Array<{ name: string; value: number }> = []
     for (const [type, counts] of Object.entries(data.byType)) {
+      const unit = type === 'POINTS'
+        ? t('referralsAnalytics.distribution.points', { defaultValue: 'Points' })
+        : type === 'EXTRA_DAYS' ? t('referralsAnalytics.distribution.days', { defaultValue: 'Days' }) : type
       if (counts.issued > 0)
-        result.push({ name: `${type} · ${t('referralsAnalytics.distribution.issued')}`, value: counts.issued })
+        result.push({ name: `${unit} · ${t('referralsAnalytics.distribution.issued')}`, value: counts.issued })
       if (counts.pending > 0)
-        result.push({ name: `${type} · ${t('referralsAnalytics.distribution.pending')}`, value: counts.pending })
+        result.push({ name: `${unit} · ${t('referralsAnalytics.distribution.pending')}`, value: counts.pending })
     }
     if (data.totals.revoked > 0) {
       result.push({ name: t('referralsAnalytics.distribution.revoked'), value: data.totals.revoked })
@@ -348,9 +364,23 @@ function RewardDistributionCard() {
           {t('referralsAnalytics.distribution.title')}
         </CardTitle>
         <CardDescription>{t('referralsAnalytics.distribution.description')}</CardDescription>
+        {data && (
+          <dl className="grid grid-cols-3 gap-2 pt-2">
+            {(['issued', 'pending', 'revoked'] as const).map(key => (
+              <div key={key} className="rounded-lg border bg-card px-2 py-2 text-center">
+                <dt className="text-xs text-muted-foreground">
+                  {t(`referralsAnalytics.distribution.${key}`, { defaultValue: key })}
+                </dt>
+                <dd className="font-semibold tabular-nums">{data.totals[key].toLocaleString(activeLocale())}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
       </CardHeader>
       <CardContent>
-        {isLoading || !data ? (
+        {isError ? (
+          <p role="alert" className="py-4 text-sm text-muted-foreground">{t('referralsAnalytics.unavailable', { defaultValue: 'Could not load these metrics.' })}</p>
+        ) : isLoading || !data ? (
           <Skeleton className="h-64 w-full" />
         ) : pieData.length === 0 ? (
           <div className="py-12 text-center text-sm text-muted-foreground">
@@ -367,10 +397,8 @@ function RewardDistributionCard() {
                 outerRadius={90}
                 paddingAngle={3}
                 dataKey="value"
-                label={(entry) => {
-                  const e = entry as { name?: string; value?: number }
-                  return `${e.name ?? ''}: ${e.value ?? 0}`
-                }}
+                labelLine={false}
+                label={({ value }) => String(value)}
               >
                 {pieData.map((_, idx) => (
                   <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
@@ -378,11 +406,12 @@ function RewardDistributionCard() {
               </Pie>
               <Tooltip
                 contentStyle={{
-                  background: 'rgba(24, 24, 27, 0.9)',
-                  border: '1px solid #3f3f46',
+                  background: 'var(--popover)', color: 'var(--popover-foreground)',
+                  border: '1px solid var(--border)',
                   borderRadius: 6,
                 }}
               />
+              <Legend />
             </PieChart>
           </ResponsiveContainer>
         )}
@@ -395,7 +424,7 @@ function RewardDistributionCard() {
 
 function TopReferrersCard({ from, to }: { readonly from: string; readonly to: string }) {
   const { t } = useTranslation()
-  const { data, isLoading } = useQuery<TopReferrersData>({
+  const { data, isLoading, isError } = useQuery<TopReferrersData>({
     queryKey: ['admin', 'referrals', 'analytics', 'top-referrers', from, to],
     queryFn: async () =>
       (
@@ -415,7 +444,9 @@ function TopReferrersCard({ from, to }: { readonly from: string; readonly to: st
         <CardDescription>{t('referralsAnalytics.topReferrers.description')}</CardDescription>
       </CardHeader>
       <CardContent>
-        {isLoading || !data ? (
+        {isError ? (
+          <p role="alert" className="py-4 text-sm text-muted-foreground">{t('referralsAnalytics.unavailable', { defaultValue: 'Could not load these metrics.' })}</p>
+        ) : isLoading || !data ? (
           <Skeleton className="h-64 w-full" />
         ) : data.items.length === 0 ? (
           <div className="py-12 text-center text-sm text-muted-foreground">
@@ -442,7 +473,7 @@ function TopReferrersCard({ from, to }: { readonly from: string; readonly to: st
                     {row.qualifiedReferrals}/{row.totalReferrals}
                   </Badge>
                   <p className="text-[10px] text-muted-foreground mt-1">
-                    {(row.conversionRate * 100).toFixed(0)}% · {row.pointsEarned} pts
+                    {(row.conversionRate * 100).toFixed(0)}% · {t('referralsAnalytics.topReferrers.points', { defaultValue: '{{amount}} pts', amount: row.pointsEarned.toLocaleString(activeLocale()) })}
                   </p>
                 </div>
               </div>
@@ -456,17 +487,19 @@ function TopReferrersCard({ from, to }: { readonly from: string; readonly to: st
 
 // ── Source breakdown ────────────────────────────────────────────────────────
 
-function SourceBreakdownCard() {
+function SourceBreakdownCard({ from, to }: { from: string; to: string }) {
   const { t } = useTranslation()
-  const { data, isLoading } = useQuery<SourceBreakdownData>({
-    queryKey: ['admin', 'referrals', 'analytics', 'source-breakdown'],
-    queryFn: async () => (await api.get('/admin/referrals/analytics/source-breakdown')).data,
+  const { data, isLoading, isError } = useQuery<SourceBreakdownData>({
+    queryKey: ['admin', 'referrals', 'analytics', 'source-breakdown', from, to],
+    queryFn: async () => (await api.get('/admin/referrals/analytics/source-breakdown', { params: { from, to } })).data,
   })
 
   const chartData = useMemo(() => {
     if (!data) return [] as Array<{ name: string; value: number }>
-    return Object.entries(data.bySource).map(([name, value]) => ({ name, value }))
-  }, [data])
+    return Object.entries(data.bySource).map(([source, value]) => ({
+      name: t(getSourceMeta(source).labelKey, { defaultValue: source }), value,
+    }))
+  }, [data, t])
 
   return (
     <Card>
@@ -478,7 +511,9 @@ function SourceBreakdownCard() {
         <CardDescription>{t('referralsAnalytics.sources.description')}</CardDescription>
       </CardHeader>
       <CardContent>
-        {isLoading || !data ? (
+        {isError ? (
+          <p role="alert" className="py-4 text-sm text-muted-foreground">{t('referralsAnalytics.unavailable', { defaultValue: 'Could not load these metrics.' })}</p>
+        ) : isLoading || !data ? (
           <Skeleton className="h-64 w-full" />
         ) : chartData.length === 0 ? (
           <div className="py-12 text-center text-sm text-muted-foreground">
@@ -487,17 +522,17 @@ function SourceBreakdownCard() {
         ) : (
           <ResponsiveContainer width="100%" height={260} minWidth={0}>
             <LineChart data={chartData} layout="vertical">
-              <CartesianGrid strokeDasharray="3 3" stroke="#27272a" opacity={0.3} />
-              <XAxis type="number" stroke="#a1a1aa" fontSize={11} />
-              <YAxis dataKey="name" type="category" stroke="#a1a1aa" fontSize={11} width={90} />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.3} />
+              <XAxis type="number" stroke="var(--muted-foreground)" fontSize={11} />
+              <YAxis dataKey="name" type="category" stroke="var(--muted-foreground)" fontSize={11} width={90} />
               <Tooltip
                 contentStyle={{
-                  background: 'rgba(24, 24, 27, 0.9)',
-                  border: '1px solid #3f3f46',
+                  background: 'var(--popover)', color: 'var(--popover-foreground)',
+                  border: '1px solid var(--border)',
                   borderRadius: 6,
                 }}
               />
-              <Line dataKey="value" stroke="#3b82f6" strokeWidth={2} dot />
+              <Line name={t('referralsAnalytics.timeseries.legend.referralsCreated', { defaultValue: 'Referrals' })} dataKey="value" stroke="var(--chart-1)" strokeWidth={2} dot />
             </LineChart>
           </ResponsiveContainer>
         )}

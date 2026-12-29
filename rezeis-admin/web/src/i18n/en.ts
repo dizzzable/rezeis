@@ -1500,7 +1500,7 @@ export const en = {
       lifetimePlaceholder: 'Empty — never expires',
     },
     title: 'Wheel of fortune',
-    subtitle: 'Sectors, odds and two switches. The odds are the operator\'s alone',
+    subtitle: 'Set prizes and winning odds. The odds are the operator\'s alone',
     empty: 'No sectors yet. Add the first one.',
     unnamed: 'Untitled',
     disabled: 'Off',
@@ -1706,6 +1706,19 @@ export const en = {
     },
   },
   questsAdminPage: {
+    stats: {
+      heading: 'Results',
+      completed: 'Completed',
+      awaiting: 'Unclaimed',
+      claimed: 'Claimed',
+      processing: 'Awaiting credit',
+      issued: 'Credited',
+      conversion: 'Credited / completed',
+      hint: 'All listed quests, all time. Repeated completions count separately. Select a result to see details.',
+      result: '{{issued}} of {{completed}} credited',
+      unlimited: 'No global limit',
+      limit: 'Remaining {{remaining}} of {{limit}}',
+    },
     title: 'Quests',
     subtitle: 'Gamification: reward actions — linking TG/email, invites, subscriptions',
     empty: 'No quests yet. Create the first one.',
@@ -1770,6 +1783,7 @@ export const en = {
       star: 'Star',
       trophy: 'Trophy',
       link: 'Link',
+      install: 'Install app',
     },
     form: {
       createTitle: 'New quest',
@@ -5638,6 +5652,11 @@ export const en = {
         avatarUseLogo: 'Show the logo instead of initials',
         classic: 'Classic',
         dynamic: 'Dynamic',
+        headerActions: 'Header shortcuts',
+        headerHint: 'Between Buy and Notifications. Multiple shortcuts collapse into Activity on narrow screens. Hidden shortcuts are still available in Activity.',
+        quests: 'Quests',
+        wheel: 'Wheel of fortune',
+        contests: 'Contests',
         dynamicHint: 'Only the selected tab shows its name.',
         collapse: 'Hide the label when scrolling down',
         description:
@@ -6294,6 +6313,7 @@ export const en = {
     },
   },
   referralsAnalytics: {
+    unavailable: 'Could not load these metrics.',
     title: 'Referral program analytics',
     subtitle: 'Conversion funnel, time-series, and reward distribution',
     ranges: {
@@ -6303,7 +6323,8 @@ export const en = {
     },
     funnel: {
       title: 'Conversion funnel',
-      description: 'Where invites convert into issued rewards',
+      description: 'Share of new referrals who qualified in the selected period. All events during that period are shown below.',
+      cohort: '{{qualified}} of {{referred}} new referrals qualified',
       steps: {
         invitesCreated: 'Invites created',
         invitesConsumed: 'Consumed',
@@ -6322,13 +6343,16 @@ export const en = {
       },
     },
     topReferrers: {
+      points: '{{amount}} pts',
       title: 'Top referrers',
       description: 'Leaders by qualified referrals in the selected range',
       empty: 'No data for the selected range',
     },
     distribution: {
       title: 'Reward distribution',
-      description: 'By type × issued / pending / revoked',
+      description: 'Current status of rewards created in the selected period',
+      points: 'Points',
+      days: 'Days',
       issued: 'issued',
       pending: 'pending',
       revoked: 'revoked',
@@ -6336,7 +6360,7 @@ export const en = {
     },
     sources: {
       title: 'Invite sources',
-      description: 'Where qualified referrals come from',
+      description: 'Where new referrals came from in the selected period',
       empty: 'No data yet',
     },
   },

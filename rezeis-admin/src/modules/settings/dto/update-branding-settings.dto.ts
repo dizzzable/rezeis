@@ -1,6 +1,7 @@
 import { isMotionStudio, type MotionStudio, isInterfaceMotion, type InterfaceMotion } from '../utils/motion-studio';
 import {
   ArrayMaxSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsHexColor,
@@ -44,6 +45,8 @@ import {
   ICON_COLOR_MODES,
   IconColorMode,
   NAV_DESTINATIONS,
+  HEADER_ACTIONS,
+  HeaderAction,
   NavDestinationId,
   SubscriptionCardTextMode,
   SUBSCRIPTION_CARD_TEXT_MODES,
@@ -1513,6 +1516,13 @@ export class UpdateBrandingSettingsDto {
   @IsOptional()
   @IsBoolean()
   public navCollapseOnScroll?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @ArrayMaxSize(HEADER_ACTIONS.length)
+  @IsIn(HEADER_ACTIONS, { each: true })
+  public headerActions?: HeaderAction[];
 
   @IsOptional()
   @IsBoolean()

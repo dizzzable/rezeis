@@ -27,7 +27,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { GripVertical, Lock } from 'lucide-react'
+import { ArrowDown, ArrowUp, GripVertical, Lock } from 'lucide-react'
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
@@ -36,6 +36,8 @@ import { cn } from '@/lib/utils'
 
 import {
   BRANDING_NAV_DESTINATIONS,
+  HEADER_ACTIONS,
+  type HeaderAction,
   BRANDING_NAV_ESSENTIALS,
   type NavDestinationId,
   type NavItemDraft,
@@ -86,6 +88,8 @@ function normalize(value: readonly NavItemDraft[] | undefined): NavItemDraft[] {
 interface NavConfigSectionProps {
   readonly value: readonly NavItemDraft[]
   readonly onChange: (next: NavItemDraft[]) => void
+  readonly headerActions?: readonly HeaderAction[]
+  readonly onHeaderChange?: (actions: HeaderAction[]) => void
   readonly gap: number
   readonly mode: 'classic' | 'dynamic'
   readonly onModeChange: (mode: 'classic' | 'dynamic') => void
@@ -96,10 +100,17 @@ interface NavConfigSectionProps {
 
 export function NavConfigSection({
   value, onChange, gap, onGapChange, mode, onModeChange, collapse, onCollapseChange,
+  headerActions = HEADER_ACTIONS, onHeaderChange,
 }: NavConfigSectionProps) {
   const { t } = useTranslation()
   const items = useMemo(() => normalize(value), [value])
   const visibleCount = items.filter((i) => i.visible).length
+  const labels = {
+    promo: t('brandingPage.sections.nav.dest.promo', { defaultValue: 'Промокоды' }),
+    quests: t('brandingPage.sections.nav.quests', { defaultValue: 'Задания' }),
+    wheel: t('brandingPage.sections.nav.wheel', { defaultValue: 'Колесо фортуны' }),
+    contests: t('brandingPage.sections.nav.contests', { defaultValue: 'Конкурсы' }),
+  }
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -129,6 +140,36 @@ export function NavConfigSection({
         </p>
       </CardHeader>
       <CardContent className="space-y-2">
+        {onHeaderChange && (
+          <fieldset className="mb-4 space-y-2 rounded-lg border p-3">
+            <legend className="px-1 text-sm font-medium">
+              {t('brandingPage.sections.nav.headerActions', { defaultValue: 'Кнопки в шапке' })}
+            </legend>
+            <p className="text-xs text-muted-foreground">
+              {t('brandingPage.sections.nav.headerHint', { defaultValue: 'Между покупкой и уведомлениями. На узком экране несколько кнопок объединяются в «Активность». Скрытые кнопки остаются в этом разделе.' })}
+            </p>
+            {[...headerActions, ...HEADER_ACTIONS.filter(key => !headerActions.includes(key))].map((key, index) => {
+              const enabled = index < headerActions.length
+              return <div key={key} className="flex items-center gap-1">
+                <span className="min-w-0 flex-1 text-sm">{labels[key]}</span>
+                {enabled && ([-1, 1] as const).map(offset => {
+                  const Move = offset === -1 ? ArrowUp : ArrowDown
+                  const label = offset === -1
+                    ? t('brandingPage.sections.nav.moveUp', { defaultValue: 'Выше' })
+                    : t('brandingPage.sections.nav.moveDown', { defaultValue: 'Ниже' })
+                  return <button type="button" key={offset} aria-label={label + ' · ' + labels[key]}
+                    className="inline-flex size-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted disabled:opacity-30"
+                    disabled={index + offset < 0 || index + offset >= headerActions.length}
+                    onClick={() => onHeaderChange(arrayMove([...headerActions], index, index + offset))}>
+                    <Move className="size-4" aria-hidden />
+                  </button>
+                })}
+                <Switch aria-label={labels[key]} checked={enabled} onCheckedChange={checked =>
+                  onHeaderChange(checked ? [...headerActions, key] : headerActions.filter(item => item !== key))} />
+              </div>
+            })}
+          </fieldset>
+        )}
         <fieldset className="mb-4 space-y-3 rounded-lg border p-3">
           <legend className="px-1 text-sm font-medium">
             {t('brandingPage.sections.nav.mode', { defaultValue: 'Навигация на телефоне' })}

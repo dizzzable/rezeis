@@ -309,6 +309,32 @@ run('gatewayData written by two paths at once, on PostgreSQL', () => {
     await prisma.$disconnect();
   });
 
+  it('keeps a dispute raised during the YooKassa poll and preserves the reservation', async () => {
+    const id = await payment({ status: 'PENDING' });
+    const pause = gate();
+    const asked = gate();
+    const poll = sweep('canceled', pause.opened, asked.open).recheckPendingPayment(id);
+    await asked.opened;
+    try {
+      await writeTransactionGatewayData(prisma, id, { merge: { paymentNeedsManualReview: true } });
+    } finally { pause.open(); }
+    assert.equal((await poll).status, 'PENDING');
+    assert.equal((await stored(id)).gatewayData['paymentNeedsManualReview'], true);
+  });
+
+  it('only closes a provider draft after a fresh poll if the gateway has not raised a dispute', async () => {
+    for (const review of [undefined, false, true]) {
+      const id = await payment({ status: 'PENDING' });
+      await prisma.transaction.update({ where: { id }, data: { gatewayType: 'PLATEGA' } });
+      const service = new PaymentPendingExpiryService(prisma, silent as never, {} as never, {} as never,
+        {} as never, {} as never, undefined, { verdictBeforeExpiry: async () => {
+          await writeTransactionGatewayData(prisma, id, { merge: { providerStatus: 'CANCELED', paymentNeedsManualReview: review } });
+          return 'provider-terminal';
+        } } as never);
+      assert.equal((await service.recheckPendingPayment(id)).status, review ? 'PENDING' : 'CANCELED');
+    }
+  });
+
   it('a refund landing while the receipt is being registered: the receipt is recorded, then cancelled', async () => {
     const tax = new TaxService();
     const answer = gate();

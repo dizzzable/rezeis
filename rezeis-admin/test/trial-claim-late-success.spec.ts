@@ -87,6 +87,8 @@ describe('trial claim ledger across a late provider success', () => {
     assert.equal(world.claims.length, 2);
     assert.equal(world.committedUnits('user-1'), 2);
     assert.equal(world.overCapEvents.length, 1);
+    assert.deepEqual(world.latePayments, [EVENT_TYPES.PAYMENT_LATE_SUCCESS]);
+    assert.equal(typeof world.transaction.gatewayData?.['lateSuccessAt'], 'string');
   });
 
   it('does not report an over-cap late success when the freed slot was never reused', async () => {
@@ -197,6 +199,7 @@ function createLedgerWorld(input: { readonly maxClaims: number }) {
   ];
   const subscriptionCreates: Record<string, unknown>[] = [];
   const overCapEvents: Record<string, unknown>[] = [];
+  const latePayments: string[] = [];
   const events: WebhookEventRow[] = [];
   let sequence = 0;
 
@@ -354,6 +357,7 @@ function createLedgerWorld(input: { readonly maxClaims: number }) {
     $executeRaw: executeGatewayDataWrites({
       currentGatewayData: () => transaction.gatewayData,
       update: (args) => prisma.transaction.update(args),
+      updateMany: (args) => prisma.transaction.updateMany(args),
     }),
   });
   const prismaDouble = {
@@ -399,7 +403,8 @@ function createLedgerWorld(input: { readonly maxClaims: number }) {
       reverseQualificationForTransaction: async () => undefined,
     } as never,
     { enqueue: async () => undefined } as never,
-    { warn: () => undefined, info: () => undefined, error: () => undefined, emit: () => undefined } as never,
+    { warn: (type: string) => { if (type === EVENT_TYPES.PAYMENT_LATE_SUCCESS) latePayments.push(type); },
+      info: () => undefined, error: () => undefined, emit: () => undefined } as never,
     { enqueueRegisterIncome: async () => undefined, enqueueCancelIncome: async () => undefined } as never,
     { recordFirstPurchase: async () => undefined, revertConversion: async () => undefined } as never,
     { upsertFromYookassaPayment: async () => undefined } as never,
@@ -416,6 +421,7 @@ function createLedgerWorld(input: { readonly maxClaims: number }) {
     claims,
     subscriptionCreates,
     overCapEvents,
+    latePayments,
     transaction,
     claimFor: (transactionId: string): ClaimRow | undefined =>
       claims.find((claim) => claim.transactionId === transactionId),

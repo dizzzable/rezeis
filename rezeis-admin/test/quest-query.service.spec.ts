@@ -13,6 +13,7 @@ function makeService(cfg: {
   quests: Array<Record<string, unknown>>;
   completions: Array<Record<string, unknown>>;
   eligible?: boolean;
+  smtp?: { enabled: boolean; host: string };
   /** What the row looks like after an inline settle, or `null` for refused. */
   settled?: Record<string, unknown> | null;
 }): QuestQueryService {
@@ -41,7 +42,8 @@ function makeService(cfg: {
     },
   };
   const progress = new QuestProgressService(prisma as never);
-  return new QuestQueryService(prisma as never, progress);
+  return new QuestQueryService(prisma as never, progress,
+    { getSmtpSettings: async () => cfg.smtp ?? { enabled: false, host: '' } } as never);
 }
 
 function quest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -126,6 +128,18 @@ describe('QuestQueryService.listForUser', () => {
     const res = await svc.listForUser('u1');
     assert.equal(res.quests.length, 1);
     assert.equal(res.quests[0].claimable, true);
+  });
+
+  it('requires configured SMTP only for unfinished email quests', async () => {
+    const row = quest({ type: QuestType.LINK_EMAIL });
+    const data = { user, quests: [row], completions: [] };
+    for (const smtp of [{ enabled: false, host: 'mail' }, { enabled: true, host: '   ' }]) {
+      assert.deepEqual((await makeService({ ...data, smtp }).listForUser('u1')).quests, []);
+      const completed = makeService({ ...data, smtp, completions: [{ questId: 'q1', status: 'COMPLETED', progress: 1 }] });
+      assert.equal((await completed.listForUser('u1')).quests[0].claimable, true);
+    }
+    const ready = makeService({ ...data, smtp: { enabled: true, host: 'smtp.example.test' } });
+    assert.equal((await ready.listForUser('u1')).quests[0].status, 'IN_PROGRESS');
   });
 
   it('settles LINK_EMAIL on the spot for a verified email', async () => {

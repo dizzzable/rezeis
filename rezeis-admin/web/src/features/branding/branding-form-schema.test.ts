@@ -4,6 +4,8 @@ import {
   BORDER_RADIUS_CLASSES,
   CORNER_RADII_BY_LEGACY_CLASS,
   createBrandingFormSchema,
+  createBrandingDirtyPatch,
+  getBrandingChangedFields,
   createInitialBrandingDraft,
 } from './branding-form-schema'
 
@@ -16,6 +18,21 @@ const messages = {
 } as const
 
 describe('branding form schema', () => {
+  it('patches just the selected header order and preserves an explicit empty list', () => {
+    const schema = createBrandingFormSchema(messages)
+    const baseline = createInitialBrandingDraft()
+    expect(baseline.headerActions).toEqual(['promo', 'quests', 'wheel', 'contests'])
+    for (const headerActions of [[], ['wheel', 'promo']] as const) {
+      const values = createInitialBrandingDraft({ headerActions })
+      const dirtyFields = getBrandingChangedFields(values, baseline)
+      const result = createBrandingDirtyPatch({ values, dirtyFields, schema })
+      expect(result.success && result.data).toEqual({ headerActions })
+    }
+    for (const headerActions of [['unknown'], ['wheel', 'wheel'], 'promo']) {
+      expect(schema.safeParse({ ...baseline, headerActions }).success).toBe(false)
+    }
+  })
+
   it('normalizes cleared branding URLs before submit', () => {
     const result = createBrandingFormSchema(messages).safeParse({
       ...createInitialBrandingDraft(),

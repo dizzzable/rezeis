@@ -1,6 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma, Quest, QuestCompletion, QuestCompletionStatus, QuestType } from '@prisma/client';
 
+import { EmailDeliveryService } from '../../email/services/email-delivery.service';
+import { cabinetEmailEnabled } from '../../email/utils/cabinet-email';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
   QuestCabinetItem,
@@ -35,6 +37,8 @@ export class QuestQueryService {
   public constructor(
     private readonly prismaService: PrismaService,
     private readonly progressService: QuestProgressService,
+    @Optional() @Inject(EmailDeliveryService)
+    private readonly email?: Pick<EmailDeliveryService, 'getSmtpSettings'>,
   ) {}
 
   public async listForUser(userId: string): Promise<QuestCabinetResponse> {
@@ -68,6 +72,9 @@ export class QuestQueryService {
     const byQuest = new Map<string, Pick<QuestCompletion, 'status' | 'progress'>>();
     for (const c of completions) byQuest.set(c.questId, { status: c.status, progress: c.progress });
 
+    // Only consult SMTP for an unfinished action. A disabled mailer must
+    // never remove an earned reward or prevent verified users from settling.
+    let canLinkEmail: boolean | undefined;
     const items: QuestCabinetItem[] = [];
     for (const quest of quests) {
       if (!withinWindow(quest)) continue;
@@ -81,6 +88,12 @@ export class QuestQueryService {
         : (byQuest.get(quest.id) ?? null);
       // Already rewarded — hide (a repeatable one until its cooldown is over).
       if (completion?.status === QuestCompletionStatus.CLAIMED) continue;
+
+      if (quest.type === QuestType.LINK_EMAIL && !cabinetUser.emailVerified &&
+          completion?.status !== QuestCompletionStatus.COMPLETED) {
+        canLinkEmail ??= this.email ? await this.email.getSmtpSettings().then(cabinetEmailEnabled, () => false) : false;
+        if (!canLinkEmail) continue;
+      }
 
       if (completion === null) {
         if (actionAlreadyDone(quest.type, cabinetUser)) {

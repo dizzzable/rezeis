@@ -22,6 +22,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
+import { QuestOverview, QuestResults } from './quest-engagement'
 import { api } from '@/lib/api'
 import { getErrorMessage } from '@/lib/http-errors'
 import { cn } from '@/lib/utils'
@@ -314,6 +315,7 @@ export default function QuestsPage() {
         </Button>
       </header>
 
+      <QuestOverview rows={rows} />
       <Card>
         <CardContent className="p-0">
           {quests.isLoading ? (
@@ -335,7 +337,7 @@ export default function QuestsPage() {
                   <TableHead>{t('questsAdminPage.columns.title')}</TableHead>
                   <TableHead>{t('questsAdminPage.columns.type')}</TableHead>
                   <TableHead>{t('questsAdminPage.columns.reward')}</TableHead>
-                  <TableHead className="w-20">{t('questsAdminPage.columns.issued')}</TableHead>
+                  <TableHead>{t('questsAdminPage.stats.heading', { defaultValue: 'Results' })}</TableHead>
                   <TableHead className="w-24">{t('questsAdminPage.columns.status')}</TableHead>
                   <TableHead className="w-28" />
                 </TableRow>
@@ -382,7 +384,7 @@ export default function QuestsPage() {
                     </TableCell>
                     <TableCell className="text-sm">{rewardLabel(quest)}</TableCell>
                     <TableCell className="tabular-nums text-sm text-muted-foreground">
-                      {quest.issuedCount}
+                      <QuestResults quest={quest} />
                     </TableCell>
                     <TableCell>
                       <Badge variant={quest.enabled ? 'default' : 'outline'}>
@@ -880,7 +882,7 @@ function QuestForm({ quest, onClose }: { quest: Quest | null; onClose: () => voi
                   key={key}
                   type="button"
                   onClick={() => set('iconRef', key)}
-                  aria-label={t(`questsAdminPage.presets.${key}`)}
+                  aria-label={t(`questsAdminPage.presets.${key}`, { defaultValue: key === 'install' ? 'Install app' : key })}
                   aria-pressed={active}
                   className={cn(
                     'flex h-10 w-10 items-center justify-center rounded-lg border transition-colors',

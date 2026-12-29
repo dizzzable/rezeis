@@ -44,6 +44,8 @@ import {
   ICON_COLOR_MODES,
   IconColorMode,
   NAV_DESTINATIONS,
+  HEADER_ACTIONS,
+  HeaderAction,
   NAV_ESSENTIAL_DESTINATIONS,
   NAV_MAX_VISIBLE,
   NavDestinationId,
@@ -215,6 +217,11 @@ export function readBrandingSettings(value: unknown): BrandingSettingsInterface 
     surfaceTheme: readSurfaceTheme(record),
     planCardStyles: readPlanCardStyles(record),
     navItems: readNavItems(record),
+    headerActions: Array.isArray(record['headerActions'])
+      ? [...new Set(record['headerActions'].filter(
+        (id): id is HeaderAction => (HEADER_ACTIONS as readonly unknown[]).includes(id),
+      ))]
+      : [...HEADER_ACTIONS],
     navGap: readNavGap(record),
     navMode: record['navMode'] === 'dynamic' ? 'dynamic' : 'classic',
     navCollapseOnScroll: record['navCollapseOnScroll'] !== false,
