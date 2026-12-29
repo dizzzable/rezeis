@@ -609,10 +609,26 @@ run('extensions registry on PostgreSQL', () => {
     assert.equal((await registry.placement('cabinet.login', headers))[0]?.auth?.buttons, 'rows');
     assert.equal((await registry.placement('cabinet.register', headers))[0]?.id, general.id);
     await general.disable();
+    const presentation = { format: 'split', side: 'right', visual: 'globe-mesh', providerShape: 'soft',
+      registerTitle: { ru: 'Создать аккаунт', en: 'Create account' } };
+    const legacy = { layout: 'providers-first', buttons: 'rows', order: [], collapse: true };
+    await registry.command(owner, general.id, { action: 'configure', generation: 3, requestId: randomUUID(),
+      settings: { ...settings, auth: { ...legacy, ...presentation } } });
+    for (const generation of [4, 6, 8]) {
+      await general.activate(generation);
+      for (const slot of ['cabinet.login', 'cabinet.register']) {
+        const [card] = await registry.placement(slot, headers);
+        assert.deepEqual(card?.auth, legacy);
+        assert.deepEqual(card?.presentation, presentation);
+      }
+      await general.disable(generation + 1);
+      assert.deepEqual(await registry.placement('cabinet.login', headers), []);
+      assert.deepEqual(await registry.placement('cabinet.register', headers), []);
+    }
     await registry.command(owner, login.id, { action: 'configure', generation: 1, requestId: randomUUID(),
       settings: { ...settings, auth: { layout: 'form-first', collapse: false, buttons: 'icons', order: [] } } });
     await Promise.all([login.activate(2), register.activate(), sections.activate()]);
-    await assert.rejects(general.activate(3), ConflictException);
+    await assert.rejects(general.activate(10), ConflictException);
     assert.equal((await registry.placement('cabinet.login', headers))[0]?.auth?.buttons, 'icons');
     assert.equal((await registry.placement('cabinet.register', headers))[0]?.id, register.id);
     assert.deepEqual(await registry.placement('admin.subscriptions', headers), []);

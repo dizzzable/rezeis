@@ -7,7 +7,7 @@ import { Preview, preview } from './preview.mjs';
 
 const formulas = ['data-planner', 'capacity-planner'];
 const templates = [
-  ...formulas, 'studio-entry', 'studio-club', 'studio-home', 'studio-calculator', 'home-layout', 'club-tab', 'adaptive-entry', 'transaction-links', 'entry-layout', 'renewal-guide', 'partner-links', 'withdrawal-links',
+  ...formulas, 'studio-entry', 'studio-club', 'studio-home', 'studio-calculator', 'home-layout', 'club-tab', 'adaptive-entry', 'split-entry', 'transaction-links', 'entry-layout', 'renewal-guide', 'partner-links', 'withdrawal-links',
   'service-status', 'operator-notes', 'support-hours', 'loyalty-demo', 'summit-club',
   'personal-goal', 'club-actions', 'search-fix', 'csv-header', 'signal-station', 'station-modes', 'club-settings',
 ];

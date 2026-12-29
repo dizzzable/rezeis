@@ -1,0 +1,46 @@
+{
+  "component": "notice",
+  "slots": [
+    "cabinet.auth"
+  ],
+  "auth": {
+    "layout": "providers-first",
+    "buttons": "adaptive",
+    "order": [
+      "TELEGRAM",
+      "GOOGLE",
+      "YANDEX",
+      "MAILRU"
+    ],
+    "collapse": true,
+    "width": "narrow",
+    "sheet": "glass",
+    "density": "compact",
+    "accountButton": "accent",
+    "registerMessage": {
+      "ru": "Выберите способ регистрации",
+      "en": "Choose how to register"
+    },
+    "registerTitle": {
+      "ru": "Создать аккаунт",
+      "en": "Create an account"
+    },
+    "format": "split",
+    "side": "right",
+    "visual": "globe-mesh",
+    "providerShape": "soft"
+  },
+  "fields": {
+    "title": {
+      "ru": "Заголовок",
+      "en": "Heading"
+    }
+  },
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Выберите способ входа",
+      "en": "Choose how to sign in"
+    }
+  }
+}

@@ -71,4 +71,7 @@ Test both matching and unmatched inputs with the simulate command. Use the READM
 недоступных данных, событий, API или кода вне compute-v1, прямо назовите недостающую
 возможность. Не имитируйте автоматическую проверку состояния статическим текстом.
 
+Use split-entry for a two-pane desktop layout, provider shape and translated registration title. For the visual choose only a built-in effect. Never send media URLs. Check the same tab after disable and reactivation.
+Для двух панелей на компьютере, формы кнопок и отдельного заголовка регистрации используйте split-entry. Визуальный эффект только встроенный. Проверьте отключение и повторное включение на открытой вкладке.
+
 Use adaptive-entry for provider collapse, home-layout for built-in control order, club-tab for private saved steps and transaction-links for exact ID filtering. See README.en.md. Для входа используйте adaptive-entry, для сортировки главной home-layout, для опросов club-tab и для фильтра по ID transaction-links. См. README.md.

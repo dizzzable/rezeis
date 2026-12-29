@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { BarChart3, BookOpen, ShieldCheck, CircleHelp, Gamepad2, Gift, Star } from 'lucide-react'
 import { Link, Navigate } from 'react-router'
+import { ReadProblem } from '@/components/ui/read-problem'
+import { adminQueryKeys } from '@/lib/admin-query-keys'
 import { extensionsApi, type Settings, type Detail } from './extensions-api'
 import { useLabels } from './use-extensions'
 import StudioView from './studio-view'
@@ -64,7 +66,7 @@ export function TabFields({ ui, draft, change }: {
 export function TabReport({ row }: { row: Detail }) {
   const { text, locale } = useLabels()
   const query = useQuery({
-    queryKey: ['extensions', 'report', row.id, row.generation], queryFn: () => extensionsApi.report(row.id),
+    queryKey: adminQueryKeys.extensions.report(row.id, row.generation), queryFn: () => extensionsApi.report(row.id),
     gcTime: 0, retry: false, refetchInterval: 30000,
   })
   const data = query.data
@@ -101,12 +103,15 @@ export function AdminTabs({ selected }: { selected?: string }) {
 function RegisteredTabs({ selected }: { selected?: string }) {
   const { locale, text } = useLabels()
   const query = useQuery({
-    queryKey: ['extensions', 'placements', 'admin.tabs'], queryFn: () => extensionsApi.placement('admin.tabs'),
-    gcTime: 0, retry: false, refetchInterval: 30000,
+    queryKey: adminQueryKeys.extensions.placement('admin.tabs'), queryFn: () => extensionsApi.placement('admin.tabs'),
+    gcTime: 0, staleTime: 0, retry: false, refetchInterval: 30_000, refetchOnWindowFocus: true,
   })
   const tabs = !query.isError && !query.isPaused && query.isFetchedAfterMount ? query.data : undefined
   const current = tabs?.find(tab => tab.id === selected)
-  if (selected && !current && !query.isFetching) return <Navigate to="/extensions" replace />
+  if (selected && (query.isError || query.isPaused)) {
+    return <ReadProblem busy={query.isFetching} retry={() => void query.refetch()} />
+  }
+  if (selected && tabs && !current && !query.isFetching) return <Navigate to="/extensions" replace />
   if (!tabs?.length) return null
   return <div className="mb-4 space-y-4">
     <nav aria-label={text('tabScreens')} className="flex flex-wrap gap-2">
@@ -124,7 +129,7 @@ function RegisteredTabs({ selected }: { selected?: string }) {
         save={async event => {
           try { return await extensionsApi.event(current.id, current.revision!, event) }
           finally { void query.refetch() }
-        }} /> : <NoticeCard {...current} inline />}
+        }} /> : <NoticeCard key={current.id + ':' + current.revision} {...current} inline />}
       <Link to={'/extensions?id=' + current.id} className="inline-flex min-h-10 items-center text-sm text-primary">{text('tabSetup')}</Link>
     </>}
   </div>

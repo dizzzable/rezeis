@@ -141,9 +141,10 @@ export function Messages({ pkg, settings, previous }: {
         <p>{text(auth.layout === 'providers-first' ? 'providersFirst' : 'formFirst')} · {text(auth.buttons)}</p>
         <p>{auth.order.join(' → ')}</p>
         {auth.accountButton === 'accent' && <p>{text('accentAccount')}</p>}
+        {auth.registerTitle && <p>{auth.registerTitle.ru} · {auth.registerTitle.en}</p>}
         {auth.registerMessage && <p>{auth.registerMessage.ru} · {auth.registerMessage.en}</p>}
         {auth.collapse && <p>{text('collapseForm')}</p>}
-        <code>{[auth.sheet, auth.width, auth.density].filter(Boolean).join(' · ')}</code>
+        <code>{[auth.sheet, auth.width, auth.density, auth.format, auth.side, auth.visual, auth.providerShape].filter(Boolean).join(' · ')}</code>
       </div>}
       {(blocks || page || goal || actions) && (
         <p className="text-xs text-muted-foreground">{text('packageBlocks')}</p>

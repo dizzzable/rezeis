@@ -59,6 +59,11 @@
           ]
         },
         "accountButton": {"enum": ["standard", "accent"]},
+        "registerTitle": {"$ref": "#/definitions/label"},
+        "format": {"enum": ["classic", "split"]},
+        "side": {"enum": ["left", "right"]},
+        "visual": {"enum": ["none", "brand", "effect", "globe", "globe-mesh", "dither"]},
+        "providerShape": {"enum": ["pill", "soft"]},
         "registerMessage": {"$ref": "#/definitions/registerMessage"},
         "buttons": {
           "enum": [

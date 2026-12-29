@@ -10,6 +10,7 @@
 - [English](README.en.md)
 - [AI workflow / Агент](skills/rezeis-extension-development/SKILL.md)
 
+- [Desktop split entry / Вход в две панели](examples/split-entry/ui.json)
 - [Entry screens / Вход и регистрация](examples/entry-layout/ui.json)
 - [Section blocks / Блоки в разделах](examples/renewal-guide/ui.json)
 - Placement catalogue / Каталог мест показа — `node src/cli.mjs slots`

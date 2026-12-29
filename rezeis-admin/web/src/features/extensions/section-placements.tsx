@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { adminQueryKeys } from '@/lib/admin-query-keys'
 import { extensionsApi } from './extensions-api'
 import { AdminTabs } from './extension-tabs'
 import StudioView from './studio-view'
@@ -13,7 +14,7 @@ export default function SectionPlacements({ slot, position }: { slot: string; po
 function Placement({slot, position}: {slot: string; position: string}) {
   const { locale } = useLabels()
   const query = useQuery({
-    queryKey: ['extensions', 'placements', slot],
+    queryKey: adminQueryKeys.extensions.placement(slot),
     queryFn: () => extensionsApi.placement(slot),
     gcTime: 0, staleTime: 0, retry: false, refetchInterval: position === 'before' ? 30_000 : false, refetchOnWindowFocus: true,
   })

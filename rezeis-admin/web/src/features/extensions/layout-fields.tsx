@@ -1,6 +1,14 @@
 import { ArrowUp } from 'lucide-react'
 import type { Detail, Settings } from './extensions-api'
 import { useLabels } from './use-extensions'
+import { entryVisualLabels } from './entry-visual-labels'
+
+const controls = [
+  ['format', 'entryFormat', { classic: 'entryClassic', split: 'entrySplit' }],
+  ['side', 'entrySide', { left: 'entryLeft', right: 'entryRight' }],
+  ['visual', 'entryVisual', entryVisualLabels],
+  ['providerShape', 'providerShape', { soft: 'entrySoft', pill: 'entryPill' }],
+] as const
 
 export function LayoutFields({ ui, draft, change }: {
   ui: Detail['current']['ui']; draft: Settings; change: (next: Settings) => void
@@ -57,13 +65,29 @@ export function LayoutFields({ ui, draft, change }: {
           </select>
         </label>
       ))}
-      {(['ru','en'] as const).map(locale => <label key={locale}>{text('registerMessage')} · {locale.toUpperCase()}
-        <input className={control} maxLength={120} value={auth.registerMessage?.[locale] ?? ''}
-          onChange={e => {
-            const next = { ru: '', en: '', ...auth.registerMessage, [locale]: e.target.value }
-            update({ registerMessage: next.ru || next.en ? next : undefined })
-          }} />
-      </label>)}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {controls.map(([key, label, options]) => {
+          if (auth.format === 'classic' && (key === 'side' || key === 'visual')) return null
+          return <label key={key} className="min-w-0">{text(label)}
+            <select className={control} value={auth[key] ?? ''} onChange={e => update({ [key]: e.target.value || undefined })}>
+              <option value="">{text('inherit')}</option>
+              {Object.entries(options).map(([value, name]) => <option key={value} value={value}>{text(name)}</option>)}
+            </select>
+          </label>
+        })}
+      </div>
+      {auth.format !== 'classic' && <p className="text-xs text-muted-foreground">{text('entrySizeHint')}</p>}
+      {!ui.slots.includes('cabinet.login') && (['registerTitle', 'registerMessage'] as const).map(key =>
+        <div key={key} className="grid gap-3 sm:grid-cols-2">
+          {(['ru','en'] as const).map(locale => <label key={locale}>{text(key)} · {locale.toUpperCase()}
+            <input className={control} maxLength={key === 'registerTitle' ? 64 : 120} value={auth[key]?.[locale] ?? ''}
+              onChange={e => {
+                const next = { ru: '', en: '', ...auth[key], [locale]: e.target.value }
+                update({ [key]: next.ru || next.en ? next : undefined })
+              }} />
+          </label>)}
+        </div>)}
+
       <ol className="divide-y rounded-lg border px-3">
         {order.map((id, i) => <li key={id} className="flex min-h-11 items-center justify-between">
           {id}

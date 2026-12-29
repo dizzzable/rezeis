@@ -4,7 +4,7 @@ import { isAxiosError } from 'axios'
 import { toast } from 'sonner'
 import { en } from '@/i18n/features/extensions.en'
 import { ru } from '@/i18n/features/extensions.ru'
-import { adminQueryKeys } from '@/lib/admin-query-keys'
+import { extensionsChanged } from './extension-sync'
 
 export type Label = keyof typeof en.extensions
 
@@ -52,9 +52,15 @@ export function useWrite(onSaved: (id: string) => void, onError: (error: unknown
     // Repeat the same request ID only if the response was lost.
     retry: (count, error) => count === 0 && isAxiosError(error) && !error.response,
     gcTime: 0,
-    onError: error => onError(error),
+    onError: error => {
+      onError(error)
+      // The write may have committed even if the receipt was lost.
+      if (isAxiosError(error) && (!error.response || error.response.status === 409)) {
+        void extensionsChanged(client)
+      }
+    },
     onSuccess: async ({ id }) => {
-      await client.invalidateQueries({ queryKey: adminQueryKeys.extensions.all })
+      await extensionsChanged(client)
       toast.success(text('saved'))
       onSaved(id)
     },

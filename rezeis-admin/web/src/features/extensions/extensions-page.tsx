@@ -1,6 +1,6 @@
 import { Diagnostics } from './operations-view'
 import { AdminTabs } from './extension-tabs'
-import { placementKeys } from './extension-slots'
+import { placementLabel } from './extension-slots'
 import { useReadAccess } from '@/lib/use-read-access'
 import { ReadProblem } from '@/components/ui/read-problem'
 import { lazyWithChunkRecovery as lazy } from '@/lib/lazy-chunk'
@@ -24,13 +24,13 @@ import { useLabels, useOperationsWords } from './use-extensions'
 
 const Builder = lazy(() => import('./extension-builder'))
 
-function status(row: Summary) {
-  if (!row.name) return 'broken'
-  if (row.removed) return 'removed'
-  if (row.incompatible) return 'incompatible'
-  if (row.waiting ?? row.slots.some(place => place.startsWith('cabinet.'))) return 'waiting'
-  if (row.enabled) return 'enabled'
-  return 'disabled'
+function statuses(row: Summary) {
+  if (!row.name) return ['broken'] as const
+  if (row.removed) return ['removed'] as const
+  const state = row.enabled ? 'enabled' : 'disabled'
+  if (row.incompatible) return ['incompatible', state] as const
+  if (row.waiting ?? row.slots.some(place => place.startsWith('cabinet.'))) return ['waiting', state] as const
+  return [state] as const
 }
 
 function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void }) {
@@ -39,8 +39,9 @@ function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void 
   const [filter, setFilter] = useState('all')
   const [place, setPlace] = useState('')
   const [kind, setKind] = useState('')
-  const matches = rows.filter(row => (!place || row.slots.some(slot => slot === place)) && (!kind || row.kind === kind) &&
-    (filter === 'all' || status(row) === filter) &&
+  const matches = rows.map(row => ({ row, states: statuses(row) })).filter(({ row, states }) =>
+    (!place || row.slots.some(slot => slot === place)) && (!kind || row.kind === kind) &&
+    (filter === 'all' || states.some(state => state === filter)) &&
     [row.extensionId, row.name?.ru, row.name?.en].some(s => s?.toLowerCase().includes(search.trim().toLowerCase())))
   return (
     <div className="space-y-4">
@@ -53,7 +54,7 @@ function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void 
         <select className="h-10 max-w-full rounded-md border bg-background px-3 text-sm" aria-label={text('allPlaces')} value={place} onChange={e => setPlace(e.target.value)}>
           <option value="">{text('allPlaces')}</option>
           {Array.from(new Set(rows.flatMap(r => r.slots))).sort().map(slot =>
-            <option key={slot} value={slot}>{text(slot === 'admin.dashboard' ? 'dashboard' : slot === 'cabinet.profile' ? 'profile' : placementKeys[slot])}</option>)}
+            <option key={slot} value={slot}>{text(placementLabel(slot))}</option>)}
         </select>
         <select className="h-10 rounded-md border bg-background px-3 text-sm" aria-label={text('allKinds')} value={kind} onChange={e => setKind(e.target.value)}>
           <option value="">{text('allKinds')}</option><option value="declarative">{text('kindNotice')}</option>
@@ -69,7 +70,7 @@ function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void 
         <div className="hidden gap-3 px-4 py-3 text-xs text-muted-foreground lg:grid lg:grid-cols-[2fr_1fr_1fr_5rem_1rem]">
           <span>{text('name')}</span><span>{text('placement')}</span><span>{text('status')}</span><span>{text('version')}</span>
         </div>
-        {matches.map(row => (
+        {matches.map(({ row, states: [status, state] }) => (
           <button key={row.id} className="grid w-full grid-cols-[1fr_auto] items-center gap-3 p-4 text-left text-sm hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring lg:grid-cols-[2fr_1fr_1fr_5rem_1rem]"
             onClick={() => open(row.id)}>
             <span className="col-span-2 flex min-w-0 items-center gap-3 lg:col-span-1">
@@ -81,12 +82,13 @@ function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void 
             </span>
             <span className="text-muted-foreground">{row.kind === 'hotfix' ? text('hotfix') :
               !row.slots.length ? '—' :
-              row.slots.some(slot => slot in placementKeys) ? row.slots.map(slot => text(slot === 'admin.dashboard' ? 'dashboard'
-                : slot === 'cabinet.profile' ? 'profile' : placementKeys[slot])).join(', ') :
-              text(row.slots.length === 2 ? 'both' : row.slots.includes('cabinet.profile') ? 'profile' : 'dashboard')}</span>
-            <span className="inline-flex w-fit items-center gap-2 rounded-md bg-muted px-2 py-1 text-xs">
-              <span className={row.enabled && !row.incompatible && !row.waiting ? 'size-2 rounded-full bg-primary' : 'size-2 rounded-full border border-muted-foreground'} />
-              {text(status(row))}
+              row.slots.map(slot => text(placementLabel(slot))).join(', ')}</span>
+            <span className="grid w-fit gap-1 text-xs">
+              <span className="inline-flex items-center gap-2 rounded-md bg-muted px-2 py-1">
+                <span aria-hidden className={status === 'enabled' ? 'size-2 shrink-0 rounded-full bg-primary' : 'size-2 shrink-0 rounded-full border border-muted-foreground'} />
+                {text(status)}
+              </span>
+              {state && <span className="px-2 text-muted-foreground">{text(state)}</span>}
             </span>
             <code className="text-xs">{row.currentVersion}</code>
             <ChevronRight className="size-4 justify-self-end text-muted-foreground" />
@@ -117,6 +119,7 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
     'home-layout': text('homeLayout'),
     'club-tab': text('clubTab'),
     'adaptive-entry': text('adaptiveEntry'),
+    'split-entry': text('placeCabinetAuth') + ' · ' + text('entrySplit'),
     'club-actions': text('actionTemplate'),
   }
   const commands = [
@@ -179,12 +182,14 @@ function Workspace() {
     queryKey: adminQueryKeys.extensions.list,
     queryFn: ({ signal }) => access.read(extensionsApi.list(), signal),
     enabled: !id && !access.denied,
+    staleTime: 0, refetchOnWindowFocus: true,
     refetchInterval: 30_000,
   })
   const detail = useQuery({
     queryKey: adminQueryKeys.extensions.detail(id),
     queryFn: ({ signal }) => access.read(extensionsApi.detail(id), signal),
     enabled: !!id && !access.denied, gcTime: 0,
+    staleTime: 0, refetchOnWindowFocus: true,
     refetchInterval: 30_000,
   })
   const upload = () => input.current?.click()

@@ -32,6 +32,7 @@ import { useAppearanceSync } from '@/lib/theme/appearance-sync'
 import { useGlassStore } from '@/lib/theme/glass-store'
 import { cn } from '@/lib/utils'
 import { useRealtimeUpdates } from '@/lib/realtime/use-realtime-updates'
+import { useExtensionSync } from '@/features/extensions/extension-sync'
 import { useSwNavigation } from '@/lib/use-sw-navigation'
 import { applyAdminPwaIcon } from '@/lib/admin-pwa-icon'
 import { ensurePushSubscription, hasPushOptOut } from '@/lib/push'
@@ -64,6 +65,7 @@ export default function AdminShell() {
   // (i.e. the admin is authenticated). Toasts are limited to WARNING/ERROR
   // events inside the hook itself.
   useRealtimeUpdates()
+  useExtensionSync()
 
   // Route push-notification taps (relayed by the service worker) via the router.
   useSwNavigation()

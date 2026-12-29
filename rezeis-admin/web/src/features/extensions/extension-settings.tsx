@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ArchiveTools } from './operations-view'
+import { PlacementCheck } from './placement-check'
 import { ArrowLeft, History, Power, SlidersHorizontal, Trash2, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -63,6 +64,7 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
   const valid = (!draft.audience || (draft.audience.users.length <= 50 &&
     draft.audience.users.every(id => /^[A-Za-z0-9_-]{1,96}$/.test(id)) &&
     (!draft.audience.plan || (draft.audience.subscription !== 'inactive' && /^[A-Za-z0-9_-]{1,96}$/.test(draft.audience.plan))))) &&
+    (!draft.auth?.registerTitle || Object.values(draft.auth.registerTitle).every(s => s.trim())) &&
     (!draft.auth?.registerMessage || Object.values(draft.auth.registerMessage).every(s => s.trim())) &&
     validParameters && validValues(draft.values) && (!pkg.ui.flow || (!!draft.passPercent && draft.passPercent >= 1 && draft.passPercent <= 100 && Number.isInteger(draft.passPercent))) &&
     Object.values(draft.message).every(s => s.trim() && Array.from(s).length <= 400)
@@ -97,8 +99,10 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
           <h2 className="text-xl font-semibold"><bdi>{pkg.manifest.name[locale]}</bdi></h2>
           <code className="text-xs text-muted-foreground">{row.extensionId} / {row.currentVersion}</code>
         </div>
-        <span className="rounded-md border bg-muted/50 px-3 py-1 text-sm">
-          {text(removed ? 'removed' : incompatible ? 'incompatible' : pkg.unsupported.length ? 'waiting' : enabled ? 'enabled' : 'disabled')}
+        <span role="status" className="rounded-md border bg-muted/50 px-3 py-1 text-sm">
+          {text(removed ? 'removed' : enabled ? 'enabled' : 'disabled')}
+          {!removed && (incompatible || !!pkg.unsupported.length) &&
+            <span className="ml-2 border-l pl-2">{text(incompatible ? 'incompatible' : 'waiting')}</span>}
         </span>
       </header>
       {removed ? (
@@ -113,6 +117,7 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
             <TabsTrigger value="versions" className="gap-2"><History className="size-4" />{text('versions')}</TabsTrigger>
           </TabsList>
           <TabsContent value="settings" className="mt-5 space-y-4">
+            {!fix && <PlacementCheck key={row.generation} row={row} busy={busy} onError={onError} reload={reload} />}
             {pkg.ui.tab?.questions && <TabReport row={row} />}
             <div className="grid min-w-0 gap-4 xl:grid-cols-[1.25fr_1fr]">
               {fix ? <Permissions pkg={pkg} /> : <fieldset disabled={enabled || busy} className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-5">

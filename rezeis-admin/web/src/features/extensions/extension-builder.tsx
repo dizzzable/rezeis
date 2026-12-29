@@ -89,7 +89,11 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
   const [entrySlot, setEntrySlot] = useState<typeof authSlots[number]>('cabinet.auth')
   const [style, setStyle] = useState<NonNullable<Settings['tabStyle']>>({ icon: 'star', order: 20 })
   const [destination, setDestination] = useState<NonNullable<Ui['tab']>['destination']>()
-  const [auth, setAuth] = useState(initialAuth)
+  const [entryDraft, setEntryDraft] = useState(initialAuth)
+  // Keep the registration copy when switching templates, but never export it
+  // or validate hidden inputs in a login-only package.
+  const auth = entrySlot === 'cabinet.login'
+    ? { ...entryDraft, registerTitle: undefined, registerMessage: undefined } : entryDraft
   const [placement, setPlacement] = useState<NonNullable<Settings['placement']>>({ position: 'before', order: 20 })
   const [questions, setQuestions] = useState<Question[]>([])
   const [details, setDetails] = useState<Block[]>([])
@@ -136,9 +140,18 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
   const ready = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*){2,5}$/.test(id) &&
     /^[a-z][a-z0-9-]*$/.test(publisher) && /^(0|[1-9]\d{0,5})(\.(0|[1-9]\d{0,5})){2}$/.test(version) &&
     (!designing || !!app) && valid(name) && valid(message) && (!entry || !auth.registerMessage || valid(auth.registerMessage)) &&
+    (!entry || !auth.registerTitle || valid(auth.registerTitle)) &&
     (!blocks || blocks.every(b => valid(b.label) && valid(b.body))) &&
     (!interactive || questions.every(q => valid(q.label) && q.choices.every(valid)))
   const file = ready ? buildDraft(id, publisher, version, name, ui) : undefined
+  function changeLayout(next: Settings) {
+    if (next.auth) {
+      setEntryDraft(entrySlot === 'cabinet.login' ? {
+        ...next.auth, registerMessage: entryDraft.registerMessage, registerTitle: entryDraft.registerTitle,
+      } : next.auth)
+    }
+    if (next.placement) setPlacement(next.placement)
+  }
   function move(from: number, to: number) {
     const next = [...questions]
     next.splice(to, 0, ...next.splice(from, 1))
@@ -180,7 +193,7 @@ export default function Builder({ inspect }: { inspect: (file: File) => void }) 
         </select>}
       </label>
       {native ? <HomeFields home={home} update={patch => setLayout({ ...layout,...patch })} /> : tab ? <TabStyle value={style} update={setStyle} /> :
-        <LayoutFields ui={ui} draft={defaults} change={s => { if (s.auth) setAuth(s.auth); if (s.placement) setPlacement(s.placement) }} />}
+        <LayoutFields ui={ui} draft={defaults} change={changeLayout} />}
       {designing && <>
         {target === 'both' && <div className="flex flex-wrap gap-2">
           {(['cabinet', 'admin'] as const).map(item => <Button key={item} variant={item === side ? 'default' : 'outline'}

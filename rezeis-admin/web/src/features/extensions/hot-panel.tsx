@@ -9,11 +9,12 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { StepUpField, useStepUpFactor, stepUpRefusalMessage } from '@/features/auth/step-up-field'
 import { adminQueryKeys } from '@/lib/admin-query-keys'
+import { extensionsChanged } from './extension-sync'
 import { api } from '@/lib/api'
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard'
 
 const url = '/admin/extensions/hot'
-const key = ['extensions','hot'] as const
+const key = adminQueryKeys.extensions.hot
 type Text = { ru: string; en: string }
 type Operation = 'premium.status' | 'native.summary'
 type Entry = {
@@ -82,7 +83,7 @@ function Confirm({ intent, close }: { intent: Intent; close: () => void }) {
           ...(action === 'purge' && { confirm:'erase-local-data' }) }
         await api.post(url + '/' + intent.item.installationId + '/command', {command,...credential},{ submitsCredential:true })
       }
-      await Promise.all([cache.invalidateQueries({queryKey:key}),cache.invalidateQueries({queryKey:adminQueryKeys.extensions.all})])
+      await extensionsChanged(cache)
       close()
       toast.success(w('saved','Изменения сохранены','Changes saved'))
     } catch (e) {
@@ -171,7 +172,7 @@ export default function HotPanel() {
   const [intent,setIntent] = useState<Intent>()
   const [checking,setChecking] = useState(false)
   const list = useQuery({ queryKey:key, queryFn:async () => (await api.get<{ items:Row[]; recovery?:boolean } | null>(url)).data,
-    retry:false, refetchInterval:10000, gcTime:0, refetchOnWindowFocus:true })
+    retry:false, refetchInterval:10000, staleTime:0, gcTime:0, refetchOnWindowFocus:true })
   const rows = !list.isPaused && !list.isError && list.isFetchedAfterMount ? list.data?.items : undefined
   const paused = list.data?.recovery === true
   async function inspect(file: File) {

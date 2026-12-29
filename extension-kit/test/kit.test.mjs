@@ -451,6 +451,20 @@ test('adaptive entry and private tab permissions stay separate', () => {
   assert.equal(runtimeExample('adaptive-entry').ui.auth.buttons, 'adaptive');
 });
 
+test('split entry survives reactivation, supports independent registration copy and rejects external decoration', () => {
+  const { demo, policy, ui, change } = runtimeExample('split-entry');
+  for (let cycle = 0; cycle < 3; cycle++) {
+    demo.enable(policy);
+    assert.deepEqual(demo.cards('en', policy)[0].auth, ui.auth);
+    demo.disable();
+    assert.deepEqual(demo.cards('en', policy), []);
+  }
+  for (const patch of [{ format: 'html' }, { side: 'top' }, { visual: 'media' }, { providerShape: 'url()' },
+    { registerTitle: { ru: 'Title' } }, { registerTitle: { ru: 'x'.repeat(65), en: 'Title' } }]) {
+    assert.throws(() => change((_, entry) => Object.assign(entry.auth, patch)));
+  }
+});
+
 test('native controls stay complete, unique and scoped to the home screens', () => {
   const { change } = runtimeExample('home-layout');
   assert.throws(() => change((_, ui) => { ui.home.cabinet.order[1] = 'connect'; }));

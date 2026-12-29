@@ -22,7 +22,7 @@ import { ReiwaPeerRegistry } from '../reiwa-peers/reiwa-peer-registry.service';
 import { NOT_ANONYMIZED_USER } from '../users/utils/anonymized-user.util';
 import { readReiwaDeclaration, type HeaderBag } from '../reiwa-peers/reiwa-client-headers';
 import {
-  authSlots, isEntry, placementSlots, grantsSchema, inspectPackage, noticeSettings, validate, type NoticePackage,
+  authSlots, isEntry, projectEntry, placementSlots, grantsSchema, inspectPackage, noticeSettings, validate, type NoticePackage,
 } from './extension-package';
 
 import { forPanel, activeGrants, archivedVersion, conflicts, measure, recovery, requestedPanel, storage, usageOf, versionPage } from './extension-operations';
@@ -421,12 +421,9 @@ export class ExtensionRegistryService {
     const support = await this.profileSupport();
     if (!support.placements) return [];
     support.studio &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionStudio);
-    if (isEntry(slot)) {
-      if (slot === 'cabinet.auth') return [];
-      const own = await this.cards('ui.' + slot, support);
-      return own.length ? own : this.cards('ui.cabinet.auth', support);
-    }
-    return this.cards('ui.' + slot, support);
+    if (slot === 'cabinet.auth') return [];
+    // Login/register and their mutually exclusive fallback must see the same installation snapshot.
+    return this.cards(isEntry(slot) ? ['ui.' + slot, 'ui.cabinet.auth'] : 'ui.' + slot, support);
   }
 
   // Private per subscriber. Never put eligibility, keys or answers into shared placements.
@@ -617,13 +614,30 @@ export class ExtensionRegistryService {
     return user && { accountId: user.id, points: user.points, ids };
   }
 
-  private async cards(grant: string, support?: ProfileSupport, actor?: Actor) {
+  private async cards(request: string | string[], support?: ProfileSupport, actor?: Actor) {
     if (recovery()) return [];
-    const rows = await this.db.extensionInstallation.findMany({
-      where: { enabled: true, removed: false, grants: { has: grant } },
+    const grants = typeof request === 'string' ? [request] : request;
+    const active = () => this.db.extensionInstallation.findMany({
+      where: { enabled: true, removed: false, grants: { hasSome: grants } },
       orderBy: { id: 'asc' }, take: 4,
     });
-    if (!rows.length) return [];
+    // Package and Studio reads can straddle a disable, update or reactivation.
+    // Rebuild once from the new generation, then withhold only still-changing cards.
+    let rows = await active();
+    for (let attempt = 0; rows.length; attempt++) {
+      const cards = await this.projectCards(rows, grants, support, actor);
+      const latest = await active();
+      const unchanged = new Set(rows.filter(row => latest.some(next =>
+        next.id === row.id && next.generation === row.generation)).map(row => row.id));
+      if (attempt || (unchanged.size === rows.length && unchanged.size === latest.length)) {
+        return cards.filter(card => unchanged.has(card.id));
+      }
+      rows = latest;
+    }
+    return [];
+  }
+
+  private async projectCards(rows: ExtensionInstallation[], grants: string[], support?: ProfileSupport, actor?: Actor) {
     const byId = await this.currentPackages(rows);
     const cards = [];
     for (const row of rows) {
@@ -633,7 +647,8 @@ export class ExtensionRegistryService {
         checkGrants(pkg, row.grants);
         if (support && !supported(pkg.ui, support)) continue;
         const { settings, display, title, page, goal } = resolveSettings(pkg, row.settings);
-        if (pkg.ui.hotfix || !pkg.ui.slots.some(place => 'ui.' + place === grant)) continue;
+        const grant = grants.find(key => pkg.ui.slots.some(place => 'ui.' + place === key));
+        if (pkg.ui.hotfix || !grant) continue;
         const app = grant.startsWith('ui.admin.') ? pkg.ui.studio?.admin : pkg.ui.studio?.cabinet;
         if (app?.persist && !actor) continue;
         const state = app?.persist && actor ? await this.studioState(this.db, row, 'admin', actor.id, app, {}) : undefined;
@@ -649,7 +664,7 @@ export class ExtensionRegistryService {
             ? { admin: (settings.home ?? pkg.ui.home).admin }
             : { cabinet: (settings.home ?? pkg.ui.home).cabinet } }),
           ...(pkg.ui.tab && { tabStyle: settings.tabStyle ?? { icon: pkg.ui.tab.icon, order: pkg.ui.tab.order } }),
-          ...(pkg.ui.auth && { auth: settings.auth ?? pkg.ui.auth }),
+          ...(pkg.ui.auth && projectEntry(settings.auth ?? pkg.ui.auth)),
           ...(pkg.ui.skin && { skin: pkg.ui.skin }),
           ...(pkg.ui.placement && { placement: settings.placement ?? pkg.ui.placement }),
           ...(pkg.ui.actions && { actions: pkg.ui.actions }),

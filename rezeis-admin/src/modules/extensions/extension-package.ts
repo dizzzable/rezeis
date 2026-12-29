@@ -72,7 +72,23 @@ const auth = z.strictObject({
   sheet: z.enum(['glass', 'none']).optional(),
   width: z.enum(['narrow', 'medium', 'wide']).optional(),
   density: z.enum(['compact', 'regular']).optional(),
+  registerTitle: localized(64).optional(),
+  format: z.enum(['classic', 'split']).optional(),
+  side: z.enum(['left', 'right']).optional(),
+  visual: z.enum(['none', 'brand', 'effect', 'globe', 'globe-mesh', 'dither']).optional(),
+  providerShape: z.enum(['pill', 'soft']).optional(),
 });
+// Older Reiwa BFFs use a strict auth schema and discard unknown top-level
+// fields. Keep the original auth payload readable during a rolling upgrade.
+type Auth = z.infer<typeof auth>;
+type Presentation = Pick<Auth, 'format' | 'side' | 'visual' | 'providerShape' | 'registerTitle'>;
+export function projectEntry(value: Auth): { auth: Omit<Auth, keyof Presentation>; presentation?: Presentation } {
+  const { format, side, visual, providerShape, registerTitle, ...legacy } = value;
+  const presentation = { format, side, visual, providerShape, registerTitle };
+  return Object.values(presentation).some(item => item !== undefined)
+    ? { auth: legacy, presentation } : { auth: legacy };
+}
+
 const home = z.strictObject({
   admin: z.array(z.enum(['metrics', 'actions', 'charts', 'health', 'attention', 'timeline']))
     .length(6).refine(items => new Set(items).size === items.length).optional(),

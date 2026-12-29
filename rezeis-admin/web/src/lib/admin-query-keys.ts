@@ -11,6 +11,10 @@ export const adminQueryKeys = {
     list: ['admin', 'extensions', 'list'] as const,
     detail: (id: string) => ['admin', 'extensions', 'detail', id] as const,
     dashboard: ['admin', 'extensions', 'dashboard'] as const,
+    placement: (slot: string) => ['admin', 'extensions', 'placements', slot] as const,
+    report: (id: string, generation: number) => ['admin', 'extensions', 'report', id, generation] as const,
+    diagnostics: (target: string) => ['admin', 'extensions', 'diagnostics', target] as const,
+    hot: ['admin', 'extensions', 'hot'] as const,
   },
   audit: {
     all: ['audit'] as const,

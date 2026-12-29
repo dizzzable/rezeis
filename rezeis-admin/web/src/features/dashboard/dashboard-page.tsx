@@ -300,14 +300,14 @@ function DashboardNotices({ pageId }: { pageId?: string }) {
 
 function NoticeGrid({ enabled, notices }: ReturnType<typeof useDashboardNotices>) {
   const { i18n } = useTranslation()
-  if (!enabled || notices.isError || !notices.data?.length) return null
+  if (!enabled || !notices.isFetchedAfterMount || notices.isPaused || notices.isError || !notices.data?.length) return null
   return (
     <div className="grid gap-3 lg:grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
       {notices.data.map(notice => notice.component === 'compute'
         ? <ComputeCard key={notice.id + ':' + notice.revision} {...notice} />
         : notice.app ? !notice.app.replaceActions && <StudioView key={notice.id + ':' + notice.revision}
           app={notice.app} side="admin" locale={i18n.language.startsWith('ru') ? 'ru' : 'en'} />
-        : <NoticeCard key={notice.id} {...notice} />)}
+        : <NoticeCard key={notice.id + ':' + notice.revision} {...notice} />)}
     </div>
   )
 }

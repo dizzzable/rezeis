@@ -73,3 +73,9 @@ export const adminRoutes = {
   '/faq': 'admin.faq'
 } as const
 export const placementSlots = Object.keys(placementKeys) as Array<keyof typeof placementKeys>
+
+export function placementLabel(slot: 'admin.dashboard' | 'cabinet.profile' | keyof typeof placementKeys) {
+  if (slot === 'admin.dashboard') return 'dashboard'
+  if (slot === 'cabinet.profile') return 'profile'
+  return placementKeys[slot]
+}

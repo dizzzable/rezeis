@@ -26,6 +26,11 @@ const auth = z.strictObject({
   sheet: z.enum(['glass', 'none']).optional(),
   width: z.enum(['narrow', 'medium', 'wide']).optional(),
   density: z.enum(['compact', 'regular']).optional(),
+  registerTitle: localized.optional(),
+  format: z.enum(['classic', 'split']).optional(),
+  side: z.enum(['left', 'right']).optional(),
+  visual: z.enum(['none', 'brand', 'effect', 'globe', 'globe-mesh', 'dither']).optional(),
+  providerShape: z.enum(['pill', 'soft']).optional(),
 })
 const home = z.strictObject({
   admin: z.array(z.enum(['metrics', 'actions', 'charts', 'health', 'attention', 'timeline']))

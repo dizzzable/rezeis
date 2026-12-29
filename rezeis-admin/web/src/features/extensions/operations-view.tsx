@@ -230,7 +230,7 @@ export function Diagnostics({ open }: { open: (id: string) => void }) {
   const w = useOperationsWords()
   const { text } = useLabels()
   const query = useQuery({
-    queryKey: [...adminQueryKeys.extensions.all, 'diagnostics', target],
+    queryKey: adminQueryKeys.extensions.diagnostics(target),
     queryFn: ({ signal }) => operations.check(target, signal),
     retry: false,
     gcTime: 0,
