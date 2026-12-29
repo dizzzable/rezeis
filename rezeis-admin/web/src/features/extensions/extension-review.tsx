@@ -194,6 +194,13 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
     <section className="space-y-3 text-sm">
       <h3 className="font-semibold">{text('permissions')}</h3>
       {pkg.packageStats && <PackageFiles stats={pkg.packageStats} />}
+      {compute?.modules && <div className="rounded-lg border p-3 [overflow-wrap:anywhere]">
+        <h4 className="font-medium">{text('wasmChain')} · {compute.modules.length}</h4>
+        <ol className="mt-1 list-decimal space-y-1 pl-5 text-xs">
+          {compute.modules.map(path => <li key={path}><code><bdi>{path}</bdi></code></li>)}
+        </ol>
+        <p className="mt-2 text-xs text-muted-foreground">{text('wasmChainHint')}</p>
+      </div>}
       {pkg.manifest.permissions.map(grant => {
         const Icon = grant.startsWith('open.') ? ArrowRight : grant === 'display.self.points' ? Coins
           : grant === 'fix.users.csv' ? FileSpreadsheet

@@ -5,7 +5,7 @@ import { zipSync } from 'fflate';
 import { z } from 'zod';
 
 import { validPng } from './extension-png';
-import { MAX_PACKAGE33, Package33Error, parsePackage33 } from './package33';
+import { MAX_MODULE34, MAX_MODULES34, MAX_PACKAGE33, Package33Error, parsePackage33 } from './package33';
 
 import { studio, entrySkin, studioPermissions, sdkPermissions } from './studio';
 
@@ -145,8 +145,14 @@ const manifestSchema = z.strictObject({
   permissions: grantsSchema,
 });
 const kind33 = z.enum(['fix', 'theme', 'page', 'game', 'module']);
-const manifest33 = manifestSchema.extend({ apiVersion: z.literal('3.3'), kind: kind33 });
+const manifest33 = manifestSchema.extend({ apiVersion: z.enum(['3.3','3.4']), kind: kind33 });
+const modulePath = z.string().regex(/^modules\/[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.wasm$/);
 const index33 = z.strictObject({
+  declaredPages: z.int().min(0).max(2048).optional(),
+  modules: z.array(z.strictObject({
+    path: modulePath, sha256: z.hash('sha256'),
+    offset: z.int().positive().max(MAX_PACKAGE33), bytes: z.int().positive().max(MAX_MODULE34),
+  })).min(1).max(MAX_MODULES34).optional(),
   bytes: z.int().positive().max(MAX_PACKAGE33),
   unpackedBytes: z.int().positive().max(MAX_PACKAGE33),
   entries: z.array(z.strictObject({ path: z.string().max(180), bytes: z.int().nonnegative() })).max(256),
@@ -244,7 +250,9 @@ const uiSchema = z.strictObject({
   home: home.optional(), tab: tab.optional(),
   auth: auth.optional(),
   placement: placement.optional(),
-  compute: compute.optional(),
+  compute: z.union([compute, compute.omit({ wasm: true }).extend({
+    modules: z.array(modulePath).min(1).max(MAX_MODULES34),
+  })]).optional(),
   fields: fields.optional(),
   hotfix: z.discriminatedUnion('target', [searchFix, csvFix]).optional(),
   flow: flow.optional(),
@@ -356,7 +364,14 @@ function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manif
       (controls.goal && !ui.pointsGoal) || (controls.scenario && !ui.flow)))) {
     invalid('ui.json/fields', 'BINDING');
   }
-  const additions = sdkPermissions(manifest.apiVersion, ui);
+  const chain = ui.compute && 'modules' in ui.compute ? ui.compute.modules : undefined;
+  if (manifest.apiVersion === '3.4') {
+    if (!module || manifest.kind !== 'module' || !program || !chain || !index?.modules ||
+        chain.length !== index.modules.length || new Set(chain).size !== chain.length ||
+        chain.some((path, i) => index.modules?.[i].path !== path)) invalid('ui.json/compute/modules', 'BINDING');
+  } else if (chain || index?.modules) invalid('ui.json/compute/modules', 'BINDING');
+  // Compute-only bundles cannot opt into Studio, entry skins or host permissions.
+  const additions = sdkPermissions(manifest.apiVersion === '3.4' ? '1-preview.1' : manifest.apiVersion, ui);
   if (!additions || (!ui.studio && manifest.permissions.length > 5)) invalid('ui.json/studio', 'BINDING');
   const required = new Set([...ui.slots.map(place => 'ui.' + place), ...additions]);
   if (ui.home?.admin) required.add('layout.admin.home');
@@ -371,8 +386,9 @@ function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manif
   if (manifest.permissions.length !== required.size || manifest.permissions.some(key => !required.has(key))) {
     invalid('manifest.json/permissions', 'GRANTS');
   }
-  const packageStats = manifest.apiVersion === '3.3' && index ? {
+  const packageStats = 'kind' in manifest && index ? {
     kind: manifest.kind, bytes: index.bytes, files: index.entries.length, unpackedBytes: index.unpackedBytes,
+    ...(index.modules && { memoryPages: index.declaredPages, modules: index.modules.map(({ path, bytes }) => ({ path, bytes })) }),
     entries: index.entries, assets: index.assets.length,
     metadataBytes: prefix.length + 32 + Buffer.byteLength(JSON.stringify({ manifest, ui, index })),
   } : undefined;
@@ -395,6 +411,8 @@ export function inspectPackage(archive: Buffer): NoticePackage {
   return checked(validate(manifest33, manifest, 'manifest.json'), validate(uiSchema, ui, 'ui.json'), sha(archive),
     validate(index33, {
       bytes: archive.length, entries, unpackedBytes,
+      ...(bundle.modules.length && { modules: bundle.modules.map(({ path, offset, bytes }) =>
+        ({ path, offset, bytes: bytes.length, sha256: sha(bytes) })) }),
       assets: assets.map(({ path, mime, bytes, offset }) => ({ path, mime, offset, bytes: bytes.length, sha256: sha(bytes) })),
     }, 'index'));
 }

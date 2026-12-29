@@ -862,6 +862,7 @@ model NeixPluginHost {
 }
 
 model ExtensionInstallation {
+  wasmUsage ExtensionWasmUsage?
   neixHost NeixPluginHost?
   neixTabAccess NeixTabAccess[]
   neixLegacyGeneration Int? @map("neix_legacy_generation")
@@ -940,7 +941,25 @@ model ExtensionPackagePart {
   @@map("extension_package_parts")
 }
 
+/// Only aggregate metrics, never input, output or subscriber information.
+model ExtensionWasmUsage {
+  installationId String @id @map("installation_id")
+  generation Int
+  calls Float
+  errors Float
+  peakPages Int @map("peak_pages")
+  cpuMs Float @map("cpu_ms")
+  violations DateTime[] @db.Timestamptz(3)
+  autoDisabled Boolean @map("auto_disabled")
+  lastReason String? @map("last_reason")
+  lastAt DateTime @map("last_at") @db.Timestamptz(3)
+  installation ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@map("extension_wasm_usage")
+}
+
 model ExtensionPackageLimits {
+  wasm Json?
   id       Int @id
   revision Int
   fix      Int

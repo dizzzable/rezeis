@@ -1,0 +1,11 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "3.4",
+  "type": "module",
+  "kind": "module",
+  "id": "org.example.compute-chain",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": { "ru": "Срок с бонусом", "en": "Duration with bonus" },
+  "permissions": ["ui.admin.dashboard", "ui.cabinet.profile", "run.module.compute"]
+}

@@ -1,4 +1,9 @@
-# Rezeis Extensions · 3.3 + 3.2 + 3.1 + 3.0 + 2.0 + 1-preview.1
+# Rezeis Extensions · 3.4 + 3.3 + 3.2 + 3.1 + 3.0 + 2.0 + 1-preview.1
+
+[SDK 3.4 RU](SDK-3.4.md) · [SDK 3.4 EN](SDK-3.4.en.md) · [Manifest 3.4](schemas/manifest34.schema.json)
+
+- [Compute chain / Цепочка вычислений](examples/compute-chain/ui.json)
+- `node src/cli.mjs simulate examples/compute-chain 5` → 37
 
 [SDK 3.3 RU](SDK-3.3.md) · [SDK 3.3 EN](SDK-3.3.en.md) · [Manifest 3.3](schemas/manifest33.schema.json)
 

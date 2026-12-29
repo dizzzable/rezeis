@@ -13,6 +13,7 @@ import { z } from 'zod';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CurrentAdminInterface } from '../auth/interfaces/current-admin.interface';
+import { calculateChain, diagnostics34, inspectChain } from './wasm-registry';
 import { accepts, runCompute, verifyProgram } from './extension-compute';
 import { runFlow, searchOverride, type PanelFix } from './extension-runtime';
 import { PANEL_VERSION } from '../reiwa-peers/panel-capabilities';
@@ -24,7 +25,7 @@ import {
   authSlots, isEntry, projectEntry, placementSlots, grantsSchema, readRegistered, registryBytes, noticeSettings, validate, type NoticePackage,
 } from './extension-package';
 import {
-  checkLimits, inspectUpload, lockRegistry, readAsset, readLimits, referencesAsset, saveParts, updateLimits, validationMemory,
+  checkLimits, permitsModules, inspectUpload, lockRegistry, readAsset, readLimits, referencesAsset, saveParts, updateLimits, validationMemory,
 } from './extension-storage';
 
 import { forPanel, activeGrants, archivedVersion, conflicts, measure, recovery, requestedPanel, storage, usageOf, versionPage } from './extension-operations';
@@ -78,7 +79,7 @@ const commandSchema = z.discriminatedUnion('action', [
 ]);
 const confirmation = z.strictObject({
   requestId: z.uuid(),
-  review: z.string().regex(/^\d{13}\.\d{1,10}\.[a-f0-9]{64}$/),
+  review: z.string().regex(/^\d{13}\.\d{1,10}\.[a-f0-9]{64}(?:\.\d{1,4})?$/),
 });
 type Actor = Pick<CurrentAdminInterface, 'id' | 'tokenVersion'>;
 type Tx = Prisma.TransactionClient;
@@ -215,8 +216,15 @@ export class ExtensionRegistryService {
   public async inspect(actor: Actor, bytes: Buffer) {
     if (recovery()) conflict('EXTENSION_RECOVERY');
     const pkg = inspectUpload(bytes);
-    await checkLimits(this.db, pkg);
-    if (pkg.ui.compute) await verifyProgram(pkg.ui.compute.wasm);
+    const policy = await checkLimits(this.db, pkg);
+    if (pkg.ui.compute && 'wasm' in pkg.ui.compute) await verifyProgram(pkg.ui.compute.wasm);
+    if (pkg.index?.modules && policy) {
+      pkg.index.declaredPages = await inspectChain(pkg, bytes, policy.wasm);
+      if (pkg.packageStats) {
+        pkg.packageStats.memoryPages = pkg.index.declaredPages;
+        pkg.packageStats.metadataBytes = registryBytes(pkg, bytes, this.registryKey).byteLength;
+      }
+    }
     const row = await this.db.extensionInstallation.findUnique({ where: { extensionId: pkg.manifest.id } });
     const previous = row ? await this.current(this.db, row) : null;
     const effectiveSettings = resolveSettings(pkg, row?.settings).settings;
@@ -235,7 +243,10 @@ export class ExtensionRegistryService {
       pkg.manifest.permissions.length !== row.grants.length || pkg.manifest.permissions.some(g => !row.grants.includes(g))
     );
     const deadline = Date.now() + REVIEW_MS;
-    const review = `${deadline}.${row?.generation ?? 0}.${this.signature(actor, pkg.sha256, row, deadline)}`;
+    const pages = pkg.index?.declaredPages;
+    const digest = pages === undefined ? pkg.sha256 : pkg.sha256 + '/v2/' + pages;
+    const review = `${deadline}.${row?.generation ?? 0}.${this.signature(actor, digest, row, deadline)}` +
+      (pages === undefined ? '' : '.' + pages);
     return {
       ...await this.compatibility(pkg), review, expiresAt: new Date(deadline),
       preflight: { conflicts: collisions, invalidUpdate, disableFirst },
@@ -260,7 +271,7 @@ export class ExtensionRegistryService {
     const rows = await this.db.extensionInstallation.findMany({
       orderBy: { extensionId: 'asc' }, take: 50,
       select: { id: true, extensionId: true, generation: true, grants: true, publisher: true,
-        enabled: true, removed: true, currentVersion: true, settings: true },
+        enabled: true, removed: true, currentVersion: true, settings: true, wasmUsage: true },
     });
     const standard = rows.filter(r => !r.extensionId.startsWith('hot:') &&
       !r.grants.some(g => g.startsWith('host.')) && grantsSchema.safeParse(r.grants).success);
@@ -281,7 +292,7 @@ export class ExtensionRegistryService {
         resolveSettings(pkg, row.settings);
         if (enabled) checkGrants(pkg, row.grants);
         items.push({
-          ...base, sdk: manifest.apiVersion, required: ui.hotfix?.panelVersion ?? null,
+          ...base, ...(pkg.index?.modules && { wasm: diagnostics34(row.wasmUsage, generation) }), sdk: manifest.apiVersion, required: ui.hotfix?.panelVersion ?? null,
           incompatible: !!ui.hotfix && ui.hotfix.panelVersion !== panel,
           waiting: !supported(pkg, ready), packageStats: pkg.packageStats,
           conflicts: conflicts(manifest.permissions, active, row.id),
@@ -310,18 +321,20 @@ export class ExtensionRegistryService {
       select: {
         id: true, extensionId: true, publisher: true, generation: true, currentVersion: true,
         previousVersion: true, enabled: true, removed: true, updatedAt: true, grants: true,
+        wasmUsage: { select: { autoDisabled: true, generation: true } },
       },
     });
     if (!rows.length) return [];
     const byId = await this.currentPackages(rows);
     const ready = await this.profileSupport();
-    return rows.map(row => {
+    return rows.map(({ wasmUsage, ...row }) => {
+      const autoDisabled = !!wasmUsage && wasmUsage.generation === row.generation && wasmUsage.autoDisabled;
       try {
         const pkg = checked(byId.get(row.id) ?? null, this.registryKey);
         const { manifest, ui } = pkg;
         if (manifest.id !== row.extensionId || manifest.publisher !== row.publisher) conflict();
         return {
-          ...row, name: manifest.name, slots: ui.slots, waiting: !supported(pkg, ready),
+          ...row, autoDisabled, name: manifest.name, slots: ui.slots, waiting: !supported(pkg, ready),
           kind: manifest.type, incompatible: !!ui.hotfix && ui.hotfix.panelVersion !== PANEL_VERSION,
         };
       } catch (error) {
@@ -351,7 +364,8 @@ export class ExtensionRegistryService {
     const row = await this.db.extensionInstallation.findUnique({ where: { id } });
     if (!row) throw new NotFoundException();
     const current = await this.current(this.db, row);
-    return { ...row, current: await this.compatibility(current), effectiveSettings: row.settings ?? current.ui.defaults };
+    const usage = current.index?.modules ? await this.db.extensionWasmUsage.findUnique({ where: { installationId: id } }) : null;
+    return { ...row, autoDisabled: usage?.generation === row.generation && usage.autoDisabled, current: await this.compatibility(current), effectiveSettings: row.settings ?? current.ui.defaults };
   }
 
   // Match a single revision for this exact running panel. Never cache overrides across requests.
@@ -666,7 +680,9 @@ export class ExtensionRegistryService {
     }
     const { parameters } = resolveSettings(pkg, row.settings);
     const program = pkg.ui.compute;
-    const result = await measure(row.id, revision, () => runCompute(program, inputs, parameters));
+    const result = await measure(row.id, revision, () => 'wasm' in program
+      ? runCompute(program, inputs, parameters)
+      : calculateChain(this.db, row, pkg, inputs, parameters));
     if (!result) return null;
     // Do not deliver a result for a revision revoked during the child process.
     const live = await this.db.extensionInstallation.findFirst({ where, select: { id: true } });
@@ -775,11 +791,14 @@ export class ExtensionRegistryService {
     const { requestId, review } = validate(confirmation, body, 'confirmation');
     const pkg = inspectUpload(bytes);
     const { id: extensionId, publisher, version } = pkg.manifest;
-    const [expiry, generation, signature] = review.split('.');
+    const [expiry, generation, signature, pages] = review.split('.');
+    if (!!pkg.index?.modules !== (pages !== undefined) || Number(pages) > 2048) conflict('EXTENSION_REVIEW_EXPIRED');
+    const digest = pages === undefined ? pkg.sha256 : pkg.sha256 + '/v2/' + pages;
+    if (pkg.index?.modules) pkg.index.declaredPages = Number(pages);
     return this.write(actor, requestId, ['confirm', pkg.sha256, review], async tx => {
       const row = await tx.extensionInstallation.findUnique({ where: { extensionId } });
       if ((row?.generation ?? 0) !== Number(generation)) conflict();
-      const expected = this.signature(actor, pkg.sha256, row, Number(expiry));
+      const expected = this.signature(actor, digest, row, Number(expiry));
       if (Number(expiry) <= Date.now() || !timingSafeEqual(Buffer.from(expected), Buffer.from(signature))) {
         conflict('EXTENSION_REVIEW_EXPIRED');
       }
@@ -849,6 +868,7 @@ export class ExtensionRegistryService {
           if (pkg.sha256 !== cmd.sha256) conflict();
           resolveSettings(pkg, row.settings);
           await this.authorize(pkg, cmd.grants);
+          if (pkg.index?.modules && !permitsModules((await readLimits(tx)).wasm, pkg)) conflict('EXTENSION_UNSUPPORTED');
           if (pkg.ui.hotfix && (await this.activeFixes(tx, pkg.ui.hotfix.target)).length) conflict('EXTENSION_FIX_OCCUPIED');
           if (pkg.ui.auth) {
             const overlap = authSlots.filter(place => place === 'cabinet.auth' || pkg.ui.slots.includes('cabinet.auth') ||

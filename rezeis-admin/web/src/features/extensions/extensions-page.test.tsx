@@ -242,6 +242,36 @@ describe('Extensions pilot', () => {
     expect(screen.queryByText('90')).toBeNull()
   })
 
+  it('reports automatically stopped extensions separately and includes them in the disabled filter', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async path => ({ data: path.endsWith('/installations')
+      ? [{ ...row, autoDisabled: true, name, slots: ['admin.dashboard'] }] : [] }))
+    renderWithProviders(<ExtensionsPage />, { route: '/extensions' })
+    const stopped = await screen.findByRole('button', { name: /Automatically disabled/ })
+    const filter = screen.getByRole('option', { name: 'Automatically disabled' }).closest('select')!
+    fireEvent.change(filter, { target: { value: 'disabled' } })
+    expect(stopped).toBeVisible()
+    fireEvent.change(filter, { target: { value: 'enabled' } })
+    expect(stopped).not.toBeInTheDocument()
+  })
+
+  it('reviews the exact WASM sequence and requires fresh consent after automatic shutdown', async () => {
+    const modules = ['modules/weeks.wasm', 'modules/bonus.wasm']
+    const compute = { action: message, inputs: [{ label: name, min: 1, max: 30, initial: 5 }],
+      parameters: [], outputs: [{ label: name }], modules }
+    const current = { ...pkg, manifest: { ...manifest, apiVersion: '3.4', permissions: ['ui.admin.dashboard', 'run.module.compute'] },
+      ui: { component: 'compute', slots: ['admin.dashboard'], compute } }
+    vi.spyOn(api, 'get').mockResolvedValue({ data: { ...row, current, autoDisabled: true } })
+    const post = vi.spyOn(api, 'post')
+    renderWithProviders(<ExtensionsPage />, { route: '/extensions?id=' + id })
+    expect(await screen.findByText('Automatically disabled')).toBeVisible()
+    expect(screen.getByRole('alert')).toHaveTextContent('test and enable')
+    fireEvent.click(screen.getByRole('button', { name: 'Grant and enable' }))
+    const modal = within(screen.getByRole('dialog'))
+    expect(modal.getAllByRole('listitem').map(item => item.textContent)).toEqual(modules)
+    expect(modal.getByRole('button', { name: 'Grant and enable' })).toBeDisabled()
+    expect(post).not.toHaveBeenCalled()
+  })
+
   it('tests a saved formula only on demand and validates operator settings before activation', async () => {
     const field = { label: { en: 'Days', ru: 'Дни' }, min: 1, max: 30, initial: 5 }
     const compute = { action: { en: 'Calculate', ru: 'Расчёт' }, inputs: [field],

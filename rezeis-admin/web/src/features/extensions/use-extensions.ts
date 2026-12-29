@@ -24,7 +24,10 @@ export function errorLabel(error: unknown): Label {
   const response = error.response
   const code = response?.data?.code
   if (code === 'EXTENSION_INVALID') {
+    const issue = response?.data?.issues?.[0]
+    if (issue?.path === 'ui.json/compute/modules' && issue.message === 'LIMIT') return 'wasmPolicyError'
     switch (response?.data?.issues?.[0]?.message) {
+      case 'ABI': return 'wasmAbiError'
       case 'PATH': return 'invalidPath'
       case 'ASSET': return 'assetRules'
       case 'REFERENCE': return 'invalidRef'

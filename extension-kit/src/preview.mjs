@@ -96,7 +96,7 @@ export class Preview {
   #versions = new Map();
 
   constructor(bytes) {
-    this.#current = inspect(bytes);
+    this.#current = inspect(bytes, { includeModules: true });
     this.#versions.set(this.#current.manifest.version, this.#current.sha256);
   }
 
@@ -129,7 +129,7 @@ export class Preview {
   }
 
   update(bytes, policy) {
-    const candidate = inspect(bytes);
+    const candidate = inspect(bytes, { includeModules: true });
     const installed = this.#current;
     if (candidate.sha256 === installed.sha256) return;
     if (this.#enabled && (installed.ui.skin || candidate.ui.skin || installed.ui.studio || candidate.ui.studio || installed.ui.hotfix || installed.ui.compute || installed.ui.tab || installed.ui.home || candidate.ui.tab || candidate.ui.home)) {
@@ -172,7 +172,7 @@ export class Preview {
     const { ui, settings } = effective(this.#current);
     if (ui.hotfix && policy?.panelVersion !== ui.hotfix.panelVersion) return null;
     this.#check(this.#current, policy);
-    if (ui.compute) return calculate(ui.compute, input, settings.parameters);
+    if (ui.compute) return calculate(ui.compute, input, settings.parameters, this.#current.binaries);
     if (ui.hotfix?.target === 'users.csv') {
       return { bom: ui.hotfix.bom, firstLine: 'username,email' };
     }

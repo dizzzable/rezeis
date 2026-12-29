@@ -5,8 +5,8 @@ import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
 import type { PrismaService } from '../../common/prisma/prisma.service';
-import { inspectPackage, validate, type NoticePackage } from './extension-package';
-import { limits33 as maximum } from './package33';
+import { inspectPackage, invalid, validate, type NoticePackage } from './extension-package';
+import { MAX_MODULE34, MAX_MODULES34, limits33 as maximum } from './package33';
 
 const partSize = 1024 * 1024;
 const limit = (max: number) => z.int().min(1024).max(max);
@@ -15,14 +15,31 @@ const limitsSchema = z.strictObject({
   game: limit(maximum.game), module: limit(maximum.module),
 });
 
+export const wasmPolicy = z.strictObject({
+  maxModuleBytes: limit(MAX_MODULE34), maxModules: z.int().min(1).max(MAX_MODULES34),
+  memoryMiB: z.int().min(16).max(128), timeoutMs: z.int().min(100).max(5000),
+  concurrency: z.int().min(1).max(3), violationLimit: z.int().min(2).max(20),
+});
+export type WasmPolicy = z.infer<typeof wasmPolicy>;
+export const defaultWasm: WasmPolicy = {
+  maxModuleBytes: MAX_MODULE34, maxModules: MAX_MODULES34, memoryMiB: 32, timeoutMs: 1500,
+  concurrency: 1, violationLimit: 3,
+};
+
+export function permitsModules(policy: WasmPolicy, pkg: NoticePackage) {
+  const modules = pkg.index?.modules;
+  return !!modules && (pkg.index?.declaredPages ?? 0) <= policy.memoryMiB * 16 &&
+    modules.length <= policy.maxModules && modules.every(m => m.bytes <= policy.maxModuleBytes);
+}
+
 type Tx = Prisma.TransactionClient;
 type Actor = { id: string; tokenVersion: number };
 
 export async function readLimits(db: Tx) {
-  const { revision, ...limits } = await db.extensionPackageLimits.findUniqueOrThrow({
-    where: { id: 1 }, select: { revision: true, fix: true, theme: true, page: true, game: true, module: true },
+  const { revision, wasm, ...limits } = await db.extensionPackageLimits.findUniqueOrThrow({
+    where: { id: 1 }, select: { revision: true, wasm: true, fix: true, theme: true, page: true, game: true, module: true },
   });
-  return { revision, limits, maximum };
+  return { revision, limits, maximum, wasm: wasm == null ? defaultWasm : wasmPolicy.parse(wasm) };
 }
 
 export async function lockRegistry(tx: Tx, actor: Actor) {
@@ -35,18 +52,18 @@ export async function lockRegistry(tx: Tx, actor: Actor) {
 }
 
 export async function updateLimits(db: PrismaService, actor: Actor, raw: unknown) {
-  const { revision, limits } = validate(
-    z.strictObject({ revision: z.int().positive(), limits: limitsSchema }), raw, 'limits');
+  const { revision, limits, wasm } = validate(
+    z.strictObject({ revision: z.int().positive(), limits: limitsSchema, wasm: wasmPolicy.optional() }), raw, 'limits');
   return db.$transaction(async tx => {
     await lockRegistry(tx, actor);
     const previous = await readLimits(tx);
     if (previous.revision !== revision) throw new ConflictException('EXTENSION_CONFLICT');
-    await tx.extensionPackageLimits.update({ where: { id: 1 }, data: { ...limits, revision: { increment: 1 } } });
+    await tx.extensionPackageLimits.update({ where: { id: 1 }, data: { ...limits, ...(wasm && { wasm }), revision: { increment: 1 } } });
     await tx.adminAuditLog.create({ data: {
       adminUserId: actor.id, action: 'extensions.limits',
-      metadata: { revision: revision + 1, limits, previous: previous.limits },
+      metadata: { revision: revision + 1, limits, previous: previous.limits, wasm: wasm ?? previous.wasm, previousWasm: previous.wasm },
     } });
-    return { revision: revision + 1, limits, maximum };
+    return { revision: revision + 1, limits, maximum, wasm: wasm ?? previous.wasm };
   });
 }
 
@@ -55,13 +72,16 @@ export async function updateLimits(db: PrismaService, actor: Actor, raw: unknown
 export async function checkLimits(db: Tx, pkg: NoticePackage) {
   const stats = pkg.packageStats;
   if (!stats) return;
-  const { limits } = await readLimits(db);
+  const policy = await readLimits(db);
+  const { limits } = policy;
+  if (pkg.index?.modules && !permitsModules(policy.wasm, pkg)) invalid('ui.json/compute/modules', 'LIMIT');
   if (Math.max(stats.bytes, stats.unpackedBytes) > limits[stats.kind]) {
     throw new PayloadTooLargeException({
       code: 'EXTENSION_PACKAGE_LIMIT', message: 'EXTENSION_PACKAGE_LIMIT',
       kind: stats.kind, limit: limits[stats.kind],
     });
   }
+  return policy;
 }
 
 const peaks = { peakUploadBytes: 0, peakValidationRss: 0, peakValidationArrayBuffers: 0 };

@@ -3,6 +3,12 @@ name: rezeis-extension-development
 description: Create and check bilingual notices, game modules and version-specific fixes for Rezeis Extensions preview. Создание и проверка карточек, игр и временных исправлений Rezeis на двух языках.
 ---
 
+## SDK 3.4
+
+For compute-v2, read SDK-3.4.en.md and start with `node src/cli.mjs create my-chain compute-chain`. Supply one .wat or .wasm file per step. List the .wasm paths in execution order in ui.compute.modules. Inspect memoryPages, module sizes and requested permissions before installation. Test the final archive with simulate. Keep existing compute-v1 packages on their original API.
+
+Для compute-v2 прочитайте SDK-3.4.md и выполните `node src/cli.mjs create my-chain compute-chain`. На каждый шаг нужен один файл .wat или .wasm. В ui.compute.modules перечислите пути .wasm в порядке выполнения. Проверьте memoryPages, размеры и запрошенные права через inspect. Запустите simulate для готового архива. Сохраняйте версию контракта у существующих пакетов compute-v1.
+
 ## SDK 3.3
 
 Before authoring a multi-file package, read SDK-3.3.en.md or SDK-3.3.md. Use studio-gallery for reusable pages, trail-game for events, entry-theme for the public form and compute-example for isolated arithmetic. Select the matching manifest kind and check the operator's byte limit in Extensions → Resources. Build with the CLI, then inspect the finished .rzx. Review what each surface can read. A hash identifies bytes and does not prove who published them.

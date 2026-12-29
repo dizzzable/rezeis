@@ -6,8 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { adminQueryKeys } from '@/lib/admin-query-keys'
 import { extensionsChanged } from './extension-sync'
-import { operations, packageKinds, type PackageStats, type Policy } from './operations-data'
-import { errorLabel, useLabels } from './use-extensions'
+import { operations, packageKinds, wasmBounds, wasmKeys, type PackageStats, type Policy, type WasmKey, type WasmSample } from './operations-data'
+import { errorLabel, useLabels, type Label } from './use-extensions'
 
 const key = [...adminQueryKeys.extensions.all, 'limits'] as const
 const kinds = { fix: 'hotfix', page: 'pagePackage', game: 'gamePackage', theme: 'themePackage', module: 'modulePackage' } as const
@@ -43,6 +43,8 @@ export function PackageFiles({ stats }: { stats: PackageStats }) {
   return <details className="min-w-0 rounded-lg border p-3 text-sm">
     <summary className="cursor-pointer font-medium">
       {text(kinds[stats.kind])} · {text('fileCount')} {stats.files} · {size(stats.bytes, locale)}
+      {stats.memoryPages !== undefined &&
+        <span className="mt-1 block text-xs text-muted-foreground">{text('wasmDeclared')} · {size(stats.memoryPages * 65536, locale)}</span>}
     </summary>
     <p className="my-2 text-xs text-muted-foreground">
       {text('unpacked')} {size(stats.unpackedBytes, locale)} · {text('assetCount')} {stats.assets}
@@ -57,7 +59,13 @@ export function PackageFiles({ stats }: { stats: PackageStats }) {
   </details>
 }
 
-type Edit = { revision: number; values: Partial<Record<PackageStats['kind'], string>> }
+type Field = PackageStats['kind'] | WasmKey
+type Edit = { revision: number; hasWasm: boolean; values: Partial<Record<Field, string>> }
+
+const wasmLabels = {
+  maxModuleBytes: 'wasmBytes', maxModules: 'wasmCount', memoryMiB: 'wasmMemory',
+  timeoutMs: 'wasmTime', concurrency: 'wasmConcurrency', violationLimit: 'wasmViolations',
+} as const
 
 function Limits() {
   const { text, locale } = useLabels()
@@ -81,19 +89,36 @@ function Limits() {
     {text('limitsUnavailable')} <Button variant="outline" onClick={() => { save.reset(); void read.refetch() }}>{text('retry')}</Button>
   </p>
   if (!data) return <p role="status">{text('checking')}</p>
-  const stale = edit && edit.revision !== data.revision
+  const { revision } = data
+  const hasWasm = !!data.wasm
+  const stale = edit && (edit.revision !== revision || edit.hasWasm !== hasWasm)
   const draft: Policy['limits'] = { ...data.limits }
+  const wasm = data.wasm ? { ...data.wasm } : undefined
   const invalid = new Set<string>()
+  function change(field: Field, value: string) {
+    save.reset()
+    setEdit(old => ({ revision, hasWasm, values: { ...old?.values, [field]: value } }))
+  }
   for (const kind of packageKinds) {
     const raw = edit?.values[kind]
     if (raw !== undefined) draft[kind] = Number(raw) * 1024
     if (!Number.isSafeInteger(draft[kind]) || draft[kind] < 1024 || draft[kind] > data.maximum[kind]) invalid.add(kind)
   }
-  const changed = packageKinds.some(k => draft[k] !== data.limits[k])
+  const invalidPackages = invalid.size > 0
+  if (wasm) {
+    for (const field of wasmKeys) {
+      const raw = edit?.values[field]
+      if (raw !== undefined) wasm[field] = Number(raw) * (field === 'maxModuleBytes' ? 1024 : 1)
+      const [min, max] = wasmBounds[field]
+      if (!Number.isSafeInteger(wasm[field]) || wasm[field] < min || wasm[field] > max) invalid.add(field)
+    }
+  }
+  const changed = packageKinds.some(k => draft[k] !== data.limits[k]) ||
+    (!!wasm && wasmKeys.some(k => wasm[k] !== data.wasm?.[k]))
   const ready = changed && !stale && !invalid.size && !read.isFetching && !save.isPending && !read.isPaused
   return <form className="space-y-4 rounded-xl border bg-card p-4 sm:p-5" onSubmit={event => {
     event.preventDefault()
-    if (ready) save.mutate({ revision: data.revision, limits: draft })
+    if (ready) save.mutate({ revision: data.revision, limits: draft, ...(wasm && { wasm }) })
   }}>
     <div>
       <h2 className="text-base font-semibold">{text('packageLimits')}</h2>
@@ -105,16 +130,31 @@ function Limits() {
         <Input type="number" min={1} max={data.maximum[kind] / 1024} step="any"
           value={edit?.values[kind] ?? data.limits[kind] / 1024} disabled={save.isPending || !!stale}
           aria-invalid={invalid.has(kind)}
-          onChange={event => {
-            const value = event.target.value
-            save.reset()
-            setEdit(old => ({ revision: old?.revision ?? data.revision, values: { ...old?.values, [kind]: value } }))
-          }} />
+          onChange={event => change(kind, event.target.value)} />
         <span className="text-xs text-muted-foreground">{text('sizeCeiling')} {size(data.maximum[kind], locale)}</span>
       </label>)}
     </div>
+    {invalidPackages && <p role="alert">{text('limitsInvalid')}</p>}
+    {wasm && <fieldset className="min-w-0 space-y-3 border-t pt-3" disabled={save.isPending || !!stale}>
+      <legend className="pr-3 text-base font-semibold">{text('wasmLimits')}</legend>
+      <p className="text-muted-foreground">{text('wasmLimitsHint')}</p>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {wasmKeys.map(field => {
+          const factor = field === 'maxModuleBytes' ? 1024 : 1
+          const [min, max] = wasmBounds[field]
+          return <label key={field} className="grid min-w-0 content-end gap-1">
+            <span>{text(wasmLabels[field])}</span>
+            <Input type="number" min={min / factor} max={max / factor} step={1 / factor}
+              value={edit?.values[field] ?? wasm[field] / factor} aria-invalid={invalid.has(field)}
+              onChange={event => change(field, event.target.value)} />
+            <span className="text-xs text-muted-foreground">{min / factor} – {max / factor}</span>
+          </label>
+        })}
+      </div>
+      <p className="text-xs text-muted-foreground">{text('wasmStopHint')}</p>
+      {wasmKeys.some(k => invalid.has(k)) && <p role="alert">{text('wasmInvalid')}</p>}
+    </fieldset>}
     {stale ? <p role="alert">{text('limitsStale')}</p> : save.isError && <p role="alert">{text(errorLabel(save.error))}</p>}
-    {!!invalid.size && <p role="alert">{text('limitsInvalid')}</p>}
     {save.isSuccess && <p role="status">{text('saved')}</p>}
     <div className="flex flex-wrap gap-2">
       <Button type="submit" disabled={!ready}>{text('saveLimits')}</Button>
@@ -126,7 +166,38 @@ function Limits() {
   </form>
 }
 
-export function Resources() {
+const reasons = new Map<string, Label>([
+  ['busy', 'wasmBusy'], ['timeout', 'wasmTimeout'], ['abi', 'wasmAbiError'], ['trap', 'wasmTrap'],
+  ['memory', 'wasmOutOfMemory'], ['unavailable', 'wasmUnavailable'], ['policy', 'wasmPolicyError'], ['output', 'wasmOutput'],
+])
+
+function WasmUsage({ sample }: { sample: WasmSample }) {
+  const { text, locale } = useLabels()
+  const measured = sample.calls > sample.errors
+  const metrics = [
+    ['wasmCalls', sample.calls.toLocaleString(locale)],
+    ['wasmErrors', sample.errors.toLocaleString(locale)],
+    ['wasmCpu', measured ? sample.cpuMs.toLocaleString(locale) : '—'],
+    ['wasmPeak', measured ? size(sample.peakPages * 65536, locale) : '—'],
+    ['wasmRecent', sample.violations.toLocaleString(locale)],
+  ] as const
+  return <section className="space-y-2">
+    {sample.autoDisabled && <p role="status" className="rounded-lg border p-3">
+      <strong>{text('wasmStopped')}</strong> · {text('wasmResume')}
+    </p>}
+    <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+      {metrics.map(([label, value]) => <div key={label} className="rounded-lg bg-muted/50 p-3">
+        <dt className="text-xs text-muted-foreground">{text(label)}</dt>
+        <dd className="font-semibold tabular-nums [overflow-wrap:anywhere]">{value}</dd>
+      </div>)}
+    </dl>
+    <p className="text-xs text-muted-foreground">{text('wasmUsageHint')}</p>
+    {sample.lastAt && <p>{text('wasmLast')} · <time dateTime={sample.lastAt}>{new Date(sample.lastAt).toLocaleString(locale)}</time></p>}
+    {sample.lastReason && <p>{text('wasmFailure')} · {text(reasons.get(sample.lastReason) ?? 'computeFailed')}</p>}
+  </section>
+}
+
+export function Resources({ open }: { open?: (id: string) => void }) {
   const { text, locale } = useLabels()
   const report = useQuery({
     queryKey: adminQueryKeys.extensions.diagnostics(''),
@@ -162,7 +233,10 @@ export function Resources() {
             <span className="font-medium [overflow-wrap:anywhere]">{item.extensionId} · {item.currentVersion}</span>
             <span>{text('diskUsage')} · {item.bytes === undefined ? '—' : size(item.bytes, locale)}</span>
           </div>
+          {item.wasm && <WasmUsage sample={item.wasm} />}
           {item.packageStats && <PackageFiles stats={item.packageStats} />}
+          {item.wasm && open && !item.removed && !item.broken &&
+            <Button type="button" variant="outline" onClick={() => open(item.id)}>{text('wasmManage')}</Button>}
         </article>)}
       </>}
     </section>

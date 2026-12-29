@@ -307,6 +307,12 @@ Reiwa получает только поля ввода и вывода, под�
 и данные аккаунта в запрос расчёта из браузера не включаются. Не храните в
 параметрах секреты, формула может отобразить любое переданное число.
 
+**Plugin SDK 3.4 · compute-v2** · [Руководство](../../../extension-kit/SDK-3.4.md) · [English](../../../extension-kit/SDK-3.4.en.md)
+
+Для 3.4 требуется `web.extension-packages-v33` вместе с уже описанными возможностями кабинета. Интерфейс расчёта в Reiwa остался прежним. Бюджет ожидания BFF составляет 9 секунд, клиента 12 секунд. Срок самого вычисления задаётся в «Расширения → Ресурсы». При сборке проверьте наличие обоих файлов `dist/modules/extensions/compute-worker.cjs` и `dist/modules/extensions/compute34-worker.cjs`.
+
+SDK 3.4 also requires `web.extension-packages-v33` on the cabinet. The Reiwa wire format is unchanged. The BFF and browser wait up to 9 and 12 seconds respectively. The worker deadline is set in Extensions → Resources. Include both worker files in the server build.
+
 Формат `compute-v1` ограничивает интерфейс WebAssembly целыми числами.
 На каждый запуск API создаёт отдельный процесс Node 26 с пустым окружением,
 без импортов WebAssembly и линейной памяти. Лимит времени 1500 мс, до трёх

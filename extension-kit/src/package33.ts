@@ -1,4 +1,4 @@
-// Canonical SDK 3.3 archive reader. Run scripts/sync-package33.mjs after editing.
+// Canonical SDK 3.3/3.4 archive reader. Run scripts/sync-package33.mjs after editing.
 // Shared by the offline CLI and Nest. No extraction, path resolution or package code.
 import { brotliDecompressSync, crc32, inflateSync } from 'node:zlib';
 
@@ -7,6 +7,9 @@ export const limits33 = { fix: 256 * 1024, theme: 10 * MiB, page: 20 * MiB, game
 export const MAX_PACKAGE33 = limits33.module;
 export const MAX_FILES33 = 256;
 export const MAX_JSON33 = MiB;
+export const MAX_MODULE34 = 10 * MiB;
+export const MAX_MODULES34 = 16;
+export type Module34 = { path: string; offset: number; bytes: Buffer };
 export type Kind33 = keyof typeof limits33;
 export type Asset33 = {
   path: string;
@@ -23,6 +26,7 @@ export type Package33 = {
   unpackedBytes: number;
   entries: { path: string; bytes: number }[];
   assets: Asset33[];
+  modules: Module34[];
 };
 
 export class Package33Error extends Error {
@@ -84,10 +88,12 @@ function checkKind(kind: Kind33, type: unknown, ui: JsonObject) {
 
 const assetName = /^assets\/(?:[A-Za-z0-9][A-Za-z0-9_-]{0,47}\/){0,3}[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.(png|jpe?g|webp|woff2)$/;
 const partName = /^(pages|components)\/(?:[A-Za-z0-9][A-Za-z0-9_-]{0,47}\/){0,3}[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.json$/;
-export function entryLimit33(path: string) {
+const moduleName = /^modules\/[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.wasm$/;
+export function entryLimit33(path: string, compute34 = false) {
   if (path === 'manifest.json') return 8192;
   if (path === 'ui.json') return MAX_JSON33;
   if (path.length > 180 || /\/(?:aux|con|prn|nul|com\d|lpt\d)[./]/i.test(path)) fail('package', 'PATH');
+  if (compute34 && moduleName.test(path)) return MAX_MODULE34;
   if (partName.test(path)) return MAX_JSON33;
   if (!assetName.test(path)) fail('package', 'PATH');
   return path.endsWith('.woff2') ? MiB : 8 * MiB;
@@ -180,8 +186,10 @@ export function parsePackage33(archive: Buffer): Package33 | null {
   const length = archive.readUInt32LE(18);
   if (length > 8192 || 43 + length > archive.length) return null;
   const manifest = json33(archive.subarray(43, 43 + length), 'manifest.json');
-  if (!object(manifest) || manifest.apiVersion !== '3.3') return null;
+  if (!object(manifest) || (manifest.apiVersion !== '3.3' && manifest.apiVersion !== '3.4')) return null;
+  const compute34 = manifest.apiVersion === '3.4';
   const kind = packageKind33(manifest);
+  if (compute34 && (kind !== 'module' || manifest.type !== 'module')) fail('manifest.json/kind', 'KIND');
   if (archive.length > limits33[kind]) fail('package', 'SIZE');
 
   const end = archive.length - 22;
@@ -195,6 +203,7 @@ export function parsePackage33(archive: Buffer): Package33 | null {
 
   let cursor = 0, central = start, unpackedBytes = 0, jsonSize = 0;
   const assets: Asset33[] = [];
+  const binaries = new Map<string, Module34>();
   const entries: Package33['entries'] = [];
   const paths = new Set<string>();
   const parts = new Map<string, unknown>();
@@ -218,11 +227,14 @@ export function parsePackage33(archive: Buffer): Package33 | null {
     if ((i === 0 && path !== 'manifest.json') || (i === 1 && path !== 'ui.json') ||
         (i > 2 && entries[i - 1].path >= path) || paths.has(path.toLowerCase())) fail('package', 'PATH');
     paths.add(path.toLowerCase());
-    if (size > entryLimit33(path) || !size) fail(path, 'SIZE');
+    if (size > entryLimit33(path, compute34) || !size) fail(path, 'SIZE');
     const bytes = archive.subarray(offset, offset + size);
     if (crc32(bytes) !== archive.readUInt32LE(cursor + 14)) fail(path, 'PACKAGE');
     entries.push({ path, bytes: size });
-    if (path.endsWith('.json')) {
+    if (path.endsWith('.wasm')) {
+      if (binaries.size >= MAX_MODULES34) fail(path, 'SIZE');
+      binaries.set(path, { path, offset, bytes });
+    } else if (path.endsWith('.json')) {
       jsonSize += size;
       if (jsonSize > MAX_JSON33) fail(path, 'SIZE');
       if (i !== 0) parts.set(path, json33(bytes, path));
@@ -238,8 +250,24 @@ export function parsePackage33(archive: Buffer): Package33 | null {
   if (cursor !== start || central !== end) fail('package', 'PACKAGE');
   const ui = expand(parts, assets);
   checkKind(kind, manifest.type, ui);
+  const modules: Module34[] = [];
+  if (compute34) {
+    // The UI declares execution order. Each binary must be consumed exactly once.
+    // Binary bytes never enter the expanded JSON, the asset map or its public routes.
+    if (ui.component !== 'compute' || !object(ui.compute) || 'wasm' in ui.compute ||
+        !Array.isArray(ui.compute.modules) || !binaries.size || binaries.size !== ui.compute.modules.length ||
+        assets.length) fail('ui.json/compute/modules', 'REFERENCE');
+    for (const path of ui.compute.modules) {
+      const binary = typeof path === 'string' && binaries.get(path);
+      if (!binary) fail('ui.json/compute/modules', 'REFERENCE');
+      modules.push(binary);
+      binaries.delete(binary.path);
+    }
+  } else if (object(ui.compute) && 'modules' in ui.compute) {
+    fail('ui.json/compute/modules', 'KIND');
+  }
   checkAssets(assets);
-  return { manifest, ui, kind, files, unpackedBytes, entries, assets };
+  return { manifest, ui, kind, files, unpackedBytes, entries, assets, modules };
 }
 
 // Validate containers before any image reaches a renderer. Bound the total

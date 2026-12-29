@@ -100,11 +100,14 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
           <code className="text-xs text-muted-foreground">{row.extensionId} / {row.currentVersion}</code>
         </div>
         <span role="status" className="rounded-md border bg-muted/50 px-3 py-1 text-sm">
-          {text(removed ? 'removed' : enabled ? 'enabled' : 'disabled')}
+          {text(removed ? 'removed' : enabled ? 'enabled' : row.autoDisabled ? 'wasmStopped' : 'disabled')}
           {!removed && (incompatible || !!pkg.unsupported.length) &&
             <span className="ml-2 border-l pl-2">{text(incompatible ? 'incompatible' : 'waiting')}</span>}
         </span>
       </header>
+      {!removed && !enabled && row.autoDisabled && (
+        <p role="alert" className="rounded-xl border bg-muted/50 p-4 text-sm">{text('wasmResume')}</p>
+      )}
       {removed ? (
         <div className="space-y-4 rounded-xl border bg-card p-5">
           <p>{text('restoreHint')}</p>

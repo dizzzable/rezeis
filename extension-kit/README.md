@@ -1,4 +1,6 @@
-# Rezeis Extension Kit · SDK 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+# Rezeis Extension Kit · SDK 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+
+[SDK 3.4](SDK-3.4.md) · до 16 вычислительных модулей WASM в одной цепочке. Запустите [пример с бонусными днями](examples/compute-chain/ui.json) командой `node src/cli.mjs simulate examples/compute-chain 5`. Вы получите 37 дней. Сверьте порядок модулей и сумму заявленных максимумов памяти в страницах по 64 КиБ через `node src/cli.mjs inspect examples/compute-chain`.
 
 [SDK 3.3](SDK-3.3.md) · страницы, компоненты и локальные ресурсы в одном `.rzx`. Начните с `node src/cli.mjs create my-guide studio-gallery`.
 

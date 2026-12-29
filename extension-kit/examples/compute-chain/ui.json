@@ -1,0 +1,19 @@
+{
+  "component": "compute",
+  "slots": ["admin.dashboard", "cabinet.profile"],
+  "defaults": {
+    "tone": "info",
+    "message": { "ru": "Узнайте, сколько дней получится с учётом бонуса.", "en": "See the total number of days including the bonus." }
+  },
+  "compute": {
+    "modules": ["modules/weeks.wasm", "modules/bonus.wasm"],
+    "action": { "ru": "Рассчитать", "en": "Calculate" },
+    "inputs": [
+      { "label": { "ru": "Недель", "en": "Weeks" }, "min": 1, "max": 52, "initial": 5 }
+    ],
+    "parameters": [
+      { "key": "bonus-days", "label": { "ru": "Бонусных дней", "en": "Bonus days" }, "min": 0, "max": 30, "initial": 2 }
+    ],
+    "outputs": [{ "label": { "ru": "Всего дней", "en": "Total days" } }]
+  }
+}

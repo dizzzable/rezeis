@@ -4,13 +4,34 @@ import { api } from '@/lib/api'
 const base = '/admin/extensions'
 export const packageKinds = ['fix', 'theme', 'page', 'game', 'module'] as const
 const bytes = z.int().nonnegative()
+const fileInfo = z.object({ path: z.string(), bytes })
 export const packageStats = z.object({
   kind: z.enum(packageKinds), bytes, files: z.int().positive(), unpackedBytes: bytes,
   assets: z.int().nonnegative(), metadataBytes: bytes.optional(),
-  entries: z.array(z.object({ path: z.string(), bytes })).max(256).optional(),
+  entries: z.array(fileInfo).max(256).optional(),
+  modules: z.array(fileInfo).max(16).optional(),
+  memoryPages: z.int().min(0).max(2048).optional(),
 })
 const limits = z.record(z.enum(packageKinds), z.int().min(1024).max(50 * 1024 * 1024))
-const policy = z.object({ revision: z.int().positive(), limits, maximum: limits })
+export const wasmBounds = {
+  maxModuleBytes: [1024, 10 * 1024 * 1024],
+  maxModules: [1, 16],
+  memoryMiB: [16, 128],
+  timeoutMs: [100, 5000],
+  concurrency: [1, 3],
+  violationLimit: [2, 20],
+} as const
+export type WasmKey = keyof typeof wasmBounds
+export const wasmKeys = Object.keys(wasmBounds) as WasmKey[]
+const wasmPolicy = z.record(z.enum(wasmKeys), z.int()).refine(values => wasmKeys.every(key =>
+  values[key] >= wasmBounds[key][0] && values[key] <= wasmBounds[key][1]))
+const policy = z.object({ revision: z.int().positive(), limits, maximum: limits, wasm: wasmPolicy.optional() })
+const wasmSample = z.object({
+  calls: z.int().nonnegative(), errors: z.int().nonnegative(), cpuMs: z.number().nonnegative(),
+  peakPages: z.int().nonnegative(), violations: z.int().nonnegative(), autoDisabled: z.boolean(),
+  lastReason: z.string().nullable(), lastAt: z.string().nullable(),
+})
+export type WasmSample = z.infer<typeof wasmSample>
 export type PackageStats = z.infer<typeof packageStats>
 export type Policy = z.infer<typeof policy>
 const usage = z.object({
@@ -58,6 +79,7 @@ const diagnostics = z.object({
       bytes: z.number().optional(),
       versions: z.int().optional(),
       usage: usage.nullable(),
+      wasm: wasmSample.nullish(),
     }),
   ),
 })
@@ -82,7 +104,7 @@ export const operations = {
   async limits(signal: AbortSignal) {
     return policy.parse((await api.get(base + '/limits', { signal })).data)
   },
-  async setLimits(body: Pick<Policy, 'limits' | 'revision'>) {
+  async setLimits(body: Pick<Policy, 'limits' | 'revision' | 'wasm'>) {
     return policy.parse((await api.post(base + '/limits', body)).data)
   },
   async check(target: string, signal: AbortSignal) {

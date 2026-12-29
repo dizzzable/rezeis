@@ -28,6 +28,7 @@ const Builder = lazy(() => import('./extension-builder'))
 function statuses(row: Summary) {
   if (!row.name) return ['broken'] as const
   if (row.removed) return ['removed'] as const
+  if (!row.enabled && row.autoDisabled) return ['wasmStopped', 'disabled'] as const
   const state = row.enabled ? 'enabled' : 'disabled'
   if (row.incompatible) return ['incompatible', state] as const
   if (row.waiting ?? row.slots.some(place => place.startsWith('cabinet.'))) return ['waiting', state] as const
@@ -63,7 +64,7 @@ function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void 
         </select>
         <select className="h-10 rounded-md border bg-background px-3 text-sm" aria-label={text('filter')}
           value={filter} onChange={e => setFilter(e.target.value)}>
-          {(['all', 'enabled', 'disabled', 'waiting', 'incompatible', 'removed', 'broken'] as const).map(key =>
+          {(['all', 'enabled', 'disabled', 'wasmStopped', 'waiting', 'incompatible', 'removed', 'broken'] as const).map(key =>
             <option key={key} value={key}>{text(key)}</option>)}
         </select>
       </div>
@@ -105,6 +106,7 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
   const { text } = useLabels()
   const [template, setTemplate] = useState('station-modes')
   const examples = {
+    'compute-chain': text('wasmTemplate'),
     'studio-gallery': text('galleryTemplate'),
     'compute-example': text('computeTemplate'),
     'entry-layout': text('placeCabinetAuth'),
@@ -131,6 +133,7 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
     'node src/cli.mjs create my-plugin ' + template,
     'node src/cli.mjs validate my-plugin',
     'node src/cli.mjs preview my-plugin',
+    ...(template === 'compute-chain' ? ['node src/cli.mjs simulate my-plugin 5'] : []),
     ...(template === 'station-modes' ? ['node src/cli.mjs simulate my-plugin 0,1 ice'] : []),
     ...(template === 'data-planner' ? ['node src/cli.mjs simulate my-plugin 60,30,2'] : []),
     ...(template === 'capacity-planner' ? ['node src/cli.mjs simulate my-plugin 1200,35'] : []),
@@ -248,7 +251,7 @@ function Workspace() {
           <TabsContent value="diagnostics" className="mt-5">
             <Diagnostics open={id => setParams({ id })} />
           </TabsContent>
-          <TabsContent value="resources" className="mt-5"><Resources /></TabsContent>
+          <TabsContent value="resources" className="mt-5"><Resources open={id => setParams({ id })} /></TabsContent>
           {builderOpened && <TabsContent value="builder" forceMount hidden={workspaceTab !== 'builder'} className="mt-5 data-[state=inactive]:hidden">
             <Suspense fallback={null}><Builder inspect={setFile} /></Suspense>
           </TabsContent>}

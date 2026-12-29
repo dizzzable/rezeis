@@ -335,7 +335,7 @@ export function Diagnostics({ open }: { open: (id: string) => void }) {
                     {row.extensionId} · {row.currentVersion}
                   </strong>
                   <span className="text-xs">
-                    {text(row.removed ? 'removed' : row.enabled ? 'enabled' : 'disabled')}
+                    {text(row.removed ? 'removed' : row.enabled ? 'enabled' : row.wasm?.autoDisabled ? 'wasmStopped' : 'disabled')}
                   </span>
                 </div>
                 <p>

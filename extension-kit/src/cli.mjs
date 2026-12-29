@@ -9,6 +9,7 @@ import { Preview, preview } from './preview.mjs';
 const formulas = ['data-planner', 'capacity-planner', 'compute-example'];
 const gallery = ['pages/home.json', 'pages/info.json', 'components/hero.json', 'assets/art/hills.png'];
 const templates = [
+  'compute-chain',
   ...formulas, 'entry-theme', 'trail-game', 'studio-gallery', 'studio-entry', 'studio-club', 'studio-home', 'studio-calculator', 'home-layout', 'club-tab', 'adaptive-entry', 'split-entry', 'transaction-links', 'entry-layout', 'renewal-guide', 'partner-links', 'withdrawal-links',
   'service-status', 'operator-notes', 'support-hours', 'loyalty-demo', 'summit-club',
   'personal-goal', 'club-actions', 'search-fix', 'csv-header', 'signal-station', 'station-modes', 'club-settings',
@@ -41,6 +42,7 @@ function run(command, target, ...extra) {
     if (existsSync(path)) throw new ContractError('EXISTS', 'path', 'Выберите новую папку', 'Choose a new directory');
     mkdirSync(path);
     const extras = formulas.includes(template) ? ['logic.wat'] : template === 'studio-gallery' ? gallery :
+      template === 'compute-chain' ? ['modules/weeks.wat', 'modules/bonus.wat'] :
       template === 'entry-theme' ? ['assets/art/hills.png'] :
       template === 'trail-game' ? ['assets/art/hills.png', 'components/hero.json', 'components/distance.json',
         'components/trail.json', 'components/game.json', 'pages/home.json', 'pages/ridge.json',
@@ -95,7 +97,7 @@ function run(command, target, ...extra) {
     const input = ui.hotfix ? extra[0] : extra[0] === 'start' ? [] : extra[0].split(',').map(Number);
     result.simulation = demo.simulate(input, policy);
     if (ui.compute && !result.simulation) {
-      throw new ContractError('COMPUTE', 'logic.wat', 'Проверьте числа, формулу и время выполнения',
+      throw new ContractError('COMPUTE', ui.compute.modules ? 'ui.json/compute/modules' : 'logic.wat', 'Проверьте числа, формулу и время выполнения',
         'Check the inputs, formula and execution time');
     }
   }

@@ -6,6 +6,7 @@ import { after, before, describe, it } from 'node:test';
 
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { zipSync } from 'fflate';
 import { UserRole } from '@prisma/client';
 
 import { PrismaService } from '../src/common/prisma/prisma.service';
@@ -804,6 +805,91 @@ run('extensions registry on PostgreSQL', () => {
       status.view = CabinetView.all();
     }
   });
+  it('enforces SDK 3.4 policy, isolates revisions and auto-disables repeated faults across API instances', async () => {
+    const original = await registry.limits();
+    status.state = 'live';
+    status.view = CabinetView.all();
+    const key = prefix + '-chain';
+    const permissions = ['ui.admin.dashboard', 'ui.cabinet.profile', 'run.module.compute'];
+    const headers = { ...bundleHeaders, 'x-reiwa-capabilities':
+      bundleHeaders['x-reiwa-capabilities'] + ',web.extension-cards,web.extension-compute' };
+    const label = { ru: 'Дни', en: 'Days' };
+    const json = (x: unknown) => Buffer.from(JSON.stringify(x));
+    const build = (version: string, fault = false) => Buffer.from(zipSync({
+      'manifest.json': json({ manifestVersion: 1, apiVersion: '3.4', kind: 'module', type: 'module',
+        id: key, publisher: 'example', name: label, version, permissions }),
+      'ui.json': json({ component: 'compute', slots: ['admin.dashboard', 'cabinet.profile'],
+        defaults: { tone: 'info', message: label },
+        compute: { modules: ['modules/weeks.wasm', 'modules/bonus.wasm'], action: label,
+          inputs: [{ label, min: 1, max: 52, initial: 5 }],
+          parameters: [{ key: 'bonus', label, min: 0, max: 4, initial: 2 }], outputs: [{ label }] } }),
+      // Precompiled Kit example. ZIP order differs deliberately from the declared pipeline.
+      'modules/bonus.wasm': Buffer.from('0061736d0100000001140260027f7f017f60097f7f7f7f7f7f7f7f7f017f0303020001070b0107636f6d7075746500010a12020700200020016a0b08002001200510000b'
+        .replace('200020016a', fault ? '0001010101' : '200020016a'), 'hex'),
+      'modules/weeks.wasm': Buffer.from('0061736d01000000010e0160097f7f7f7f7f7f7f7f7f017f03020100050401010104071402066d656d6f7279020007636f6d7075746500000a0c010a00200141002d00006c0b0b07010041000b0107', 'hex'),
+    }, { level: 0, mtime: new Date(2000, 0, 1) }));
+    const bytes = build('1.0.0');
+    const set = async (patch: Partial<typeof original.wasm>) => {
+      const current = await registry.limits();
+      return registry.setLimits(owner, { revision: current.revision, limits: original.limits,
+        wasm: { ...original.wasm, ...patch } });
+    };
+    try {
+      const ticket = await confirmation(bytes);
+      await assert.rejects(set({ timeoutMs: 5001 }));
+      await set({ maxModules: 1 });
+      await assert.rejects(registry.confirm(owner, bytes, ticket));
+      await assert.rejects(registry.inspect(owner, bytes));
+      const saved = await set({ violationLimit: 2 });
+      assert.deepEqual((await registry.setLimits(owner, { revision: saved.revision, limits: saved.limits })).wasm, saved.wasm);
+      await assert.rejects(registry.confirm(owner, bytes, { ...ticket, review: ticket.review.slice(0, -1) + '0' }));
+      const { id } = await registry.confirm(owner, bytes, ticket);
+      const cmd = async (generation: number, action: string) => registry.command(owner, id, {
+        requestId: randomUUID(), generation, action,
+        ...(action === 'activate' && { grants: permissions, sha256: (await registry.detail(id)).current.sha256 }),
+      });
+      const run = (revision: number) => registry.profileCompute(headers, { id, revision, inputs: [5] });
+      const stats = async () => {
+        const item = (await registry.diagnostics()).items.find(i => i.id === id);
+        return item && 'wasm' in item ? item.wasm : undefined;
+      };
+      assert.deepEqual(await registry.calculate(id, { revision: 1, inputs: [5] }, 'preview'), { revision: 1, results: [37] });
+      await cmd(1, 'activate');
+      assert.deepEqual(await run(2), { revision: 2, results: [37] });
+      assert.equal((await stats())?.peakPages, 1);
+      await set({ maxModules: 1 });
+      assert.equal(await run(2), null);
+      assert.equal((await stats())?.lastReason, 'policy');
+      assert.equal((await stats())?.violations, 0);
+      await set({ violationLimit: 2 });
+      await cmd(2, 'disable');
+      const bad = build('1.0.1', true);
+      await registry.confirm(owner, bad, await confirmation(bad));
+      await cmd(4, 'activate');
+      assert.equal(await run(2), null);
+      assert.equal(await run(5), null);
+      assert.equal((await stats())?.violations, 1);
+      const second = new ExtensionRegistryService(db, new ConfigService(flags),
+        { surfaceStatus: async () => status } as unknown as ReiwaPeerRegistry);
+      assert.equal(await second.calculate(id, { revision: 5, inputs: [5] }, 'dashboard'), null);
+      const stopped = await second.detail(id);
+      assert.equal(stopped.enabled, false);
+      assert.deepEqual(stopped.grants, []);
+      assert.equal(stopped.autoDisabled, true);
+      assert.equal((await stats())?.lastReason, 'trap');
+      assert.equal((await second.list()).find(item => item.id === id)?.enabled, false);
+      assert.equal(await run(5), null);
+      await cmd(6, 'rollback');
+      await cmd(7, 'activate');
+      assert.deepEqual(await run(8), { revision: 8, results: [37] });
+      assert.equal((await stats())?.violations, 0);
+      assert.equal((await stats())?.autoDisabled, false);
+      await db.extensionPackagePart.updateMany({ where: { installationId: id }, data: { data: new Uint8Array(bytes.length) } });
+      assert.equal(await run(8), null);
+      await cmd(8, 'disable');
+    } finally { await set({}); }
+  });
+
   it('stores SDK 3.3 parts, checks changed limits and revokes both surfaces across rollback', async () => {
     const user = await db.user.create({ data: { language: 'RU' } });
     const second = await db.user.create({ data: { language: 'EN' } });

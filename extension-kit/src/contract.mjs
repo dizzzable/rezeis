@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { compile, evaluate } from './compute.mjs';
+import { compile, evaluate, evaluate34 } from './compute.mjs';
 import { encode33 } from './build33.mjs';
 import { Package33Error, parsePackage33 } from './package33.ts';
 import { validPng } from './png.mjs';
@@ -9,6 +9,7 @@ import Ajv from 'ajv';
 import { unzipSync, zipSync } from 'fflate';
 import manifestSchema from '../schemas/manifest.schema.json' with { type: 'json' };
 import manifest33Schema from '../schemas/manifest33.schema.json' with { type: 'json' };
+import manifest34Schema from '../schemas/manifest34.schema.json' with { type: 'json' };
 import uiSchema from '../schemas/ui.schema.json' with { type: 'json' };
 
 const ajv = new Ajv({ strict: true, allErrors: true });
@@ -23,6 +24,7 @@ const files = {
   'ui.json': ajv.compile(uiSchema),
 };
 const manifest33 = ajv.compile(manifest33Schema);
+const manifest34 = ajv.compile(manifest34Schema);
 const settingsSchema = ajv.compile({
   definitions: uiSchema.definitions,
   ...uiSchema.definitions.settings,
@@ -51,6 +53,7 @@ export class ContractError extends Error {
 }
 
 const messages33 = {
+  MODULE: ['Укажите в modules/ исходник .wat или готовый .wasm для каждого шага', 'Provide one .wat source or .wasm binary per step under modules/'],
   ASSET: ['Проверьте тип, размеры и путь ресурса', 'Check the asset type, size and path'],
   PATH: ['Нужны уникальные локальные пути и обычные файлы', 'Use unique local paths and regular files'],
   JSON: ['Проверьте JSON в UTF-8 и повторяющиеся ключи', 'Check UTF-8 JSON and duplicate keys'],
@@ -103,7 +106,8 @@ function validate(input) {
   return checkContent(data['manifest.json'], data['ui.json']);
 }
 
-function checkContent(manifest, ui) {
+function checkContent(manifest, ui, binaries = []) {
+  let memoryPages;
   if (ui.page?.image && !validPng(ui.page.image.png)) {
     throw new ContractError('PNG', 'ui.json/page/image/png', 'Проверьте размер и формат PNG', 'Check PNG dimensions and format');
   }
@@ -127,7 +131,16 @@ function checkContent(manifest, ui) {
       throw new ContractError('FIELDS', 'ui.json/compute', 'Проверьте диапазоны и ключи',
         'Check ranges and keys');
     }
-    if (!wasm || evaluate({ wasm, validateOnly: true }) !== true) {
+    if (manifest.apiVersion === '3.4') {
+      const verified = evaluate34(binaries, { validateOnly: true });
+      if (verified?.reason === 'memory') {
+        throw new ContractError('MEMORY', 'ui.json/compute/modules',
+          'Проверьте максимумы памяти модулей и общий лимит 128 МиБ', 'Check module memory maxima and the combined 128 MiB limit');
+      }
+      if (!verified?.ok) throw new ContractError('ABI', 'ui.json/compute/modules',
+        'Проверьте сигнатуру compute-v2, экспорты и время проверки', 'Check the compute-v2 signature, exports and validation time');
+      memoryPages = verified.peakPages;
+    } else if (ui.compute.modules || !wasm || evaluate({ wasm, validateOnly: true }) !== true) {
       throw new ContractError('ABI', 'logic.wat', 'Нужен модуль compute-v1', 'Expected a compute-v1 module');
     }
   }
@@ -181,7 +194,8 @@ function checkContent(manifest, ui) {
       ui.tab.questions?.some(q => q.correct !== undefined && q.correct >= q.choices.length)))) {
     throw new ContractError('BINDING', 'ui.json/tab', 'Проверьте вкладки и ответы', 'Check tabs and answers');
   }
-  const additions = sdkPermissions(manifest.apiVersion, ui);
+  // Compute-v2 deliberately exposes no Studio or skin grants.
+  const additions = sdkPermissions(manifest.apiVersion === '3.4' ? '1-preview.1' : manifest.apiVersion, ui);
   if (!additions || (ui.studio ? !studio.safeParse(ui.studio).success : manifest.permissions.length > 5)) {
     throw new ContractError('BINDING', 'ui.json/studio', 'Проверьте экраны, команды и версию SDK', 'Check screens, commands and SDK version');
   }
@@ -203,7 +217,7 @@ function checkContent(manifest, ui) {
     throw new ContractError('GRANTS', 'manifest.json/permissions',
       `Укажите только: ${required.join(', ')}`, `Use exactly: ${required.join(', ')}`);
   }
-  return { manifest, ui };
+  return { manifest, ui, ...(memoryPages !== undefined && { memoryPages }) };
 }
 
 // Fixed timestamp (local ZIP time), file order and encoding make builds reproducible.
@@ -223,7 +237,7 @@ export function build(dir) {
     if (!stat?.isFile()) throw new ContractError('MISSING', file, 'Нужен обычный файл', 'Expected a regular file');
     if (stat.size > maxFile) throw new ContractError('SIZE', file, 'Допустимо до 8 КиБ', 'Maximum size is 8 KiB');
     input[file] = readFileSync(path);
-    if (file === 'manifest.json' && parse(input[file], file)?.apiVersion === '3.3') {
+    if (file === 'manifest.json' && ['3.3', '3.4'].includes(parse(input[file], file)?.apiVersion)) {
       const bytes = packageStep(() => encode33(dir));
       inspect(bytes);
       return bytes;
@@ -249,17 +263,20 @@ export function build(dir) {
   return encode(validate(input));
 }
 
-export function inspect(bytes) {
+export function inspect(bytes, { includeModules = false } = {}) {
   if (!Buffer.isBuffer(bytes)) bytes = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const bundle = packageStep(() => parsePackage33(bytes));
   if (bundle) {
     const { manifest, ui, entries, assets, unpackedBytes, files: count } = bundle;
-    check(manifest33, manifest, 'manifest.json');
+    check(manifest.apiVersion === '3.4' ? manifest34 : manifest33, manifest, 'manifest.json');
     check(files['ui.json'], ui, 'ui.json');
-    checkContent(manifest, ui);
+    const binaries = bundle.modules.map(m => m.bytes);
+    const { memoryPages } = checkContent(manifest, ui, binaries);
     return {
       manifest, ui, sha256: createHash('sha256').update(bytes).digest('hex'),
-      packageStats: { kind: manifest.kind, bytes: bytes.length, files: count, unpackedBytes, entries, assets: assets.length },
+      ...(includeModules && binaries.length && { binaries: binaries.map(b => Buffer.from(b)) }),
+      packageStats: { kind: manifest.kind, bytes: bytes.length, files: count, unpackedBytes, entries, assets: assets.length,
+        ...(binaries.length && { memoryPages, modules: bundle.modules.map(m => ({ path: m.path, bytes: m.bytes.length })) }) },
     };
   }
   if (bytes.length > maxPackage) {

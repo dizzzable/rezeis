@@ -107,7 +107,10 @@ const artifact = z.object({
     auth: auth.optional(), placement: placement.optional(),
     slots, blocks, page, component: z.enum(['notice', 'flow', 'compute', 'hotfix']),
     fields: fields.optional(),
-    compute: compute.extend({ parameters: z.array(numericField.extend({ key: z.string() })) }).optional(),
+    compute: compute.extend({
+      parameters: z.array(numericField.extend({ key: z.string() })),
+      modules: z.array(z.string().regex(/^modules\/[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.wasm$/)).min(1).max(16).optional(),
+    }).optional(),
     hotfix: z.discriminatedUnion('target', [z.object({
       panelVersion: z.string(), target: z.enum(['users.search', 'partners.search', 'withdrawals.search', 'transactions.search']),
       rules: z.array(z.object({
@@ -137,6 +140,7 @@ const review = artifact.extend({
 const installation = z.object({
   id: z.uuid(), extensionId: z.string(), currentVersion: z.string(), previousVersion: z.string().nullable(),
   enabled: z.boolean(), removed: z.boolean(), generation: z.int(), grants,
+  autoDisabled: z.boolean().optional(),
 })
 const summary = installation.extend({
   kind: z.enum(['declarative', 'module', 'hotfix']).optional(), incompatible: z.boolean().optional(),

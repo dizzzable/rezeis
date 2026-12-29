@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 import { invalid, type NoticePackage } from './extension-package';
 
-type Compute = NonNullable<NoticePackage['ui']['compute']>;
+type Compute = Extract<NonNullable<NoticePackage['ui']['compute']>, { wasm: string }>;
 type Job = { wasm: string } & ({ validateOnly: true } | { args: number[]; count: number });
 const runner = join(__dirname, 'compute-worker.cjs');
 const recent: number[] = [];

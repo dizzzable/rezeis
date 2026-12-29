@@ -22,6 +22,7 @@ import { RbacService } from '../src/modules/rbac/services/rbac.service';
 import { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-registry.service';
 import { noticeArchive, runtimeArchive } from './helpers/extension-fixture';
 import { bundleArchive } from './helpers/extension-bundle-fixture';
+import { defaultWasm } from '../src/modules/extensions/extension-storage';
 import { limits33 } from '../src/modules/extensions/package33';
 
 it('rejects ambiguous targets, executable fields, mixed package types and invalid flow edges', () => {
@@ -158,7 +159,7 @@ describe('extension preview HTTP contract', () => {
 
   it('accepts a multi-part SDK 3.3 archive with a small response and rejects excess operator limits', async () => {
     const { body: limits } = await request(app.getHttpServer()).get('/admin/extensions/limits').expect(200);
-    assert.deepEqual(limits, { limits: limits33, maximum: limits33, revision: 1 });
+    assert.deepEqual(limits, { limits: limits33, maximum: limits33, revision: 1, wasm: defaultWasm });
     await request(app.getHttpServer()).post('/admin/extensions/limits')
       .send({ revision: 1, limits: { ...limits33, game: limits33.game + 1 } }).expect(422);
     const bytes = bundleArchive('org.test.bundle');
@@ -213,6 +214,7 @@ it('runs only the compute ABI with bounded numeric inputs and matching SDK helpe
     readFileSync(join(__dirname, '../../extension-kit/src', worker)));
   const pkg = inspectPackage(runtimeArchive('data-planner', 'org.example.form'));
   const program = pkg.ui.compute!;
+  assert.ok('wasm' in program);
   await verifyProgram(program.wasm);
   await assert.rejects(verifyProgram('A'.repeat(80)));
   assert.equal(await runCompute(program, [60, 2], [750, 50]), null);

@@ -12,6 +12,7 @@ import Builder from './extension-builder'
 
 const limits = { fix: 262144, theme: 10485760, page: 20971520, game: 52428800, module: 52428800 }
 const policy = { limits, maximum: limits, revision: 3 }
+const wasm = { maxModuleBytes: 10485760, maxModules: 16, memoryMiB: 32, timeoutMs: 1500, concurrency: 1, violationLimit: 3 }
 const report = { current: '1.0.0.0', target: '1.0.0.0', recovery: false, items: [] }
 const stats = {
   kind: 'page', bytes: 20480, files: 4, assets: 1, unpackedBytes: 20000, metadataBytes: 900,
@@ -60,6 +61,106 @@ it('validates limits by type and saves byte values with the revision used to edi
     revision: 3, limits: { ...limits, page: 4096 },
   }))
   await waitFor(() => expect(input).toHaveValue(4))
+})
+
+it('validates SDK 3.4 fields independently and saves them atomically with the upload policy', async () => {
+  let current = { ...policy, wasm }
+  const updated = { maxModuleBytes: 1536, maxModules: 2, memoryMiB: 128, timeoutMs: 100, concurrency: 3, violationLimit: 20 }
+  vi.spyOn(api, 'get').mockImplementation(async path => ({ data: path.endsWith('limits') ? current : report }))
+  const post = vi.spyOn(api, 'post').mockImplementation(async () => {
+    current = { ...current, revision: 4, wasm: updated }
+    return { data: current }
+  })
+  renderWithProviders(<Resources />)
+  const save = await screen.findByRole('button', { name: 'Save limits' })
+  expect(save).toBeDisabled()
+  for (const [name, invalid, valid] of [
+    [/Size per module/, '10241', '1.5'], [/Modules per chain/, '0', '2'], [/Linear memory/, '129', '128'],
+    [/Time per run/, '99', '100'], [/Concurrent runs/, '1.1', '3'], [/Violations before/, '1', '20'],
+  ] as const) {
+    const field = screen.getByRole('spinbutton', { name })
+    fireEvent.change(field, { target: { value: invalid } })
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(save).toBeDisabled()
+    fireEvent.change(field, { target: { value: valid } })
+    expect(field).toHaveAttribute('aria-invalid', 'false')
+    expect(save).toBeEnabled()
+  }
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.click(save)
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/extensions/limits', { revision: 3, limits, wasm: updated }))
+  await waitFor(() => expect(save).toBeDisabled())
+})
+
+it('preserves a conflicting WASM edit until the operator explicitly discards it', async () => {
+  let current = { ...policy, wasm }
+  vi.spyOn(api, 'get').mockImplementation(async path => ({ data: path.endsWith('limits') ? current : report }))
+  const post = vi.spyOn(api, 'post').mockImplementation(async () => {
+    current = { ...policy, revision: 4, wasm: { ...wasm, memoryMiB: 64 } }
+    throw { isAxiosError: true, response: { status: 409 } }
+  })
+  renderWithProviders(<Resources />)
+  const memory = await screen.findByRole('spinbutton', { name: /Linear memory/ })
+  fireEvent.change(memory, { target: { value: '128' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save limits' }))
+  expect(await screen.findByText(/Limits have changed/)).toBeVisible()
+  expect(memory).toHaveValue(128)
+  expect(memory).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Discard edits' }))
+  expect(memory).toHaveValue(64)
+  expect(post).toHaveBeenCalledOnce()
+})
+
+it('shows per-extension WASM metrics, translates failure reasons and links back without enabling', async () => {
+  const id = '69743c9b-e0b4-484c-96d2-deee1e00565a'
+  const item = {
+    id, extensionId: 'org.example.chain', generation: 7, currentVersion: '1.1.1',
+    enabled: false, removed: false, usage: null, sdk: '3.4',
+    wasm: { calls: 10, errors: 4, cpuMs: 8.5, peakPages: 16, violations: 3,
+      autoDisabled: true, lastReason: 'timeout', lastAt: '2026-12-29T21:40:00Z' },
+  }
+  vi.spyOn(api, 'get').mockImplementation(async path => ({ data: path.endsWith('limits')
+    ? { ...policy, wasm } : { ...report, items: [item] } }))
+  const post = vi.spyOn(api, 'post')
+  const open = vi.fn()
+  renderWithProviders(<Resources open={open} />)
+  expect(await screen.findByText('Automatically disabled')).toBeVisible()
+  expect(screen.getByText('1 MiB')).toBeVisible()
+  expect(screen.getByText('8.5')).toBeVisible()
+  expect(screen.getByText(/exceeded its time limit/)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Open extension' }))
+  expect(open).toHaveBeenCalledWith(id)
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('explains a rejected chain without echoing arbitrary server output', () => {
+  const issue = { path: 'ui.json/compute/modules', message: 'LIMIT' }
+  const error = { isAxiosError: true, response: { status: 422, data: { code: 'EXTENSION_INVALID', issues: [issue] } } }
+  renderWithProviders(<PackageIssue error={error} />)
+  expect(screen.getByRole('alert')).toHaveTextContent('The WASM chain exceeds a limit')
+  expect(screen.getByRole('alert')).not.toHaveTextContent('LIMIT')
+})
+
+it('shows the chain in manifest order before installation, regardless of archive order', async () => {
+  const label = { ru: 'Описание', en: 'Description' }
+  const modules = ['modules/weeks.wasm', 'modules/bonus.wasm']
+  const orderedFiles = [...modules].reverse().map(path => ({ path, bytes: 42 }))
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {
+    packageStats: { ...stats, kind: 'module', entries: orderedFiles, modules: orderedFiles, memoryPages: 4 },
+    sha256: 'a'.repeat(64), unsupported: [], review: 'ticket',
+    manifest: { apiVersion: '3.4', id: 'org.example.bundle', name: label, version: '1.0.0', publisher: 'example',
+      permissions: ['ui.admin.dashboard', 'run.module.compute'] },
+    ui: { component: 'compute', slots: ['admin.dashboard'], compute: {
+      action: label, modules, inputs: [{ label, min: 1, max: 10, initial: 5 }], outputs: [{ label }], parameters: [],
+    } },
+    effectiveSettings: { message: label, tone: 'info' }, installationId: null, operation: 'install', currentVersion: null,
+  } })
+  renderWithProviders(<PackageDialog file={new File(['test'], 'chain.rzx')} onCancel={vi.fn()} onSaved={vi.fn()} onError={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Review extension' }))
+  expect(await screen.findByText(/WASM execution order/)).toBeVisible()
+  expect(screen.getByText(/Declared maximum linear memory/)).toHaveTextContent('256 KiB')
+  expect(Array.from(document.querySelectorAll('ol li'), item => item.textContent)).toEqual(modules)
+  expect(post).toHaveBeenCalledOnce()
 })
 
 it('does not rebase a stale draft over new limits or fabricate missing measurements', async () => {
