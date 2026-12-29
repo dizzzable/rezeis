@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { ServiceUnavailableException } from '@nestjs/common';
 import type { ExtensionInstallation, ExtensionWasmUsage } from '@prisma/client';
 import type { PrismaService } from '../../common/prisma/prisma.service';
+import { events35 } from './business35';
+import { result35 } from './policy35';
 import { execute34, type Compute34Result } from './compute34';
 import { accepts } from './extension-compute';
 import { invalid, type NoticePackage } from './extension-package';
@@ -108,10 +110,18 @@ let reading = 0;
 
 export async function calculateChain(db: PrismaService, row: ExtensionInstallation, pkg: NoticePackage,
   inputs: number[], parameters: number[]) {
+  if (pkg.ui.business) return null;
   const program = pkg.ui.compute!;
   if (inputs.length !== program.inputs.length || parameters.length !== program.parameters.length ||
       inputs.some((n, i) => !accepts(program.inputs[i], n)) ||
       parameters.some((n, i) => !accepts(program.parameters[i], n))) return null;
+  const args = Array.from({ length: 8 }, (_, i) => (i < 4 ? inputs[i] : parameters[i - 4]) ?? 0);
+  return runChain(db, row, pkg, args, false);
+}
+
+export async function runChain(db: PrismaService, row: ExtensionInstallation, pkg: NoticePackage,
+  args: number[], playground: boolean, storage?: number[]) {
+  const program = pkg.ui.compute!;
   const { revision, wasm } = await readLimits(db);
   const bytes = pkg.index!.modules!.reduce((size, m) => size + m.bytes, 0);
   const count = active.get(row.id) ?? 0;
@@ -132,17 +142,24 @@ export async function calculateChain(db: PrismaService, row: ExtensionInstallati
         where: { id: row.id, generation: row.generation, enabled: row.enabled, removed: false }, select: { id: true },
       });
       if (!current || (await readLimits(db)).revision !== revision) return null;
-      const args = Array.from({ length: 8 }, (_, i) => (i < 4 ? inputs[i] : parameters[i - 4]) ?? 0);
-      const result = await execute34(modules, wasm, row.extensionId, { args, count: program.outputs.length });
+      const result = await execute34(modules, wasm, row.extensionId, { args, count: program.outputs.length, ...(storage && { storage }) });
       outcome = result;
+      // Illegal state, invented prizes and rewards on reversal violate the game ABI.
+      if (result.ok && pkg.ui.business && !result35(pkg.ui.business, result.values, events35[args[5] - 1] ?? null)) {
+        outcome = { ok: false, reason: 'abi' };
+      }
       if (result.ok && result.values.some((n, i) => {
         const labels = program.outputs[i].labels;
         return labels && (n < 0 || n >= labels.length);
       })) outcome = { ok: false, reason: 'output' };
     }
-    if (!await record(db, row, revision, outcome)) return null;
+    if (!playground && !await record(db, row, revision, outcome)) return null;
     if (!outcome.ok && (outcome.reason === 'busy' || outcome.reason === 'unavailable')) {
       throw new ServiceUnavailableException('Extension runtime unavailable');
+    }
+    if (storage && outcome.ok) {
+      if (outcome.storage?.length !== 64) return null;
+      storage.splice(0, 64, ...outcome.storage);
     }
     return outcome.ok ? outcome.values : null;
   } finally {

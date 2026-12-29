@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Rezeis SDK 3.5 game / Игра Rezeis SDK 3.5",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manifestVersion", "apiVersion", "kind", "type", "id", "publisher", "version", "name", "permissions"],
+  "properties": {
+    "manifestVersion": { "$ref": "manifest.schema.json#/properties/manifestVersion" },
+    "apiVersion": { "const": "3.5" },
+    "kind": { "const": "game" },
+    "type": { "const": "module" },
+    "id": { "$ref": "manifest.schema.json#/properties/id" },
+    "publisher": { "$ref": "manifest.schema.json#/properties/publisher" },
+    "version": { "$ref": "manifest.schema.json#/properties/version" },
+    "name": { "$ref": "manifest.schema.json#/properties/name" },
+    "permissions": {
+      "type": "array", "uniqueItems": true, "minItems": 3, "maxItems": 16,
+      "items": { "enum": [
+        "ui.cabinet.profile", "run.module.compute", "game.state", "game.leaderboard",
+        "user.read.self", "subscription.read.self", "points.debit", "events.subscribe",
+        "scheduler.run", "points.credit", "subscription.extend", "subscription.traffic.add",
+        "subscription.devices.add", "discount.grant", "promocode.issue", "notification.send.self"
+      ] }
+    }
+  }
+}

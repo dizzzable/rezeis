@@ -846,6 +846,7 @@ export const en = {
         REFERRAL_REWARD_REVOKED: 'Referral reward revoked',
         QUEST_REWARD: 'Quest',
         WHEEL_PRIZE: 'Wheel of fortune',
+        PLUGIN: 'Extension',
         CONTEST_PRIZE: 'Contest',
         EXCHANGE: 'Points exchange',
         MANUAL_ADJUSTMENT: 'Operator adjustment',

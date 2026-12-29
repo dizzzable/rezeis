@@ -4,6 +4,7 @@ import { PayloadTooLargeException, UnprocessableEntityException } from '@nestjs/
 import { zipSync } from 'fflate';
 import { z } from 'zod';
 
+import { business35, businessGrants35, businessPermissions35 } from './business35';
 import { validPng } from './extension-png';
 import { MAX_MODULE34, MAX_MODULES34, MAX_PACKAGE33, Package33Error, parsePackage33 } from './package33';
 
@@ -37,12 +38,13 @@ export function isEntry(slot: string): boolean {
 const slot = z.enum(['admin.dashboard', 'cabinet.profile', ...placementSlots]);
 const action = z.enum(['quests', 'plans', 'exchange']);
 const grant = z.enum([
+  ...businessPermissions35,
   ...studioPermissions,
   'ui.admin.dashboard', 'ui.cabinet.profile', ...placementSlots.map(place => `ui.${place}` as const), 'display.self.points',
   'run.module.compute', 'fix.partners.search', 'fix.withdrawals.search', 'fix.transactions.search',
   'open.quests', 'open.plans', 'open.exchange', 'fix.users.search', 'fix.users.csv', 'layout.admin.home', 'layout.cabinet.home', 'run.cabinet.flow', 'store.self.answers',
 ]);
-export const grantsSchema = z.array(grant).max(12).refine(values => new Set(values).size === values.length);
+export const grantsSchema = z.array(grant).max(20).refine(values => new Set(values).size === values.length);
 
 function localized(limit: number) {
   // JSON Schema counts Unicode code points. Postgres text cannot store NUL or lone surrogates.
@@ -145,7 +147,7 @@ const manifestSchema = z.strictObject({
   permissions: grantsSchema,
 });
 const kind33 = z.enum(['fix', 'theme', 'page', 'game', 'module']);
-const manifest33 = manifestSchema.extend({ apiVersion: z.enum(['3.3','3.4']), kind: kind33 });
+const manifest33 = manifestSchema.extend({ apiVersion: z.enum(['3.3','3.4','3.5']), kind: kind33 });
 const modulePath = z.string().regex(/^modules\/[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.wasm$/);
 const index33 = z.strictObject({
   declaredPages: z.int().min(0).max(2048).optional(),
@@ -246,6 +248,7 @@ const compute = z.strictObject({
 });
 
 const uiSchema = z.strictObject({
+  business: business35.optional(),
   studio: studio.optional(), skin: entrySkin.optional(),
   home: home.optional(), tab: tab.optional(),
   auth: auth.optional(),
@@ -365,14 +368,25 @@ function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manif
     invalid('ui.json/fields', 'BINDING');
   }
   const chain = ui.compute && 'modules' in ui.compute ? ui.compute.modules : undefined;
-  if (manifest.apiVersion === '3.4') {
-    if (!module || manifest.kind !== 'module' || !program || !chain || !index?.modules ||
+  const game = ui.business;
+  if ((manifest.apiVersion === '3.5') !== !!game) invalid('ui.json/business', 'BINDING');
+  if (game) {
+    const spec = ui.compute;
+    if (!spec || ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile' ||
+        Object.keys(ui).some(k => !['defaults', 'slots', 'component', 'compute', 'business'].includes(k)) ||
+        spec.inputs.length !== 1 || spec.inputs[0].min !== 1 || spec.inputs[0].max !== game.moves.length ||
+        spec.parameters.length || spec.outputs.length !== 4 || spec.outputs.some(output => output.labels)) {
+      invalid('ui.json/business', 'BINDING');
+    }
+  } else if (manifest.permissions.length > 12) invalid('manifest.json/permissions', 'GRANTS');
+  if (manifest.apiVersion === '3.4' || manifest.apiVersion === '3.5') {
+    if (!module || manifest.kind !== (game ? 'game' : 'module') || !program || !chain || !index?.modules ||
         chain.length !== index.modules.length || new Set(chain).size !== chain.length ||
         chain.some((path, i) => index.modules?.[i].path !== path)) invalid('ui.json/compute/modules', 'BINDING');
   } else if (chain || index?.modules) invalid('ui.json/compute/modules', 'BINDING');
   // Compute-only bundles cannot opt into Studio, entry skins or host permissions.
-  const additions = sdkPermissions(manifest.apiVersion === '3.4' ? '1-preview.1' : manifest.apiVersion, ui);
-  if (!additions || (!ui.studio && manifest.permissions.length > 5)) invalid('ui.json/studio', 'BINDING');
+  const additions = game ? businessGrants35(game) : sdkPermissions(manifest.apiVersion === '3.4' ? '1-preview.1' : manifest.apiVersion, ui);
+  if (!additions || (!game && !ui.studio && manifest.permissions.length > 5)) invalid('ui.json/studio', 'BINDING');
   const required = new Set([...ui.slots.map(place => 'ui.' + place), ...additions]);
   if (ui.home?.admin) required.add('layout.admin.home');
   if (ui.home?.cabinet) required.add('layout.cabinet.home');

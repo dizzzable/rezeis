@@ -1,0 +1,38 @@
+{
+  "component": "compute",
+  "slots": ["cabinet.profile"],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "В бухте вы найдёте ключ и с шансом 5% выиграете 3 дня подписки. Потратьте ключ, чтобы открыть сундук с 10 баллами.",
+      "en": "Search the bay for a key and a 5% chance of winning 3 subscription days. Spend a key to open a chest worth 10 points."
+    }
+  },
+  "compute": {
+    "modules": ["modules/island.wasm"],
+    "action": { "ru": "Сделать ход", "en": "Take a turn" },
+    "inputs": [{ "label": { "ru": "Ход", "en": "Move" }, "min": 1, "max": 2, "initial": 1 }],
+    "parameters": [],
+    "outputs": [
+      { "label": { "ru": "Счёт", "en": "Score" } },
+      { "label": { "ru": "Ключи", "en": "Keys" } },
+      { "label": { "ru": "Открыто сундуков", "en": "Chests opened" } },
+      { "label": { "ru": "Приз", "en": "Prize" } }
+    ]
+  },
+  "business": {
+    "schema": 1,
+    "moves": [
+      { "label": { "ru": "Исследовать бухту", "en": "Search the bay" }, "cost": 0 },
+      { "label": { "ru": "Открыть сундук", "en": "Open a chest" }, "cost": 0 }
+    ],
+    "rewards": [
+      { "kind": "subscription.extend", "amount": 3, "label": { "ru": "Удача в бухте", "en": "Lucky find in the bay" } },
+      { "kind": "points.credit", "amount": 10, "label": { "ru": "Сундук открыт!", "en": "Chest opened!" } }
+    ],
+    "leaderboard": true,
+    "events": [],
+    "readUser": false,
+    "readSubscription": false
+  }
+}

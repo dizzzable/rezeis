@@ -42,7 +42,7 @@ export class PromocodePortalService {
     context: PortalActivationContext,
   ): Promise<PromocodeActivationResultInterface> {
     const code = normalizeCode(context.dto.code);
-    const promocode = await this.lifecycleService.getByCode(code);
+    const promocode = await this.lifecycleService.getByCode(code, context.userId);
     if (promocode === null) {
       // Defer to the lifecycle pipeline so the failure code/messageKey stay
       // consistent with operator-side direct activation.
@@ -113,8 +113,8 @@ export class PromocodePortalService {
 
   /// Read-only public projection of a promo by code. Returns `null` for
   /// unknown codes so the caller can surface a single rejection branch.
-  public async getByCode(code: string): Promise<PromocodeInterface | null> {
-    return this.lifecycleService.getByCode(code);
+  public async getByCode(code: string, userId?: string): Promise<PromocodeInterface | null> {
+    return this.lifecycleService.getByCode(code, userId);
   }
 
   /// Throwing variant used by admin endpoints.

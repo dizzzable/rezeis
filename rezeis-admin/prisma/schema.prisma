@@ -524,6 +524,7 @@ enum WheelSpinStatus {
 }
 
 enum PointsLedgerSource {
+  PLUGIN
   CASHBACK
   CASHBACK_REVERSED
   REFERRAL_REWARD
@@ -861,7 +862,71 @@ model NeixPluginHost {
   @@map("neix_plugin_hosts")
 }
 
+model ExtensionGame {
+  installationId String @id @map("installation_id")
+  installation ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  generation Int
+  policy Json
+  activatedAt DateTime? @map("activated_at") @db.Timestamptz(3)
+
+  @@map("extension_games")
+}
+
+model ExtensionPlayer {
+  id String @id @default(uuid())
+  installationId String @map("installation_id")
+  userId String @map("user_id")
+  schemaId Int @map("schema_id")
+  generation Int
+  sequence Int @default(0)
+  score Int @default(0)
+  values Int[]
+  subscriptionId String? @map("subscription_id")
+  birthday Int?
+  joinedAt DateTime @map("joined_at") @db.Timestamptz(3)
+  nextCheck DateTime @default(now()) @map("next_check") @db.Timestamptz(3)
+  lastVisit DateTime @map("last_visit") @db.Timestamptz(3)
+  installation ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([installationId, userId, schemaId])
+  @@index([userId])
+  @@index([installationId, generation, nextCheck])
+  @@index([installationId, schemaId, generation, score], map: "extension_players_installation_id_schema_id_generation_scor_idx")
+  @@map("extension_players")
+}
+
+/// Retain pseudonymous budget and deduplication records across revisions.
+model ExtensionGameEntry {
+  id String @id @default(uuid())
+  installationId String @map("installation_id")
+  installation ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  generation Int
+  playerId String @map("player_id")
+  principal String
+  event String
+  token String
+  sequence Int
+  status String
+  kind String?
+  amount Int @default(0)
+  cost Int @default(0)
+  sourceId String? @map("source_id")
+  snapshot Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([installationId, principal, token])
+  @@index([installationId, createdAt])
+  @@index([installationId, principal, createdAt])
+  @@index([status, sourceId])
+  @@map("extension_game_entries")
+}
+
 model ExtensionInstallation {
+  game ExtensionGame?
+  players ExtensionPlayer[]
+  gameEntries ExtensionGameEntry[]
   wasmUsage ExtensionWasmUsage?
   neixHost NeixPluginHost?
   neixTabAccess NeixTabAccess[]
@@ -1894,6 +1959,7 @@ model NeixConnectCursor {
 }
 
 model User {
+  pluginPlayers ExtensionPlayer[]
   studioStates ExtensionState[]
   extensionProgress ExtensionProgress[]
   neixConnectAliases             NeixConnectAlias[]
@@ -3787,6 +3853,7 @@ model LandingRevision {
 /// preserve historical activations even if the plan catalog is later
 /// reshaped.
 model Promocode {
+  ownerUserId String? @map("owner_user_id")
   id                 String                @id @default(cuid()) @map("id")
   code               String                @unique @map("code")
   isActive           Boolean               @default(true) @map("is_active")

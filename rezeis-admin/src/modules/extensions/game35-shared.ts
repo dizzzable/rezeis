@@ -1,0 +1,85 @@
+import { createHash } from 'node:crypto';
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import type { ExtensionInstallation, Prisma } from '@prisma/client';
+import { z } from 'zod';
+import { type Business35 } from './business35';
+import { readRegistered, type NoticePackage } from './extension-package';
+import { approved35, type Policy35 } from './policy35';
+
+export type Tx35 = Prisma.TransactionClient;
+export type Game35 = { row: ExtensionInstallation; pkg: NoticePackage; spec: Business35 };
+export type Active35 = Game35 & { policy: Policy35; since: Date };
+export const day = 86_400_000;
+export const intDay = (at: Date) => Math.floor(at.getTime() / day);
+export const principal35 = (id: string, user: string) =>
+  createHash('sha256').update(JSON.stringify([id, user])).digest('hex');
+export const object35 = (x: unknown): Record<string, unknown> =>
+  x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : {};
+export const subName35 = (x: unknown) => {
+  const name = object35(x).name;
+  return typeof name === 'string' ? name.slice(0, 96) : '';
+};
+export const subPlan35 = (x: unknown) => {
+  const id = object35(x).id;
+  return typeof id === 'string' && id ? id : null;
+};
+export const identity35 = z.union([
+  z.strictObject({ userId: z.string().min(1).max(96) }),
+  z.strictObject({ telegramId: z.string().regex(/^[1-9]\d{0,17}$/) }),
+]);
+const command = { id: z.uuid(), revision: z.int().positive(), sequence: z.int().nonnegative(),
+  subscriptionId: z.string().min(1).max(96).nullable(), requestId: z.uuid() };
+export const input35 = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('list') }),
+  z.strictObject({ action: z.literal('leave'), ...command }),
+  z.strictObject({ action: z.literal('join'), ...command }),
+  z.strictObject({ action: z.literal('move'), ...command, move: z.int().min(1).max(8),
+    confirmation: z.string().regex(/^\d{13}\.[a-f0-9]{64}$/).optional() }),
+]);
+export type Command35 = Exclude<z.infer<typeof input35>, { action: 'list' }>;
+
+export async function game35(db: Tx35, id: string, key: string): Promise<Game35> {
+  const row = await db.extensionInstallation.findUnique({ where: { id } });
+  if (!row || row.removed || row.extensionId.startsWith('hot:')) throw new NotFoundException();
+  const file = await db.extensionPackage.findUnique({
+    where: { installationId_version: { installationId: id, version: row.currentVersion } },
+  });
+  if (!file) throw new NotFoundException();
+  const pkg = readRegistered(Buffer.from(file.archive), file.sha256, key);
+  if (!pkg.ui.business || pkg.manifest.apiVersion !== '3.5' || pkg.manifest.id !== row.extensionId ||
+      pkg.manifest.version !== row.currentVersion || pkg.manifest.publisher !== row.publisher || pkg.sha256 !== file.sha256) {
+    throw new NotFoundException();
+  }
+  return { row, pkg, spec: pkg.ui.business };
+}
+
+export async function active35(db: Tx35, id: string, key: string): Promise<Active35> {
+  const game = await game35(db, id, key);
+  const { row, spec, pkg } = game;
+  const policy = await db.extensionGame.findUnique({ where: { installationId: id } });
+  if (!row.enabled || !policy?.activatedAt || policy.generation !== row.generation ||
+      pkg.manifest.permissions.length !== row.grants.length || pkg.manifest.permissions.some(g => !row.grants.includes(g))) {
+    throw new NotFoundException();
+  }
+  return { ...game, policy: approved35(spec, policy.policy), since: policy.activatedAt };
+}
+
+export async function locked35(tx: Tx35, game: Active35) {
+  const { id, generation, currentVersion } = game.row;
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM extension_installations
+    WHERE id = ${id} AND generation = ${generation} AND enabled AND NOT removed
+    AND current_version = ${currentVersion} FOR UPDATE`;
+  if (!rows.length) throw new ConflictException('EXTENSION_CONFLICT');
+}
+export const paused35 = async (tx: Tx35, installationId: string) => !!await tx.extensionGameEntry.findFirst({
+  where: { installationId, status: 'manual' }, select: { id: true },
+});
+
+export async function sync35(tx: Tx35, subscriptionId: string | null) {
+  if (!subscriptionId) return;
+  const sub = await tx.subscription.findUniqueOrThrow({ where: { id: subscriptionId }, select: { remnawaveId: true } });
+  // The host's existing pending-job sweep dispatches this only after commit.
+  await tx.profileSyncJob.create({ data: {
+    subscriptionId, action: sub.remnawaveId ? 'UPDATE' : 'CREATE', status: 'PENDING', payload: { source: 'PLUGIN' },
+  } });
+}

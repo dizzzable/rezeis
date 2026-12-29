@@ -64,7 +64,8 @@ export class PromocodeValidationService {
       where: { code, archivedAt: null },
       include: PROMOCODE_INCLUDE_ACTIVATIONS_COUNT,
     });
-    if (record === null) {
+    // A personal extension code must also be private before redemption.
+    if (record === null || (record.ownerUserId != null && record.ownerUserId !== context.userId)) {
       return failure('NOT_FOUND', 'ntf-promocode-not-found');
     }
 
@@ -199,9 +200,15 @@ export class PromocodeValidationService {
    * method free of cross-domain Prisma access.
    */
   private checkAvailability(
-    record: { availability: PromocodeAvailability; allowedTelegramIds: bigint[] },
+    record: { availability: PromocodeAvailability; allowedTelegramIds: bigint[]; ownerUserId?: string | null },
     context: ValidatePromocodeContext,
   ): boolean {
+    // Empty ALLOWED deliberately fails closed on a pre-3.5 host. Current
+    // hosts bind the code to a canonical account, including web-only users.
+    if (record.ownerUserId != null) {
+      return record.ownerUserId === context.userId && record.availability === PromocodeAvailability.ALLOWED &&
+        record.allowedTelegramIds.length === 0;
+    }
     switch (record.availability) {
       case PromocodeAvailability.ALL:
         return true;

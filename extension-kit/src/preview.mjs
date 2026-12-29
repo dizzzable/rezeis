@@ -1,4 +1,5 @@
 import { studioEvent, studioFacts, applyEvent } from './studio.ts';
+import { simulateGame35 } from './game35.mjs';
 import { calculate } from './compute.mjs';
 import { checkSettings, ContractError, inspect, slots } from './contract.mjs';
 
@@ -91,6 +92,7 @@ function effective(pkg, settings = pkg.settings ?? pkg.ui.defaults) {
 // One in-memory installation, not a substitute for the panel's persistent authorization.
 export class Preview {
   #current;
+  #state = new Map();
   #previous;
   #enabled = false;
   #versions = new Map();
@@ -135,7 +137,7 @@ export class Preview {
     if (this.#enabled && (installed.ui.skin || candidate.ui.skin || installed.ui.studio || candidate.ui.studio || installed.ui.hotfix || installed.ui.compute || installed.ui.tab || installed.ui.home || candidate.ui.tab || candidate.ui.home)) {
       throw new ContractError('DISABLE', 'revision', 'Сначала отключите расширение', 'Disable the extension first');
     }
-    if (!!candidate.ui.compute !== !!installed.ui.compute || candidate.ui.hotfix?.target !== installed.ui.hotfix?.target ||
+    if (!!candidate.ui.business !== !!installed.ui.business || !!candidate.ui.compute !== !!installed.ui.compute || candidate.ui.hotfix?.target !== installed.ui.hotfix?.target ||
         candidate.manifest.type !== installed.manifest.type || candidate.manifest.id !== installed.manifest.id ||
         candidate.manifest.publisher !== installed.manifest.publisher) {
       throw new ContractError('IDENTITY', 'manifest.json', 'Другой ID, автор, тип или цель', 'Different ID, publisher, type or target');
@@ -172,6 +174,12 @@ export class Preview {
     const { ui, settings } = effective(this.#current);
     if (ui.hotfix && policy?.panelVersion !== ui.hotfix.panelVersion) return null;
     this.#check(this.#current, policy);
+    if (ui.business) {
+      const key = ui.business.schema;
+      const result = simulateGame35(ui.business, this.#current.binaries, input, this.#state.get(key));
+      if (result) this.#state.set(key, { state: [...result.state], storage: [...result.storage] });
+      return result;
+    }
     if (ui.compute) return calculate(ui.compute, input, settings.parameters, this.#current.binaries);
     if (ui.hotfix?.target === 'users.csv') {
       return { bom: ui.hotfix.bom, firstLine: 'username,email' };
@@ -246,7 +254,14 @@ export class Preview {
         questions: ui.tab.questions?.map(q => ({ label: q.label[locale], choices: q.choices.map(c => c[locale]) })) } }),
       ...(ui.auth && { auth: ui.auth, skin: ui.skin }),
       ...(ui.placement && { placement: ui.placement }),
-      ...(ui.compute && { compute: {
+      ...(ui.business && { business: {
+        moves: ui.business.moves.map(m => ({ cost: m.cost, label: m.label[locale] })),
+        rewards: ui.business.rewards.map(r => ({ ...r, label: r.label[locale] })),
+        events: ui.business.events, leaderboard: ui.business.leaderboard,
+        readUser: ui.business.readUser, readSubscription: ui.business.readSubscription,
+        labels: ui.compute.outputs.slice(0, 3).map(o => o.label[locale]),
+      } }),
+      ...(ui.compute && !ui.business && { compute: {
         action: ui.compute.action[locale],
         inputs: ui.compute.inputs.map(f => ({ ...f, label: f.label[locale] })),
         outputs: ui.compute.outputs.map(o => ({ label: o.label[locale], labels: o.labels?.map(v => v[locale]) })),

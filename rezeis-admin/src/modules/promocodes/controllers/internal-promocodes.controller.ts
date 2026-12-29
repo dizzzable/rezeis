@@ -106,14 +106,12 @@ export class InternalPromocodesController {
     readonly subscriptionIds: readonly string[];
     readonly hasPromocode: boolean;
   }> {
-    const promocode = await this.portalService.getByCode(code);
-    if (promocode === null) {
-      return { subscriptionIds: [], hasPromocode: false };
-    }
     const user = await this.prismaService.user.findUnique({
       where: buildUserReferenceWhere(userRef),
       select: { id: true },
     });
+    const promocode = await this.portalService.getByCode(code, user?.id);
+    if (promocode === null) return { subscriptionIds: [], hasPromocode: false };
     if (user === null) {
       return { subscriptionIds: [], hasPromocode: true };
     }

@@ -10,10 +10,10 @@ export interface Compute34Limits {
 }
 
 export type Compute34Result =
-  | { ok: true; values: number[]; peakPages: number; cpuMs: number }
+  | { ok: true; values: number[]; peakPages: number; cpuMs: number; storage?: number[] }
   | { ok: false; reason: 'abi' | 'memory' | 'trap' | 'timeout' | 'busy' | 'unavailable' };
 
-type Call = { args: number[]; count: number };
+type Call = { args: number[]; count: number; storage?: number[] };
 const runner = join(__dirname, 'compute34-worker.cjs');
 const MiB = 1024 * 1024;
 const recent: number[] = [];
@@ -25,10 +25,14 @@ function int32(value: unknown): value is number {
   return typeof value === 'number' && (value | 0) === value;
 }
 
+function validStorage(value: unknown): value is number[] {
+  return Array.isArray(value) && value.length === 64 && Array.from(value).every(int32);
+}
+
 // A multiple of 3 ensures only the final base64 chunk can be padded. Pipe
 // backpressure bounds host buffering even if a large guest stalls or times out.
 function *encode(modules: readonly Uint8Array[], memoryMiB: number, input?: Call) {
-  const operation = input ? { args: input.args, count: input.count } : { validateOnly: true };
+  const operation = input ? { args: input.args, count: input.count, storage: input.storage } : { validateOnly: true };
   yield JSON.stringify({ memoryMiB, ...operation }).slice(0, -1) + ',"modules":[';
   const chunk = 48 * 1024;
   for (const [i, bytes] of modules.entries()) {
@@ -42,17 +46,19 @@ function *encode(modules: readonly Uint8Array[], memoryMiB: number, input?: Call
   yield ']}';
 }
 
-function checkedOutput(stdout: string, count: number, limits: Compute34Limits): Compute34Result {
+function checkedOutput(stdout: string, count: number, limits: Compute34Limits, withStorage: boolean): Compute34Result {
   try {
     const data = JSON.parse(stdout);
     if (data.ok === false && ['abi', 'memory', 'trap'].includes(data.reason)) {
       return { ok: false, reason: data.reason };
     }
     if (data.ok === true && Array.isArray(data.values) && data.values.length === count &&
+        (withStorage ? validStorage(data.storage) : data.storage === undefined) &&
         data.values.every(int32) && int32(data.peakPages) && data.peakPages >= 0 &&
         data.peakPages <= limits.memoryMiB * 16 && Number.isFinite(data.cpuMs) && data.cpuMs >= 0) {
       if (data.cpuMs > limits.timeoutMs) return { ok: false, reason: 'timeout' };
-      return { ok: true, values: data.values, peakPages: data.peakPages, cpuMs: data.cpuMs };
+      return { ok: true, values: data.values, peakPages: data.peakPages, cpuMs: data.cpuMs,
+        ...(withStorage && { storage: data.storage }) };
     }
   } catch { /* Treat malformed runtime diagnostics as infrastructure failure. */ }
   return unavailable;
@@ -71,6 +77,7 @@ export async function execute34(
       modules.some(m => !(m instanceof Uint8Array) || m.length < 8 || m.length > 10 * MiB) ||
       modules.reduce((n, m) => n + m.length, 0) > 50 * MiB ||
       (input && (!int32(input.count) || input.count < 1 || input.count > 4 ||
+      (input.storage !== undefined && !validStorage(input.storage)) ||
       !Array.isArray(input.args) || input.args.length !== 8 || !input.args.every(int32)))) {
     return { ok: false, reason: 'abi' };
   }
@@ -93,7 +100,7 @@ export async function execute34(
       }, (error, stdout) => {
         if (error?.killed || performance.now() - now > timeoutMs) return resolve({ ok: false, reason: 'timeout' });
         if (error) return resolve(unavailable);
-        resolve(checkedOutput(stdout, input?.count ?? 0, limits));
+        resolve(checkedOutput(stdout, input?.count ?? 0, limits, input?.storage !== undefined));
       });
       const stdin = child.stdin;
       if (!stdin) { child.kill('SIGKILL'); return; }

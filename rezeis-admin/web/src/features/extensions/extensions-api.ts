@@ -1,3 +1,4 @@
+import { business35, businessGrants35, businessPermissions35 } from './business35'
 import { studio, entrySkin, studioApp, studioState, studioPermissions, type StudioEvent } from './studio'
 import { z } from 'zod'
 import { placementSlots } from './extension-slots'
@@ -70,6 +71,7 @@ const settings = z.object({
   parameters: z.array(z.object({ key: z.string(), value: z.int() })).optional(), values: values.optional(), passPercent: z.int().min(1).max(100).optional(), tone: z.enum(['info', 'warning', 'success']), message: localized })
 const slots = z.array(z.enum(['admin.dashboard', 'cabinet.profile', ...placementSlots]))
 const grants = z.array(z.enum([...studioPermissions, 'ui.admin.dashboard', 'ui.cabinet.profile', ...placementSlots.map(place => `ui.${place}` as const), 'display.self.points',
+  ...businessPermissions35,
   'open.quests', 'open.plans', 'open.exchange', 'fix.partners.search', 'fix.withdrawals.search', 'fix.transactions.search', 'run.module.compute', 'fix.users.search', 'fix.users.csv', 'layout.admin.home', 'layout.cabinet.home', 'run.cabinet.flow', 'store.self.answers']))
 const blocks = z.array(z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('metric'), label: localized, value: localized }),
@@ -106,6 +108,7 @@ const artifact = z.object({
     skin: entrySkin.optional(), studio: studio.optional(), home: home.optional(), tab: tab.optional(),
     auth: auth.optional(), placement: placement.optional(),
     slots, blocks, page, component: z.enum(['notice', 'flow', 'compute', 'hotfix']),
+    business: business35.optional(),
     fields: fields.optional(),
     compute: compute.extend({
       parameters: z.array(numericField.extend({ key: z.string() })),
@@ -127,6 +130,21 @@ const artifact = z.object({
   sha256: z.hash('sha256'),
   unsupported: slots,
 })
+function verified<T extends z.infer<typeof artifact>>(pkg: T): T {
+  const { manifest, ui } = pkg
+  const { business, compute } = ui
+  if (manifest.apiVersion === '3.5' || business) {
+    const required = ['ui.cabinet.profile', 'run.module.compute', ...(business ? businessGrants35(business) : [])]
+    if (manifest.apiVersion !== '3.5' || !business || ui.component !== 'compute' || !compute?.modules ||
+      ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile' || compute.parameters.length ||
+      compute.inputs.length !== 1 || compute.inputs[0].min !== 1 || compute.inputs[0].max !== business.moves.length ||
+      compute.outputs.length !== 4 || compute.outputs.some(o => o.labels) ||
+      required.length !== manifest.permissions.length || manifest.permissions.some(g => !required.includes(g)) ||
+      new Set(manifest.permissions).size !== required.length) throw new Error('SDK 3.5')
+  } else if (businessPermissions35.some(grant => manifest.permissions.includes(grant))) throw new Error('SDK 3.5')
+  return pkg
+}
+
 const review = artifact.extend({
   preflight: preflight.optional(),
   grants: grants.optional(), beforePermissions: grants.optional(),
@@ -190,7 +208,9 @@ export const extensionsApi = {
     return z.array(summary).parse((await api.get(`${base}/installations`)).data)
   },
   async detail(id: string) {
-    return detail.parse((await api.get(`${base}/installations/${id}`)).data)
+    const row = detail.parse((await api.get(`${base}/installations/${id}`)).data)
+    verified(row.current)
+    return row
   },
   async dashboard() {
     return z.array(z.discriminatedUnion('component', [card, tool])).max(4).parse((await api.get(`${base}/dashboard`)).data)
@@ -203,7 +223,7 @@ export const extensionsApi = {
   async inspect(file: File) {
     const form = new FormData()
     form.set('file', file)
-    return review.parse((await api.post(`${base}/inspect`, form, { timeout: 300_000 })).data)
+    return verified(review.parse((await api.post(`${base}/inspect`, form, { timeout: 300_000 })).data))
   },
   confirm(file: File, ticket: string) {
     const form = new FormData()

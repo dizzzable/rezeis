@@ -1,3 +1,5 @@
+import { grantLabels } from './business-data'
+import { GameOverview } from './game-overview'
 import { PackagePreview, PreflightNotes } from './operations-view'
 import { PackageFiles, PackageIssue } from './package-resources'
 import { reviewedAssets } from './reviewed-assets'
@@ -17,6 +19,7 @@ import { HomeFields } from './home-fields'
 import { placementKeys } from './extension-slots'
 
 const permissionLabels = {
+  ...grantLabels,
   'run.studio': 'runStudio', 'store.self.state': 'saveStudio', 'store.admin.state': 'saveAdminStudio',
   'read.self.subscriptions': 'readSubscriptions', 'read.self.deviceLimit': 'readLimit', 'open.host': 'openHost',
   'layout.admin.home': 'adminHome', 'layout.cabinet.home': 'cabinetHome',
@@ -69,6 +72,7 @@ export function Messages({ pkg, settings, previous, assetFiles }: {
       </>}
     </section>
   )
+  if (pkg.ui.business && !previous) return <GameOverview game={pkg.ui.business} title={title} message={settings.message} />
   const program = pkg.ui.compute
   if (program && !previous) return (
     <section className="space-y-3 text-sm [overflow-wrap:anywhere]">
@@ -199,24 +203,24 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
         <ol className="mt-1 list-decimal space-y-1 pl-5 text-xs">
           {compute.modules.map(path => <li key={path}><code><bdi>{path}</bdi></code></li>)}
         </ol>
-        <p className="mt-2 text-xs text-muted-foreground">{text('wasmChainHint')}</p>
+        {!pkg.ui.business && <p className="mt-2 text-xs text-muted-foreground">{text('wasmChainHint')}</p>}
       </div>}
       {pkg.manifest.permissions.map(grant => {
-        const Icon = grant.startsWith('open.') ? ArrowRight : grant === 'display.self.points' ? Coins
+        const Icon = grant in grantLabels ? Gamepad2 : grant.startsWith('open.') ? ArrowRight : grant === 'display.self.points' ? Coins
           : grant === 'fix.users.csv' ? FileSpreadsheet
           : grant === 'run.module.compute' ? Calculator : grant.endsWith('.search') ? Search : grant === 'run.cabinet.flow' ? Gamepad2
           : grant.startsWith('ui.admin.') ? LayoutDashboard : Smartphone
         return (
           <div key={grant} className="flex items-center gap-3">
             <Icon aria-hidden className="size-4 text-muted-foreground" />
-            <div>{text(grant === 'layout.admin.home' && pkg.ui.studio?.admin?.replaceActions ? 'studioReplaceAdmin' :
+            <div className="min-w-0 [overflow-wrap:anywhere]">{text(grant === 'layout.admin.home' && pkg.ui.studio?.admin?.replaceActions ? 'studioReplaceAdmin' :
               grant === 'layout.cabinet.home' && pkg.ui.studio?.cabinet?.replaceActions ? 'studioReplaceCabinet' :
               grant in permissionLabels ? permissionLabels[grant as keyof typeof permissionLabels] : placementKeys[grant.slice(3) as keyof typeof placementKeys])}<code className="block text-xs text-muted-foreground">{grant}</code></div>
           </div>
         )
       })}
       {pkg.ui.actions && <p className="text-xs text-muted-foreground">{text('actionScope')}</p>}
-      <p className="text-xs text-muted-foreground">{text(scope)}</p>
+      <p className="text-xs text-muted-foreground">{text(pkg.ui.business ? 'bizScope' : scope)}</p>
     </section>
   )
 }

@@ -3,6 +3,11 @@ name: rezeis-extension-development
 description: Create and check bilingual notices, game modules and version-specific fixes for Rezeis Extensions preview. Создание и проверка карточек, игр и временных исправлений Rezeis на двух языках.
 ---
 
+## SDK 3.5
+
+Read SDK-3.5.en.md. Start with treasure-island. Include the exact slot, compute and business grants. Simulate paid turns, refunds and rejected rewards offline. Only the trusted host may select the recipient, account facts, roll and final budget.
+Изучите SDK-3.5.md и пример treasure-island. Запрашивайте только необходимые права. Проверьте стоимость ходов, возвраты и отказы через симуляцию. Получателя, данные аккаунта, бросок и бюджет определяет сервер.
+
 ## SDK 3.4
 
 For compute-v2, read SDK-3.4.en.md and start with `node src/cli.mjs create my-chain compute-chain`. Supply one .wat or .wasm file per step. List the .wasm paths in execution order in ui.compute.modules. Inspect memoryPages, module sizes and requested permissions before installation. Test the final archive with simulate. Keep existing compute-v1 packages on their original API.

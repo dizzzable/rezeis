@@ -1,0 +1,177 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { z } from 'zod';
+import { PrismaService } from '../../common/prisma/prisma.service';
+import { CABINET_CAPABILITY } from '../reiwa-peers/cabinet-capabilities';
+import { readReiwaDeclaration, type HeaderBag } from '../reiwa-peers/reiwa-client-headers';
+import { ReiwaPeerRegistry } from '../reiwa-peers/reiwa-peer-registry.service';
+import { validate } from './extension-package';
+import { recovery } from './extension-operations';
+import { attempts35, facts35, perform35 } from './game35-ledger';
+import { active35, identity35, input35, locked35, object35, paused35, subName35, type Active35, type Command35 } from './game35-shared';
+import { eligible35, needsSub35 } from './policy35';
+
+const request = z.strictObject({ identity: identity35, input: input35 });
+const capabilities = [CABINET_CAPABILITY.extensionBusiness, CABINET_CAPABILITY.extensionPackages,
+  CABINET_CAPABILITY.extensionCompute, CABINET_CAPABILITY.extensionCards];
+const playerKey = (game: Active35, userId: string) => ({
+  installationId_userId_schemaId: { installationId: game.row.id, userId, schemaId: game.spec.schema },
+});
+
+@Injectable()
+export class Game35Service {
+  constructor(private readonly db: PrismaService, private readonly config: ConfigService,
+    private readonly peers: ReiwaPeerRegistry) {}
+
+  private get key() { return this.config.getOrThrow<string>('REZEIS_CRYPT_KEY'); }
+
+  private async games(headers: HeaderBag) {
+    const caller = readReiwaDeclaration(headers);
+    if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true ||
+        caller?.surface !== 'api' || capabilities.some(k => !caller.capabilities.includes(k))) return [];
+    const peers = await this.peers.surfaceStatus('api');
+    if (peers.state !== 'live' || !capabilities.every(k => peers.view.can(k))) return [];
+    const platform = await this.db.settings.findUnique({ where: { id: 1 }, select: { accessMode: true } });
+    if (platform?.accessMode === 'RESTRICTED' || platform?.accessMode === 'PURCHASE_BLOCKED') return [];
+    const records = await this.db.extensionInstallation.findMany({
+      where: { enabled: true, removed: false, grants: { has: 'game.state' } }, take: 4, orderBy: { id: 'asc' }, select: { id: true },
+    });
+    const games = [];
+    for (const { id } of records) {
+      try { games.push(await active35(this.db, id, this.key)); }
+      catch { /* Invalid or obsolete revisions are never offered for play. */ }
+    }
+    return games;
+  }
+
+  private async project(game: Active35, userId: string, points: number) {
+    const { row, policy, spec, pkg } = game;
+    const player = await this.db.extensionPlayer.findUnique({ where: playerKey(game, userId) });
+    const joined = player?.generation === row.generation;
+    const requiresSubscription = needsSub35(spec, policy);
+    const subscriptions = requiresSubscription ? await this.db.subscription.findMany({
+      where: { userId, status: 'ACTIVE', OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+      select: { id: true, planSnapshot: true }, orderBy: { createdAt: 'asc' },
+    }) : [];
+    const leaders = spec.leaderboard && joined ? await this.db.extensionPlayer.findMany({
+      where: { installationId: row.id, schemaId: spec.schema, generation: row.generation,
+        user: { isBlocked: false, anonymizedAt: null } },
+      select: { score: true, userId: true }, orderBy: [{ score: 'desc' }, { id: 'asc' }], take: 10,
+    }) : [];
+    const entry = joined && player ? await this.db.extensionGameEntry.findFirst({
+      where: { playerId: player.id, generation: row.generation, sequence: player.sequence, status: 'applied' },
+      select: { snapshot: true },
+    }) : null;
+    const snapshot = object35(entry?.snapshot);
+    const prize = spec.rewards[Number(snapshot.rewardIndex) - 1];
+    const codeId = object35(snapshot.rewardReceipt).id;
+    const promo = prize?.kind === 'promocode.issue' && typeof codeId === 'string'
+      ? await this.db.promocode.findFirst({ where: { id: codeId, ownerUserId: userId, isActive: true }, select: { code: true } }) : null;
+    const attempts = await attempts35(this.db, row.id, userId, new Date());
+    const live = await this.db.extensionInstallation.findFirst({
+      where: { id: row.id, generation: row.generation, removed: false, enabled: true }, select: { id: true },
+    });
+    if (!live || recovery()) return null;
+    return {
+      id: row.id, revision: row.generation, title: pkg.manifest.name,
+      message: object35(row.settings).message ?? pkg.ui.defaults.message, moves: spec.moves, events: spec.events,
+      readUser: spec.readUser, readSubscription: spec.readSubscription, joined, sequence: player?.sequence ?? 0,
+      subscriptionId: joined ? player.subscriptionId : null, requiresSubscription,
+      subscriptions: subscriptions.map((s, i) => ({ id: s.id, name: (subName35(s.planSnapshot) + ' #' + (i + 1)).trim() })),
+      state: player?.values.slice(0, 3) ?? [0, 0, 0], labels: pkg.ui.compute!.outputs.slice(0, 3).map(o => o.label),
+      remaining: Math.max(0, policy.attemptsPerDay - attempts),
+      points: spec.moves.some(m => m.cost > 0) ? points : null,
+      leaders: leaders.map((l, i) => ({ rank: i + 1, score: l.score, self: l.userId === userId })),
+      last: prize ? { ...prize, ...(promo && { promoCode: promo.code }) } : null,
+    };
+  }
+
+  private async membership(game: Active35, userId: string, cmd: Command35) {
+    return this.db.$transaction(async tx => {
+      await locked35(tx, game);
+      const where = playerKey(game, userId);
+      const player = await tx.extensionPlayer.findUnique({ where });
+      if ((player?.sequence ?? 0) !== cmd.sequence) return 'stale';
+      if (cmd.action === 'leave') {
+        if (!player || player.generation !== cmd.revision) return 'stale';
+        await tx.extensionPlayer.update({ where, data: { generation: 0, subscriptionId: null, sequence: { increment: 1 } } });
+        return null;
+      }
+      if (await paused35(tx, game.row.id)) return 'paused';
+      const now = new Date();
+      const f = await facts35(tx, game, userId, cmd.subscriptionId, now);
+      if (!f || player?.generation === cmd.revision) return 'stale';
+      if (!!cmd.subscriptionId !== needsSub35(game.spec, game.policy) || (cmd.subscriptionId && !f.active)) return 'subscription';
+      const deny = eligible35(game.spec, game.policy, f, 0);
+      if (deny) return deny;
+      const data = { generation: cmd.revision, subscriptionId: cmd.subscriptionId,
+        joinedAt: now, lastVisit: now, nextCheck: now, sequence: cmd.sequence + 1 };
+      await tx.extensionPlayer.upsert({ where, update: data, create: {
+        ...where.installationId_userId_schemaId, ...data, values: [0, 0, 0],
+      } });
+      return null;
+    });
+  }
+
+  private async command(game: Active35, userId: string, cmd: Command35) {
+    if (cmd.revision !== game.row.generation) return { reason: 'stale' };
+    if (cmd.action !== 'move') return { reason: await this.membership(game, userId, cmd) };
+    const player = await this.db.extensionPlayer.findUnique({ where: playerKey(game, userId) });
+    const move = game.spec.moves[cmd.move - 1];
+    if (!player || player.generation !== cmd.revision || player.sequence !== cmd.sequence ||
+        player.subscriptionId !== cmd.subscriptionId || !move) return { reason: 'stale' };
+    if (move.cost) {
+      const mac = (expires: number) => createHmac('sha256', this.key).update(JSON.stringify([
+        'game35/confirm', userId, cmd.id, cmd.revision, cmd.sequence, cmd.subscriptionId, cmd.move, cmd.requestId,
+        move.cost, game.pkg.sha256, expires,
+      ])).digest('hex');
+      if (!cmd.confirmation) {
+        const expires = Date.now() + 120_000;
+        return { reason: 'confirm', confirmation: expires + '.' + mac(expires) };
+      }
+      const [expires, signature] = cmd.confirmation.split('.');
+      if (Number(expires) <= Date.now() || !timingSafeEqual(Buffer.from(signature), Buffer.from(mac(Number(expires))))) {
+        return { reason: 'stale' };
+      }
+    }
+    return { reason: await perform35(this.db, game, player, {
+      move: cmd.move, token: 'move:' + cmd.requestId, event: null,
+    }) };
+  }
+
+  async play(headers: HeaderBag, body: unknown) {
+    const { identity, input } = validate(request, body, 'game');
+    const games = await this.games(headers);
+    if (!games.length) return null;
+    const user = await this.db.user.findFirst({ where: { isBlocked: false, anonymizedAt: null,
+      ...('userId' in identity ? { id: identity.userId } : { telegramId: BigInt(identity.telegramId) }) },
+      select: { id: true, points: true } });
+    if (!user) throw new NotFoundException();
+    let result: { reason: string | null; confirmation?: string } = { reason: null };
+    if (input.action !== 'list') {
+      const game = games.find(g => g.row.id === input.id);
+      if (!game) return null;
+      try { result = await this.command(game, user.id, input); }
+      catch (e) {
+        if (e instanceof ServiceUnavailableException) result.reason = 'busy';
+        else if (e instanceof ConflictException) result.reason = 'stale';
+        else throw e;
+      }
+    }
+    const now = new Date();
+    const profile = await this.db.user.findFirst({ where: { id: user.id, isBlocked: false, anonymizedAt: null },
+      select: { points: true } });
+    if (!profile) return null;
+    const cards = [];
+    for (const game of games) {
+      if (game.spec.events.includes('login')) await this.db.extensionPlayer.updateMany({
+        where: { userId: user.id, installationId: game.row.id, generation: game.row.generation,
+          lastVisit: { lt: new Date(now.getTime() - 60_000) } }, data: { lastVisit: now },
+      });
+      const card = await this.project(game, user.id, profile.points);
+      if (card) cards.push(card);
+    }
+    return { ...result, games: cards };
+  }
+}

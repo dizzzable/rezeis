@@ -1,0 +1,11 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "3.5",
+  "type": "module",
+  "kind": "game",
+  "id": "org.example.treasure-island",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": { "ru": "Остров сокровищ", "en": "Treasure Island" },
+  "permissions": ["ui.cabinet.profile", "run.module.compute", "game.state", "game.leaderboard", "subscription.extend", "points.credit"]
+}

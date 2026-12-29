@@ -1,7 +1,10 @@
 import { useState } from 'react'
+import { GamePanels } from './game-panels'
+import { PolicySummary } from './game-economy'
+import { useBusiness } from './use-business'
 import { ArchiveTools } from './operations-view'
 import { PlacementCheck } from './placement-check'
-import { ArrowLeft, History, Power, SlidersHorizontal, Trash2, Upload } from 'lucide-react'
+import { ArrowLeft, BookOpenCheck, Gamepad2, ShieldCheck, History, Power, SlidersHorizontal, Trash2, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -41,6 +44,9 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
   }, onError)
   const { current: pkg, enabled, removed, effectiveSettings } = row
   const fix = pkg.ui.hotfix
+  const game = pkg.ui.business
+  const economy = useBusiness(row, onError)
+  const canActivate = !game || economy.approved
   const csv = fix?.target === 'users.csv'
   const program = pkg.ui.compute
   const activationScope = fix ? fixScope(fix.target) : program ? 'computeScope'
@@ -69,6 +75,8 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
     validParameters && validValues(draft.values) && (!pkg.ui.flow || (!!draft.passPercent && draft.passPercent >= 1 && draft.passPercent <= 100 && Number.isInteger(draft.passPercent))) &&
     Object.values(draft.message).every(s => s.trim() && Array.from(s).length <= 400)
   const busy = save.isPending || stale || conflict
+  const saving = !!game && economy.write.isPending
+  const pendingPolicy = !!game && economy.edited
   const failure = save.error && (
     <div role="alert" className="space-y-2 text-sm text-destructive">
       <p>{text(errorLabel(save.error))}</p>
@@ -76,7 +84,7 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
     </div>
   )
   function confirm(selected: Action) {
-    if (busy) return
+    if (busy || saving || (selected === 'activate' && !canActivate)) return
     save.mutate(extensionsApi.command(row, selected === 'activate'
       ? { action: selected, grants: pkg.manifest.permissions, sha256: pkg.sha256 }
       : { action: selected }))
@@ -84,7 +92,7 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
 
   return (
     <div className="space-y-5">
-      <Button variant="ghost" className="px-0" disabled={save.isPending} onClick={back}><ArrowLeft />{text('back')}</Button>
+      <Button variant="ghost" className="px-0" disabled={save.isPending || saving} onClick={back}><ArrowLeft />{text('back')}</Button>
       {conflict && (
         <div role="alert" className="space-y-2 rounded-xl border p-4 text-sm">
           <p>{text('conflict')}</p>
@@ -114,12 +122,22 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
           <Button disabled={busy} onClick={upload}><Upload />{text('choose')}</Button>
         </div>
       ) : (
-        <Tabs defaultValue="settings">
-          <TabsList className="flex-wrap">
+        <Tabs defaultValue="settings" className="space-y-4">
+          <TabsList className="max-w-full flex-wrap">
             <TabsTrigger value="settings" className="gap-2"><SlidersHorizontal className="size-4" />{text('settings')}</TabsTrigger>
+            {game && <>
+              <TabsTrigger value="economy" className="gap-2 whitespace-normal"><ShieldCheck className="size-4 shrink-0" />{text('bizEconomy')}</TabsTrigger>
+              <TabsTrigger value="play" className="gap-2"><Gamepad2 className="size-4" />{text('bizPlayground')}</TabsTrigger>
+              <TabsTrigger value="journal" className="gap-2"><BookOpenCheck className="size-4" />{text('bizJournal')}</TabsTrigger>
+            </>}
             <TabsTrigger value="versions" className="gap-2"><History className="size-4" />{text('versions')}</TabsTrigger>
           </TabsList>
+          {game && <GamePanels id={row.id} enabled={enabled} game={game} economy={economy} busy={busy} dirty={dirty}
+            onError={onError} reload={reload} />}
           <TabsContent value="settings" className="mt-5 space-y-4">
+            {game && !enabled && economy.data && !economy.data.paused && <p className="rounded-lg bg-muted p-3 text-sm">
+              {text(pendingPolicy ? 'bizUnsaved' : economy.data.policy ? 'bizReady' : 'bizHint')}
+            </p>}
             {!fix && <PlacementCheck key={row.generation} row={row} busy={busy} onError={onError} reload={reload} />}
             {pkg.ui.tab?.questions && <TabReport row={row} />}
             <div className="grid min-w-0 gap-4 xl:grid-cols-[1.25fr_1fr]">
@@ -180,35 +198,37 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
               <aside className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-5">
                 <h3 className="font-semibold">{text('preview')}</h3>
                 <Messages pkg={pkg} settings={draft} />
-                {program && !enabled && (dirty || busy
+                {program && !game && !enabled && (dirty || busy
                   ? <p>{text('computeSave')}</p>
                   : <ComputeCard key={row.generation} preview id={row.id} component="compute" revision={row.generation}
                       title={pkg.manifest.name} compute={program} {...effectiveSettings} />)}
                 <p className="break-all font-mono text-xs text-muted-foreground">SHA-256 · {pkg.sha256}</p>
               </aside>
             </div>
-            {pkg.unsupported.length > 0 && <p className="rounded-lg border p-3 text-sm">{text('unsupported')}</p>}
+            {pkg.unsupported.length > 0 && <p className="rounded-lg border p-3 text-sm">{text(game ? 'bizWait' : 'unsupported')}</p>}
             <div className="flex flex-wrap items-center justify-end gap-3">
               <p className="mr-auto max-w-md text-sm text-muted-foreground">{text(fix ? 'fixUpdate' : enabled ? 'editHint' : 'saveHint')}</p>
               {!fix && !enabled && <Button variant="outline" disabled={busy || !dirty || !valid}
                 onClick={() => save.mutate(extensionsApi.command(row, { action: 'configure', settings: draft }))}>{text('draft')}</Button>}
-              <Button disabled={busy || (!enabled && (dirty || !valid || incompatible || !!pkg.unsupported.length))}
+              {game && dirty && <Button variant="outline" type="button" disabled={saving || busy}
+                onClick={() => setEditing(undefined)}>{text('bizClear')}</Button>}
+              <Button disabled={busy || saving || (!enabled && (!canActivate || dirty || !valid || incompatible || !!pkg.unsupported.length))}
                 onClick={() => { setConsent(false); setAction(enabled ? 'disable' : 'activate') }}><Power />{text(enabled ? 'disable' : 'activate')}</Button>
             </div>
           </TabsContent>
           <TabsContent value="versions" className="mt-5 space-y-5 rounded-xl border bg-card p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span>{text('version')} <code>{row.currentVersion}</code></span>
-              <Button disabled={busy || dirty} onClick={upload}><Upload />{text('replace')}</Button>
+              <Button disabled={busy || saving || pendingPolicy || dirty} onClick={upload}><Upload />{text('replace')}</Button>
             </div>
-            <ArchiveTools key={row.generation} row={row} locked={busy || dirty} onError={onError} />
+            <ArchiveTools key={row.generation} row={row} locked={busy || saving || pendingPolicy || dirty} onError={onError} />
             {row.previousVersion && <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
               <code>{row.previousVersion}</code>
               {publicNotice ? <p className="text-sm">{text(fix || program ? 'fixUpdate' : 'rollbackDisabled')}</p>
-                : <Button variant="outline" disabled={busy || dirty} onClick={() => setAction('rollback')}>{text('rollback')}</Button>}
+                : <Button variant="outline" disabled={busy || saving || pendingPolicy || dirty} onClick={() => setAction('rollback')}>{text('rollback')}</Button>}
             </div>}
             {dirty && <p className="text-sm">{text('saveHint')}</p>}
-            <Button variant="destructive" disabled={busy || dirty} onClick={() => setAction('uninstall')}><Trash2 />{text('uninstall')}</Button>
+            <Button variant="destructive" disabled={busy || saving || pendingPolicy || dirty} onClick={() => setAction('uninstall')}><Trash2 />{text('uninstall')}</Button>
           </TabsContent>
         </Tabs>
       )}
@@ -217,21 +237,24 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
         <DialogContent className="max-h-[92dvh] w-[95vw] grid-cols-[minmax(0,1fr)] overflow-y-auto rounded-xl">
           <DialogHeader>
             <DialogTitle>{text(action)} · {action === 'rollback' ? row.previousVersion : row.currentVersion}</DialogTitle>
-            <DialogDescription>{text(action === 'activate' ? activationScope : `${action}Hint`)}</DialogDescription>
+            <DialogDescription>{text(action === 'activate' ? game ? 'bizActivation' : activationScope : `${action}Hint`)}</DialogDescription>
           </DialogHeader>
           {action === 'activate' && <><Permissions pkg={pkg} /><Messages pkg={pkg} settings={effectiveSettings} /></>}
+          {action === 'activate' && game && economy.data?.policy && (
+            <PolicySummary policy={economy.data.policy} game={game} plans={economy.data.plans} />
+          )}
           {action === 'activate' && consentLabel && (
             <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
               <input type="checkbox" className="mt-1" checked={consent} disabled={busy}
                 onChange={event => setConsent(event.target.checked)} />
-              {text(consentLabel)}
+              {text(game ? 'bizConsent' : consentLabel)}
             </label>
           )}
           {failure}
           <DialogFooter className="gap-2">
             <Button variant="outline" disabled={busy} onClick={() => { setAction(undefined); save.reset() }}>{text('cancel')}</Button>
             <Button variant={action === 'uninstall' ? 'destructive' : 'default'} disabled={busy || save.isError || (action === 'activate' &&
-              (incompatible || !!pkg.unsupported.length || (!!consentLabel && !consent)))}
+              (!canActivate || incompatible || !!pkg.unsupported.length || (!!consentLabel && !consent)))}
               onClick={() => confirm(action)}>{text(action)}</Button>
           </DialogFooter>
         </DialogContent>

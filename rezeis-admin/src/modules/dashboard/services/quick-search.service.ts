@@ -277,6 +277,7 @@ export class QuickSearchService {
     try {
       const rows = (await promocodeDelegate.findMany({
         where: {
+          ownerUserId: null,
           OR: [
             { code: { contains: query, mode: 'insensitive' } },
             { id: { contains: query, mode: 'insensitive' } },

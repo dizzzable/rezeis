@@ -1,4 +1,4 @@
-// Canonical SDK 3.3/3.4 archive reader. Run scripts/sync-package33.mjs after editing.
+// Canonical SDK 3.3/3.4/3.5 archive reader. Run scripts/sync-package33.mjs after editing.
 // Shared by the offline CLI and Nest. No extraction, path resolution or package code.
 import { brotliDecompressSync, crc32, inflateSync } from 'node:zlib';
 
@@ -186,10 +186,11 @@ export function parsePackage33(archive: Buffer): Package33 | null {
   const length = archive.readUInt32LE(18);
   if (length > 8192 || 43 + length > archive.length) return null;
   const manifest = json33(archive.subarray(43, 43 + length), 'manifest.json');
-  if (!object(manifest) || (manifest.apiVersion !== '3.3' && manifest.apiVersion !== '3.4')) return null;
-  const compute34 = manifest.apiVersion === '3.4';
+  if (!object(manifest) || (manifest.apiVersion !== '3.3' && manifest.apiVersion !== '3.4' && manifest.apiVersion !== '3.5')) return null;
+  const game = manifest.apiVersion === '3.5';
+  const compute34 = game || manifest.apiVersion === '3.4';
   const kind = packageKind33(manifest);
-  if (compute34 && (kind !== 'module' || manifest.type !== 'module')) fail('manifest.json/kind', 'KIND');
+  if (compute34 && (kind !== (game ? 'game' : 'module') || manifest.type !== 'module')) fail('manifest.json/kind', 'KIND');
   if (archive.length > limits33[kind]) fail('package', 'SIZE');
 
   const end = archive.length - 22;
@@ -249,7 +250,12 @@ export function parsePackage33(archive: Buffer): Package33 | null {
   }
   if (cursor !== start || central !== end) fail('package', 'PACKAGE');
   const ui = expand(parts, assets);
-  checkKind(kind, manifest.type, ui);
+  if (game) {
+    if (!object(ui.business)) fail('ui.json/business', 'KIND');
+  } else {
+    if ('business' in ui) fail('ui.json/business', 'KIND');
+    checkKind(kind, manifest.type, ui);
+  }
   const modules: Module34[] = [];
   if (compute34) {
     // The UI declares execution order. Each binary must be consumed exactly once.

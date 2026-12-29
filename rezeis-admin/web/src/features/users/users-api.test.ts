@@ -29,7 +29,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { usersApi } from '@/features/users/users-api'
+import { POINTS_LEDGER_SOURCES, usersApi } from '@/features/users/users-api'
 import { api } from '@/lib/api'
 
 vi.mock('@/lib/api', () => ({
@@ -207,12 +207,12 @@ describe('usersApi.listPointsLedger', () => {
   })
 
   it('reads the sources this release added', async () => {
-    // The two the wheel and contests write. Named explicitly so the pair is
-    // not quietly dropped by a future tidy-up of the list above.
+    expect(POINTS_LEDGER_SOURCES).toContain('PLUGIN')
     vi.mocked(api.get).mockResolvedValue({
       data: {
         items: [
           { id: 'a', delta: 100, balanceAfter: 100, source: 'WHEEL_PRIZE', referenceKey: null, details: null, createdAt: new Date().toISOString() },
+          { id: 'p', delta: 5, balanceAfter: 605, source: 'PLUGIN', referenceKey: null, details: null, createdAt: new Date().toISOString() },
           { id: 'b', delta: 500, balanceAfter: 600, source: 'CONTEST_PRIZE', referenceKey: null, details: null, createdAt: new Date().toISOString() },
         ],
         nextCursor: null,
@@ -221,7 +221,7 @@ describe('usersApi.listPointsLedger', () => {
 
     const page = await usersApi.listPointsLedger({ userId: '12345' })
 
-    expect(page.items.map((row) => row.source)).toEqual(['WHEEL_PRIZE', 'CONTEST_PRIZE'])
+    expect(page.items.map((row) => row.source)).toEqual(['WHEEL_PRIZE', 'PLUGIN', 'CONTEST_PRIZE'])
   })
 })
 

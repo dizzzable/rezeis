@@ -751,7 +751,7 @@ export class BroadcastService {
       where: { code: normalizedCode },
       include: PROMOCODE_INCLUDE_ACTIVATIONS_COUNT,
     });
-    if (record === null) return null;
+    if (record === null || record.ownerUserId != null) return null;
     const status = evaluateBroadcastPromocode({
       isActive: record.isActive,
       createdAt: record.createdAt,

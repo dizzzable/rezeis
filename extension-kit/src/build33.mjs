@@ -31,8 +31,9 @@ export function encode33(root) {
   const entries = {};
   const manifest = json33(regular(root, 'manifest.json', 8192), 'manifest.json', true);
   let remaining = limits33[packageKind33(manifest)];
-  const compute34 = manifest.apiVersion === '3.4';
-  if (compute34 && (manifest.type !== 'module' || manifest.kind !== 'module')) {
+  const game = manifest.apiVersion === '3.5';
+  const compute34 = game || manifest.apiVersion === '3.4';
+  if (compute34 && (manifest.type !== 'module' || manifest.kind !== (game ? 'game' : 'module'))) {
     throw new Package33Error('manifest.json/kind', 'KIND');
   }
   if (compute34 && lstatSync(join(root, 'logic.wat'), { throwIfNoEntry: false })) {

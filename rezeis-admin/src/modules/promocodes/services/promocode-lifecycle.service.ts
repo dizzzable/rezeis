@@ -70,7 +70,7 @@ export class PromocodeLifecycleService {
 
   public async list(): Promise<readonly PromocodeInterface[]> {
     const records = await this.prismaService.promocode.findMany({
-      where: { archivedAt: null },
+      where: { archivedAt: null, ownerUserId: null },
       include: PROMOCODE_INCLUDE_ACTIVATIONS_COUNT,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
@@ -88,7 +88,7 @@ export class PromocodeLifecycleService {
     return mapPromocode(record);
   }
 
-  public async getByCode(code: string): Promise<PromocodeInterface | null> {
+  public async getByCode(code: string, userId?: string): Promise<PromocodeInterface | null> {
     const normalizedCode = normalizeCode(code);
     if (normalizedCode.length === 0) {
       return null;
@@ -97,6 +97,7 @@ export class PromocodeLifecycleService {
       where: { code: normalizedCode, archivedAt: null },
       include: PROMOCODE_INCLUDE_ACTIVATIONS_COUNT,
     });
+    if (record?.ownerUserId != null && record.ownerUserId !== userId) return null;
     return record === null ? null : mapPromocode(record);
   }
 
@@ -194,7 +195,7 @@ export class PromocodeLifecycleService {
     const existing = await this.prismaService.promocode.findFirst({
       where: { id: promocodeId, archivedAt: null },
     });
-    if (existing === null) {
+    if (existing === null || existing.ownerUserId != null) {
       throw new NotFoundException('Promocode not found');
     }
 
@@ -435,6 +436,7 @@ export class PromocodeLifecycleService {
   private async assertActivatableUnderLock(
     transactionClient: Prisma.TransactionClient,
     promocode: PromocodeInterface,
+    userId: string,
   ): Promise<{ readonly activations: number; readonly maxActivations: number | null }> {
     const locked = await transactionClient.$queryRaw<Array<{ readonly id: string }>>(
       Prisma.sql`SELECT "id" FROM "promocodes" WHERE "id" = ${promocode.id} FOR UPDATE`,
@@ -447,6 +449,7 @@ export class PromocodeLifecycleService {
       where: { id: promocode.id },
       select: {
         isActive: true,
+        ownerUserId: true,
         archivedAt: true,
         createdAt: true,
         updatedAt: true,
@@ -455,7 +458,7 @@ export class PromocodeLifecycleService {
         maxActivations: true,
       },
     });
-    if (current === null) {
+    if (current === null || (current.ownerUserId != null && current.ownerUserId !== userId)) {
       throw new PromocodeRevalidationError('NOT_FOUND', 'ntf-promocode-not-found');
     }
     if (current.archivedAt !== null || !current.isActive) {
@@ -519,7 +522,7 @@ export class PromocodeLifecycleService {
       : undefined;
     try {
       const completed = await this.prismaService.$transaction(async (transactionClient) => {
-        const quota = await this.assertActivatableUnderLock(transactionClient, promocode);
+        const quota = await this.assertActivatableUnderLock(transactionClient, promocode, input.userId);
         const activation = await transactionClient.promocodeActivation.create({
           data: {
             promocodeId: promocode.id,

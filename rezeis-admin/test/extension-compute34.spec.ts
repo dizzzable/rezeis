@@ -24,19 +24,22 @@ function section(id: number, payload: number[]) {
 
 function moduleBytes(options: {
   memory?: number[]; hide?: boolean; body?: number[]; table?: number[];
-  start?: boolean; imported?: boolean; arity?: number;
+  start?: boolean; imported?: boolean; arity?: number; pointer?: number[];
 } = {}) {
   const { memory, hide, table, start, imported, arity = 9, body = [0x20, 1] } = options;
   const code = [0, ...body, 0x0b];
   const fx = [7, ...Buffer.from('compute'), 0, 0];
   const mem = [6, ...Buffer.from('memory'), 2, 0];
+  const state = [10, ...Buffer.from('game_state'), 3, 0];
+  const exports = [fx, ...(memory && !hide ? [mem] : []), ...(options.pointer ? [state] : [])];
   return Buffer.from([
     0, 97, 115, 109, 1, 0, 0, 0,
     ...section(1, [1, 0x60, arity, ...Array(arity).fill(127), 1, 127]),
     ...(imported ? section(2, [1, 1, 97, 1, 98, 0, 0]) : section(3, [1, 0])),
     ...(table ? section(4, [1, 0x70, ...table]) : []),
     ...(memory ? section(5, [1, ...memory]) : []),
-    ...section(7, memory && !hide ? [2, ...fx, ...mem] : [1, ...fx]),
+    ...(options.pointer ? section(6, [1, ...options.pointer, 0x0b]) : []),
+    ...section(7, [exports.length, ...exports.flat()]),
     ...(start ? section(8, [0]) : []),
     ...(imported ? [] : section(10, [1, ...u32(code.length), ...code])),
   ]);
@@ -144,5 +147,55 @@ it('drops in-flight results and does not apply stale counters after revocation o
     assert.equal(await calculateChain(db as never, row as never, pkg as never, [5], []), null);
     assert.equal(launches, stage === 'read' ? 0 : 1);
     assert.equal(locks, launches);
+  }
+});
+
+it('passes private slots through mixed stages and preserves the 3.4 output contract without storage', async () => {
+  const pointer = [127, 0, 0x41, 0];
+  const addOne = moduleBytes({
+    pointer, memory: [1, 1, 2],
+    body: [
+      0x41, 0, 0x41, 0, 0x28, 2, 0, 0x41, 1, 0x6a, 0x36, 2, 0, // ++slot0
+      0x41, 1, 0x40, 0, 0x1a, // grow once, replacing the memory buffer
+      0x20, 1,
+    ],
+  });
+  const reader = moduleBytes({ pointer, memory: [1, 1, 1], body: [0x41, 0, 0x28, 2, 0] });
+  const storage = Array(64).fill(-2147483648);
+  storage[0] = 40;
+  storage[63] = 2147483647;
+  const result = await execute34([addOne, moduleBytes(), reader], limits, 'game', { ...input, storage });
+  assert.ok(result.ok);
+  assert.deepEqual(result.values, [42, 42]);
+  assert.deepEqual(result.storage, [42, ...storage.slice(1)]);
+  assert.equal(storage[0], 40);
+  const old = await execute34([reader], limits, 'formula', input);
+  assert.ok(old.ok);
+  assert.deepEqual(old.values, [0, 0]);
+  assert.equal('storage' in old, false);
+});
+
+it('bounds game_state to 256 bytes of its own memory with a fixed global i32 address', async () => {
+  const storage = Array(64).fill(-2147483648);
+  const request = { ...input, storage, count: 4 };
+  const last = [127, 0, 0x41, ...u32(65536 - 256)];
+  const end = moduleBytes({
+    memory: [1, 1, 2], pointer: last, body: [0x23, 0, 0x28, 2, ...u32(252)],
+  });
+  const result = await execute34([end], limits, 'tail', request);
+  assert.ok(result.ok);
+  assert.deepEqual(result.storage, storage);
+  assert.deepEqual(result.values, Array(4).fill(-2147483648));
+  for (const guest of [
+    moduleBytes({ pointer: [127, 0, 0x41, 0] }),
+    moduleBytes({ memory: [1, 0, 2], pointer: [127, 0, 0x41, 0] }),
+    moduleBytes({ memory: [1, 1, 2], pointer: [127, 0, 0x41, ...u32(65536 - 255)] }),
+    moduleBytes({ memory: [1, 1, 2], pointer: [127, 0, 0x41, 127] }),
+    moduleBytes({ memory: [1, 1, 2], pointer: [127, 1, 0x41, 0] }),
+    moduleBytes({ memory: [1, 1, 2], pointer: [125, 0, 0x43, 0, 0, 0, 0] }),
+  ]) assert.deepEqual(await execute34([guest], limits, 'invalid-state', request), { ok: false, reason: 'abi' });
+  for (const invalid of [storage.slice(1), [...storage, 0], Array(64),
+    [2147483648, ...storage.slice(1)], [-2147483649, ...storage.slice(1)], [1.5, ...storage.slice(1)]]) {
+    assert.deepEqual(await execute34([end], limits, 'slots', { ...input, storage: invalid }), { ok: false, reason: 'abi' });
   }
 });

@@ -116,8 +116,26 @@ function inspect(bytes) {
   return memory ?? 0;
 }
 
+// Validate the exported type with V8, including mutability (JS .value alone
+// cannot distinguish 0.0f from 0i32). This fixed type witness contains no
+// functions or code: (module (import "a" "b" (global i32))). It receives the
+// guest export only. The guest itself always has an empty import namespace.
+function stateOffset(pointer, memory) {
+  if (!(pointer instanceof WebAssembly.Global) || !(memory instanceof WebAssembly.Memory)) return null;
+  try {
+    const witness = new WebAssembly.Module(Buffer.from('0061736d0100000002080101610162037f00', 'hex'));
+    new WebAssembly.Instance(witness, { a: { b: pointer } });
+  } catch { return null; }
+  const offset = pointer.value;
+  return offset >= 0 && offset <= memory.buffer.byteLength - 256 ? offset : null;
+}
+
 function run(job) {
-  const { args, count, modules, memoryMiB, validateOnly } = job;
+  const { args, count, modules, memoryMiB, validateOnly, storage } = job;
+  if (storage !== undefined) {
+    requireValid(validateOnly !== true && Array.isArray(storage) && storage.length === 64 &&
+      storage.every(n => (n | 0) === n));
+  }
   requireValid(Number.isInteger(memoryMiB) && memoryMiB >= 16 && memoryMiB <= 128);
   requireValid(Array.isArray(modules) && modules.length && modules.length <= 16);
   if (validateOnly !== true) {
@@ -144,8 +162,21 @@ function run(job) {
     try {
       let fields = args;
       for (const module of compiled) {
-        const { compute, memory } = new WebAssembly.Instance(module, Object.create(null)).exports;
+        const guest = new WebAssembly.Instance(module, Object.create(null)).exports;
+        const { compute, memory } = guest;
+        let offset;
+        if (storage !== undefined && Object.hasOwn(guest, 'game_state')) {
+          offset = stateOffset(guest.game_state, memory);
+          if (offset === null) return fail('abi');
+          const block = Buffer.from(memory.buffer, offset, 256);
+          for (let i = 0; i < 64; i++) block.writeInt32LE(storage[i], i * 4);
+        }
         values = Array.from({ length: count }, (_, i) => compute(i, ...fields));
+        if (offset !== undefined) {
+          // A successful memory.grow may have detached the previous buffer.
+          const block = Buffer.from(memory.buffer, offset, 256);
+          for (let i = 0; i < 64; i++) storage[i] = block.readInt32LE(i * 4);
+        }
         // wasm32 memory cannot shrink. Sum the final high-water marks.
         if (memory) peakPages += memory.buffer.byteLength / 65536;
         fields = Array.from({ length: 8 }, (_, i) => i < 4 ? values[i] ?? 0 : args[i]);
@@ -153,7 +184,7 @@ function run(job) {
     } catch { return fail('trap'); }
   }
   const { user, system } = process.cpuUsage();
-  return { ok: true, values, peakPages, cpuMs: (user + system) / 1000 };
+  return { ok: true, values, peakPages, cpuMs: (user + system) / 1000, ...(storage && { storage }) };
 }
 
 // Canonical base64 plus bounded JSON metadata. Stdin is the sole data input.
@@ -167,7 +198,10 @@ process.stdin.on('end', () => {
   try {
     const job = JSON.parse(input);
     input = '';
-    process.stdout.write(JSON.stringify(run(job)));
+    // Even 64 signed minima + 4 signed outputs fit the legacy 1 KiB pipe.
+    const response = JSON.stringify(run(job));
+    requireValid(Buffer.byteLength(response) <= 1024);
+    process.stdout.write(response);
   } catch {
     process.stdout.write(JSON.stringify(fail('abi')));
   }

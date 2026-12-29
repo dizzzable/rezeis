@@ -13,6 +13,7 @@ import { z } from 'zod';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CurrentAdminInterface } from '../auth/interfaces/current-admin.interface';
+import { activateGame35 } from './policy35';
 import { calculateChain, diagnostics34, inspectChain } from './wasm-registry';
 import { accepts, runCompute, verifyProgram } from './extension-compute';
 import { runFlow, searchOverride, type PanelFix } from './extension-runtime';
@@ -105,9 +106,10 @@ function checked(pkg: ExtensionPackage | null, key?: string): NoticePackage {
   return parsed;
 }
 
-type ProfileSupport = { packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
+type ProfileSupport = { business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
 
 function supported({ ui, index }: NoticePackage, support: ProfileSupport): boolean {
+  if (ui.business && !support.business) return false;
   if (index && !support.packages && ui.slots.some(place => place.startsWith('cabinet.'))) return false;
   if ((ui.studio?.cabinet || ui.skin) && !support.studio) return false;
   if (ui.slots.includes('cabinet.tabs') && !support.tabs) return false;
@@ -180,6 +182,7 @@ export class ExtensionRegistryService {
     const cards = status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionCards);
     return {
       cards,
+      business: cards && status.view.can(CABINET_CAPABILITY.extensionBusiness),
       packages: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionPackages),
       studio: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionStudio),
       tabs: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionTabs),
@@ -235,7 +238,7 @@ export class ExtensionRegistryService {
       row.publisher !== pkg.manifest.publisher ||
       previous.manifest.type !== pkg.manifest.type ||
       previous.ui.hotfix?.target !== pkg.ui.hotfix?.target ||
-      !!previous.ui.compute !== !!pkg.ui.compute ||
+      !!previous.ui.compute !== !!pkg.ui.compute || !!previous.ui.business !== !!pkg.ui.business ||
       (row.removed ? previous.sha256 !== pkg.sha256 : !newer(pkg.manifest.version, row.currentVersion))
     );
     const disableFirst = !!row?.enabled && !!previous && (
@@ -672,7 +675,7 @@ export class ExtensionRegistryService {
     const row = await this.db.extensionInstallation.findFirst({ where });
     if (!row) return null;
     const pkg = await this.current(this.db, row);
-    if (!pkg.ui.compute) return null;
+    if (!pkg.ui.compute || pkg.ui.business) return null;
     if (mode !== 'preview') {
       checkGrants(pkg, row.grants);
       const slot = mode === 'profile' ? 'cabinet.profile' : 'admin.dashboard';
@@ -753,7 +756,7 @@ export class ExtensionRegistryService {
         if (support && !supported(pkg, support)) continue;
         const { settings, display, title, page, goal } = resolveSettings(pkg, row.settings);
         const grant = grants.find(key => pkg.ui.slots.some(place => 'ui.' + place === key));
-        if (pkg.ui.hotfix || !grant) continue;
+        if (pkg.ui.hotfix || pkg.ui.business || !grant) continue;
         const app = grant.startsWith('ui.admin.') ? pkg.ui.studio?.admin : pkg.ui.studio?.cabinet;
         if (app?.persist && !actor) continue;
         const state = app?.persist && actor ? await this.studioState(this.db, row, 'admin', actor.id, app, {}) : undefined;
@@ -816,7 +819,7 @@ export class ExtensionRegistryService {
       const installed = await this.current(tx, row);
       resolveSettings(pkg, row.settings);
       if (installed.manifest.type !== pkg.manifest.type || installed.ui.hotfix?.target !== pkg.ui.hotfix?.target) conflict('EXTENSION_KIND');
-      if (!!installed.ui.compute !== !!pkg.ui.compute) conflict('EXTENSION_KIND');
+      if (!!installed.ui.compute !== !!pkg.ui.compute || !!installed.ui.business !== !!pkg.ui.business) conflict('EXTENSION_KIND');
       if ((pkg.ui.skin || installed.ui.skin || pkg.ui.studio || installed.ui.studio || pkg.ui.hotfix || pkg.ui.compute || pkg.ui.tab || installed.ui.tab || pkg.ui.home || installed.ui.home) && row.enabled) conflict('EXTENSION_DISABLE_FIRST');
       const existing = await tx.extensionPackage.findUnique({
         where: { installationId_version: { installationId: row.id, version } },
@@ -868,6 +871,7 @@ export class ExtensionRegistryService {
           if (pkg.sha256 !== cmd.sha256) conflict();
           resolveSettings(pkg, row.settings);
           await this.authorize(pkg, cmd.grants);
+          if (pkg.ui.business) await activateGame35(tx, row, pkg.ui.business);
           if (pkg.index?.modules && !permitsModules((await readLimits(tx)).wasm, pkg)) conflict('EXTENSION_UNSUPPORTED');
           if (pkg.ui.hotfix && (await this.activeFixes(tx, pkg.ui.hotfix.target)).length) conflict('EXTENSION_FIX_OCCUPIED');
           if (pkg.ui.auth) {

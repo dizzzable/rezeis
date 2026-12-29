@@ -15,6 +15,7 @@ import { describe, it } from 'node:test';
  * `MANUAL_ADJUSTMENT` for the spins).
  */
 const MERGE_DROPS: Readonly<Record<string, string>> = {
+  ExtensionPlayer: 'do not transfer game history, event consent or the selected subscription to another account',
   ExtensionProgress: 'private poll answers belong to the answering account and its audience',
   ExtensionState: 'plugin values may include private host facts and must never overwrite the surviving account',
   NeixConnectAlias: 'a remote identity must not grant access to the surviving account',

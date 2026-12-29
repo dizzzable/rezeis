@@ -273,7 +273,7 @@ describe('PromocodeLifecycleService', () => {
 
     assert.equal((await service.list())[0]?.id, 'promo-a');
     assert.deepStrictEqual(findManyArgs, {
-      where: { archivedAt: null },
+      where: { archivedAt: null, ownerUserId: null },
       include: {
         _count: { select: { activations: true } },
         // ORDERED: the activation result pairs the mirror's TYPE with the

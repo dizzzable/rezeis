@@ -106,6 +106,7 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
   const { text } = useLabels()
   const [template, setTemplate] = useState('station-modes')
   const examples = {
+    'treasure-island': text('bizTemplate'),
     'compute-chain': text('wasmTemplate'),
     'studio-gallery': text('galleryTemplate'),
     'compute-example': text('computeTemplate'),
@@ -133,6 +134,7 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
     'node src/cli.mjs create my-plugin ' + template,
     'node src/cli.mjs validate my-plugin',
     'node src/cli.mjs preview my-plugin',
+    ...(template === 'treasure-island' ? ['node src/cli.mjs simulate my-plugin 1 77'] : []),
     ...(template === 'compute-chain' ? ['node src/cli.mjs simulate my-plugin 5'] : []),
     ...(template === 'station-modes' ? ['node src/cli.mjs simulate my-plugin 0,1 ice'] : []),
     ...(template === 'data-planner' ? ['node src/cli.mjs simulate my-plugin 60,30,2'] : []),

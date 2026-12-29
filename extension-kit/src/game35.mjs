@@ -1,0 +1,47 @@
+import { z } from 'zod/v4';
+import { events35 } from './business35.ts';
+import { evaluate34 } from './compute.mjs';
+
+const counter = z.int().min(0).max(1_000_000);
+const move = z.int().min(1).max(8);
+const input = z.strictObject({
+  move: move.optional(),
+  event: z.enum(events35).optional(),
+  roll: z.int().min(0).max(9999).optional(),
+  ageDays: z.int().min(0).max(100_000).optional(),
+  daysLeft: z.int().min(-1).max(100_000).optional(),
+  confirmCost: counter.optional(),
+}).refine(value => (value.move === undefined) !== (value.event === undefined));
+const bank = z.array(z.int32()).length(64);
+const scenario = z.strictObject({
+  storage: bank.optional(),
+  state: z.tuple([counter, counter, counter]).optional(),
+  steps: z.array(input).min(1).max(12),
+});
+
+// Fixtures model the numeric ABI only. A preview never calls a rewards service.
+// Rolls and facts are local test data. Live Rezeis derives them independently.
+export function simulateGame35(game, modules, fixture, previous) {
+  const parsed = scenario.safeParse(fixture);
+  if (!parsed.success) return null;
+  let state = parsed.data.state ?? previous?.state ?? [0, 0, 0];
+  let storage = parsed.data.storage ?? previous?.storage ?? Array(64).fill(0);
+  const steps = [];
+  for (const step of parsed.data.steps) {
+    const { event, move = 0, roll = 5000 } = step;
+    const cost = move ? game.moves[move - 1]?.cost : 0;
+    if (cost === undefined || cost !== (step.confirmCost ?? 0) || (event && !game.events.includes(event))) return null;
+    const code = event ? events35.indexOf(event) + 1 : 0;
+    const age = game.readUser ? step.ageDays ?? 0 : -1;
+    const days = game.readSubscription ? step.daysLeft ?? -1 : -1;
+    const raw = evaluate34(modules, { args: [move, ...state, roll, code, age, days], count: 4, storage });
+    if (!raw?.ok || !bank.safeParse(raw.storage).success || raw.values.length !== 4 || raw.values.some(v => !counter.safeParse(v).success)) return null;
+    const index = raw.values[3];
+    if (index > game.rewards.length || (index && (event === 'refund' || event === 'chargeback'))) return null;
+    state = raw.values.slice(0, 3);
+    storage = raw.storage;
+    steps.push({ move, event: event ?? null, roll, cost, state, rewardIndex: index,
+      reward: index ? structuredClone(game.rewards[index - 1]) : null });
+  }
+  return { simulated: true, steps, state, storage };
+}

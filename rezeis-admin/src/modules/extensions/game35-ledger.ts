@@ -1,0 +1,227 @@
+import { ConflictException } from '@nestjs/common';
+import { randomInt, randomUUID } from 'node:crypto';
+import type { ExtensionPlayer, Prisma } from '@prisma/client';
+import type { PrismaService } from '../../common/prisma/prisma.service';
+import type { Event35 } from './business35';
+import { Economy35Service, type Economy35Result } from './economy35.service';
+import { recovery } from './extension-operations';
+import { runChain } from './wasm-registry';
+import { refundStatus35 } from './refunds35';
+import { args35, eligible35, result35 } from './policy35';
+import {
+  day, intDay, locked35, object35, paused35, principal35, subPlan35, sync35, type Active35, type Tx35,
+} from './game35-shared';
+
+export type Trigger35 = { event: Event35 | null; token: string; move: number; sourceId?: string; relatedId?: string };
+const economy = new Economy35Service();
+
+export function paid35(payment: { status: string; fulfilledAt: Date | null; amount: Prisma.Decimal; gatewayData: unknown }) {
+  const data = object35(payment.gatewayData);
+  return payment.status === 'COMPLETED' && !!payment.fulfilledAt && payment.amount.isPositive() && !payment.amount.isZero() &&
+    !refundStatus35(payment) && !data.refundReversalClaimedAt && !(Number(data.refundedAmountTotal) > 0) &&
+    !/chargeback/i.test(String(data.providerStatus ?? ''));
+}
+export async function attempts35(db: Tx35, installationId: string, userId: string, now: Date) {
+  return db.extensionGameEntry.count({ where: {
+    installationId, principal: principal35(installationId, userId), event: 'move',
+    createdAt: { gte: new Date(intDay(now) * day) },
+  } });
+}
+
+export async function facts35(db: Tx35, game: Active35, userId: string, subscriptionId: string | null, now: Date) {
+  const user = await db.user.findFirst({ where: { id: userId, isBlocked: false, anonymizedAt: null },
+    select: { points: true, createdAt: true } });
+  if (!user) return null;
+  const sub = subscriptionId && await db.subscription.findFirst({
+    where: { id: subscriptionId, userId }, select: { planSnapshot: true, status: true, expiresAt: true, isTrial: true },
+  });
+  const active = sub && sub.status === 'ACTIVE' && (!sub.expiresAt || sub.expiresAt > now);
+  const payment = game.policy.paidOnly && subscriptionId && sub && !sub.isTrial && await db.transaction.findFirst({
+    // Never resurrect an older successful order when the latest fulfilled one was refunded.
+    where: { userId, fulfilledAt: { not: null }, amount: { gt: 0 },
+      OR: [{ subscriptionId }, { items: { some: { subscriptionId, appliedAt: { not: null }, amount: { gt: 0 } } } }],
+      purchaseType: { in: ['NEW', 'RENEW', 'UPGRADE'] } },
+    orderBy: [{ fulfilledAt: 'desc' }, { id: 'desc' }],
+  });
+  return {
+    ageDays: Math.max(0, Math.floor((now.getTime() - user.createdAt.getTime()) / day)), points: user.points,
+    expiresAt: sub ? sub.expiresAt : null, status: sub ? sub.status : null, createdAt: user.createdAt,
+    planId: sub ? subPlan35(sub.planSnapshot) : null, active: !!active,
+    paid: !!payment && paid35(payment), paymentId: payment ? payment.id : null,
+    daysLeft: sub && sub.expiresAt ? Math.max(0, Math.ceil((sub.expiresAt.getTime() - now.getTime()) / day)) : -1,
+    attempts: await attempts35(db, game.row.id, userId, now),
+  };
+}
+type Facts = NonNullable<Awaited<ReturnType<typeof facts35>>>;
+
+async function withinBudget(tx: Tx35, game: Active35, principal: string, now: Date, kind: string, amount: number) {
+  const budget = game.policy.budgets.find(b => b.kind === kind);
+  if (!budget || amount > budget.perAction) return false;
+  const debit = kind === 'points.debit';
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  // Gross totals deliberately survive refunds, upgrades, restores and policy edits.
+  const sum = async (since: Date, personal: boolean) => {
+    const totals = await tx.extensionGameEntry.aggregate({
+      where: { installationId: game.row.id, createdAt: { gte: since }, ...(personal && { principal }),
+        ...(debit ? { cost: { gt: 0 } } : { kind }) },
+      _sum: { cost: true, amount: true },
+    });
+    return (debit ? totals._sum.cost : totals._sum.amount) ?? 0;
+  };
+  return await sum(new Date(intDay(now) * day), true) + amount <= budget.perUserDay &&
+    await sum(start, true) + amount <= budget.perUserMonth && await sum(start, false) + amount <= budget.totalMonth;
+}
+
+function check(game: Active35, facts: Facts | null, trigger: Trigger35, player: ExtensionPlayer) {
+  if (!facts) return 'stale';
+  if (trigger.event === 'refund' || trigger.event === 'chargeback') return null;
+  if (player.subscriptionId && !facts.active && trigger.event !== 'expiry') return 'subscription';
+  return eligible35(game.spec, game.policy, facts, trigger.move);
+}
+
+async function sourceValid(tx: Tx35, player: ExtensionPlayer, trigger: Trigger35, facts: Facts, game: Active35, now: Date) {
+  const ownsLine = async (order: { id: string; subscriptionId: string | null }) =>
+    !player.subscriptionId || order.subscriptionId === player.subscriptionId ||
+    !!await tx.transactionItem.findFirst({ where: { transactionId: order.id, subscriptionId: player.subscriptionId,
+      appliedAt: { not: null }, amount: { gt: 0 } }, select: { id: true } });
+  // These facts can change between the worker scan and the final transaction.
+  switch (trigger.event) {
+    case 'birthday':
+      if (player.birthday !== (now.getUTCMonth() + 1) * 100 + now.getUTCDate() ||
+          trigger.token !== 'birthday:' + now.getUTCFullYear()) return false;
+      break;
+    case 'expiry':
+      if (!facts.expiresAt || facts.expiresAt > now || facts.expiresAt < player.joinedAt ||
+          !['ACTIVE', 'EXPIRED'].includes(facts.status ?? '') ||
+          trigger.token !== 'expiry:' + player.subscriptionId + ':' + facts.expiresAt.getTime()) return false;
+      break;
+    case 'login':
+      if (trigger.token !== 'login:' + intDay(player.lastVisit)) return false;
+      break;
+    case 'registration':
+      if (facts.createdAt < game.since) return false;
+      break;
+    case 'schedule': {
+      const interval = game.policy.scheduleHours * 3_600_000;
+      if (now.getTime() < player.joinedAt.getTime() + interval ||
+          trigger.token !== 'schedule:' + Math.floor(now.getTime() / interval)) return false;
+      break;
+    }
+  }
+  const { event, sourceId, relatedId } = trigger;
+  for (const id of new Set([sourceId, facts.paymentId].filter((x): x is string => !!x).sort())) {
+    await tx.$queryRaw`SELECT id FROM transactions WHERE id = ${id} FOR SHARE`;
+  }
+  if (facts.paid && facts.paymentId) {
+    const live = await tx.transaction.findUnique({ where: { id: facts.paymentId } });
+    if (!live || !paid35(live) || live.userId !== player.userId || !await ownsLine(live)) return false;
+  }
+  if (!sourceId) return true;
+  const payment = await tx.transaction.findUnique({ where: { id: sourceId } });
+  if (!payment || !payment.fulfilledAt) return false;
+  if (event === 'referral') return paid35(payment) && !!await tx.referral.findFirst({
+    where: { id: relatedId, referrerId: player.userId, referredId: payment.userId, qualifiedTransactionId: sourceId,
+      qualifiedAt: { gte: player.joinedAt }, level: 1 },
+  });
+  if (payment.userId !== player.userId || !await ownsLine(payment)) return false;
+  if (event === 'refund' || event === 'chargeback') {
+    const chargeback = /chargeback/i.test(String(object35(payment.gatewayData).providerStatus ?? ''));
+    return payment.updatedAt >= player.joinedAt && chargeback === (event === 'chargeback') && refundStatus35(payment) === 'full';
+  }
+  if (payment.fulfilledAt < player.joinedAt || !paid35(payment)) return false;
+  if (event === 'firstPurchase') return payment.purchaseType === 'NEW' && !await tx.transaction.findFirst({
+    where: { userId: player.userId, amount: { gt: 0 }, OR: [
+      { fulfilledAt: { lt: payment.fulfilledAt } }, { fulfilledAt: payment.fulfilledAt, id: { lt: payment.id } },
+    ] }, select: { id: true },
+  });
+  return event === 'renewal' ? payment.purchaseType === 'RENEW' : event === 'addon' && payment.purchaseType === 'ADDITIONAL';
+}
+
+export async function perform35(db: PrismaService, game: Active35, player: ExtensionPlayer, trigger: Trigger35) {
+  const { row, spec, policy } = game;
+  const { event, move, token } = trigger;
+  const { userId, subscriptionId } = player;
+  const key = { installationId: row.id, principal: principal35(row.id, userId), token };
+  const duplicate = (tx: Tx35) => tx.extensionGameEntry.findUnique({
+    where: { installationId_principal_token: key }, select: { status: true },
+  });
+  if (await duplicate(db)) return null;
+  if (player.generation !== row.generation || (event && (!spec.events.includes(event) || move))) return 'stale';
+  if (await paused35(db, row.id)) return 'paused';
+  const before = await facts35(db, game, userId, subscriptionId, new Date());
+  const denied = check(game, before, trigger, player);
+  if (!before || denied) return denied ?? 'stale';
+  if (player.values.length !== 3 && player.values.length !== 67) return 'invalid';
+  const storage: number[] = player.values.length === 3 ? Array(64).fill(0) : player.values.slice(3);
+  const args = args35(spec, move, player.values.slice(0, 3), randomInt(10_000), event, before);
+  const outcome = result35(spec, await runChain(db, row, game.pkg, args, false, storage), event);
+  if (!outcome) return 'invalid';
+  const persisted = storage.some(n => n !== 0) ? [...outcome.state, ...storage] : outcome.state;
+  const prize = spec.rewards[outcome.reward - 1];
+  const cost = spec.moves[move - 1]?.cost ?? 0;
+
+  // WASM has exited. No database lock is held while a guest is executing.
+  return db.$transaction(async tx => {
+    await locked35(tx, game);
+    if (recovery() || await paused35(tx, row.id)) return 'paused';
+    const platform = await tx.settings.findUnique({ where: { id: 1 }, select: { accessMode: true } });
+    if (platform?.accessMode === 'RESTRICTED' || platform?.accessMode === 'PURCHASE_BLOCKED') return 'paused';
+    const prior = await duplicate(tx);
+    if (prior) return prior.status === 'blocked' ? 'budget' : null;
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+    if (subscriptionId) {
+      await tx.$queryRaw`SELECT id FROM subscriptions WHERE id = ${subscriptionId} AND user_id = ${userId} FOR UPDATE`;
+    }
+    const current = await tx.extensionPlayer.findUnique({ where: { id: player.id } });
+    if (!current || current.generation !== row.generation || current.sequence !== player.sequence ||
+        current.subscriptionId !== subscriptionId || current.birthday !== player.birthday) return 'stale';
+    const now = new Date();
+    const f = await facts35(tx, game, userId, subscriptionId, now);
+    const reason = check(game, f, trigger, player);
+    if (!f || reason) return reason ?? 'stale';
+    if (f.paymentId !== before.paymentId || f.daysLeft !== before.daysLeft || f.ageDays !== before.ageDays ||
+        f.planId !== before.planId || !await sourceValid(tx, current, trigger, f, game, now)) return 'stale';
+    const id = randomUUID();
+    const blocked = (cost > 0 && !await withinBudget(tx, game, key.principal, now, 'points.debit', cost)) ||
+      (prize && !await withinBudget(tx, game, key.principal, now, prize.kind, prize.amount));
+    const sequence = player.sequence + 1;
+    const common = { id, ...key, event: event ?? 'move', playerId: player.id, sequence,
+      generation: row.generation, createdAt: now };
+    const refused = async (reason: string) => {
+      await tx.extensionGameEntry.create({ data: { ...common, status: 'blocked', snapshot: {} } });
+      await tx.extensionPlayer.update({ where: { id: player.id }, data: { sequence } });
+      return reason;
+    };
+    if (blocked) return refused('budget');
+    // A domain refusal must not consume points or reroll a previously evaluated
+    // event. The savepoint preserves its unique claim and the attempt counter.
+    await tx.$executeRaw`SAVEPOINT game_effects`;
+    let debit: Economy35Result | null, reward: Economy35Result | null;
+    try {
+      debit = cost ? await economy.apply(tx, {
+        userId, subscriptionId, operation: 'points.debit', amount: cost, referenceKey: id + ':debit',
+      }) : null;
+      reward = prize ? await economy.apply(tx, {
+        userId, subscriptionId, operation: prize.kind, amount: prize.amount, referenceKey: id + ':reward',
+        message: prize.label, allowedPlanIds: policy.planIds,
+      }) : null;
+    } catch (error) {
+      if (!(error instanceof ConflictException)) throw error;
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT game_effects`;
+      await tx.$executeRaw`RELEASE SAVEPOINT game_effects`;
+      return refused('invalid');
+    }
+    await tx.$executeRaw`RELEASE SAVEPOINT game_effects`;
+    await sync35(tx, reward?.syncSubscriptionId ?? null);
+    await tx.extensionGameEntry.create({ data: { ...common, status: 'applied', cost,
+      kind: prize?.kind ?? null, amount: prize?.amount ?? 0,
+      sourceId: event === 'refund' || event === 'chargeback' ? null : trigger.sourceId ?? f.paymentId,
+      snapshot: { before: player.values, after: persisted, rewardIndex: outcome.reward,
+        ...(reward && { rewardReceipt: reward.receipt }), ...(debit && { debitReceipt: debit.receipt }),
+      },
+    } });
+    await tx.extensionPlayer.update({ where: { id: player.id },
+      data: { sequence, values: persisted, score: outcome.state[0] } });
+    return null;
+  });
+}
