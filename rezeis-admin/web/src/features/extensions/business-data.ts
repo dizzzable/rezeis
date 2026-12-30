@@ -46,7 +46,7 @@ const budget = z.object({
 
 const policy = z.object({
   grants: z.array(z.enum(businessPermissions35)).min(1).max(16),
-  attemptsPerDay: z.int().min(1).max(1000), minAgeDays: z.int().min(0).max(3650),
+  attemptsPerDay: z.int().min(1).max(1500), minAgeDays: z.int().min(0).max(3650),
   paidOnly: z.boolean(), planIds: z.array(z.string().min(1).max(96)).max(500), scheduleHours: z.int().min(1).max(720),
   budgets: z.array(budget).max(8),
 })
@@ -89,7 +89,7 @@ export function emptyPolicy(business: Business35): Policy35 {
 export function validPolicy(business: Business35, value: Policy35, plans: BusinessSnapshot['plans']) {
   const required = requested(business)
   const amounts = maximums(business)
-  return policy.safeParse(value).success && value.grants.length === required.length &&
+  return policy.safeParse(value).success && (business.board || value.attemptsPerDay <= 1000) && value.grants.length === required.length &&
     required.every(g => value.grants.includes(g)) && value.budgets.length === amounts.size &&
     [...amounts.keys()].every(k => value.budgets.some(item => item.kind === k)) &&
     value.planIds.every(id => plans.some(p => p.id === id)) && new Set(value.planIds).size === value.planIds.length

@@ -53,6 +53,11 @@ export function GameEconomy({ economy, policy, data, game, locked, enabled }: {
     {enabled && <p className="rounded-lg border p-3">{text('bizNeedDisable')}</p>}
     <fieldset disabled={blocked} className="min-w-0 space-y-4">
       {game.arena && <ArenaRules game={game} />}
+      {game.board && <div className="rounded-lg border p-3 text-sm text-muted-foreground">
+        {locale === 'ru'
+          ? 'Игровое поле использует обычные ходы. Каждое принятое нажатие расходует попытку. Учитывайте заполнение шкал и остальные действия вместе. Лимит обновляется в 00:00 UTC, расписание игры работает отдельно.'
+          : 'Each accepted tap uses a turn. Include meters and other actions in the same budget. The turn limit resets at 00:00 UTC. The game schedule runs separately.'}
+      </div>}
       <section className="space-y-3 rounded-xl border bg-card p-4 sm:p-5">
         <h3 className="flex items-center gap-2 font-semibold">
           <ShieldCheck className="size-4" aria-hidden />{text('permissions')} · {selected.length}/{grants.length}
@@ -71,7 +76,7 @@ export function GameEconomy({ economy, policy, data, game, locked, enabled }: {
       <section className="space-y-3 rounded-xl border bg-card p-4 sm:p-5">
         <h3 className="font-semibold">{text('bizEligibility')}</h3>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          <Amount label={text('bizAttempts')} min={1} max={1000} value={policy.attemptsPerDay} set={attemptsPerDay => patch({ attemptsPerDay })} />
+          <Amount label={text('bizAttempts')} min={1} max={game.board ? 1500 : 1000} value={policy.attemptsPerDay} set={attemptsPerDay => patch({ attemptsPerDay })} />
           <Amount label={text('bizAge')} max={3650} value={policy.minAgeDays} set={minAgeDays => patch({ minAgeDays })} />
           {game.events.includes('schedule') && <Amount label={text('bizInterval')} min={1} max={720}
             value={policy.scheduleHours} set={scheduleHours => patch({ scheduleHours })} />}

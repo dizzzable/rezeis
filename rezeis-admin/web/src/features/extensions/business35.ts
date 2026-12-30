@@ -54,6 +54,14 @@ export const arena35 = z.strictObject({
 export type Arena35 = z.infer<typeof arena35>;
 
 export const business35 = z.strictObject({
+  board: z.strictObject({
+    columns: z.int().min(1).max(5),
+    actions: z.array(z.strictObject({
+      glyph: z.enum(['orb', 'roofs', 'gift', 'star', 'target', 'coin', 'bolt', 'heart']),
+      meter: z.strictObject({ counter: z.int().min(0).max(2), goal: z.int().min(1).max(1_000_000) }).optional(),
+      blocked: z.array(z.strictObject({ counter: z.int().min(0).max(2), value: z.int().min(0).max(1_000_000) })).max(8),
+    })).min(1).max(8),
+  }).optional(),
   arena: arena35.optional(),
   schema: z.int().min(1).max(1_000_000),
   moves: z.array(z.strictObject({ label, cost: z.int().min(0).max(1_000_000) })).min(1).max(8),
@@ -62,7 +70,8 @@ export const business35 = z.strictObject({
   events: z.array(z.enum(events35)).max(events35.length).refine(values => new Set(values).size === values.length),
   readUser: z.boolean(),
   readSubscription: z.boolean(),
-}).refine(game => !game.arena || (
+}).refine(game => !game.board || (!game.arena && game.board.actions.length === game.moves.length),
+  { path: ['board'] }).refine(game => !game.arena || (
   game.events.length === 0 && game.moves.length === 2 && game.moves.every(move => move.cost === 0) &&
   (!game.arena.dailyCodes.length || game.leaderboard) &&
   game.arena.dailyCodes.every(i => game.rewards[i - 1]?.kind === 'promocode.issue')
@@ -71,7 +80,7 @@ export type Business35 = z.infer<typeof business35>;
 
 export function businessGrants35(b: Business35): string[] {
   const grants = new Set<string>(['game.state']);
-  if (b.arena) grants.add('game.canvas');
+  if (b.arena || b.board) grants.add('game.canvas');
   if (b.leaderboard) grants.add('game.leaderboard');
   if (b.readUser) grants.add('user.read.self');
   if (b.readSubscription) grants.add('subscription.read.self');
@@ -80,4 +89,11 @@ export function businessGrants35(b: Business35): string[] {
   if (b.events.includes('schedule')) grants.add('scheduler.run');
   for (const item of b.rewards) grants.add(item.kind);
   return [...grants];
+}
+
+/** Only public game counters can affect the controls. Private WASM memory is not a view model. */
+export function boardBlocked35(game: Business35, move: number, state: readonly number[]) {
+  const button = game.board?.actions[move - 1];
+  return !!button && (!!(button.meter && state[button.meter.counter] >= button.meter.goal) ||
+    button.blocked.some(rule => state[rule.counter] === rule.value));
 }

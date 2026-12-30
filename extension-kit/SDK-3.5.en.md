@@ -134,3 +134,23 @@ The sixth WASM argument after the output index carries verified hits instead of 
 The WASM leaderboard accumulates the first output. `dailyCodes` reserves up to ten one-based `promocode.issue` reward indexes for the host, in rank order. Yesterday's places use total hits from completed rounds in the current generation. Ties use earliest final completion time and then player ID. Zero hits cannot win. Claim during the following UTC day. Finish distribution before upgrading or disabling the game.
 
 The server checks sequence, positions and time and prevents duplicate awards. Players can see the target sequence and may automate input. Always limit eligibility and budgets.
+
+## Interactive moves with existing WASM logic
+
+Add `game.canvas` and a `board` object inside `business`. Existing moves and events keep their semantics, including `schedule`, individual debit confirmations and server-side ranking. Choose either `board` or `arena`. The following example is for a two-move game.
+
+```json
+{
+  "columns": 2,
+  "actions": [
+    { "glyph": "orb", "meter": { "counter": 1, "goal": 1000 }, "blocked": [] },
+    { "glyph": "roofs", "blocked": [{ "counter": 2, "value": 1 }] }
+  ]
+}
+```
+
+Each `moves` entry maps to the corresponding `actions` entry. Choose 1–5 columns, 1–8 moves and a `glyph` from `orb`, `roofs`, `gift`, `star`, `target`, `coin`, `bolt` or `heart`. An optional `meter` spans the row. Supply short bilingual captions using `moves[i].label`.
+
+`counter` selects public counter 0, 1 or 2. Reaching the goal or matching any of up to eight `blocked` conditions disables that move on both client and server. Guest memory remains private.
+
+Operators can explicitly allow up to 1,500 board moves per UTC day. For 1,000 taps plus 60 throws choose at least 1,060. Existing limits never change automatically. Each accepted action involves a request and WASM evaluation. The `scheduleHours` interval is independent of midnight UTC. To update an existing game retain its ID, publisher and compatible state schema. Publish a new package version and approve its grants again.

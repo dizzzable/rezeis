@@ -1,3 +1,4 @@
+import { boardBlocked35 } from './business35';
 import { activeRound, makeTargets, podium35, podiumToken, scoreRound } from './arena35';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
@@ -42,7 +43,7 @@ export class Game35Service {
     for (const { id } of records) {
       try {
         const game = await active35(this.db, id, this.key);
-        if (game.spec.arena && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionCanvas) ||
+        if ((game.spec.arena || game.spec.board) && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionCanvas) ||
             !peers.view.can(CABINET_CAPABILITY.extensionCanvas))) continue;
         games.push(game);
       }
@@ -92,6 +93,7 @@ export class Game35Service {
     return {
       id: row.id, revision: row.generation, title: pkg.manifest.name,
       ...(arena && { arena }),
+      ...(spec.board && { board: spec.board }),
       message: object35(row.settings).message ?? pkg.ui.defaults.message, moves: spec.moves, events: spec.events,
       readUser: spec.readUser, readSubscription: spec.readSubscription, joined, sequence: player?.sequence ?? 0,
       subscriptionId: joined ? player.subscriptionId : null, requiresSubscription,
@@ -194,6 +196,7 @@ export class Game35Service {
     const move = game.spec.moves[cmd.move - 1];
     if (!player || player.generation !== cmd.revision || player.sequence !== cmd.sequence ||
         player.subscriptionId !== cmd.subscriptionId || !move) return { reason: 'stale' };
+    if (boardBlocked35(game.spec, cmd.move, player.values)) return { reason: 'invalid' };
     if (move.cost) {
       const mac = (expires: number) => createHmac('sha256', this.key).update(JSON.stringify([
         'game35/confirm', userId, cmd.id, cmd.revision, cmd.sequence, cmd.subscriptionId, cmd.move, cmd.requestId,

@@ -10,7 +10,7 @@ const budget = z.strictObject({
 }).refine(b => b.perAction <= b.perUserDay && b.perUserDay <= b.perUserMonth && b.perUserMonth <= b.totalMonth);
 export const policy35 = z.strictObject({
   grants: z.array(z.enum(businessPermissions35)).min(1).max(16),
-  attemptsPerDay: z.int().positive().max(1000),
+  attemptsPerDay: z.int().positive().max(1500),
   minAgeDays: z.int().min(0).max(3650),
   paidOnly: z.boolean(),
   planIds: z.array(z.string().min(1).max(96)).max(500),
@@ -23,7 +23,7 @@ export function approved35(b: Business35, saved: unknown) {
   const grants = businessGrants35(b);
   const expected = new Set<string>(b.rewards.map(r => r.kind));
   if (b.moves.some(m => m.cost)) expected.add('points.debit');
-  if (!policy || policy.grants.length !== grants.length || grants.some(g => !policy.grants.some(k => k === g)) ||
+  if (!policy || (!b.board && policy.attemptsPerDay > 1000) || policy.grants.length !== grants.length || grants.some(g => !policy.grants.some(k => k === g)) ||
       new Set(policy.planIds).size !== policy.planIds.length || policy.budgets.length !== expected.size ||
       policy.budgets.some(limit => !expected.delete(limit.kind))) throw new ConflictException('EXTENSION_GRANTS_REQUIRED');
   return policy;

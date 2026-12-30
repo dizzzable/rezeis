@@ -109,7 +109,7 @@ function checked(pkg: ExtensionPackage | null, key?: string): NoticePackage {
 type ProfileSupport = { canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
 
 function supported({ ui, index }: NoticePackage, support: ProfileSupport): boolean {
-  if (ui.business?.arena && !support.canvas) return false;
+  if ((ui.business?.arena || ui.business?.board) && !support.canvas) return false;
   if (ui.business && !support.business) return false;
   if (index && !support.packages && ui.slots.some(place => place.startsWith('cabinet.'))) return false;
   if ((ui.studio?.cabinet || ui.skin) && !support.studio) return false;

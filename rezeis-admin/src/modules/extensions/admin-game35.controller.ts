@@ -13,6 +13,7 @@ import { ExtensionPreviewGuard } from './admin-extensions.controller';
 import { validate } from './extension-package';
 import { recovery } from './extension-operations';
 import { lockRegistry } from './extension-storage';
+import { boardBlocked35 } from './business35';
 import { game35 } from './game35-shared';
 import { resolveRefund35 } from './refunds35';
 import { approved35, args35, eligible35, policy35, preview35, result35 } from './policy35';
@@ -128,6 +129,7 @@ export class AdminGame35Controller {
     const { state, event, move, roll } = input;
     const deny = (reason: string) => ({ state, reason, reward: 0, cost: 0 });
     if (event ? move !== 0 || !spec.events.includes(event) : !spec.moves[move - 1]) return deny('invalid');
+    if (move && boardBlocked35(spec, move, state)) return deny('invalid');
     const reversal = event === 'refund' || event === 'chargeback';
     const reason = eligible35(spec, policy, input, move);
     if (reason && !reversal) return deny(reason);

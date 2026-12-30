@@ -213,3 +213,25 @@ test('200 taps are a gameplay action and never create referral or balance entrie
   assert.deepEqual(result.state, [200, 1, 200]);
   assert.equal(result.steps[0].rewardIndex, 0);
 });
+
+test('a visual board keeps existing moves, grants and timers and rejects locked moves', () => {
+  const visual = changed((m, u) => {
+    u.business.board = { columns: 2, actions: [
+      { glyph: 'orb', meter: { counter: 1, goal: 1 }, blocked: [] },
+      { glyph: 'gift', blocked: [{ counter: 1, value: 0 }] },
+    ] };
+    u.business.events = ['schedule'];
+    m.permissions = ['ui.cabinet.profile', 'run.module.compute', ...businessGrants35(u.business)];
+  });
+  const spec = inspect(visual);
+  const rights = { ...policy, grants: spec.manifest.permissions };
+  const demo = new Preview(visual);
+  assert.throws(() => demo.enable(policy));
+  demo.enable(rights);
+  const play = step => demo.simulate({ steps: [step] }, rights);
+  assert.equal(play({ move: 2 }), null);
+  assert.deepEqual(play({ move: 1 }).state, [1, 1, 0]);
+  assert.equal(play({ move: 1 }), null);
+  assert.deepEqual(play({ move: 2 }).state, [6, 0, 1]);
+  assert.ok(play({ event: 'schedule' }));
+});

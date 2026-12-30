@@ -1,5 +1,5 @@
 import { z } from 'zod/v4';
-import { events35 } from './business35.ts';
+import { boardBlocked35, events35 } from './business35.ts';
 import { evaluate34 } from './compute.mjs';
 
 const counter = z.int().min(0).max(1_000_000);
@@ -32,6 +32,7 @@ export function simulateGame35(game, modules, fixture, previous) {
   const steps = [];
   for (const step of parsed.data.steps) {
     const { event, move = 0, roll = 5000 } = step;
+    if (move && boardBlocked35(game, move, state)) return null;
     const cost = move ? game.moves[move - 1]?.cost : 0;
     if (cost === undefined || cost !== (step.confirmCost ?? 0) || (event && !game.events.includes(event))) return null;
     if (game.arena) {
