@@ -22,6 +22,6 @@ The envelope is capped at 18 KiB. Sign the ASCII prefix RZX/PROFILE/3.2 plus LF 
 
 ## NEIX Premium и Connect
 
-Штатные образы Rezeis 0.9.7.93 и Reiwa 0.9.7.75 содержат совместимый адаптер. [Установка и возврат версии](https://rezeiwa.rest/docs/modules/how-to/neix-connect/). В панели доступен профиль 2.2.0. Для обновления предыдущей установки используйте только подписанный файл из официального выпуска. Другие примеры из Extension Kit устанавливаются отдельно. Доступ к функциям зависит от активного Premium и подтверждения владельца.
+Штатные образы Rezeis 0.9.7.94 и Reiwa 0.9.7.76 содержат совместимый адаптер. [Установка и возврат версии](https://rezeiwa.rest/docs/modules/how-to/neix-connect/). В панели доступен профиль 2.2.0. Для обновления предыдущей установки используйте только подписанный файл из официального выпуска. Другие примеры из Extension Kit устанавливаются отдельно. Доступ к функциям зависит от активного Premium и подтверждения владельца.
 
-The official Rezeis 0.9.7.93 and Reiwa 0.9.7.75 images include the adapter. See [installation and rollback](https://rezeiwa.rest/en/docs/modules/how-to/neix-connect/). Use the built-in 2.2.0 profile or the signed update from the official release. Other examples use a separate installation flow. Premium must be active and the owner must approve access.
+The official Rezeis 0.9.7.94 and Reiwa 0.9.7.76 images include the adapter. See [installation and rollback](https://rezeiwa.rest/en/docs/modules/how-to/neix-connect/). Use the built-in 2.2.0 profile or the signed update from the official release. Other examples use a separate installation flow. Premium must be active and the owner must approve access.

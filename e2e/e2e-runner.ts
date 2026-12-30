@@ -824,8 +824,8 @@ type Half = 'panel' | 'cabinet';
  * that release delivered into its number.
  */
 const TABLE_RELEASES: Readonly<Record<Half, readonly string[]>> = {
-  panel: ['0.9.7.70', '0.9.7.71', '0.9.7.72', '0.9.7.73', '0.9.7.74', '0.9.7.75', '0.9.7.76', '0.9.7.77', '0.9.7.78', '0.9.7.79', '0.9.7.80', '0.9.7.81', '0.9.7.82', '0.9.7.83', '0.9.7.84', '0.9.7.85', '0.9.7.86', '0.9.7.87', '0.9.7.88', '0.9.7.89', '0.9.7.90', '0.9.7.91', '0.9.7.92', '0.9.7.93'],
-  cabinet: ['0.9.7.52', '0.9.7.53', '0.9.7.54', '0.9.7.55', '0.9.7.56', '0.9.7.57', '0.9.7.58', '0.9.7.59', '0.9.7.60', '0.9.7.61', '0.9.7.62', '0.9.7.63', '0.9.7.64', '0.9.7.65', '0.9.7.66', '0.9.7.67', '0.9.7.68', '0.9.7.69', '0.9.7.70', '0.9.7.71', '0.9.7.72', '0.9.7.73', '0.9.7.74', '0.9.7.75'],
+  panel: ['0.9.7.70', '0.9.7.71', '0.9.7.72', '0.9.7.73', '0.9.7.74', '0.9.7.75', '0.9.7.76', '0.9.7.77', '0.9.7.78', '0.9.7.79', '0.9.7.80', '0.9.7.81', '0.9.7.82', '0.9.7.83', '0.9.7.84', '0.9.7.85', '0.9.7.86', '0.9.7.87', '0.9.7.88', '0.9.7.89', '0.9.7.90', '0.9.7.91', '0.9.7.92', '0.9.7.93', '0.9.7.94'],
+  cabinet: ['0.9.7.52', '0.9.7.53', '0.9.7.54', '0.9.7.55', '0.9.7.56', '0.9.7.57', '0.9.7.58', '0.9.7.59', '0.9.7.60', '0.9.7.61', '0.9.7.62', '0.9.7.63', '0.9.7.64', '0.9.7.65', '0.9.7.66', '0.9.7.67', '0.9.7.68', '0.9.7.69', '0.9.7.70', '0.9.7.71', '0.9.7.72', '0.9.7.73', '0.9.7.74', '0.9.7.75', '0.9.7.76'],
 };
 
 /**
@@ -997,10 +997,10 @@ const PAIR_FEATURES = {
   'cabinet.declares-extension-ids': { half: 'cabinet', since: '0.9.7.69' },
   'panel.knows-studio-ids': { half: 'panel', since: '0.9.7.90' },
   'cabinet.declares-studio-ids': { half: 'cabinet', since: '0.9.7.72' },
-  'panel.knows-package-id': { half: 'panel', since: 'next' },
-  'cabinet.declares-package-id': { half: 'cabinet', since: 'next' },
-  'panel.knows-business-id': { half: 'panel', since: 'next' },
-  'cabinet.declares-business-id': { half: 'cabinet', since: 'next' },
+  'panel.knows-package-id': { half: 'panel', since: '0.9.7.94' },
+  'cabinet.declares-package-id': { half: 'cabinet', since: '0.9.7.76' },
+  'panel.knows-business-id': { half: 'panel', since: '0.9.7.94' },
+  'cabinet.declares-business-id': { half: 'cabinet', since: '0.9.7.76' },
 } as const satisfies Record<string, { readonly half: Half; readonly since: string }>;
 
 type PairFeature = keyof typeof PAIR_FEATURES;
