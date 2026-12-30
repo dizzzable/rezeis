@@ -107,10 +107,14 @@ export class Preview {
       throw new ContractError('PANEL_VERSION', 'ui.json/hotfix/panelVersion',
         'Другая версия панели', 'Panel version mismatch');
     }
-    const missing = pkg.ui.slots.find(slot => !supported.includes(slot));
+    const missing = pkg.ui.slots.find(slot => !Array.isArray(supported) || !supported.includes(slot));
     if (missing) throw new ContractError('UNSUPPORTED', missing, 'Нет поддержки слота', 'Unsupported slot');
-    const denied = pkg.manifest.permissions.find(p => !grants.includes(p));
+    const denied = pkg.manifest.permissions.find(p => !Array.isArray(grants) || !grants.includes(p));
     if (denied) throw new ContractError('DENIED', denied, 'Право не выдано', 'Permission not granted');
+    if (!Array.isArray(grants) || grants.length !== pkg.manifest.permissions.length) {
+      throw new ContractError('DENIED', 'manifest.json/permissions',
+        'Укажите точный набор прав расширения', 'Grant exactly the permissions requested by this extension');
+    }
   }
 
   enable(policy) {
@@ -124,10 +128,21 @@ export class Preview {
 
   configure(settings) {
     effective(this.#current, settings);
-    if (this.#current.ui.hotfix || (this.#enabled && (this.#current.ui.studio || this.#current.ui.compute || this.#current.ui.tab || this.#current.ui.home))) {
+    if (this.#current.ui.hotfix || this.#enabled) {
       throw new ContractError('SETTINGS', 'settings', 'Проверьте настройки пакета', 'Check settings for this package');
     }
     this.#current.settings = structuredClone(settings);
+  }
+
+  // An enabled installation keeps its original grants. A caller's policy for
+  // a new version cannot replace the operator's separate activation step.
+  #checkTransition(candidate, policy) {
+    this.#check(candidate, policy);
+    const active = this.#current.manifest.permissions;
+    const next = candidate.manifest.permissions;
+    if (this.#enabled && (active.length !== next.length || next.some(p => !active.includes(p)))) {
+      throw new ContractError('DISABLE', 'revision', 'Сначала отключите расширение', 'Disable the extension first');
+    }
   }
 
   update(bytes, policy) {
@@ -149,7 +164,7 @@ export class Preview {
     if (digest && digest !== candidate.sha256) {
       throw new ContractError('CONFLICT', 'manifest.json/version', 'Версия уже занята', 'Version already used');
     }
-    this.#check(candidate, policy);
+    this.#checkTransition(candidate, policy);
     candidate.settings = installed.settings;
     effective(candidate);
     this.#versions.set(candidate.manifest.version, candidate.sha256);
@@ -159,10 +174,11 @@ export class Preview {
 
   rollback(policy) {
     if (!this.#previous) throw new ContractError('NO_HISTORY', 'revision', 'Нет прошлой версии', 'No previous revision');
-    if (this.#enabled && (this.#current.ui.hotfix || this.#current.ui.studio || this.#current.ui.skin || this.#current.ui.compute)) {
+    if (this.#enabled && this.#current.manifest.permissions.some(p =>
+      p.startsWith('ui.cabinet.') || p.startsWith('fix.') || p === 'run.studio' || p === 'run.module.compute')) {
       throw new ContractError('DISABLE', 'revision', 'Сначала отключите расширение', 'Disable the extension first');
     }
-    this.#check(this.#previous, policy);
+    this.#checkTransition(this.#previous, policy);
     this.#previous.settings = this.#current.settings;
     effective(this.#previous);
     this.#current = this.#previous;

@@ -6,7 +6,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { shouldRunSchedules } from '../../common/runtime/process-role.util';
 import { recovery } from './extension-operations';
 import { active35, intDay, paused35, principal35, type Active35 } from './game35-shared';
-import { perform35, type Trigger35 } from './game35-ledger';
+import { perform35, schedule35, type Trigger35 } from './game35-ledger';
 import { reverse35 } from './refunds35';
 import type { Event35 } from './business35';
 
@@ -28,8 +28,10 @@ export async function due35(db: PrismaService, game: Active35, player: Member, n
   if (player.user.createdAt >= game.since) add('registration', 'once');
   if (lastVisit >= joinedAt) add('login', intDay(lastVisit));
   if (player.birthday === (now.getUTCMonth() + 1) * 100 + now.getUTCDate()) add('birthday', now.getUTCFullYear());
-  const interval = game.policy.scheduleHours * 3_600_000;
-  if (now.getTime() >= joinedAt.getTime() + interval) add('schedule', Math.floor(now.getTime() / interval));
+  if (events.includes('schedule')) {
+    const token = await schedule35(db, player, game.policy.scheduleHours, now);
+    if (token) items.push({ event: 'schedule', token, move: 0 });
+  }
   if (events.includes('expiry') && subscriptionId) {
     const sub = await db.subscription.findFirst({ where: { id: subscriptionId, userId,
       expiresAt: { gte: joinedAt, lte: now }, status: { in: ['ACTIVE', 'EXPIRED'] } }, select: { expiresAt: true } });
@@ -70,7 +72,11 @@ export async function due35(db: PrismaService, game: Active35, player: Member, n
               ) THEN 'firstPurchase' END
           END AS event, t.updated_at AS at
         FROM payments t WHERE t.user_id = ${userId} AND t.updated_at >= ${joinedAt}
-          ${subscriptionId ? Prisma.sql`AND (t.subscription_id = ${subscriptionId} OR EXISTS (SELECT 1 FROM transaction_items li WHERE li.transaction_id=t.id AND li.subscription_id=${subscriptionId} AND li.amount > 0 AND li.applied_at IS NOT NULL))` : Prisma.empty}
+          ${subscriptionId ? Prisma.sql`AND (
+            (t.subscription_id = ${subscriptionId} AND NOT EXISTS (SELECT 1 FROM transaction_items li WHERE li.transaction_id=t.id))
+            OR EXISTS (SELECT 1 FROM transaction_items li WHERE li.transaction_id=t.id
+              AND li.subscription_id=${subscriptionId} AND li.amount > 0 AND li.applied_at IS NOT NULL)
+          )` : Prisma.empty}
         UNION ALL SELECT r.qualified_transaction_id, r.id, 'referral', r.qualified_at
           FROM referrals r JOIN payments p ON p.id=r.qualified_transaction_id AND p.result='paid' AND p.user_id=r.referred_id WHERE r.referrer_id = ${userId} AND r.level = 1
             AND r.qualified_at >= ${joinedAt} AND r.qualified_transaction_id IS NOT NULL

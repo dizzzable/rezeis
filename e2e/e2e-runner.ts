@@ -876,6 +876,11 @@ const STUDIO_CAPABILITY_IDS = [
   'web.extension-placements', 'web.extension-tabs', 'web.extension-studio-v2',
 ] as const;
 
+// Check independently: a rolling upgrade may stop after package support
+// and before the business-game host is installed.
+const PACKAGE_CAPABILITY_IDS = ['web.extension-packages-v33'] as const;
+const BUSINESS_CAPABILITY_IDS = ['web.extension-business-v35'] as const;
+
 /** Each feature: the half that has it and the first release that did. */
 const PAIR_FEATURES = {
   /** «Доп. услуги» → «Настройки»: the stage switches answer at PATCH /admin/add-on-settings. */
@@ -992,6 +997,10 @@ const PAIR_FEATURES = {
   'cabinet.declares-extension-ids': { half: 'cabinet', since: '0.9.7.69' },
   'panel.knows-studio-ids': { half: 'panel', since: '0.9.7.90' },
   'cabinet.declares-studio-ids': { half: 'cabinet', since: '0.9.7.72' },
+  'panel.knows-package-id': { half: 'panel', since: 'next' },
+  'cabinet.declares-package-id': { half: 'cabinet', since: 'next' },
+  'panel.knows-business-id': { half: 'panel', since: 'next' },
+  'cabinet.declares-business-id': { half: 'cabinet', since: 'next' },
 } as const satisfies Record<string, { readonly half: Half; readonly since: string }>;
 
 type PairFeature = keyof typeof PAIR_FEATURES;
@@ -1098,20 +1107,20 @@ function tokenIssueBody(ctx: ScenarioContext, name: string): Record<string, stri
 
 // The operator switch doesn't affect declarations. Check the registry in the
 // opposite image independently of the peer response that scenario 22 asserts.
-function studioRegistry(half: Half) {
+function extensionRegistry(half: Half, ids: readonly string[]) {
   const panel = half === 'panel';
   const file = panel ? '/app/dist/modules/reiwa-peers/cabinet-capabilities.js' : '/app/dist/core/capabilities.js';
   const found = composeRun([
     'exec', '-T', panel ? 'rezeis-e2e-admin' : 'reiwa-e2e-api', 'node', '-e',
     "const source = require('node:fs').readFileSync(process.argv[1], 'utf8');" +
       "console.log(process.argv.slice(2).filter(id => source.includes(id)).length)",
-    file, ...STUDIO_CAPABILITY_IDS,
+    file, ...ids,
   ]);
   if (found.code !== 0) throw new Error(half + ' capability registry unavailable: ' + found.stderr.trim());
   const count = found.stdout.trim();
-  const has = count === String(STUDIO_CAPABILITY_IDS.length);
-  assert(has || count === '0', half + ' has an incomplete Studio registry: ' + count);
-  return { has, how: count + ' Studio ids in ' + file };
+  const has = count === String(ids.length);
+  assert(has || count === '0', half + ' has an incomplete extension registry: ' + count);
+  return { has, how: count + ' of ' + ids.join(', ') + ' in ' + file };
 }
 
 /**
@@ -1126,8 +1135,12 @@ function studioRegistry(half: Half) {
  * holds it to that.
  */
 const NEXT_PROBES: Readonly<Partial<Record<PairFeature, (ctx: ScenarioContext) => Promise<{ has: boolean; how: string }>>>> = {
-  'panel.knows-studio-ids': async () => studioRegistry('panel'),
-  'cabinet.declares-studio-ids': async () => studioRegistry('cabinet'),
+  'panel.knows-studio-ids': async () => extensionRegistry('panel', STUDIO_CAPABILITY_IDS),
+  'cabinet.declares-studio-ids': async () => extensionRegistry('cabinet', STUDIO_CAPABILITY_IDS),
+  'panel.knows-package-id': async () => extensionRegistry('panel', PACKAGE_CAPABILITY_IDS),
+  'cabinet.declares-package-id': async () => extensionRegistry('cabinet', PACKAGE_CAPABILITY_IDS),
+  'panel.knows-business-id': async () => extensionRegistry('panel', BUSINESS_CAPABILITY_IDS),
+  'cabinet.declares-business-id': async () => extensionRegistry('cabinet', BUSINESS_CAPABILITY_IDS),
   // The route exists on a panel that keeps peer records: unauthenticated, it
   // answers 401; a panel without it answers 404.
   'panel.knows-cabinet': async (ctx) => {
@@ -2008,7 +2021,9 @@ async function scenarioPanelKnowsItsCabinet(ctx: ScenarioContext): Promise<strin
     unknownIds('cabinet.declares-delay-after-charge-id', 'panel.knows-delay-after-charge-id', DELAY_AFTER_CHARGE_CAPABILITY_IDS) +
     unknownIds('cabinet.declares-cashera-autopay-id', 'panel.knows-cashera-autopay-id', CASHERA_AUTOPAY_CAPABILITY_IDS) +
     unknownIds('cabinet.declares-extension-ids', 'panel.knows-extension-ids', EXTENSION_CAPABILITY_IDS) +
-    unknownIds('cabinet.declares-studio-ids', 'panel.knows-studio-ids', STUDIO_CAPABILITY_IDS);
+    unknownIds('cabinet.declares-studio-ids', 'panel.knows-studio-ids', STUDIO_CAPABILITY_IDS) +
+    unknownIds('cabinet.declares-package-id', 'panel.knows-package-id', PACKAGE_CAPABILITY_IDS) +
+    unknownIds('cabinet.declares-business-id', 'panel.knows-business-id', BUSINESS_CAPABILITY_IDS);
   assert(
     api.unknownToPanel === unknown,
     `the cabinet declares ${api.unknownToPanel} capability ids this panel does not know, the table expects ${unknown}`,

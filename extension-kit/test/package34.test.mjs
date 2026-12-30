@@ -76,6 +76,10 @@ test('3.4 chain respects exact roles, controls, version transitions and disabled
   const demo = new Preview(initial);
   assert.equal(demo.simulate([5], policy), null);
   assert.throws(() => demo.enable({ ...policy, grants: policy.grants.slice(0, 2) }), issue('DENIED'));
+  for (const grants of [policy.grants.join(','), [...policy.grants, 'run.studio'], [...policy.grants, policy.grants[0]]]) {
+    assert.throws(() => demo.enable({ ...policy, grants }), issue('DENIED'));
+  }
+  assert.throws(() => demo.enable({ ...policy, supported: policy.supported.join(',') }), issue('UNSUPPORTED'));
   demo.configure({ ...inspect(initial).ui.defaults, parameters: [{ key: 'bonus-days', value: 3 }] });
   demo.enable(policy);
   assert.equal(demo.simulate([0], policy), null);
@@ -122,7 +126,8 @@ test('3.4 accepts up to sixteen stages and rejects extra files or references and
 test('3.4 validates all binary stages in the restricted worker and enforces combined memory', () => {
   const fn = '(func (export "compute") (param i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32) local.get 1)';
   const program = section => compileBinary('(module ' + section + ' ' + fn + ')', 'test.wat');
-  for (const section of ['(import "env" "fn" (func))', '(memory (export "memory") 1)', '(func $f) (start $f)']) {
+  for (const section of ['(import "env" "fn" (func))', '(memory (export "memory") 1)',
+    '(func (export "memory"))', '(func $f) (start $f)']) {
     assert.throws(() => inspect(pack(files => files[bonus] = program(section))), issue('ABI'));
   }
   assert.throws(() => inspect(pack(files => files[bonus] = program('(memory (export "memory") 1 2048)'))), issue('MEMORY'));

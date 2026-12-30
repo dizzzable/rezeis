@@ -30,6 +30,11 @@ export function approved35(b: Business35, saved: unknown) {
 }
 
 export async function activateGame35(tx: Prisma.TransactionClient, row: ExtensionInstallation, b: Business35) {
+  // The refund sweep uses this row lock even when a game is disabled.
+  // Serialize before checking pending decisions, not only on the later write.
+  const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM extension_installations
+    WHERE id = ${row.id} AND generation = ${row.generation} AND NOT enabled AND NOT removed FOR UPDATE`;
+  if (!locked.length) throw new ConflictException('EXTENSION_CONFLICT');
   const where = { installationId: row.id };
   const game = await tx.extensionGame.findUnique({ where });
   if (!game || game.generation !== row.generation || game.activatedAt ||

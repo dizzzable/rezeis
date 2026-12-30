@@ -48,6 +48,36 @@ it('limits apply by kind, and a valid reference on the other surface is still de
   assert.ok(!referencesAsset(pkg, 'cabinet.login', 'assets/user.png'));
 });
 
+it('withholds only stale cabinet tabs after revocation or reactivation during package reads', async () => {
+  const bytes = bundleArchive(extensionId, false, '1.0.0', testPng(8));
+  const pkg = inspectPackage(bytes);
+  const { manifest, sha256 } = pkg;
+  const row = {
+    id: randomUUID(), extensionId, currentVersion: manifest.version, publisher: manifest.publisher,
+    generation: 1, grants: manifest.permissions, enabled: true, removed: false, settings: null,
+  };
+  const saved = { installationId: row.id, version: manifest.version, sha256, archive: registryBytes(pkg, bytes, key) };
+  let live: typeof row | null = row;
+  let change = () => { live = row; };
+  const tx = {
+    extensionInstallation: { findMany: async () => live ? [{ ...live }] : [] },
+    extensionPackage: { findUnique: async () => { change(); return saved; } },
+    user: { findFirst: async () => ({ id: 'guest', subscriptions: [] }) },
+  };
+  const db = { $transaction: (fn: (db: typeof tx) => unknown) => fn(tx) };
+  const registry = new ExtensionRegistryService(db as never, new ConfigService({
+    REZEIS_EXTENSIONS_PREVIEW: true, REZEIS_CRYPT_KEY: key,
+  }), { surfaceStatus: async () => ({ state: 'live', view: CabinetView.all() }) } as never);
+  const read = () => registry.tabs(bundleHeaders, { identity: { userId: 'guest' } });
+  assert.equal((await read())?.cards[0].revision, 1);
+  change = () => { live = { ...row, generation: 3 }; };
+  assert.deepEqual((await read())?.cards, []);
+  assert.equal((await read())?.cards[0].revision, 3);
+  change = () => { live = null; };
+  assert.deepEqual((await read())?.cards, []);
+  assert.equal(await read(), null);
+});
+
 it('checks guest generation, digest, peer capability, file integrity and final revocation', async () => {
   const image = testPng();
   const bytes = bundleArchive(extensionId, true, '1.0.0', image);

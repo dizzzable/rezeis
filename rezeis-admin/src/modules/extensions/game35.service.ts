@@ -50,8 +50,12 @@ export class Game35Service {
     const player = await this.db.extensionPlayer.findUnique({ where: playerKey(game, userId) });
     const joined = player?.generation === row.generation;
     const requiresSubscription = needsSub35(spec, policy);
+    const now = new Date();
     const subscriptions = requiresSubscription ? await this.db.subscription.findMany({
-      where: { userId, status: 'ACTIVE', OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+      where: { userId, status: 'ACTIVE', AND: [
+        { OR: [{ startedAt: null }, { startedAt: { lte: now } }] },
+        { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+      ] },
       select: { id: true, planSnapshot: true }, orderBy: { createdAt: 'asc' },
     }) : [];
     const leaders = spec.leaderboard && joined ? await this.db.extensionPlayer.findMany({

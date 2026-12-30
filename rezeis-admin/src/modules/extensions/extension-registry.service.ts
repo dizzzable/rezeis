@@ -548,8 +548,9 @@ export class ExtensionRegistryService {
         await tx.$queryRaw`SELECT id FROM extension_installations WHERE id = ${answer.id} FOR SHARE`;
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'tab:' + answer.id + ':' + answer.accountId})::bigint)`;
       }
+      const activeTabs = { enabled: true, removed: false, grants: { has: 'ui.cabinet.tabs' } };
       const rows = await tx.extensionInstallation.findMany({
-        where: { enabled: true, removed: false, grants: { has: 'ui.cabinet.tabs' } },
+        where: activeTabs,
         orderBy: { id: 'asc' }, take: 4,
       });
       if (!rows.length) return null;
@@ -564,7 +565,7 @@ export class ExtensionRegistryService {
         },
       });
       if (!user || (answer && user.id !== answer.accountId)) return null;
-      const cards = [];
+      const candidates = [];
       let accepted = !answer;
       for (const row of rows) {
         try {
@@ -608,7 +609,7 @@ export class ExtensionRegistryService {
           }
           const next = answers.length < questions.length ? questions[answers.length] : undefined;
           const scored = questions.filter(q => q.correct !== undefined).length;
-          cards.push({
+          candidates.push({
             id: row.id, revision: row.generation, component: 'notice' as const, title, ...display,
             ...(app && { app, facts, state }),
             page, blocks: pkg.ui.blocks, destination: tab.destination,
@@ -623,6 +624,14 @@ export class ExtensionRegistryService {
           if (!(error instanceof HttpException)) throw error;
         }
       }
+      if (recovery()) return null;
+      // Only the answered tab is locked. Other tabs can be revoked or
+      // reconfigured while we load their archive and user-specific state.
+      const live = accepted && candidates.length ? await tx.extensionInstallation.findMany({
+        where: { ...activeTabs, id: { in: candidates.map(card => card.id) } },
+        select: { id: true, generation: true },
+      }) : [];
+      const cards = candidates.filter(card => live.some(row => row.id === card.id && row.generation === card.revision));
       return accepted ? { accountId: user.id, cards: cards.sort((a, b) => a.order - b.order) } : null;
     });
   }

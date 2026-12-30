@@ -230,7 +230,7 @@ describe('PromocodeLifecycleService', () => {
     const archivedAt = (updateArgs as { data: { archivedAt: unknown } }).data.archivedAt;
     assert.ok(archivedAt instanceof Date);
     assert.deepStrictEqual(updateArgs, {
-      where: { id: 'promo-1', archivedAt: null },
+      where: { id: 'promo-1', archivedAt: null, ownerUserId: null },
       data: { isActive: false, archivedAt },
       select: { id: true, code: true, _count: { select: { activations: true } } },
     });
@@ -258,6 +258,25 @@ describe('PromocodeLifecycleService', () => {
     });
 
     await service.delete('promo-1');
+  });
+
+  it('keeps player rewards outside admin lookup and archive even by known id', async () => {
+    const service = createService({
+      promocode: {
+        findFirst: async ({ where }: { where: { ownerUserId?: string | null } }) =>
+          where.ownerUserId === null ? null : createRecord({ ownerUserId: 'player' }),
+        update: async ({ where }: { where: { ownerUserId?: string | null } }) => {
+          assert.equal(where.ownerUserId, null);
+          throw new Prisma.PrismaClientKnownRequestError('Record not found', {
+            code: 'P2025', clientVersion: 'test',
+          });
+        },
+        findUnique: async ({ where }: { where: { ownerUserId?: string | null } }) =>
+          where.ownerUserId === null ? null : { archivedAt: new Date() },
+      },
+    });
+    await assert.rejects(service.getById('private-reward'), NotFoundException);
+    await assert.rejects(service.delete('private-reward'), NotFoundException);
   });
 
   it('lists only non-archived promocodes', async () => {
@@ -330,7 +349,7 @@ describe('PromocodeLifecycleService', () => {
 
     await assert.rejects(service.getById('missing-promo'), NotFoundException);
     assert.deepStrictEqual(findFirstArgs, {
-      where: { id: 'missing-promo', archivedAt: null },
+      where: { id: 'missing-promo', archivedAt: null, ownerUserId: null },
       include: {
         _count: { select: { activations: true } },
         // ORDERED: the activation result pairs the mirror's TYPE with the

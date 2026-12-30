@@ -109,6 +109,11 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     assert.equal(await games.play({}, { identity: { userId: user }, input: { action: 'list' } }), null);
     await assert.rejects(play({ ...move(b), reward: 1, userId: other }));
     assert.equal((await join(foreign))?.reason, 'subscription');
+    await db.subscription.update({ where: { id: a }, data: { startedAt: new Date(Date.now() + day) } });
+    const future = await join(a);
+    assert.equal(future?.reason, 'subscription');
+    assert.deepEqual(future?.games.find(g => g.id === id)?.subscriptions.map(s => s.id), [b]);
+    await db.subscription.update({ where: { id: a }, data: { startedAt: null } });
     assert.equal((await join(b))?.reason, null);
     assert.equal((await join(foreign, other))?.reason, null);
     assert.equal((await play(move(a)))?.reason, 'stale');
@@ -194,7 +199,7 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     assert.equal(game.row.grants.length, 16);
     const now = new Date();
     const payment = await db.transaction.create({ data: {
-      userId: user, status: 'COMPLETED', fulfilledAt: now, currency: 'RUB', amount: 100,
+      userId: user, subscriptionId: a, status: 'COMPLETED', fulfilledAt: now, currency: 'RUB', amount: 100,
       purchaseType: 'RENEW', gatewayType: 'PLATEGA',
       items: { create: { subscriptionId: b, planId: 'target', durationDays: 30, amount: 100, currency: 'RUB', appliedAt: now } },
     } });
@@ -205,6 +210,20 @@ function build(spec: Business35, id: string, version = '1.0.0') {
       include: { user: { select: { createdAt: true } } } });
     const events = () => due35(db, game, member, new Date());
     assert.ok((await events()).some(e => e.event === 'renewal' && e.sourceId === payment.id));
+    // A header left on a combined order must never authorize the wrong
+    // subscription, or a line which is still pending fulfilment.
+    const wrong = await due35(db, game, { ...member, subscriptionId: a }, new Date());
+    assert.ok(!wrong.some(e => e.sourceId === payment.id));
+    await db.transaction.update({ where: { id: payment.id }, data: { subscriptionId: b } });
+    const line = { transactionId: payment.id, subscriptionId: b };
+    await db.transactionItem.updateMany({ where: line, data: { appliedAt: null } });
+    assert.notEqual((await facts35(db, paid, user, b, now))?.paymentId, payment.id);
+    assert.ok(!(await events()).some(e => e.sourceId === payment.id));
+    const rejected = await perform35(db, game, member, { event: 'renewal', move: 0,
+      sourceId: payment.id, token: 'renewal:' + payment.id });
+    assert.equal(rejected, 'stale');
+    assert.equal(await db.extensionGameEntry.count({ where: { installationId: id } }), 0);
+    await db.transactionItem.updateMany({ where: line, data: { appliedAt: now } });
     await db.transaction.update({ where: { id: payment.id }, data: { gatewayData: { providerStatus: 'CHARGEBACKED' } } });
     assert.ok((await events()).some(e => e.event === 'chargeback' && e.sourceId === payment.id));
     assert.equal((await facts35(db, paid, user, b, now))?.paid, false);

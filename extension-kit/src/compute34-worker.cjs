@@ -101,7 +101,10 @@ function inspect(bytes) {
           const kind = s.byte();
           const index = s.uint();
           if (name === 'compute' && kind === 0) compute = index;
-          if (name === 'memory' && kind === 2 && index === 0) exported = true;
+          if (name === 'memory') {
+            requireValid(kind === 2 && index === 0);
+            exported = true;
+          }
         }
         requireValid(s.done());
         break;

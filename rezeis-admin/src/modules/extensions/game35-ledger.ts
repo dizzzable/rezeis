@@ -28,18 +28,39 @@ export async function attempts35(db: Tx35, installationId: string, userId: strin
   } });
 }
 
+// Epoch buckets provide durable deduplication but do not enforce a minimum
+// interval. A delayed worker may run just before the next bucket starts.
+export async function schedule35(db: Tx35, player: ExtensionPlayer, hours: number, now: Date) {
+  const interval = hours * 3_600_000;
+  const cutoff = new Date(now.getTime() - interval);
+  if (player.joinedAt > cutoff) return null;
+  const { installationId, userId } = player;
+  const recent = await db.extensionGameEntry.findFirst({
+    where: { installationId, principal: principal35(installationId, userId), event: 'schedule', createdAt: { gt: cutoff } },
+    select: { id: true },
+  });
+  return recent ? null : 'schedule:' + Math.floor(now.getTime() / interval);
+}
+
+// A transaction header identifies the subscription only for a legacy
+// single-item order. Combined renewals are authoritative line by line.
+const paidSubscription = (subscriptionId: string): Prisma.TransactionWhereInput => ({
+  OR: [{ subscriptionId, items: { none: {} } },
+    { items: { some: { subscriptionId, appliedAt: { not: null }, amount: { gt: 0 } } } }],
+});
+
 export async function facts35(db: Tx35, game: Active35, userId: string, subscriptionId: string | null, now: Date) {
   const user = await db.user.findFirst({ where: { id: userId, isBlocked: false, anonymizedAt: null },
     select: { points: true, createdAt: true } });
   if (!user) return null;
   const sub = subscriptionId && await db.subscription.findFirst({
-    where: { id: subscriptionId, userId }, select: { planSnapshot: true, status: true, expiresAt: true, isTrial: true },
+    where: { id: subscriptionId, userId }, select: { planSnapshot: true, status: true, startedAt: true, expiresAt: true, isTrial: true },
   });
-  const active = sub && sub.status === 'ACTIVE' && (!sub.expiresAt || sub.expiresAt > now);
+  const active = sub && sub.status === 'ACTIVE' && (!sub.startedAt || sub.startedAt <= now) && (!sub.expiresAt || sub.expiresAt > now);
   const payment = game.policy.paidOnly && subscriptionId && sub && !sub.isTrial && await db.transaction.findFirst({
     // Never resurrect an older successful order when the latest fulfilled one was refunded.
     where: { userId, fulfilledAt: { not: null }, amount: { gt: 0 },
-      OR: [{ subscriptionId }, { items: { some: { subscriptionId, appliedAt: { not: null }, amount: { gt: 0 } } } }],
+      ...paidSubscription(subscriptionId),
       purchaseType: { in: ['NEW', 'RENEW', 'UPGRADE'] } },
     orderBy: [{ fulfilledAt: 'desc' }, { id: 'desc' }],
   });
@@ -80,10 +101,10 @@ function check(game: Active35, facts: Facts | null, trigger: Trigger35, player: 
 }
 
 async function sourceValid(tx: Tx35, player: ExtensionPlayer, trigger: Trigger35, facts: Facts, game: Active35, now: Date) {
-  const ownsLine = async (order: { id: string; subscriptionId: string | null }) =>
-    !player.subscriptionId || order.subscriptionId === player.subscriptionId ||
-    !!await tx.transactionItem.findFirst({ where: { transactionId: order.id, subscriptionId: player.subscriptionId,
-      appliedAt: { not: null }, amount: { gt: 0 } }, select: { id: true } });
+  const ownsLine = async (order: { id: string }) =>
+    !player.subscriptionId || !!await tx.transaction.findFirst({
+      where: { id: order.id, ...paidSubscription(player.subscriptionId) }, select: { id: true },
+    });
   // These facts can change between the worker scan and the final transaction.
   switch (trigger.event) {
     case 'birthday':
@@ -96,17 +117,14 @@ async function sourceValid(tx: Tx35, player: ExtensionPlayer, trigger: Trigger35
           trigger.token !== 'expiry:' + player.subscriptionId + ':' + facts.expiresAt.getTime()) return false;
       break;
     case 'login':
-      if (trigger.token !== 'login:' + intDay(player.lastVisit)) return false;
+      if (player.lastVisit < player.joinedAt || trigger.token !== 'login:' + intDay(player.lastVisit)) return false;
       break;
     case 'registration':
-      if (facts.createdAt < game.since) return false;
+      if (facts.createdAt < game.since || trigger.token !== 'registration:once') return false;
       break;
-    case 'schedule': {
-      const interval = game.policy.scheduleHours * 3_600_000;
-      if (now.getTime() < player.joinedAt.getTime() + interval ||
-          trigger.token !== 'schedule:' + Math.floor(now.getTime() / interval)) return false;
+    case 'schedule':
+      if (trigger.token !== await schedule35(tx, player, game.policy.scheduleHours, now)) return false;
       break;
-    }
   }
   const { event, sourceId, relatedId } = trigger;
   for (const id of new Set([sourceId, facts.paymentId].filter((x): x is string => !!x).sort())) {
@@ -141,12 +159,16 @@ export async function perform35(db: PrismaService, game: Active35, player: Exten
   const { row, spec, policy } = game;
   const { event, move, token } = trigger;
   const { userId, subscriptionId } = player;
+  if (player.installationId !== row.id || player.schemaId !== spec.schema || player.generation !== row.generation ||
+      (event ? !spec.events.includes(event) || move !== 0 : !Number.isInteger(move) || !spec.moves[move - 1])) return 'stale';
+  const paymentEvent = event && ['firstPurchase', 'renewal', 'addon', 'referral', 'refund', 'chargeback'].includes(event);
+  if (paymentEvent ? !trigger.sourceId || token !== event + ':' + trigger.sourceId : trigger.sourceId !== undefined) return 'stale';
+  if (event === 'referral' && !trigger.relatedId) return 'stale';
   const key = { installationId: row.id, principal: principal35(row.id, userId), token };
   const duplicate = (tx: Tx35) => tx.extensionGameEntry.findUnique({
     where: { installationId_principal_token: key }, select: { status: true },
   });
   if (await duplicate(db)) return null;
-  if (player.generation !== row.generation || (event && (!spec.events.includes(event) || move))) return 'stale';
   if (await paused35(db, row.id)) return 'paused';
   const before = await facts35(db, game, userId, subscriptionId, new Date());
   const denied = check(game, before, trigger, player);
@@ -173,7 +195,8 @@ export async function perform35(db: PrismaService, game: Active35, player: Exten
       await tx.$queryRaw`SELECT id FROM subscriptions WHERE id = ${subscriptionId} AND user_id = ${userId} FOR UPDATE`;
     }
     const current = await tx.extensionPlayer.findUnique({ where: { id: player.id } });
-    if (!current || current.generation !== row.generation || current.sequence !== player.sequence ||
+    if (!current || current.installationId !== row.id || current.userId !== userId || current.schemaId !== spec.schema ||
+        current.generation !== row.generation || current.sequence !== player.sequence ||
         current.subscriptionId !== subscriptionId || current.birthday !== player.birthday) return 'stale';
     const now = new Date();
     const f = await facts35(tx, game, userId, subscriptionId, now);

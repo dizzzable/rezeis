@@ -79,7 +79,7 @@ export class PromocodeLifecycleService {
 
   public async getById(promocodeId: string): Promise<PromocodeInterface> {
     const record = await this.prismaService.promocode.findFirst({
-      where: { id: promocodeId, archivedAt: null },
+      where: { id: promocodeId, archivedAt: null, ownerUserId: null },
       include: PROMOCODE_INCLUDE_ACTIVATIONS_COUNT,
     });
     if (record === null) {
@@ -332,7 +332,7 @@ export class PromocodeLifecycleService {
   public async delete(promocodeId: string): Promise<void> {
     try {
       const archived = await this.prismaService.promocode.update({
-        where: { id: promocodeId, archivedAt: null },
+        where: { id: promocodeId, archivedAt: null, ownerUserId: null },
         data: { isActive: false, archivedAt: new Date() },
         select: { id: true, code: true, _count: { select: { activations: true } } },
       });
@@ -349,7 +349,7 @@ export class PromocodeLifecycleService {
     } catch (err: unknown) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
         const existing = await this.prismaService.promocode.findUnique({
-          where: { id: promocodeId },
+          where: { id: promocodeId, ownerUserId: null },
           select: { archivedAt: true },
         });
         if (existing?.archivedAt) return;

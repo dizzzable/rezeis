@@ -79,7 +79,10 @@ test('a module replays forward paths, validates reachability and uses the config
   assert.match(demo.simulate([1], policy).text.en, /rover/);
   assert.match(demo.simulate([0], policy).text.en, /detour/);
   assert.equal(demo.simulate([0, 0, 1], policy).passed, false);
+  assert.throws(() => demo.configure({ ...operator, passPercent: 60 }), issue('SETTINGS'));
+  demo.disable();
   demo.configure({ ...operator, passPercent: 60 });
+  demo.enable(policy);
   assert.equal(demo.simulate([0, 0, 1], policy).passed, true);
   assert.equal(demo.simulate([1, 0, 1, 0], policy), null);
   assert.equal(demo.simulate([3], policy), null);
@@ -156,19 +159,26 @@ test('one panel-only extension runs without Reiwa; adding a profile slot needs c
   });
   const host = new Preview(panelOnly);
   assert.deepEqual(host.cards('ru', admin), []);
-  host.enable(admin);
   host.configure(operator);
+  host.enable(admin);
   assert.throws(() => host.update(original, admin), issue('UNSUPPORTED'));
   assert.throws(() => host.update(original, { ...policy, grants: admin.grants }), issue('DENIED'));
+  assert.throws(() => host.update(original, policy), issue('DISABLE'));
   assert.equal(host.cards('en', admin).length, 1);
+  host.disable();
   host.update(original, policy);
   host.update(original, policy);
+  assert.deepEqual(host.cards('en', policy), []);
+  host.enable(policy);
   assert.deepEqual(host.cards('ru', policy)[1], {
     slot: 'cabinet.profile', component: 'notice', title: 'Состояние сервиса',
     tone: 'warning', message: 'Проверка в 14:30',
   });
   assert.throws(() => host.cards('ru', { ...policy, grants: [] }), issue('DENIED'));
+  assert.throws(() => host.rollback(admin), issue('DISABLE'));
+  host.disable();
   host.rollback(admin);
+  host.enable(admin);
   assert.equal(host.cards('en', admin).length, 1);
   assert.equal(host.cards('en', admin)[0].message, operator.message.en);
   host.disable();
@@ -182,6 +192,8 @@ test('a rollback cannot restore a revoked permission or silently change a publis
   assert.throws(() => host.update(generate(m => { m.version = '0.9.0'; }), policy), issue('VERSION'));
   assert.throws(() => host.configure({ ...operator, tone: 'other' }), issue('SCHEMA_ENUM'));
   host.update(generate(m => { m.version = '1.0.1'; }), policy);
+  assert.throws(() => host.rollback(policy), issue('DISABLE'));
+  host.disable();
   assert.throws(() => host.rollback({ ...policy, grants: [] }), issue('DENIED'));
   host.rollback(policy);
   assert.throws(() => host.update(generate((m,u) => {
