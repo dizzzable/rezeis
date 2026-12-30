@@ -1,0 +1,267 @@
+{
+  "component": "compute",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Доставьте 20 подарков за 30 секунд. Нажимайте на дома с дымом. За 15 попаданий получите 1 балл.",
+      "en": "Deliver 20 gifts in 30 seconds. Tap smoking rooftops. Hit 15 to earn one point."
+    }
+  },
+  "compute": {
+    "modules": [
+      "modules/roofs.wasm"
+    ],
+    "action": {
+      "ru": "Сделать ход",
+      "en": "Take a turn"
+    },
+    "inputs": [
+      {
+        "label": {
+          "ru": "Ход",
+          "en": "Move"
+        },
+        "min": 1,
+        "max": 2,
+        "initial": 1
+      }
+    ],
+    "parameters": [],
+    "outputs": [
+      {
+        "label": {
+          "ru": "Счёт",
+          "en": "Score"
+        }
+      },
+      {
+        "label": {
+          "ru": "Серии",
+          "en": "Rounds"
+        }
+      },
+      {
+        "label": {
+          "ru": "Рекорд",
+          "en": "Best"
+        }
+      },
+      {
+        "label": {
+          "ru": "Приз",
+          "en": "Prize"
+        }
+      }
+    ]
+  },
+  "business": {
+    "schema": 1,
+    "leaderboard": true,
+    "events": [],
+    "readUser": false,
+    "readSubscription": false,
+    "moves": [
+      {
+        "label": {
+          "ru": "Серия завершена",
+          "en": "Finished"
+        },
+        "cost": 0
+      },
+      {
+        "label": {
+          "ru": "Цель достигнута",
+          "en": "Goal reached"
+        },
+        "cost": 0
+      }
+    ],
+    "rewards": [
+      {
+        "kind": "points.credit",
+        "amount": 1,
+        "label": {
+          "ru": "Точная доставка",
+          "en": "On target"
+        }
+      },
+      {
+        "kind": "promocode.issue",
+        "amount": 7,
+        "label": {
+          "ru": "Код победителя",
+          "en": "Winner code"
+        }
+      },
+      {
+        "kind": "promocode.issue",
+        "amount": 3,
+        "label": {
+          "ru": "Код победителя",
+          "en": "Winner code"
+        }
+      },
+      {
+        "kind": "promocode.issue",
+        "amount": 1,
+        "label": {
+          "ru": "Код победителя",
+          "en": "Winner code"
+        }
+      }
+    ],
+    "arena": {
+      "scene": "rooftops",
+      "targets": [
+        {
+          "x": 100,
+          "y": 330,
+          "radius": 85
+        },
+        {
+          "x": 300,
+          "y": 330,
+          "radius": 85
+        },
+        {
+          "x": 500,
+          "y": 330,
+          "radius": 85
+        },
+        {
+          "x": 700,
+          "y": 330,
+          "radius": 85
+        },
+        {
+          "x": 900,
+          "y": 330,
+          "radius": 85
+        },
+        {
+          "x": 100,
+          "y": 695,
+          "radius": 85
+        },
+        {
+          "x": 300,
+          "y": 695,
+          "radius": 85
+        },
+        {
+          "x": 500,
+          "y": 695,
+          "radius": 85
+        },
+        {
+          "x": 700,
+          "y": 695,
+          "radius": 85
+        },
+        {
+          "x": 900,
+          "y": 695,
+          "radius": 85
+        }
+      ],
+      "shots": 20,
+      "seconds": 30,
+      "intervalMs": 150,
+      "threshold": 15,
+      "dailyCodes": [
+        2,
+        3,
+        4
+      ],
+      "artwork": [
+        {
+          "on": "board",
+          "tone": "ink",
+          "opacity": 9,
+          "motion": "none",
+          "points": [
+            [
+              -100,
+              95
+            ],
+            [
+              -100,
+              81
+            ],
+            [
+              -65,
+              64
+            ],
+            [
+              -15,
+              82
+            ],
+            [
+              26,
+              68
+            ],
+            [
+              55,
+              76
+            ],
+            [
+              100,
+              60
+            ],
+            [
+              100,
+              100
+            ],
+            [
+              -100,
+              100
+            ]
+          ]
+        },
+        {
+          "on": "active",
+          "tone": "text",
+          "opacity": 95,
+          "motion": "pulse",
+          "points": [
+            [
+              -78,
+              -42
+            ],
+            [
+              -68,
+              -69
+            ],
+            [
+              -58,
+              -42
+            ],
+            [
+              -32,
+              -31
+            ],
+            [
+              -58,
+              -20
+            ],
+            [
+              -68,
+              7
+            ],
+            [
+              -78,
+              -20
+            ],
+            [
+              -100,
+              -31
+            ]
+          ]
+        }
+      ]
+    }
+  }
+}

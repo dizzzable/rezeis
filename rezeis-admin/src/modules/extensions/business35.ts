@@ -18,7 +18,7 @@ export const rewardLimits35: Readonly<Record<RewardKind35, number>> = {
   'subscription.devices.add': 100, 'discount.grant': 90, 'promocode.issue': 365, 'notification.send.self': 1,
 };
 export const businessPermissions35 = [
-  'game.state', 'game.leaderboard', 'user.read.self', 'subscription.read.self',
+  'game.state', 'game.leaderboard', 'game.canvas', 'user.read.self', 'subscription.read.self',
   'points.debit', 'events.subscribe', 'scheduler.run', ...rewardKinds35,
 ] as const;
 
@@ -30,7 +30,31 @@ const reward = z.strictObject({
 }).refine(value => value.amount <= rewardLimits35[value.kind] &&
   (value.kind !== 'notification.send.self' || !/[<>]/.test(value.label.ru + value.label.en)), { path: ['amount'] });
 
+// A bounded, host-rendered canvas. No markup, remote assets or script are accepted.
+export const arena35 = z.strictObject({
+  scene: z.enum(['rooftops', 'orbit', 'garden', 'arcade', 'custom']),
+  artwork: z.array(z.strictObject({
+    on: z.enum(['board', 'target', 'active', 'idle']),
+    tone: z.enum(['accent', 'ink', 'text', 'surface']),
+    motion: z.enum(['none', 'float', 'pulse', 'spin']),
+    opacity: z.int().min(1).max(100),
+    points: z.array(z.tuple([z.int().min(-100).max(100), z.int().min(-100).max(100)])).min(3).max(24),
+  })).max(16).optional(),
+  targets: z.array(z.strictObject({
+    x: z.int().min(40).max(960), y: z.int().min(40).max(960),
+    radius: z.int().min(30).max(350),
+  })).min(1).max(32),
+  shots: z.int().min(1).max(240),
+  seconds: z.int().min(5).max(180),
+  intervalMs: z.int().min(80).max(3000),
+  threshold: z.int().min(1).max(240),
+  dailyCodes: z.array(z.int().min(1).max(16)).max(10),
+}).refine(a => (a.scene !== 'custom' || a.artwork?.some(layer => layer.on === 'target')) &&
+  a.threshold <= a.shots && a.intervalMs * a.shots <= a.seconds * 1000);
+export type Arena35 = z.infer<typeof arena35>;
+
 export const business35 = z.strictObject({
+  arena: arena35.optional(),
   schema: z.int().min(1).max(1_000_000),
   moves: z.array(z.strictObject({ label, cost: z.int().min(0).max(1_000_000) })).min(1).max(8),
   rewards: z.array(reward).max(16),
@@ -38,11 +62,16 @@ export const business35 = z.strictObject({
   events: z.array(z.enum(events35)).max(events35.length).refine(values => new Set(values).size === values.length),
   readUser: z.boolean(),
   readSubscription: z.boolean(),
-});
+}).refine(game => !game.arena || (
+  game.events.length === 0 && game.moves.length === 2 && game.moves.every(move => move.cost === 0) &&
+  (!game.arena.dailyCodes.length || game.leaderboard) &&
+  game.arena.dailyCodes.every(i => game.rewards[i - 1]?.kind === 'promocode.issue')
+), { path: ['arena'] });
 export type Business35 = z.infer<typeof business35>;
 
 export function businessGrants35(b: Business35): string[] {
   const grants = new Set<string>(['game.state']);
+  if (b.arena) grants.add('game.canvas');
   if (b.leaderboard) grants.add('game.leaderboard');
   if (b.readUser) grants.add('user.read.self');
   if (b.readSubscription) grants.add('subscription.read.self');

@@ -1,0 +1,22 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "3.5",
+  "type": "module",
+  "kind": "game",
+  "id": "org.example.snow-delivery",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Подарки над городом",
+    "en": "Gifts over the city"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "run.module.compute",
+    "game.state",
+    "game.canvas",
+    "game.leaderboard",
+    "points.credit",
+    "promocode.issue"
+  ]
+}

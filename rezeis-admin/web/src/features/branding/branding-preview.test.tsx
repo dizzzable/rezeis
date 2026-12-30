@@ -1,3 +1,4 @@
+import { DEFAULT_HUB } from './branding-form-schema'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { installIntersectionObserver, renderWithProviders } from '@/test/test-utils'
@@ -224,7 +225,7 @@ describe('BrandingPreview subscription card', () => {
 
   it('previews grouped, ordered or empty shortcuts and always keeps the two anchors', () => {
     for (const [width, headerActions, expected] of [
-      [375, ['wheel', 'quests'], 'buy,activity,bell'],
+      [375, ['wheel', 'quests'], 'buy,wheel,quests,bell'],
       [720, ['wheel', 'quests'], 'buy,wheel,quests,bell'],
       [375, ['contests'], 'buy,contests,bell'],
       [375, [], 'buy,bell'],
@@ -1261,4 +1262,16 @@ describe('BrandingPreview subscription card', () => {
       expect(dot.firstElementChild).toHaveAttribute('aria-hidden', 'true')
     })
   })
+})
+
+it('previews explicit grouping and a custom title on narrow and wide layouts', () => {
+  for (const [mode, width, expected] of [['grouped',720,'buy,activity,bell'],['auto',375,'buy,activity,bell'],['auto',720,'buy,wheel,promo,bell']] as const) {
+    const { container, unmount } = renderWithProviders(
+      <BrandingPreview viewport={{ width, height: 900 }} focus="nav" values={{ headerActions: ['wheel','promo'],
+        activityHub: { ...DEFAULT_HUB, mode, titleRu: 'Arcade', titleEn: 'Arcade' } }} />,
+    )
+    expect(container.querySelector('[data-preview-header-actions]')).toHaveAttribute('data-preview-header-actions', expected)
+    expect(container).toHaveTextContent('Arcade')
+    unmount()
+  }
 })

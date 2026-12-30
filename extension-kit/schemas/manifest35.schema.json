@@ -16,7 +16,7 @@
     "permissions": {
       "type": "array", "uniqueItems": true, "minItems": 3, "maxItems": 16,
       "items": { "enum": [
-        "ui.cabinet.profile", "run.module.compute", "game.state", "game.leaderboard",
+        "ui.cabinet.profile", "run.module.compute", "game.state", "game.leaderboard", "game.canvas",
         "user.read.self", "subscription.read.self", "points.debit", "events.subscribe",
         "scheduler.run", "points.credit", "subscription.extend", "subscription.traffic.add",
         "subscription.devices.add", "discount.grant", "promocode.issue", "notification.send.self"

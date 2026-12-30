@@ -86,7 +86,7 @@ test('3.5 derives only declared grants and enforces the ceiling of every effect'
     b.readUser = b.readSubscription = true;
     b.rewards = Object.entries(rewardLimits35).map(([kind, amount]) => ({ kind, amount, label: m.name }));
     b.rewards.push(b.rewards[0]);
-    assert.deepEqual(new Set(businessGrants35(b)), new Set(businessPermissions35));
+    assert.deepEqual(new Set(businessGrants35(b)), new Set(businessPermissions35.filter(grant => grant !== 'game.canvas')));
     m.permissions = ['ui.cabinet.profile', 'run.module.compute', ...businessGrants35(b)];
   });
   const b = inspect(full).ui.business;
@@ -184,4 +184,32 @@ test('3.5 private inventory is scoped to the preview and schema and survives mod
   assert.equal(guest.simulate({ ...frame, storage: storage.slice(1) }, policy), null);
   assert.equal(guest.simulate({ ...frame, storage: [...storage, 1] }, policy), null);
   assert.equal(guest.simulate({ ...frame, storage: Array(64).fill(2147483648) }, policy), null);
+});
+
+test('canvas example compiles and simulates hits with the matching verified move only', () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), 'rzx-canvas-'));
+  const root = join(dir.path, 'game');
+  cli('create', root, 'snow-delivery');
+  const { file } = cli('build', root);
+  const pkg = cli('inspect', file);
+  assert.equal(pkg.business.arena.targets.length, 10);
+  const result = cli('simulate', file, JSON.stringify({ steps: [
+    { move: 1, hits: 9 }, { move: 2, hits: 17, streak: 12, elapsed: 23000 },
+  ] })).simulation;
+  assert.deepEqual(result.state, [26, 2, 17]);
+  assert.equal(result.steps[0].rewardIndex, 0);
+  assert.equal(result.steps[1].rewardIndex, 1);
+});
+
+test('200 taps are a gameplay action and never create referral or balance entries', () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), 'rzx-tap-'));
+  const root = join(dir.path, 'game');
+  cli('create', root, 'tap-star');
+  const { file } = cli('build', root);
+  const pkg = cli('inspect', file);
+  assert.deepEqual(pkg.business.rewards, []);
+  assert.deepEqual(pkg.business.events, []);
+  const result = cli('simulate', file, JSON.stringify({ steps: [{ move: 2, hits: 200 }] })).simulation;
+  assert.deepEqual(result.state, [200, 1, 200]);
+  assert.equal(result.steps[0].rewardIndex, 0);
 });

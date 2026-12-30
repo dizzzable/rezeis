@@ -15,7 +15,7 @@ export function GamePlayground({ id, data, policy, game, locked, onError }: {
   const sandbox = { ...policy, grants: requested(game) }
   const planId = policy.planIds[0] ?? data.plans[0]?.id ?? null
   const initial: Trial = {
-    move: 1, event: null, roll: 77, state: [0, 0, 0], ageDays: 30, attempts: 0,
+    ...(game.arena && { hits: 0 }), move: 1, event: null, roll: 77, state: [0, 0, 0], ageDays: 30, attempts: 0,
     daysLeft: planId ? 30 : -1, points: 100, paid: !!planId, planId,
   }
   const [input, setInput] = useState(initial)
@@ -43,7 +43,9 @@ export function GamePlayground({ id, data, policy, game, locked, onError }: {
       if (eligible && !busy) preview.mutate()
     }}>
       <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <label className="grid min-w-0 content-start gap-1">{text('bizChoose')}
+        {game.arena ? <Amount label={locale === 'ru' ? 'Попадания в серии' : 'Hits in round'} min={0} max={game.arena.shots}
+          value={input.hits ?? 0} set={hits => update({ hits, move: hits >= game.arena!.threshold ? 2 : 1 })} />
+          : <label className="grid min-w-0 content-start gap-1">{text('bizChoose')}
           <span className="relative block min-w-0">
             <select className={select} value={input.event ?? input.move} onChange={event => {
               const raw = event.target.value
@@ -59,7 +61,7 @@ export function GamePlayground({ id, data, policy, game, locked, onError }: {
             </select>
             <ChevronDown aria-hidden className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2" />
           </span>
-        </label>
+        </label>}
         <Amount label={text('bizRoll')} value={input.roll} max={9999} set={roll => update({ roll })} />
         <Amount label={text('bizTrialAge')} value={input.ageDays} max={100000} set={ageDays => update({ ageDays })} />
         <Amount label={text('bizTrialPoints')} value={input.points} max={1000000000} set={points => update({ points })} />

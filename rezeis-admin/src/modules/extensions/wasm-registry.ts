@@ -145,7 +145,7 @@ export async function runChain(db: PrismaService, row: ExtensionInstallation, pk
       const result = await execute34(modules, wasm, row.extensionId, { args, count: program.outputs.length, ...(storage && { storage }) });
       outcome = result;
       // Illegal state, invented prizes and rewards on reversal violate the game ABI.
-      if (result.ok && pkg.ui.business && !result35(pkg.ui.business, result.values, events35[args[5] - 1] ?? null)) {
+      if (result.ok && pkg.ui.business && !result35(pkg.ui.business, result.values, pkg.ui.business.arena ? null : events35[args[5] - 1] ?? null)) {
         outcome = { ok: false, reason: 'abi' };
       }
       if (result.ok && result.values.some((n, i) => {

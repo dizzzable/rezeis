@@ -488,3 +488,13 @@ describe('branding form schema — border radius vocabulary', () => {
     }
   })
 })
+
+it('persists chosen plugin positions and hub settings without rewriting the header', () => {
+  const schema = createBrandingFormSchema(messages)
+  const baseline = createInitialBrandingDraft()
+  const hub = { ...baseline.activityHub!, mode: 'auto' as const, titleEn: 'Play', plugins: [{ id: 'ada26614-dee5-4db8-aeff-ef8df891254a', position: 2 }] }
+  const values = createInitialBrandingDraft({ activityHub: hub })
+  const result = createBrandingDirtyPatch({ values, dirtyFields: getBrandingChangedFields(values, baseline), schema })
+  expect(result.success && result.data).toEqual({ activityHub: hub })
+  expect(schema.safeParse({ ...values, activityHub: { ...hub, plugins: [...hub.plugins, ...hub.plugins] } }).success).toBe(false)
+})

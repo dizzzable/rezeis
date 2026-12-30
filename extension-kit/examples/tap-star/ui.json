@@ -1,0 +1,197 @@
+{
+  "component": "compute",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Коснитесь звезды 200 раз за 90 секунд. За каждое попадание растёт игровой счёт.",
+      "en": "Tap the star 200 times in 90 seconds. Each hit increases your game score."
+    }
+  },
+  "compute": {
+    "modules": [
+      "modules/star.wasm"
+    ],
+    "action": {
+      "ru": "Сделать ход",
+      "en": "Take a turn"
+    },
+    "inputs": [
+      {
+        "label": {
+          "ru": "Ход",
+          "en": "Move"
+        },
+        "min": 1,
+        "max": 2,
+        "initial": 1
+      }
+    ],
+    "parameters": [],
+    "outputs": [
+      {
+        "label": {
+          "ru": "Счёт",
+          "en": "Score"
+        }
+      },
+      {
+        "label": {
+          "ru": "Серии",
+          "en": "Rounds"
+        }
+      },
+      {
+        "label": {
+          "ru": "Рекорд",
+          "en": "Best"
+        }
+      },
+      {
+        "label": {
+          "ru": "Приз",
+          "en": "Prize"
+        }
+      }
+    ]
+  },
+  "business": {
+    "schema": 1,
+    "leaderboard": true,
+    "events": [],
+    "readUser": false,
+    "readSubscription": false,
+    "moves": [
+      {
+        "label": {
+          "ru": "Серия завершена",
+          "en": "Finished"
+        },
+        "cost": 0
+      },
+      {
+        "label": {
+          "ru": "Цель достигнута",
+          "en": "Goal reached"
+        },
+        "cost": 0
+      }
+    ],
+    "rewards": [],
+    "arena": {
+      "scene": "custom",
+      "targets": [
+        {
+          "x": 500,
+          "y": 500,
+          "radius": 340
+        }
+      ],
+      "shots": 200,
+      "seconds": 90,
+      "threshold": 200,
+      "intervalMs": 100,
+      "dailyCodes": [],
+      "artwork": [
+        {
+          "on": "board",
+          "tone": "ink",
+          "opacity": 9,
+          "motion": "spin",
+          "points": [
+            [
+              -90,
+              0
+            ],
+            [
+              0,
+              -90
+            ],
+            [
+              90,
+              0
+            ],
+            [
+              0,
+              90
+            ]
+          ]
+        },
+        {
+          "on": "target",
+          "tone": "accent",
+          "opacity": 98,
+          "motion": "pulse",
+          "points": [
+            [
+              0,
+              -88
+            ],
+            [
+              20,
+              -28
+            ],
+            [
+              84,
+              -28
+            ],
+            [
+              33,
+              11
+            ],
+            [
+              53,
+              72
+            ],
+            [
+              0,
+              35
+            ],
+            [
+              -53,
+              72
+            ],
+            [
+              -33,
+              11
+            ],
+            [
+              -84,
+              -28
+            ],
+            [
+              -20,
+              -28
+            ]
+          ]
+        },
+        {
+          "on": "active",
+          "tone": "ink",
+          "opacity": 80,
+          "motion": "float",
+          "points": [
+            [
+              -11,
+              0
+            ],
+            [
+              0,
+              -15
+            ],
+            [
+              11,
+              0
+            ],
+            [
+              0,
+              15
+            ]
+          ]
+        }
+      ]
+    }
+  }
+}

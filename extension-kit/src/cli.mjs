@@ -9,7 +9,7 @@ import { Preview, preview } from './preview.mjs';
 const formulas = ['data-planner', 'capacity-planner', 'compute-example'];
 const gallery = ['pages/home.json', 'pages/info.json', 'components/hero.json', 'assets/art/hills.png'];
 const templates = [
-  'compute-chain', 'treasure-island',
+  'compute-chain', 'treasure-island', 'snow-delivery', 'tap-star',
   ...formulas, 'entry-theme', 'trail-game', 'studio-gallery', 'studio-entry', 'studio-club', 'studio-home', 'studio-calculator', 'home-layout', 'club-tab', 'adaptive-entry', 'split-entry', 'transaction-links', 'entry-layout', 'renewal-guide', 'partner-links', 'withdrawal-links',
   'service-status', 'operator-notes', 'support-hours', 'loyalty-demo', 'summit-club',
   'personal-goal', 'club-actions', 'search-fix', 'csv-header', 'signal-station', 'station-modes', 'club-settings',
@@ -42,6 +42,8 @@ function run(command, target, ...extra) {
     if (existsSync(path)) throw new ContractError('EXISTS', 'path', 'Выберите новую папку', 'Choose a new directory');
     mkdirSync(path);
     const extras = formulas.includes(template) ? ['logic.wat'] : template === 'studio-gallery' ? gallery :
+      template === 'tap-star' ? ['modules/star.wat'] :
+      template === 'snow-delivery' ? ['modules/roofs.wat'] :
       template === 'treasure-island' ? ['modules/island.wat'] :
       template === 'compute-chain' ? ['modules/weeks.wat', 'modules/bonus.wat'] :
       template === 'entry-theme' ? ['assets/art/hills.png'] :

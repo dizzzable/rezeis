@@ -48,6 +48,7 @@ export async function activateGame35(tx: Prisma.TransactionClient, row: Extensio
 const value = z.int().min(0).max(1_000_000);
 const state35 = z.tuple([value, value, value]);
 export const preview35 = z.strictObject({
+  hits: z.int().min(0).max(240).optional(),
   generation: z.int().positive(), policy: policy35, move: z.int().min(0).max(8), event: z.enum(events35).nullable(),
   storage: z.array(z.int32()).length(64).optional(),
   state: state35, roll: z.int().min(0).max(9999), ageDays: z.int().min(0).max(100_000),
@@ -77,7 +78,7 @@ export function args35(b: Business35, move: number, state: number[], roll: numbe
 }
 export function result35(b: Business35, output: number[] | null, event: Event35 | null) {
   if (!output || output.length !== 4 || !state35.safeParse(output.slice(0, 3)).success ||
-      !Number.isInteger(output[3]) || output[3] < 0 || output[3] > b.rewards.length ||
+      !Number.isInteger(output[3]) || output[3] < 0 || output[3] > b.rewards.length || b.arena?.dailyCodes.includes(output[3]) ||
       (output[3] !== 0 && (event === 'refund' || event === 'chargeback'))) return null;
   return { state: output.slice(0, 3), reward: output[3] };
 }

@@ -1,3 +1,5 @@
+import { hubTitle } from './hub'
+import { HubEditor } from './hub-editor'
 /**
  * NavConfigSection — WEB Reiwa configurator block (Навигация tab).
  *
@@ -27,7 +29,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ArrowDown, ArrowUp, GripVertical, Lock } from 'lucide-react'
+import { GripVertical, Lock } from 'lucide-react'
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
@@ -37,7 +39,7 @@ import { cn } from '@/lib/utils'
 import {
   BRANDING_NAV_DESTINATIONS,
   HEADER_ACTIONS,
-  type HeaderAction,
+  type HeaderAction, type ActivityHub,
   BRANDING_NAV_ESSENTIALS,
   type NavDestinationId,
   type NavItemDraft,
@@ -88,6 +90,8 @@ function normalize(value: readonly NavItemDraft[] | undefined): NavItemDraft[] {
 interface NavConfigSectionProps {
   readonly value: readonly NavItemDraft[]
   readonly onChange: (next: NavItemDraft[]) => void
+  readonly hub?: ActivityHub
+  readonly onHubChange?: (hub: ActivityHub) => void
   readonly headerActions?: readonly HeaderAction[]
   readonly onHeaderChange?: (actions: HeaderAction[]) => void
   readonly gap: number
@@ -100,18 +104,11 @@ interface NavConfigSectionProps {
 
 export function NavConfigSection({
   value, onChange, gap, onGapChange, mode, onModeChange, collapse, onCollapseChange,
-  headerActions = HEADER_ACTIONS, onHeaderChange,
+  headerActions = HEADER_ACTIONS, onHeaderChange, hub, onHubChange,
 }: NavConfigSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const items = useMemo(() => normalize(value), [value])
   const visibleCount = items.filter((i) => i.visible).length
-  const labels = {
-    promo: t('brandingPage.sections.nav.dest.promo', { defaultValue: 'Промокоды' }),
-    quests: t('brandingPage.sections.nav.quests', { defaultValue: 'Задания' }),
-    wheel: t('brandingPage.sections.nav.wheel', { defaultValue: 'Колесо фортуны' }),
-    contests: t('brandingPage.sections.nav.contests', { defaultValue: 'Конкурсы' }),
-  }
-
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -140,36 +137,7 @@ export function NavConfigSection({
         </p>
       </CardHeader>
       <CardContent className="space-y-2">
-        {onHeaderChange && (
-          <fieldset className="mb-4 space-y-2 rounded-lg border p-3">
-            <legend className="px-1 text-sm font-medium">
-              {t('brandingPage.sections.nav.headerActions', { defaultValue: 'Кнопки в шапке' })}
-            </legend>
-            <p className="text-xs text-muted-foreground">
-              {t('brandingPage.sections.nav.headerHint', { defaultValue: 'Между покупкой и уведомлениями. На узком экране несколько кнопок объединяются в «Активность». Скрытые кнопки остаются в этом разделе.' })}
-            </p>
-            {[...headerActions, ...HEADER_ACTIONS.filter(key => !headerActions.includes(key))].map((key, index) => {
-              const enabled = index < headerActions.length
-              return <div key={key} className="flex items-center gap-1">
-                <span className="min-w-0 flex-1 text-sm">{labels[key]}</span>
-                {enabled && ([-1, 1] as const).map(offset => {
-                  const Move = offset === -1 ? ArrowUp : ArrowDown
-                  const label = offset === -1
-                    ? t('brandingPage.sections.nav.moveUp', { defaultValue: 'Выше' })
-                    : t('brandingPage.sections.nav.moveDown', { defaultValue: 'Ниже' })
-                  return <button type="button" key={offset} aria-label={label + ' · ' + labels[key]}
-                    className="inline-flex size-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted disabled:opacity-30"
-                    disabled={index + offset < 0 || index + offset >= headerActions.length}
-                    onClick={() => onHeaderChange(arrayMove([...headerActions], index, index + offset))}>
-                    <Move className="size-4" aria-hidden />
-                  </button>
-                })}
-                <Switch aria-label={labels[key]} checked={enabled} onCheckedChange={checked =>
-                  onHeaderChange(checked ? [...headerActions, key] : headerActions.filter(item => item !== key))} />
-              </div>
-            })}
-          </fieldset>
-        )}
+        {onHeaderChange && <HubEditor actions={headerActions} onActions={onHeaderChange} value={hub} onChange={onHubChange} />}
         <fieldset className="mb-4 space-y-3 rounded-lg border p-3">
           <legend className="px-1 text-sm font-medium">
             {t('brandingPage.sections.nav.mode', { defaultValue: 'Навигация на телефоне' })}
@@ -222,6 +190,7 @@ export function NavConfigSection({
                 <SortableNavRow
                   key={item.id}
                   item={item}
+                  customTitle={item.id === 'activity' && hub ? hubTitle(hub, i18n.language, t('brandingPage.sections.nav.hubName', { defaultValue: 'Бонусы' })) : undefined}
                   essential={isEssential(item.id)}
                   capReached={!item.visible && visibleCount >= NAV_MAX_VISIBLE}
                   onToggle={() => toggle(item.id)}
@@ -236,13 +205,14 @@ export function NavConfigSection({
 }
 
 interface SortableNavRowProps {
+  readonly customTitle?: string
   readonly item: NavItemDraft
   readonly essential: boolean
   readonly capReached: boolean
   readonly onToggle: () => void
 }
 
-function SortableNavRow({ item, essential, capReached, onToggle }: SortableNavRowProps) {
+function SortableNavRow({ customTitle, item, essential, capReached, onToggle }: SortableNavRowProps) {
   const { t } = useTranslation()
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.id,
@@ -273,7 +243,7 @@ function SortableNavRow({ item, essential, capReached, onToggle }: SortableNavRo
         <GripVertical className="h-4 w-4" aria-hidden="true" />
       </button>
       <span className="flex-1 text-sm font-medium">
-        {t(`brandingPage.sections.nav.dest.${item.id}`)}
+        {customTitle ?? t(`brandingPage.sections.nav.dest.${item.id}`)}
       </span>
       {essential && (
         <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
@@ -285,7 +255,7 @@ function SortableNavRow({ item, essential, capReached, onToggle }: SortableNavRo
         checked={item.visible}
         disabled={essential || capReached}
         onCheckedChange={onToggle}
-        aria-label={t(`brandingPage.sections.nav.dest.${item.id}`)}
+        aria-label={customTitle ?? t(`brandingPage.sections.nav.dest.${item.id}`)}
       />
     </div>
   )

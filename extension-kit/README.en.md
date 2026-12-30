@@ -2,6 +2,8 @@
 
 [SDK 3.6](SDK-3.6.en.md) · local preview of independently updated official modules. Third-party developers can continue using declarative packages and WASM.
 
+[Canvas games](SDK-3.5.en.md#canvas) · [10 houses and 20 throws](examples/snow-delivery/ui.json) · [200 taps and custom graphics](examples/tap-star/ui.json)
+
 [SDK 3.5](SDK-3.5.en.md) · games with server-owned state, events and rewards. Run `node src/cli.mjs simulate examples/treasure-island 1 77` to preview a request for three days without changing any subscription.
 
 [SDK 3.4](SDK-3.4.en.md) · chain up to 16 WASM modules. Run the [bonus days example](examples/compute-chain/ui.json) with `node src/cli.mjs simulate examples/compute-chain 5`. The result is 37 days. Use `node src/cli.mjs inspect examples/compute-chain` to check module order and the sum of declared memory maxima in 64 KiB pages.

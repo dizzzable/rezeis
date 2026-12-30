@@ -31,6 +31,10 @@ const command = { id: z.uuid(), revision: z.int().positive(), sequence: z.int().
   subscriptionId: z.string().min(1).max(96).nullable(), requestId: z.uuid() };
 export const input35 = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list') }),
+  z.strictObject({ action: z.literal('start'), ...command }),
+  z.strictObject({ action: z.literal('podium'), ...command }),
+  z.strictObject({ action: z.literal('finish'), ...command, roundId: z.uuid(),
+    samples: z.array(z.tuple([z.int().min(0).max(1000), z.int().min(0).max(1000), z.int().min(0).max(180000)])).min(1).max(240) }),
   z.strictObject({ action: z.literal('leave'), ...command }),
   z.strictObject({ action: z.literal('join'), ...command }),
   z.strictObject({ action: z.literal('move'), ...command, move: z.int().min(1).max(8),

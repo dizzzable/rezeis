@@ -102,3 +102,35 @@ The offline CLI accepts a move and optional roll (default 5000) or JSON containi
 For example, declare `renewal`, add its permission and implement the event handler in your module before running `node src/cli.mjs simulate my-game '{"state":[2,1,0],"steps":[{"event":"renewal","daysLeft":30}]}'`.
 
 Install the package disabled in Rezeis. Review required permissions, eligible plans, account age, turn limits and budgets per action, per user per day and month, and per game per month. Try a virtual user in Playground. Save the policy and explicitly grant permissions. Each player joins in the Reiwa profile and selects a subscription when required. To change it, leave the game and rejoin. Disable before updating or rolling back and recheck permissions. The host retains control of account facts and refund handling.
+
+## Canvas
+
+Declare `game.canvas` and `business.arena`. Install on a pair supporting `web.extension-canvas-v1`. Existing turn-based games keep their contract. Canvas games have exactly two free outcomes and no background event subscriptions. Move 1 is below threshold and move 2 reaches it. The browser cannot submit a direct move. Try these commands in the Kit.
+
+```sh
+node src/cli.mjs create my-roofs snow-delivery
+node src/cli.mjs validate my-roofs
+node src/cli.mjs simulate my-roofs '{"steps":[{"move":2,"hits":17,"elapsed":23000,"streak":12}]}'
+node src/cli.mjs build my-roofs
+node src/cli.mjs create my-star tap-star
+node src/cli.mjs build my-star
+```
+
+[The rooftops sample](examples/snow-delivery/ui.json) uses ten targets. Set three turns per day and approve points and code budgets. [The star sample](examples/tap-star/ui.json) uses custom graphics and 200 taps with a game-only score. Both packages are unsigned local examples.
+
+### Board and artwork
+
+- Choose `rooftops`, `garden`, `arcade`, `orbit` or `custom` as `scene`. Set 1–32 circular `targets`. The square is 1000 units wide. Centres `x` and `y` range from 40 to 960, `radius` from 30 to 350.
+- Set `shots` from 1 to 240, `threshold` in hits, `seconds` from 5 to 180 and `intervalMs` from 80 to 3000. The number of shots multiplied by the interval must fit the round.
+- `artwork` supports up to 16 polygons. Each `points` array has 3–24 integer pairs in −100 to 100. For `on: board`, the origin is the centre of the board and 100 is half its width. For `target`, `active` and `idle`, the origin is the target centre and 100 is its radius. A `custom` scene needs a `target` layer.
+- `tone` selects `accent`, `ink`, `text` or `surface` from the theme. `opacity` ranges from 1 to 100. Available `motion` values are `none`, `float`, `pulse` and `spin`. Reduced motion is respected. Raw HTML, scripts and external resources cannot run.
+
+### Play and settlement
+
+The server selects targets, consumes an attempt at start and records the deadline. The browser submits exactly `shots` samples of `[x, y, milliseconds]`. Upload may take another three seconds. Shot timestamps must fall inside the round. The round must fit before midnight UTC. A page refresh retains the deadline but may lose unsent local samples.
+
+The sixth WASM argument after the output index carries verified hits instead of the event number. Slots 60–63 hold the longest consecutive hit streak, last shot time in milliseconds, Unix day in UTC and attempts consumed. The CLI accepts `hits`, `elapsed` and `streak`. Admin preview uses the hit count as one streak and assumes the full duration.
+
+The WASM leaderboard accumulates the first output. `dailyCodes` reserves up to ten one-based `promocode.issue` reward indexes for the host, in rank order. Yesterday's places use total hits from completed rounds in the current generation. Ties use earliest final completion time and then player ID. Zero hits cannot win. Claim during the following UTC day. Finish distribution before upgrading or disabling the game.
+
+The server checks sequence, positions and time and prevents duplicate awards. Players can see the target sequence and may automate input. Always limit eligibility and budgets.

@@ -67,6 +67,7 @@ export const HOSTED_CAPABILITY_SURFACES: Readonly<Record<ReiwaProcessSurface, re
 
 export const CABINET_CAPABILITY = {
   extensionBusiness: 'web.extension-business-v35',
+  extensionCanvas: 'web.extension-canvas-v1',
   extensionPackages: 'web.extension-packages-v33',
   extensionStudio: 'web.extension-studio-v2',
   extensionTabs: 'web.extension-tabs',
@@ -209,6 +210,16 @@ export const CABINET_CAPABILITY_REGISTRY: readonly CabinetCapabilityRow[] = [
     previewOnly: true,
     operatorText: 'недоступны игры с наградами SDK 3.5',
     operatorTextEn: 'games with rewards from SDK 3.5 are unavailable',
+    gatedIn: ['src/modules/extensions/extension-registry.service.ts'],
+  },
+  {
+    id: CABINET_CAPABILITY.extensionCanvas,
+    surface: 'web',
+    since: '0.9.7.77',
+    kind: 'gate',
+    previewOnly: true,
+    operatorText: 'недоступны игры с таймером и координатами',
+    operatorTextEn: 'timed canvas games are unavailable',
     gatedIn: ['src/modules/extensions/extension-registry.service.ts'],
   },
   {

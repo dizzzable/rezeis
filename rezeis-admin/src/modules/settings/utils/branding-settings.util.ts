@@ -1,3 +1,4 @@
+import { DEFAULT_HUB, isActivityHub } from './activity-hub';
 /**
  * Reads and merges the `Settings.brandingSettings` JSON column into a typed
  * `BrandingSettingsInterface`, supplying safe defaults for any missing fields.
@@ -217,6 +218,7 @@ export function readBrandingSettings(value: unknown): BrandingSettingsInterface 
     surfaceTheme: readSurfaceTheme(record),
     planCardStyles: readPlanCardStyles(record),
     navItems: readNavItems(record),
+    activityHub: isActivityHub(record['activityHub']) ? record['activityHub'] : DEFAULT_HUB,
     headerActions: Array.isArray(record['headerActions'])
       ? [...new Set(record['headerActions'].filter(
         (id): id is HeaderAction => (HEADER_ACTIONS as readonly unknown[]).includes(id),

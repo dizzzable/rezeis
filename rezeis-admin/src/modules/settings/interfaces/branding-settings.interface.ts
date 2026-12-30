@@ -1,3 +1,4 @@
+import { DEFAULT_HUB, type ActivityHub } from '../utils/activity-hub';
 import { defaultInterfaceMotion, defaultStudio } from '../utils/motion-studio';
 /**
  * Branding settings shape — strongly-typed view over the
@@ -1188,6 +1189,7 @@ export interface BrandingSettingsInterface {
   readonly navMode: 'classic' | 'dynamic';
   readonly navCollapseOnScroll: boolean;
   /** Ordered shortcuts between Buy and Notifications. [] keeps the two anchors only. */
+  readonly activityHub?: ActivityHub;
   readonly headerActions?: readonly HeaderAction[];
   readonly avatarPhotos: boolean;
   readonly avatarTelegram: boolean;
@@ -1322,6 +1324,7 @@ export const DEFAULT_BRANDING: BrandingSettingsInterface = {
   navGap: 2,
   navMode: 'classic',
   navCollapseOnScroll: true,
+  activityHub: DEFAULT_HUB,
   headerActions: HEADER_ACTIONS,
   avatarPhotos: true,
   avatarTelegram: true,

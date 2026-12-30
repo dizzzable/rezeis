@@ -1,3 +1,4 @@
+import { activeRound, makeTargets, podium35, podiumToken, scoreRound } from './arena35';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -9,7 +10,7 @@ import { ReiwaPeerRegistry } from '../reiwa-peers/reiwa-peer-registry.service';
 import { validate } from './extension-package';
 import { recovery } from './extension-operations';
 import { attempts35, facts35, perform35 } from './game35-ledger';
-import { active35, identity35, input35, locked35, object35, paused35, subName35, type Active35, type Command35 } from './game35-shared';
+import { day, intDay, principal35, active35, identity35, input35, locked35, object35, paused35, subName35, type Active35, type Command35 } from './game35-shared';
 import { eligible35, needsSub35 } from './policy35';
 
 const request = z.strictObject({ identity: identity35, input: input35 });
@@ -39,7 +40,12 @@ export class Game35Service {
     });
     const games = [];
     for (const { id } of records) {
-      try { games.push(await active35(this.db, id, this.key)); }
+      try {
+        const game = await active35(this.db, id, this.key);
+        if (game.spec.arena && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionCanvas) ||
+            !peers.view.can(CABINET_CAPABILITY.extensionCanvas))) continue;
+        games.push(game);
+      }
       catch { /* Invalid or obsolete revisions are never offered for play. */ }
     }
     return games;
@@ -73,12 +79,19 @@ export class Game35Service {
     const promo = prize?.kind === 'promocode.issue' && typeof codeId === 'string'
       ? await this.db.promocode.findFirst({ where: { id: codeId, ownerUserId: userId, isActive: true }, select: { code: true } }) : null;
     const attempts = await attempts35(this.db, row.id, userId, new Date());
+    const arena = spec.arena ? {
+        ...spec.arena,
+        round: joined && player ? await activeRound(this.db, game, player, new Date()) : null,
+        rank: joined && player ? (await podium35(this.db, game, player, new Date()))?.rank ?? null : null,
+        lastHits: typeof snapshot.hits === 'number' ? snapshot.hits : null,
+    } : undefined;
     const live = await this.db.extensionInstallation.findFirst({
       where: { id: row.id, generation: row.generation, removed: false, enabled: true }, select: { id: true },
     });
     if (!live || recovery()) return null;
     return {
       id: row.id, revision: row.generation, title: pkg.manifest.name,
+      ...(arena && { arena }),
       message: object35(row.settings).message ?? pkg.ui.defaults.message, moves: spec.moves, events: spec.events,
       readUser: spec.readUser, readSubscription: spec.readSubscription, joined, sequence: player?.sequence ?? 0,
       subscriptionId: joined ? player.subscriptionId : null, requiresSubscription,
@@ -118,9 +131,65 @@ export class Game35Service {
     });
   }
 
+  private async arenaCommand(game: Active35, userId: string,
+    cmd: Extract<Command35, { action: 'start' | 'finish' | 'podium' }>) {
+    const arena = game.spec.arena;
+    if (!arena) return 'invalid';
+    if (cmd.action === 'start') {
+      return this.db.$transaction(async tx => {
+        await locked35(tx, game);
+        if (recovery() || await paused35(tx, game.row.id)) return 'paused';
+        const platform = await tx.settings.findUnique({ where: { id: 1 }, select: { accessMode: true } });
+        if (platform?.accessMode === 'RESTRICTED' || platform?.accessMode === 'PURCHASE_BLOCKED') return 'paused';
+        const where = playerKey(game, userId);
+        const player = await tx.extensionPlayer.findUnique({ where });
+        if (!player || player.generation !== cmd.revision || player.sequence !== cmd.sequence ||
+            player.subscriptionId !== cmd.subscriptionId) return 'stale';
+        const now = new Date();
+        if (await activeRound(tx, game, player, now)) return 'stale';
+        if (now.getTime() + arena.seconds * 1000 + 3000 >= (intDay(now) + 1) * day) return 'busy';
+        const facts = await facts35(tx, game, userId, player.subscriptionId, now);
+        if (!facts || (player.subscriptionId && !facts.active)) return 'subscription';
+        const deny = eligible35(game.spec, game.policy, facts, 1);
+        if (deny) return deny;
+        const sequence = player.sequence + 1;
+        await tx.extensionGameEntry.create({ data: {
+          installationId: game.row.id, principal: principal35(game.row.id, userId), playerId: player.id,
+          generation: cmd.revision, event: 'move', token: 'arena:start:' + player.id + ':' + sequence,
+          sequence, createdAt: now, status: 'applied', snapshot: {
+            before: player.values, after: player.values, targets: makeTargets(arena),
+          },
+        } });
+        await tx.extensionPlayer.update({ where, data: { sequence } });
+        return null;
+      });
+    }
+    const player = await this.db.extensionPlayer.findUnique({ where: playerKey(game, userId) });
+    if (!player || player.generation !== cmd.revision || player.sequence !== cmd.sequence ||
+        player.subscriptionId !== cmd.subscriptionId) return 'stale';
+    const now = new Date();
+    const round = await activeRound(this.db, game, player, now);
+    if (cmd.action === 'podium') {
+      if (round) return 'busy';
+      const podium = await podium35(this.db, game, player, now);
+      if (!podium) return 'stale';
+      return perform35(this.db, game, player, { event: null, move: 1, token: podiumToken(podium), podium });
+    }
+    if (!round || round.id !== cmd.roundId) return 'stale';
+    const verified = scoreRound(arena, round.targets, cmd.samples, round.serverNow - round.start);
+    if (!verified) return 'invalid';
+    return perform35(this.db, game, player, {
+      move: verified.hits >= arena.threshold ? 2 : 1, event: null, token: 'arena:result:' + round.id,
+      round: { ...verified, id: round.id, deadline: round.deadline, day: intDay(now) },
+    });
+  }
+
   private async command(game: Active35, userId: string, cmd: Command35) {
     if (cmd.revision !== game.row.generation) return { reason: 'stale' };
+    if (cmd.action === 'start' || cmd.action === 'finish' || cmd.action === 'podium')
+      return { reason: await this.arenaCommand(game, userId, cmd) };
     if (cmd.action !== 'move') return { reason: await this.membership(game, userId, cmd) };
+    if (game.spec.arena) return { reason: 'invalid' };
     const player = await this.db.extensionPlayer.findUnique({ where: playerKey(game, userId) });
     const move = game.spec.moves[cmd.move - 1];
     if (!player || player.generation !== cmd.revision || player.sequence !== cmd.sequence ||

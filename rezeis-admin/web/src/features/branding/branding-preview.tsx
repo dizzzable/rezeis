@@ -1,3 +1,5 @@
+import { Blocks } from 'lucide-react'
+import { hubIcons, hubTitle, orderedActions } from './hub'
 import { usesStudioMark, studioBackdrop } from "@/components/reactbits/studio-theme";
 import { domBackdrop } from '../../lib/card-dom-artwork'
 /**
@@ -79,6 +81,7 @@ import {
   DEFAULT_CARD_LOGO_STYLE_DRAFT,
   type BrandingCardLogoStyleDraft,
   DEFAULT_NAV_ITEMS,
+  DEFAULT_HUB, type ActivityHub,
   HEADER_ACTIONS,
   type HeaderAction,
   type PlanCardStyleDraft,
@@ -125,6 +128,7 @@ interface BrandingPreviewProps {
     planCardStyles?: Record<string, PlanCardStyleDraft>
     appBackground?: BrandingAppBackgroundDraft
     navItems?: readonly NavItemDraft[]
+    activityHub?: ActivityHub
     headerActions?: readonly HeaderAction[]
     navGap?: number
     navMode?: 'classic' | 'dynamic'
@@ -1003,7 +1007,7 @@ function DashboardDevicesPreview({
 
 export function BrandingPreview({ values, focus, motionSlot = 0, viewport }: BrandingPreviewProps) {
   const desktop = !!viewport && viewport.width >= 1024
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const {
     themePresetId,
     brandName = 'Reiwa',
@@ -1045,6 +1049,7 @@ export function BrandingPreview({ values, focus, motionSlot = 0, viewport }: Bra
     navItems,
     navGap = 2,
     navMode = 'classic',
+    activityHub = DEFAULT_HUB,
     headerActions = HEADER_ACTIONS,
   } = values
 
@@ -1115,11 +1120,15 @@ export function BrandingPreview({ values, focus, motionSlot = 0, viewport }: Bra
 
   // Configured bottom navigation (Навигация tab) → live preview pill.
   // While decorating individual icons, show them even if the configured action is hidden.
-  const shortcuts = focus === 'icons' ? HEADER_ACTIONS : headerActions
-  const compact = focus !== 'icons' && (viewport?.width ?? 375) <= 440 && shortcuts.length > 1
+  const shortcuts = focus === 'icons' ? HEADER_ACTIONS : orderedActions(headerActions, activityHub)
+  const compact = focus !== 'icons' && shortcuts.length > 0 && (activityHub.mode === 'grouped' ||
+    (activityHub.mode === 'auto' && (viewport?.width ?? 375) <= 440 && shortcuts.length > 1))
   const headerKeys = ['buy', ...(compact ? ['activity'] as const : shortcuts), 'bell'] as const
+  const wrapActions = !compact && (shortcuts.length > 5 || ((viewport?.width ?? 375) <= 440 && shortcuts.length > 1))
+  const HubIcon = hubIcons[activityHub.icon]
+  const hubLabel = hubTitle(activityHub, i18n.language, t('brandingPage.sections.nav.hubName', { defaultValue: 'Бонусы' }))
   const navSource = navItems && navItems.length > 0 ? navItems : DEFAULT_NAV_ITEMS
-  const visibleNav = navSource.filter((i) => i.visible).slice(0, 5)
+  const visibleNav = navSource.filter((i) => i.visible && (i.id !== 'activity' || shortcuts.length > 0)).slice(0, 5)
 
   // Build the list of subscription cards to preview. Each configured
   // per-position slot (cardEffectsByIndex) becomes its own page with its own
@@ -1271,10 +1280,10 @@ export function BrandingPreview({ values, focus, motionSlot = 0, viewport }: Bra
           <aside className="relative flex w-52 shrink-0 flex-col gap-2 p-4" style={{ backgroundColor: toRgba(surfaceTheme.surface, surfaceTheme.surfaceOpacity) }}>
             <strong className="mb-4 truncate text-sm">{brandName}</strong>
             {visibleNav.map((item, index) => {
-              const Icon = NAV_ICONS[item.id]
+              const Icon = item.id === 'activity' ? HubIcon : NAV_ICONS[item.id]
               return <div key={item.id} className="flex items-center gap-2 px-3 py-2 text-sm" style={{ borderRadius: itemRadius, ...(index === 0 && {backgroundColor: primary, color: primaryFg}) }}>
                 <Icon className="size-4 shrink-0" />
-                <span className="truncate">{t(`brandingPage.sections.nav.dest.${item.id}`)}</span>
+                <span className="truncate">{item.id === 'activity' ? hubLabel : t(`brandingPage.sections.nav.dest.${item.id}`)}</span>
               </div>
             })}
           </aside>
@@ -1288,7 +1297,7 @@ export function BrandingPreview({ values, focus, motionSlot = 0, viewport }: Bra
         {/* Content area */}
         <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col px-4 pb-0", viewport && "mx-auto w-full max-w-[46rem]", desktop && "py-5")}>
           {/* Header: logo + brand + actions */}
-          <div className="flex items-center justify-between gap-1 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-1 py-3">
             <div className="flex min-w-0 items-center gap-2">
               {logoUrl ? (
                 <img src={logoUrl} alt={brandName} className="h-7 w-7 rounded-lg object-contain" />
@@ -1302,63 +1311,89 @@ export function BrandingPreview({ values, focus, motionSlot = 0, viewport }: Bra
                 </p>
               </div>
             </div>
-            <div className="flex shrink-0 gap-1.5" data-preview-header-actions={headerKeys.join(',')}>
-              {headerKeys.map((key) => {
-                if (key === 'activity') return (
-                  <span key={key} className="inline-flex size-6 items-center justify-center rounded-full border"
-                    style={{ color: primary, backgroundColor: toRgba(surfaceTheme.surface, surfaceTheme.surfaceOpacity),
-                      borderColor: toRgba(surfaceTheme.borderSoft, surfaceTheme.borderSoftOpacity) }}>
-                    <Activity className="size-3" />
-                  </span>
-                )
-                const def = DASHBOARD_ICONS.find((icon) => icon.key === key)
-                if (!def) return null
-                const entry = values.iconDecor?.[key] ?? {}
-                const Glyph = GLYPHS.find((g) => g.key === entry.glyph)?.Icon ?? def.Icon
-                const iconColor = entry.color ?? primary
-                return (
-                  <span
-                    key={key}
-                    // `Object.hasOwn`, not a bare index. `constructor` is
-                    // the one prototype name that passes the slug
-                    // validator, so it can be stored and served — and a
-                    // bare read answers `Object`, which `??` does not
-                    // catch and a template literal stringifies straight
-                    // into the class attribute.
-                    className={cn(
-                      'relative inline-flex',
-                      entry.effect !== undefined && Object.hasOwn(EFFECT_CLASS, entry.effect)
-                        ? EFFECT_CLASS[entry.effect]
-                        : undefined,
-                    )}
-                    style={
-                      {
-                        '--icon-effect-color': iconColor,
-                      } as CSSProperties
-                    }
-                  >
-                    <span
-                      className="flex h-6 w-6 items-center justify-center rounded-full border"
-                      style={{
-                        backgroundColor: toRgba(
-                          surfaceTheme.surface,
-                          surfaceTheme.surfaceOpacity,
-                        ),
-                        borderColor: toRgba(
-                          surfaceTheme.borderSoft,
-                          surfaceTheme.borderSoftOpacity,
-                        ),
-                        backdropFilter: `blur(${surfaceTheme.glassBlurPx}px)`,
-                      }}
-                    >
-                      <Glyph className="h-3 w-3" style={{ color: iconColor }} />
+            <div className="contents" data-preview-header-actions={headerKeys.map(k => typeof k === 'string' ? k : 'plugin').join(',')}>
+              {(() => {
+                const controls = headerKeys.map((key) => {
+                  if (typeof key !== 'string') return <span key={key.id} className="grid size-6 place-items-center rounded-full border" style={{ color: primary }}><Blocks className="size-3" /></span>
+                  if (key === 'activity') return (
+                    <span key={key} className="inline-flex size-6 items-center justify-center rounded-full border"
+                      style={{ color: primary, backgroundColor: toRgba(surfaceTheme.surface, surfaceTheme.surfaceOpacity),
+                        borderColor: toRgba(surfaceTheme.borderSoft, surfaceTheme.borderSoftOpacity) }}>
+                      <HubIcon className="size-3" aria-label={hubLabel} />
                     </span>
-                  </span>
-                )
-              })}
+                  )
+                  const def = DASHBOARD_ICONS.find((icon) => icon.key === key)
+                  if (!def) return null
+                  const entry = values.iconDecor?.[key] ?? {}
+                  const Glyph = GLYPHS.find((g) => g.key === entry.glyph)?.Icon ?? def.Icon
+                  const iconColor = entry.color ?? primary
+                  return (
+                    <span
+                      key={key}
+                      // `Object.hasOwn`, not a bare index. `constructor` is
+                      // the one prototype name that passes the slug
+                      // validator, so it can be stored and served — and a
+                      // bare read answers `Object`, which `??` does not
+                      // catch and a template literal stringifies straight
+                      // into the class attribute.
+                      className={cn(
+                        'relative inline-flex',
+                        entry.effect !== undefined && Object.hasOwn(EFFECT_CLASS, entry.effect)
+                          ? EFFECT_CLASS[entry.effect]
+                          : undefined,
+                      )}
+                      style={
+                        {
+                          '--icon-effect-color': iconColor,
+                        } as CSSProperties
+                      }
+                    >
+                      <span
+                        className="flex h-6 w-6 items-center justify-center rounded-full border"
+                        style={{
+                          backgroundColor: toRgba(
+                            surfaceTheme.surface,
+                            surfaceTheme.surfaceOpacity,
+                          ),
+                          borderColor: toRgba(
+                            surfaceTheme.borderSoft,
+                            surfaceTheme.borderSoftOpacity,
+                          ),
+                          backdropFilter: `blur(${surfaceTheme.glassBlurPx}px)`,
+                        }}
+                      >
+                        <Glyph className="h-3 w-3" style={{ color: iconColor }} />
+                      </span>
+                    </span>
+                  )
+                })
+                const extra = controls.slice(1, -1)
+                return <>
+                  <span className="ms-auto flex">{controls[0]}</span>
+                  {extra.length > 0 && <span className={cn('flex flex-wrap gap-1.5', wrapActions && 'order-last mt-1 basis-full')}>{extra}</span>}
+                  {controls.at(-1)}
+                </>
+              })()}
             </div>
           </div>
 
+          {focus === 'nav' && shortcuts.length > 0 && <div className="mb-3 space-y-2" style={{ color: surfaceTheme.foreground }}>
+            <div className="flex items-center gap-2 text-sm font-semibold [overflow-wrap:anywhere]">
+              <HubIcon className="size-4 shrink-0" style={{ color: primary }} />{hubLabel}
+            </div>
+            <div className={cn('grid gap-2', activityHub.layout === 'cards' && shortcuts.length > 1 && 'grid-cols-2')}>
+              {shortcuts.map((key, index) => {
+                const Icon = typeof key === 'string' ? DASHBOARD_ICONS.find(icon => icon.key === key)?.Icon ?? HubIcon : Blocks
+                return <div key={typeof key === 'string' ? key : key.id}
+                  className={cn('flex min-w-0 gap-2 p-2 text-xs [overflow-wrap:anywhere]', activityHub.layout === 'cards' && shortcuts.length > 1 && index === shortcuts.length - 1 && index % 2 === 0 && 'col-span-2')}
+                  style={{ backgroundColor: toRgba(surfaceTheme.surfaceHigh, surfaceTheme.surfaceHighOpacity), borderRadius: itemRadius }}>
+                  <Icon className="size-4 shrink-0" style={{ color: primary }} />
+                  {typeof key === 'string' ? t('brandingPage.sections.nav.' + (key === 'promo' ? 'dest.promo' : key), { defaultValue: key }) :
+                    t('brandingPage.sections.nav.plugin', { defaultValue: 'Плагин' })}
+                </div>
+              })}
+            </div>
+          </div>}
           {/* Context-aware body: tariff cards on the planCards tab, else the
               dashboard mock (subscription card + actions + nav). */}
           {focus === 'planCards' ? (
@@ -1488,7 +1523,7 @@ export function BrandingPreview({ values, focus, motionSlot = 0, viewport }: Bra
                 style={{ gap: `${navMode === 'dynamic' ? Math.min(navGap, 6) : navGap}px` }}
               >
                 {visibleNav.map((item, i) => {
-                  const Icon = NAV_ICONS[item.id];
+                  const Icon = item.id === 'activity' ? HubIcon : NAV_ICONS[item.id];
                   const active = i === 0;
                   return (
                     <div
@@ -1512,7 +1547,7 @@ export function BrandingPreview({ values, focus, motionSlot = 0, viewport }: Bra
                       <Icon className="h-3.5 w-3.5 shrink-0" />
                       {(navMode !== 'dynamic' || active) && (
                         <span className={`max-w-full truncate font-medium leading-none tracking-tight ${navMode === 'dynamic' ? 'text-[10px]' : 'text-[7px]'}`}>
-                          {t(`brandingPage.sections.nav.dest.${item.id}`)}
+                          {item.id === 'activity' ? hubLabel : t(`brandingPage.sections.nav.dest.${item.id}`)}
                         </span>
                       )}
                     </div>

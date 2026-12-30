@@ -21,7 +21,7 @@ const url = process.env.TEST_DATABASE_URL;
 const label = { ru: 'Клад', en: 'Treasure' };
 const headers = {
   'x-reiwa-client': 'surface=api; version=0.9.7.76; instance=reiwa',
-  'x-reiwa-capabilities': 'web.extension-cards,web.extension-compute,web.extension-packages-v33,web.extension-business-v35',
+  'x-reiwa-capabilities': 'web.extension-cards,web.extension-compute,web.extension-packages-v33,web.extension-business-v35,web.extension-canvas-v1',
 };
 const base: Business35 = {
   moves: [{ label, cost: 0 }], schema: 1, rewards: [{ kind: 'subscription.extend', amount: 3, label }],
@@ -36,7 +36,7 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     'manifest.json': json({ manifestVersion: 1, apiVersion: '3.5', type: 'module', kind: 'game',
       id, version, publisher: 'test', name: label, permissions: ['ui.cabinet.profile', 'run.module.compute', ...businessGrants35(spec)] }),
     'ui.json': json({ component: 'compute', slots: ['cabinet.profile'], business: spec, defaults: { tone: 'info', message: label },
-      compute: { modules: ['modules/main.wasm'], action: label, inputs: [{ label, min: 1, max: 1, initial: 1 }],
+      compute: { modules: ['modules/main.wasm'], action: label, inputs: [{ label, min: 1, max: spec.moves.length, initial: 1 }],
         outputs: Array.from({ length: 4 }, () => ({ label })), parameters: [] } }),
     'modules/main.wasm': Buffer.from(binary, 'hex'),
   }, { level: 0, mtime: new Date(2000, 0, 1) }));
@@ -297,5 +297,51 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     await tick();
     assert.equal((await admin.detail(id)).journal.filter(x => x.event === 'refund').length, 1);
     await command(3, 'disable');
+  });
+
+  it('reserves one timed round, checks shots, blocks direct moves and settles a daily code once', async () => {
+    const arena = { scene: 'rooftops', shots: 2, seconds: 30, intervalMs: 100, threshold: 1,
+      targets: [{ x: 500, y: 500, radius: 100 }], dailyCodes: [2] } as const;
+    const { id, play, move, join, command } = await setup({
+      ...base, arena: { ...arena, targets: [...arena.targets], dailyCodes: [2] }, moves: [{ label, cost: 0 }, { label, cost: 0 }],
+      rewards: [{ kind: 'points.credit', amount: 1, label }, { kind: 'promocode.issue', amount: 1, label }],
+    }, '-canvas');
+    const card = async () => (await play({ action: 'list' }))?.games.find(g => g.id === id);
+    const legacy = await games.play({ ...headers, 'x-reiwa-capabilities':
+      headers['x-reiwa-capabilities'].replace(',web.extension-canvas-v1', '') },
+      { identity: { userId: user }, input: { action: 'list' } });
+    assert.ok(!legacy?.games.some(g => g.id === id));
+    const input = { id, revision: 3, sequence: 1, subscriptionId: b, requestId: randomUUID() };
+    assert.equal((await join(b))?.reason, null);
+    assert.equal((await play(move(b)))?.reason, 'invalid');
+    const start = () => play({ ...input, action: 'start' });
+    await Promise.all([start(), start()]);
+    const opened = await card();
+    const round = opened?.arena?.round;
+    assert.ok(round);
+    assert.equal(opened.remaining, 3);
+    const cmd = { ...input, sequence: 2, action: 'finish', roundId: round.id, samples: [[500,500,0],[500,500,100]] };
+    assert.equal((await play({ ...cmd, samples: [[500,500,1],[500,500,2]] }))?.reason, 'invalid');
+    assert.equal((await play({ ...cmd, roundId: randomUUID() }))?.reason, 'stale');
+    assert.equal((await play(cmd, other))?.reason, 'stale');
+    await new Promise(resolve => setTimeout(resolve, 120));
+    await Promise.all([play(cmd), play(cmd)]);
+    assert.equal((await play(cmd))?.reason, 'stale');
+    const settled = await card();
+    assert.equal(settled?.remaining, 3);
+    assert.equal(settled?.arena?.lastHits, 2);
+    assert.equal(settled?.arena?.rank, null);
+    const where = { installationId: id };
+    assert.equal(await db.extensionGameEntry.count({ where: { ...where, kind: 'points.credit' } }), 1);
+    await db.extensionGameEntry.updateMany({ where, data: { createdAt: new Date(Date.now() - day) } });
+    assert.equal((await card())?.arena?.rank, 1);
+    const claim = () => play({ ...input, sequence: 3, action: 'podium' });
+    await Promise.all([claim(), claim()]);
+    const final = await card();
+    assert.equal(final?.arena?.rank, null);
+    assert.ok(final?.last?.promoCode);
+    assert.equal(await db.extensionGameEntry.count({ where: { ...where, kind: 'promocode.issue' } }), 1);
+    await command(3, 'disable');
+    assert.equal(await card(), undefined);
   });
 });

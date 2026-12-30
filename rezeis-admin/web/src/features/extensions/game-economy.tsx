@@ -16,6 +16,7 @@ export function PolicySummary({ policy, plans, game }: {
   const { text, locale } = useLabels()
   return <section className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
     <h3 className="font-semibold">{text('bizEconomy')}</h3>
+    {game.arena && <ArenaRules game={game} />}
     <p>{text('bizAttempts')} · {policy.attemptsPerDay}</p>
     <p>{text('bizAge')} · {policy.minAgeDays}</p>
     {policy.paidOnly && <p>{text('bizPaid')}</p>}
@@ -51,6 +52,7 @@ export function GameEconomy({ economy, policy, data, game, locked, enabled }: {
   }}>
     {enabled && <p className="rounded-lg border p-3">{text('bizNeedDisable')}</p>}
     <fieldset disabled={blocked} className="min-w-0 space-y-4">
+      {game.arena && <ArenaRules game={game} />}
       <section className="space-y-3 rounded-xl border bg-card p-4 sm:p-5">
         <h3 className="flex items-center gap-2 font-semibold">
           <ShieldCheck className="size-4" aria-hidden />{text('permissions')} · {selected.length}/{grants.length}
@@ -116,4 +118,30 @@ export function GameEconomy({ economy, policy, data, game, locked, enabled }: {
       </div>
     </div>}
   </form>
+}
+
+function ArenaRules({ game }: { game: Business35 }) {
+  const { locale } = useLabels()
+  const a = game.arena
+  if (!a) return null
+  const ru = locale === 'ru'
+  return <section className="space-y-3 rounded-xl border bg-card p-4">
+    <h4 className="font-semibold">{ru ? 'Игровое поле' : 'Game board'} · {a.scene}</h4>
+    <div className="flex flex-wrap items-center gap-4">
+      <svg viewBox="0 0 1000 1000" className="size-32 rounded-lg bg-muted text-primary" aria-hidden>
+        {a.targets.map((target, i) => <circle key={i} cx={target.x} cy={target.y} r={target.radius}
+          fill="currentColor" fillOpacity={0.24} stroke="currentColor" strokeWidth={8} />)}
+      </svg>
+      <div className="space-y-1 text-sm">
+        <p>{ru ? 'Целей' : 'Targets'} · {a.targets.length}</p>
+        <p>{ru ? 'Порог попаданий' : 'Hits required'} · {a.threshold}/{a.shots}</p>
+        <p>{ru ? 'Серия' : 'Round'} · {a.seconds} {ru ? 'с' : 's'}</p>
+        <p>{ru ? 'Интервал' : 'Interval'} · {a.intervalMs} {ru ? 'мс' : 'ms'}</p>
+      </div>
+    </div>
+    <p className="text-xs text-muted-foreground">{ru
+      ? 'Лимит ходов определяет число серий в сутки UTC. Старт расходует попытку. Координаты и время проверяет сервер. Автоматические клики всё ещё возможны, ограничьте бюджет.'
+      : 'Daily turns limit rounds per UTC day. Starting uses an attempt. The server checks positions and time. Set budgets as automated input remains possible.'}</p>
+    {a.dailyCodes.map((id, i) => <p key={i}>#{i + 1} · {ru ? 'Промокод на продление, дней' : 'Extension code, days'} · {game.rewards[id - 1]?.amount}</p>)}
+  </section>
 }

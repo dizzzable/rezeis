@@ -1,3 +1,4 @@
+import { isActivityHub, type ActivityHub } from '../utils/activity-hub';
 import { isMotionStudio, type MotionStudio, isInterfaceMotion, type InterfaceMotion } from '../utils/motion-studio';
 import {
   ArrayMaxSize,
@@ -1523,6 +1524,10 @@ export class UpdateBrandingSettingsDto {
   @ArrayMaxSize(HEADER_ACTIONS.length)
   @IsIn(HEADER_ACTIONS, { each: true })
   public headerActions?: HeaderAction[];
+
+  @ValidateIf((_o, value) => value !== undefined)
+  @ValidateBy({ name: 'activityHub', validator: { validate: isActivityHub, defaultMessage: () => 'Invalid activityHub settings' } })
+  public activityHub?: ActivityHub;
 
   @IsOptional()
   @IsBoolean()

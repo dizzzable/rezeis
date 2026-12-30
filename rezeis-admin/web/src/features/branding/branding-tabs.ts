@@ -36,7 +36,7 @@ export function tabForBrandingField(field: string): BrandingTab {
   if (field === 'motionStudio') return 'motion';
   if (field === 'interfaceMotion') return 'motion';
   if (field === 'planCardStyles') return 'planCards';
-  if (field === 'headerActions' || field.startsWith('nav') || field.startsWith('avatar')) return 'nav';
+  if (field === 'activityHub' || field === 'headerActions' || field.startsWith('nav') || field.startsWith('avatar')) return 'nav';
   if (field === 'serversGlobe') return 'servers';
   if (field === 'qrStyle') return 'qr';
   return 'brand';

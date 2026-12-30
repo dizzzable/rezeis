@@ -473,6 +473,7 @@ export const en = {
     limits: 'SDK 3.5 games can award prizes within operator limits. SDK 3.4 runs up to 16 WASM modules in order. SDK 3.3 supports separate JSON pages, components, images and fonts. See Resources for limits. A temporary fix applies to a supported function on one exact panel version.',
     source: 'Local file',
     bizState: "Save player progress",
+    bizCanvas: "Game canvas and server-verified rounds",
     bizBoard: "Maintain a leaderboard",
     bizUser: "Read approved player data",
     bizSubscription: "Read selected subscription details",

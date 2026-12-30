@@ -6,6 +6,9 @@ const counter = z.int().min(0).max(1_000_000);
 const move = z.int().min(1).max(8);
 const input = z.strictObject({
   move: move.optional(),
+  hits: z.int().min(0).max(240).optional(),
+  streak: z.int().min(0).max(240).optional(),
+  elapsed: z.int().min(0).max(180000).optional(),
   event: z.enum(events35).optional(),
   roll: z.int().min(0).max(9999).optional(),
   ageDays: z.int().min(0).max(100_000).optional(),
@@ -31,13 +34,23 @@ export function simulateGame35(game, modules, fixture, previous) {
     const { event, move = 0, roll = 5000 } = step;
     const cost = move ? game.moves[move - 1]?.cost : 0;
     if (cost === undefined || cost !== (step.confirmCost ?? 0) || (event && !game.events.includes(event))) return null;
-    const code = event ? events35.indexOf(event) + 1 : 0;
+    if (game.arena) {
+      const { hits, streak = 0, elapsed = game.arena.seconds * 1000 } = step;
+      if (event || hits === undefined || hits > game.arena.shots || streak > hits ||
+          elapsed > game.arena.seconds * 1000 || elapsed < (game.arena.shots - 1) * game.arena.intervalMs ||
+          move !== (hits >= game.arena.threshold ? 2 : 1)) return null;
+      storage[60] = streak;
+      storage[61] = elapsed;
+      storage[62] = 0;
+      storage[63] = steps.length + 1;
+    } else if (step.hits !== undefined || step.streak !== undefined || step.elapsed !== undefined) return null;
+    const code = game.arena ? step.hits : event ? events35.indexOf(event) + 1 : 0;
     const age = game.readUser ? step.ageDays ?? 0 : -1;
     const days = game.readSubscription ? step.daysLeft ?? -1 : -1;
     const raw = evaluate34(modules, { args: [move, ...state, roll, code, age, days], count: 4, storage });
     if (!raw?.ok || !bank.safeParse(raw.storage).success || raw.values.length !== 4 || raw.values.some(v => !counter.safeParse(v).success)) return null;
     const index = raw.values[3];
-    if (index > game.rewards.length || (index && (event === 'refund' || event === 'chargeback'))) return null;
+    if (index > game.rewards.length || game.arena?.dailyCodes.includes(index) || (index && (event === 'refund' || event === 'chargeback'))) return null;
     state = raw.values.slice(0, 3);
     storage = raw.storage;
     steps.push({ move, event: event ?? null, roll, cost, state, rewardIndex: index,

@@ -4,6 +4,7 @@ import { businessGrants35, businessPermissions35, events35, rewardKinds35, type 
 import type { Label } from './use-extensions'
 
 export const grantLabels = {
+  'game.canvas': 'bizCanvas',
   'game.state': 'bizState',
   'game.leaderboard': 'bizBoard',
   'user.read.self': 'bizUser',
@@ -96,6 +97,7 @@ export function validPolicy(business: Business35, value: Policy35, plans: Busine
 
 const counter = z.int().min(0).max(1_000_000)
 export const trial = z.object({
+  hits: z.int().min(0).max(240).optional(),
   storage: z.array(z.int32()).length(64).optional(),
   move: z.int().min(0).max(8), event: z.enum(events35).nullable(), roll: z.int().min(0).max(9999),
   state: z.tuple([counter, counter, counter]), ageDays: z.int().min(0).max(100_000),

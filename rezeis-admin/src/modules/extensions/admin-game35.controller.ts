@@ -133,6 +133,14 @@ export class AdminGame35Controller {
     if (reason && !reversal) return deny(reason);
     const args = args35(spec, move, state, roll, event, input);
     const storage: number[] = input.storage ?? Array(64).fill(0);
+    if (spec.arena) {
+      if (input.hits === undefined || input.hits > spec.arena.shots || move !== (input.hits >= spec.arena.threshold ? 2 : 1)) return deny('invalid');
+      args[5] = input.hits;
+      storage[60] = input.hits;
+      storage[61] = spec.arena.seconds * 1000;
+      storage[62] = 0;
+      storage[63] = input.attempts + 1;
+    } else if (input.hits !== undefined) return deny('invalid');
     const result = result35(spec, await runChain(this.db, row, pkg, args, true, storage), event);
     if (!result) return deny('invalid');
     const prize = spec.rewards[result.reward - 1];

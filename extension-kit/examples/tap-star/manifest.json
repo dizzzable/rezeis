@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "3.5",
+  "type": "module",
+  "kind": "game",
+  "id": "org.example.tap-star",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Звёздный ритм",
+    "en": "Star rhythm"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "run.module.compute",
+    "game.state",
+    "game.canvas",
+    "game.leaderboard"
+  ]
+}

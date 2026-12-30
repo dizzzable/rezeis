@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
@@ -242,5 +243,29 @@ describe('readBrandingSettings — navGap', () => {
     assert.equal(readBrandingSettings({ navGap: -5 }).navGap, 0);
     assert.equal(readBrandingSettings({ navGap: 99 }).navGap, 24);
     assert.equal(readBrandingSettings({ navGap: 7.9 }).navGap, 7);
+  });
+});
+
+describe('activity centre', () => {
+  const plugin = { id: 'ada26614-dee5-4db8-aeff-ef8df891254a', position: 1 };
+  const hub = { mode: 'auto', layout: 'list', icon: 'game', titleRu: 'Игры', titleEn: 'Games', plugins: [plugin] } as const;
+
+  it('keeps individual actions for legacy installs and preserves a configured centre across theme updates', () => {
+    assert.equal(readBrandingSettings({}).activityHub?.mode, 'separate');
+    const saved = mergeBrandingSettings({ existing: {}, patch: { headerActions: ['wheel'], activityHub: hub } });
+    const themeEdit = mergeBrandingSettings({ existing: saved, patch: { navGap: 6 } });
+    assert.deepEqual(toCabinetBranding(readStoredBranding(themeEdit)).activityHub, hub);
+  });
+
+  it('rejects duplicate, invalid or executable destinations, control characters and oversized names', async () => {
+    const { validate } = await import('class-validator');
+    const { UpdateBrandingSettingsDto } = await import('../src/modules/settings/dto/update-branding-settings.dto');
+    for (const patch of [{ mode: 'always' }, { icon: 'custom' }, { plugins: [plugin, plugin] },
+      { plugins: [{ id: '/anything', position: 0 }] }, { titleEn: 'x'.repeat(33) }, { titleRu: 'line\nbreak' },
+      { plugins: [{ ...plugin, position: 8 }] }, { url: '/other' }]) {
+      const activityHub = { ...hub, ...patch };
+      assert.equal(readBrandingSettings({ activityHub }).activityHub?.mode, 'separate');
+      assert.ok((await validate(Object.assign(new UpdateBrandingSettingsDto(), { activityHub }))).some(e => e.property === 'activityHub'));
+    }
   });
 });

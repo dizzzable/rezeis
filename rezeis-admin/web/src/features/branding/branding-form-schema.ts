@@ -115,6 +115,17 @@ export function isBrandingCardEffect(value: unknown): value is BrandingCardEffec
 
 const cardEffectField = () => z.custom<BrandingCardEffect>(isBrandingCardEffect)
 
+export interface ActivityHub {
+  readonly mode: 'separate' | 'auto' | 'grouped';
+  readonly layout: 'cards' | 'list';
+  readonly icon: 'gift' | 'sparkles' | 'game' | 'trophy' | 'star' | 'ticket';
+  readonly titleRu: string;
+  readonly titleEn: string;
+  /** Zero-based insertion points in the mixed list. Native actions stay compatible with older cabinets. */
+  readonly plugins: readonly { readonly id: string; readonly position: number; readonly game?: true }[];
+}
+export const DEFAULT_HUB: ActivityHub = { mode: 'separate', layout: 'cards', icon: 'gift', titleRu: '', titleEn: '', plugins: [] };
+
 export const HEADER_ACTIONS = ['promo', 'quests', 'wheel', 'contests'] as const
 export type HeaderAction = (typeof HEADER_ACTIONS)[number]
 
@@ -331,6 +342,7 @@ export interface BrandingFormDraft {
   readonly navGap?: number
   readonly navMode?: 'classic' | 'dynamic'
   readonly navCollapseOnScroll?: boolean
+  readonly activityHub?: ActivityHub
   readonly headerActions?: readonly HeaderAction[]
   readonly avatarPhotos?: boolean
   readonly avatarTelegram?: boolean
@@ -664,6 +676,7 @@ export const DEFAULT_BRANDING_DRAFT: BrandingFormDraft = {
   navGap: 2,
   navMode: 'classic',
   navCollapseOnScroll: true,
+  activityHub: DEFAULT_HUB,
   headerActions: HEADER_ACTIONS,
   avatarPhotos: true,
   avatarTelegram: true,
@@ -976,6 +989,16 @@ export function createBrandingFormSchema(messages: BrandingFormValidationMessage
       navGap: z.number().min(0).max(24).optional(),
       navMode: z.enum(['classic', 'dynamic']).optional(),
       navCollapseOnScroll: z.boolean().optional(),
+      activityHub: z.strictObject({
+        mode: z.enum(['separate','auto','grouped']),
+        layout: z.enum(['cards','list']),
+        icon: z.enum(['gift','sparkles','game','trophy','star','ticket']),
+        titleRu: z.string().max(32).regex(/^[^\p{Cc}\u202a-\u202e\u2066-\u2069]*$/u),
+        titleEn: z.string().max(32).regex(/^[^\p{Cc}\u202a-\u202e\u2066-\u2069]*$/u),
+        plugins: z.array(z.strictObject({ id: z.uuid().lowercase(), position: z.int().min(0), game: z.literal(true).optional() })).max(8)
+          .refine(rows => new Set(rows.map(row => row.id)).size === rows.length &&
+            rows.every(({ position }, index) => position <= index + 4 && position > (rows[index - 1]?.position ?? -1))),
+      }).optional(),
       headerActions: z.array(z.enum(HEADER_ACTIONS)).max(HEADER_ACTIONS.length)
         .refine((items) => items.length === new Set(items).size).optional(),
       avatarPhotos: z.boolean().optional(),
@@ -1128,6 +1151,7 @@ export function createInitialBrandingDraft(input?: Partial<BrandingFormDraft> | 
     navGap: typeof input?.navGap === 'number' ? input.navGap : 2,
     navMode: input?.navMode === 'dynamic' ? 'dynamic' : 'classic',
     navCollapseOnScroll: input?.navCollapseOnScroll !== false,
+    activityHub: input?.activityHub ?? DEFAULT_HUB,
     headerActions: Array.isArray(input?.headerActions)
       ? [...new Set(input.headerActions.filter((id): id is HeaderAction => HEADER_ACTIONS.includes(id)))]
       : HEADER_ACTIONS,

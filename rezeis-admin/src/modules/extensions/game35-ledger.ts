@@ -1,3 +1,4 @@
+import { activeRound, podium35, podiumToken, type Podium, type VerifiedRound } from './arena35';
 import { ConflictException } from '@nestjs/common';
 import { randomInt, randomUUID } from 'node:crypto';
 import type { ExtensionPlayer, Prisma } from '@prisma/client';
@@ -12,7 +13,7 @@ import {
   day, intDay, locked35, object35, paused35, principal35, subPlan35, sync35, type Active35, type Tx35,
 } from './game35-shared';
 
-export type Trigger35 = { event: Event35 | null; token: string; move: number; sourceId?: string; relatedId?: string };
+export type Trigger35 = { event: Event35 | null; token: string; move: number; sourceId?: string; relatedId?: string; round?: VerifiedRound; podium?: Podium };
 const economy = new Economy35Service();
 
 export function paid35(payment: { status: string; fulfilledAt: Date | null; amount: Prisma.Decimal; gatewayData: unknown }) {
@@ -24,6 +25,7 @@ export function paid35(payment: { status: string; fulfilledAt: Date | null; amou
 export async function attempts35(db: Tx35, installationId: string, userId: string, now: Date) {
   return db.extensionGameEntry.count({ where: {
     installationId, principal: principal35(installationId, userId), event: 'move',
+    NOT: [{ token: { startsWith: 'arena:result:' } }, { token: { startsWith: 'arena:prize:' } }],
     createdAt: { gte: new Date(intDay(now) * day) },
   } });
 }
@@ -97,7 +99,8 @@ function check(game: Active35, facts: Facts | null, trigger: Trigger35, player: 
   if (!facts) return 'stale';
   if (trigger.event === 'refund' || trigger.event === 'chargeback') return null;
   if (player.subscriptionId && !facts.active && trigger.event !== 'expiry') return 'subscription';
-  return eligible35(game.spec, game.policy, facts, trigger.move);
+  // The attempt was already consumed at the start. Recheck all current account and subscription conditions.
+  return eligible35(game.spec, game.policy, facts, trigger.round || trigger.podium ? 0 : trigger.move);
 }
 
 async function sourceValid(tx: Tx35, player: ExtensionPlayer, trigger: Trigger35, facts: Facts, game: Active35, now: Date) {
@@ -161,6 +164,11 @@ export async function perform35(db: PrismaService, game: Active35, player: Exten
   const { userId, subscriptionId } = player;
   if (player.installationId !== row.id || player.schemaId !== spec.schema || player.generation !== row.generation ||
       (event ? !spec.events.includes(event) || move !== 0 : !Number.isInteger(move) || !spec.moves[move - 1])) return 'stale';
+  const { round, podium } = trigger;
+  if (spec.arena) {
+    if (!!round === !!podium || event || (round && token !== 'arena:result:' + round.id) ||
+        (podium && token !== podiumToken(podium))) return 'invalid';
+  } else if (round || podium) return 'invalid';
   const paymentEvent = event && ['firstPurchase', 'renewal', 'addon', 'referral', 'refund', 'chargeback'].includes(event);
   if (paymentEvent ? !trigger.sourceId || token !== event + ':' + trigger.sourceId : trigger.sourceId !== undefined) return 'stale';
   if (event === 'referral' && !trigger.relatedId) return 'stale';
@@ -176,7 +184,16 @@ export async function perform35(db: PrismaService, game: Active35, player: Exten
   if (player.values.length !== 3 && player.values.length !== 67) return 'invalid';
   const storage: number[] = player.values.length === 3 ? Array(64).fill(0) : player.values.slice(3);
   const args = args35(spec, move, player.values.slice(0, 3), randomInt(10_000), event, before);
-  const outcome = result35(spec, await runChain(db, row, game.pkg, args, false, storage), event);
+  if (round) {
+    // An arena does not subscribe to business events. Its sixth argument is verified hits.
+    args[5] = round.hits;
+    storage[60] = round.streak;
+    storage[61] = round.elapsed;
+    storage[62] = round.day;
+    storage[63] = before.attempts;
+  }
+  const outcome = podium ? { state: player.values.slice(0, 3), reward: podium.reward }
+    : result35(spec, await runChain(db, row, game.pkg, args, false, storage), event);
   if (!outcome) return 'invalid';
   const persisted = storage.some(n => n !== 0) ? [...outcome.state, ...storage] : outcome.state;
   const prize = spec.rewards[outcome.reward - 1];
@@ -199,6 +216,14 @@ export async function perform35(db: PrismaService, game: Active35, player: Exten
         current.generation !== row.generation || current.sequence !== player.sequence ||
         current.subscriptionId !== subscriptionId || current.birthday !== player.birthday) return 'stale';
     const now = new Date();
+    if (round) {
+      const currentRound = await activeRound(tx, game, current, now);
+      if (currentRound?.id !== round.id || intDay(now) !== round.day || currentRound.deadline !== round.deadline) return 'stale';
+    }
+    if (podium) {
+      const winner = await podium35(tx, game, current, now);
+      if (!winner || winner.date !== podium.date || winner.rank !== podium.rank || winner.reward !== podium.reward) return 'stale';
+    }
     const f = await facts35(tx, game, userId, subscriptionId, now);
     const reason = check(game, f, trigger, player);
     if (!f || reason) return reason ?? 'stale';
@@ -240,6 +265,8 @@ export async function perform35(db: PrismaService, game: Active35, player: Exten
       kind: prize?.kind ?? null, amount: prize?.amount ?? 0,
       sourceId: event === 'refund' || event === 'chargeback' ? null : trigger.sourceId ?? f.paymentId,
       snapshot: { before: player.values, after: persisted, rewardIndex: outcome.reward,
+        ...(round && { hits: round.hits, streak: round.streak, elapsed: round.elapsed }),
+        ...(podium && { rank: podium.rank, date: podium.date }),
         ...(reward && { rewardReceipt: reward.receipt }), ...(debit && { debitReceipt: debit.receipt }),
       },
     } });
