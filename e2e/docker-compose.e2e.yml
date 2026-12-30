@@ -170,6 +170,7 @@ services:
       # working tree, which on a released panel would have applied migrations
       # it has never seen.)
       RUID_PROCESS_ROLE: api
+      REZEIS_INTERNAL_SIGNATURE_MODE: ${E2E_NATIVE_SIGNATURE_MODE:-log}
       # Defaults to http://reiwa:5000 (env.schema.ts), a host that does not
       # exist on this network: every cabinet push would dial nowhere.
       REIWA_URL: http://reiwa-e2e-api:5000
@@ -238,6 +239,7 @@ services:
       # does this, because a role read from two places drifts. It also keeps
       # the entrypoint from migrating a second time.
       RUID_PROCESS_ROLE: worker
+      REZEIS_INTERNAL_SIGNATURE_MODE: ${E2E_NATIVE_SIGNATURE_MODE:-log}
       REIWA_URL: http://reiwa-e2e-api:5000
       # Needed HERE too, not only on the API. The worker loads the full
       # AppModule (src/worker.ts), so both processes consume the `reiwa-relay`

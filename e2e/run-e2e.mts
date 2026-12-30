@@ -37,6 +37,9 @@
  *                                    the network and the volumes are named after it.
  *   E2E_ADMIN_PORT, E2E_CABINET_PORT, E2E_DB_PORT
  *                                    host ports on 127.0.0.1 (18000, 15000, 15432).
+ *   E2E_NATIVE_DIR                   local approved 3.6 fixtures (trust.json, releases.json
+ *                                    and one or two <version>.rzx files). Requires a fresh
+ *                                    disposable pair and enables mandatory internal HMAC.
  *   E2E_LOG_DIR                      full container logs and results.json (default ./.logs).
  *   E2E_SAVE_LOGS=1 / --save-logs    write every container's full log there after a PASSING
  *                                    run too (a failed run always does), e.g. to read what a
@@ -69,7 +72,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -527,6 +530,7 @@ async function obtainImages(options: Options): Promise<{ panel: ImageInfo; cabin
 // ── The stack ─────────────────────────────────────────────────────────────
 
 class Stack {
+  testModules?: () => Promise<void>;
   readonly options: Options;
   readonly panelImage: string;
   readonly cabinetImage: string;
@@ -552,6 +556,7 @@ class Stack {
       E2E_PANEL_IMAGE: this.panelImage,
       E2E_CABINET_IMAGE: this.cabinetImage,
       E2E_ADMIN_PORT: String(this.options.adminPort),
+      E2E_NATIVE_SIGNATURE_MODE: process.env.E2E_NATIVE_DIR ? 'require' : 'log',
       E2E_CABINET_PORT: String(this.options.cabinetPort),
       E2E_DB_PORT: String(this.options.dbPort),
     };
@@ -801,7 +806,7 @@ function panelWantsTokenStepUp(panelVersion: string | null): boolean {
  * The application talks to no NEIX account. Do not copy tokens or command
  * bodies into diagnostics. Older and source-only images have no catalog.
  */
-async function verifyOfficialCatalog(api: string, auth: Record<string, string>): Promise<void> {
+async function verifyOfficialCatalog(api: string, auth: Record<string, string>, cabinet?: string): Promise<void> {
   const catalog = api + '/admin/extensions/catalog';
   const premium = api + '/admin/neix-premium/installation';
   const check = (ok: boolean, step: string): void => {
@@ -810,7 +815,7 @@ async function verifyOfficialCatalog(api: string, auth: Record<string, string>):
   type Offer = { action: string; version: string; sha256: string; grants: string[]; review: string };
   type Catalog = {
     state: string; latest: string; version: string | null; generation: number;
-    actions: Offer[]; preview: boolean; publisherFingerprint: string;
+    actions: Offer[]; preview: boolean; publisherFingerprint: string; reviewerFingerprint?: string;
   };
   async function read(): Promise<Catalog> {
     const response = await http('GET', catalog, undefined, auth);
@@ -819,13 +824,22 @@ async function verifyOfficialCatalog(api: string, auth: Record<string, string>):
     check(value.preview === false, 'must work without third-party preview');
     return value;
   }
-  async function change(action: string, state: string, version?: string): Promise<Catalog> {
+  async function change(action: string, state: string, version?: string, archive?: Buffer): Promise<Catalog> {
     const before = await read();
-    const offer = before.actions.find(o => o.action === action && (!version || o.version === version));
+    const file = archive?.toString('base64');
+    let offers = before.actions;
+    if (archive) {
+      const review = await http('POST', catalog + '/review', { file }, auth);
+      check(review.status === 200, 'review HTTP ' + review.status);
+      offers = (review.body as Catalog).actions;
+      check(offers.length === 1 && offers[0].sha256 === createHash('sha256').update(archive).digest('hex'),
+        'signed archive mismatch');
+    }
+    const offer = offers.find(o => o.action === action && (!version || o.version === version));
     if (!offer) throw new RunFailure('Missing catalog action ' + action, 1);
     const command = {
       action, requestId: randomUUID(), grants: offer.grants, sha256: offer.sha256, review: offer.review,
-      confirm: true, ...(action === 'purge' && { erase: 'erase-local-data' }),
+      confirm: true, ...(file && { file }), ...(action === 'purge' && { erase: 'erase-local-data' }),
     };
     if (action === 'install') {
       const result = await http('POST', catalog + '/command', command, auth);
@@ -842,14 +856,73 @@ async function verifyOfficialCatalog(api: string, auth: Record<string, string>):
     const after = await read();
     check(after.state === state && after.generation === before.generation + 1 &&
       after.version === offer.version, 'unexpected state after ' + action);
+    if (cabinet) {
+      const links = [api + '/extensions/native', cabinet + '/api/native'];
+      const manifests = await Promise.all(links.map(url => http('GET', url + '/current')));
+      if (state === 'enabled') {
+        let expected = '';
+        for (const [i, response] of manifests.entries()) {
+          check(response.status === 200, 'module delivery ' + i + ' HTTP ' + response.status);
+          const { key, integrity } = response.body as { key: string; integrity: string };
+          check(key.endsWith(':' + after.generation + ':' + offer.sha256) && (!i || key === expected),
+            'module generation mismatch');
+          expected = key;
+          const asset = await http('GET', links[i] + '/asset/' + encodeURIComponent(key));
+          check(asset.status === 200 && integrity === 'sha256-' + createHash('sha256').update(asset.text).digest('base64'),
+            'module asset integrity ' + i);
+        }
+      } else {
+        check(manifests.every(m => m.status === 403 || m.status === 404), 'revoked assets');
+      }
+    }
     return after;
   }
   const initial = await read();
   check(initial.state === 'available' && initial.generation === 0, 'not a fresh registry');
-  check(initial.publisherFingerprint === '7b6a118ea65924e45b7992fc503701c09bbc2c47d9040249cb11f3395e377cc0',
-    'unexpected publisher');
   check((await http('GET', catalog)).status === 401, 'anonymous catalog access');
   check((await http('GET', premium, undefined, auth)).status === 403, 'not installed');
+  if (cabinet) {
+    const dir = process.env.E2E_NATIVE_DIR!;
+    const pins = JSON.parse(readFileSync(join(dir, 'trust.json'), 'utf8'));
+    const fingerprint = (pin: string) => createHash('sha256').update(Buffer.from(pin, 'base64url')).digest('hex');
+    check(initial.publisherFingerprint === fingerprint(pins.publisher) &&
+      initial.reviewerFingerprint === fingerprint(pins.reviewer) && pins.publisher !== pins.reviewer,
+      'expected two independent native approvals');
+    const versions = JSON.parse(readFileSync(join(dir, 'releases.json'), 'utf8')) as {version:string;sha256:string}[];
+    check(versions.length === 1 || versions.length === 2, 'expected one or two fixture archives');
+    const payload = versions.map(row => {
+      check(/^\d+\.\d+\.\d+$/.test(row.version), 'bad fixture version');
+      const bytes = readFileSync(join(dir, row.version + '.rzx'));
+      check(createHash('sha256').update(bytes).digest('hex') === row.sha256, 'fixture digest');
+      return bytes;
+    });
+    const bad = Buffer.from(payload[0]);
+    bad[bad.length-1] ^= 1;
+    const invalid = await http('POST', catalog + '/review', {file:bad.toString('base64')}, auth);
+    check(invalid.status >= 400 && invalid.status < 500, 'damaged file accepted');
+    await change('install','enabled',versions[0].version,payload[0]);
+    const view = expect(await http('GET',premium,undefined,auth),200,'read unpaired installation');
+    check(view.premium === false && view.connect === false, 'no automatic enrollment');
+    await change('disable','disabled');
+    if (versions.length === 2) {
+      await change('update','enabled',versions[1].version,payload[1]);
+      await change('disable','disabled');
+      await change('rollback','disabled',versions[0].version);
+    }
+    await change('activate','enabled');
+    await change('disable','disabled');
+    await change('uninstall','removed');
+    await change('restore','enabled');
+    await change('disable','disabled');
+    await change('purge','removed');
+    check((await http('GET',premium,undefined,auth)).status === 403,'erased access');
+    say(green('  Official native modules: step-up, install, both signed UIs, ' +
+      (versions.length === 2 ? 'update, rollback, ' : '') + 'restore and erasure passed'));
+    return;
+  }
+  check(!initial.reviewerFingerprint, 'set E2E_NATIVE_DIR for an official executable build');
+  check(initial.publisherFingerprint === '7b6a118ea65924e45b7992fc503701c09bbc2c47d9040249cb11f3395e377cc0',
+    'unexpected publisher');
   const offers = initial.actions.filter(o => o.action === 'install');
   check(offers.length === 2 && offers[0].version === initial.latest, 'default and fallback profiles');
   await change('install', 'enabled', offers[1].version);
@@ -913,7 +986,10 @@ async function bootstrapCabinetToken(stack: Stack, panelVersion: string | null):
   const token = String(created.token ?? '');
   if (token === '') throw new RunFailure('POST /admin/api-tokens answered without a token', 2);
   say(green(`  API token ${String(created.id)} issued for the cabinet (${token.length} chars)`));
-  if (status.hasAdmins !== true && (await inspectImage(stack.panelImage))?.official) {
+  if (process.env.E2E_NATIVE_DIR) {
+    if (status.hasAdmins === true) throw new RunFailure('Native fixtures require a fresh stack', 1);
+    stack.testModules = () => verifyOfficialCatalog(api, auth, stack.cabinetBase);
+  } else if (status.hasAdmins !== true && (await inspectImage(stack.panelImage))?.official) {
     await verifyOfficialCatalog(api, auth);
   }
   return token;
@@ -1143,6 +1219,7 @@ async function main(): Promise<number> {
     });
 
     await stage('Every container up', () => current.assertEveryContainerUp());
+    if (current.testModules) await stage('Signed native modules', current.testModules);
 
     say('');
     say(cyan(`  pair: panel ${versions.panel ?? '?'} (${images.panel.ref}) ↔ cabinet ${versions.cabinet ?? '?'} (${images.cabinet.ref})`));
