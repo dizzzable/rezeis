@@ -1,4 +1,6 @@
-# Rezeis Extension Kit · SDK 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+# Rezeis Extension Kit · SDK 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+
+[SDK 3.6](SDK-3.6.en.md) · local preview of independently updated official modules. Third-party developers can continue using declarative packages and WASM.
 
 [SDK 3.5](SDK-3.5.en.md) · games with server-owned state, events and rewards. Run `node src/cli.mjs simulate examples/treasure-island 1 77` to preview a request for three days without changing any subscription.
 
