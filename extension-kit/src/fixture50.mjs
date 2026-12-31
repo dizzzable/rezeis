@@ -109,9 +109,7 @@ export function simulate50(game, modules, fixture, debug = false) {
         const rules = game.platform.fullstack?.hooks;
         check(rules && input.approved.every(id => rules.some(rule => rule.id === id)), 'APPROVAL');
         const matches = rules.filter(rule => input.approved.includes(rule.id));
-        const eligible = !input.autopay && !input.discounted &&
-          (input.currency !== 'RUB' || input.amountMinor % 100 === 0);
-        const matched = !eligible ? null : selectCheckout60(matches, {
+        const matched = input.autopay || input.discounted ? null : selectCheckout60(matches, {
           on: input.quote, amountMinor: input.amountMinor, currency: input.currency, planId: input.planId,
         });
         trace.push({ trigger: input.quote, now: at, matched, payableMinor: input.amountMinor - (matched?.discountMinor ?? 0),

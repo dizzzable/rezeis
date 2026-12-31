@@ -21,7 +21,8 @@ export async function checkout50(db: PrismaService, game: Active35, player: Exte
     WHERE t.user_id = ${userId} AND t.status = 'PENDING' AND t.amount > 0 AND t.fulfilled_at IS NULL
       AND t.created_at >= ${from} AND t.created_at <= ${now}
       AND ((${purchase} AND t.purchase_type = 'NEW' AND ${!subscriptionId})
-        OR (${renewal} AND t.purchase_type = 'RENEW' AND ( ${!subscriptionId} OR t.subscription_id = ${subscriptionId}
+        OR (${renewal} AND t.purchase_type = 'RENEW' AND ( ${!subscriptionId} OR (t.subscription_id = ${subscriptionId}
+          AND NOT EXISTS (SELECT 1 FROM transaction_items li WHERE li.transaction_id = t.id))
           OR EXISTS (SELECT 1 FROM transaction_items li WHERE li.transaction_id = t.id AND li.subscription_id = ${subscriptionId}))))
       AND NOT EXISTS (SELECT 1 FROM extension_calls c WHERE c.installation_id = ${installationId}
         AND c.generation = ${generation} AND c.principal = ${principal} AND c.token = 'checkout:' || t.id)
@@ -37,8 +38,13 @@ export async function checkout50(db: PrismaService, game: Active35, player: Exte
       } });
       if (!member) return;
       const pending = await tx.$queryRaw<{ kind: string }[]>`
-        SELECT purchase_type::text AS kind FROM transactions WHERE id = ${id} AND user_id = ${userId}
-          AND status = 'PENDING' AND amount > 0 AND fulfilled_at IS NULL AND created_at >= ${from} FOR SHARE`;
+        SELECT t.purchase_type::text AS kind FROM transactions t WHERE t.id = ${id} AND t.user_id = ${userId}
+          AND t.status = 'PENDING' AND t.amount > 0 AND t.fulfilled_at IS NULL AND t.created_at >= ${from}
+          AND ((${purchase} AND t.purchase_type = 'NEW' AND ${!subscriptionId})
+            OR (${renewal} AND t.purchase_type = 'RENEW' AND (${!subscriptionId} OR (t.subscription_id = ${subscriptionId}
+              AND NOT EXISTS (SELECT 1 FROM transaction_items li WHERE li.transaction_id = t.id))
+              OR EXISTS (SELECT 1 FROM transaction_items li WHERE li.transaction_id = t.id
+                AND li.subscription_id = ${subscriptionId})))) FOR SHARE OF t`;
       if (!pending.length) return;
       const event = pending[0].kind === 'NEW' ? 'beforePurchase' : 'beforeRenewal';
       const f = await facts35(tx, game, userId, subscriptionId, now);

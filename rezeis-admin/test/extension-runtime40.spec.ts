@@ -32,6 +32,18 @@ function pack(change: object = {}, content: unknown = ui, module = true) {
     ...(module && { 'modules/main.wasm': Buffer.from('0061736d01000000010e0160097f7f7f7f7f7f7f7f7f017f03020100070b0107636f6d7075746500000a0601040041000b', 'hex') }),
   }, { level: 0, mtime: new Date(2000, 0, 1) }));
 }
+it('validates the runtime as a strict function body without executing it or echoing its source', () => {
+  const inspect = (js: string) => inspectPackage(pack({}, { ...ui, business: { ...business, runtime: { ...business.runtime, js } } }));
+  assert.doesNotThrow(() => inspect('throw Error("must never run");'));
+  assert.doesNotThrow(() => inspect('return sdk;'));
+  for (const bad of ['const secretValue =;', 'with ({}) {}', '}); (()=>{']) {
+    assert.throws(() => inspect(bad), (error: Error) => {
+      assert.match(JSON.stringify(error), /SYNTAX/);
+      assert.doesNotMatch(JSON.stringify(error), /secretValue/);
+      return true;
+    });
+  }
+});
 it('pins the SDK 4.0 runtime to the exact manifest, kind and permissions', () => {
   assert.equal(inspectPackage(pack()).ui.business?.runtime?.width, 480);
   for (const permission of grants) {

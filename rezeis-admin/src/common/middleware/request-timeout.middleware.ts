@@ -143,6 +143,12 @@ export function resolveRequestTimeoutMs(path: string, method?: string): number |
   if (method === 'POST' && /^\/(?:api\/)?admin\/extensions\/(?:inspect|installations)\/?(?:\?|$)/.test(path)) {
     return LARGE_UPLOAD_TIMEOUT_MS;
   }
+  // The operator agent may need 90 seconds to confirm a container change.
+  // Restoring a signed snapshot includes upload time plus a DB transaction.
+  if (method === 'POST' &&
+      /^\/(?:api\/)?admin\/extensions\/installations\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/platform\/(?:control|restore)\/?(?:\?|$)/i.test(path)) {
+    return UPLOAD_TIMEOUT_MS;
+  }
   if (INFINITE_TIMEOUT_PATTERNS.some((pattern) => pattern.test(path))) return null;
   if (LARGE_UPLOAD_PATTERNS.some((pattern) => pattern.test(path))) return LARGE_UPLOAD_TIMEOUT_MS;
   if (LONG_TIMEOUT_PATTERNS.some((pattern) => pattern.test(path))) return UPLOAD_TIMEOUT_MS;

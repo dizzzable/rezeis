@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { encode33 } from './build33.mjs';
 import { parseSql50 } from './sql50.ts';
-import { compare60, develop60 } from './develop60.mjs';
+import { compare60, develop60, doctor60 } from './develop60.mjs';
 import { template50, template60, placements60, replacePlacements60 } from './platform-spec50.ts';
 import { studio37 } from './studio37.ts';
 import { copyFileSync, renameSync, unlinkSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -73,6 +73,13 @@ function run(command, target, ...extra) {
       throw new ContractError('SQL', 'sql', 'Проверьте синтаксис SQL и параметры', 'Check SQL syntax and parameters');
     }
   }
+  if (command === 'templates' && target === undefined) {
+    return { templates:templates.map(template => {
+      const root = new URL('../examples/' + template + '/',import.meta.url);
+      const { apiVersion, name, permissions } = JSON.parse(readFileSync(new URL('manifest.json',root),'utf8'));
+      return { template,apiVersion,name,permissions,scenario:existsSync(new URL('scenario.json',root)) };
+    }) };
+  }
   if (command === 'slots' && !target) {
     return { runtime: ['profile', 'home', 'subscriptions', 'bonuses', 'admin', ...placements60].map(placement => ({
       placement, grant: placement === 'profile' ? 'ui.cabinet.profile' : 'runtime.' + placement,
@@ -88,9 +95,9 @@ function run(command, target, ...extra) {
   }
   const invalidArgs = command === 'studio' || command === 'debug' ? extra.length !== 1
     : command === 'simulate' ? extra.length < 1 || extra.length > 2
-    : command === 'create' ? extra.length > 1 : extra.length !== 0;
+    : command === 'create' || command === 'doctor' ? extra.length > 1 : extra.length !== 0;
   if (!target || invalidArgs ||
-      !['studio', 'simulate', 'debug', 'create', 'validate', 'inspect', 'build', 'preview', 'image'].includes(command)) {
+      !['studio', 'simulate', 'debug', 'doctor', 'create', 'validate', 'inspect', 'build', 'preview', 'image'].includes(command)) {
     throw new ContractError('USAGE', 'args',
       'Укажите команду и путь, для simulate добавьте ввод', 'Specify a command and path, plus input for simulate');
   }
@@ -152,8 +159,10 @@ function run(command, target, ...extra) {
     throw new ContractError('INPUT', 'path', 'Нужен файл до 50 МиБ или папка', 'Expected a file up to 50 MiB or a directory');
   }
   const bytes = source.isDirectory() ? build(path) : readFileSync(path);
-  const { manifest, ui, sha256, packageStats } = inspect(bytes);
+  const pkg = inspect(bytes);
+  const { manifest, ui, sha256, packageStats } = pkg;
   const result = { id: manifest.id, version: manifest.version, permissions: manifest.permissions, sha256 };
+  if (command === 'doctor') return { ...result, ...doctor60(bytes,pkg,extra[0]) };
   if (command === 'inspect') {
     const business = ui.business?.runtime ? { ...ui.business, runtime: runtimeSummary40(ui.business.runtime) } : ui.business;
     return { ...result, manifest, slots: ui.slots, ...(business && { business }), publisherVerified: false,

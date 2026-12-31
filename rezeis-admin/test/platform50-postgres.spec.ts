@@ -19,7 +19,7 @@ import { price60, assertOffer60, hasOffer60, carryOffer60 } from '../src/modules
 import { checkout50 } from '../src/modules/extensions/platform-checkout50';
 import { dispatch50 } from '../src/modules/extensions/platform-jobs50.service';
 import { dropStorage50 } from '../src/modules/extensions/storage50';
-import type { Message50 } from '../src/modules/extensions/platform-webhook50';
+import { seal50, type Message50 } from '../src/modules/extensions/platform-webhook50';
 
 const url = process.env.TEST_DATABASE_URL;
 const label = { ru: 'Клад', en: 'Treasure' };
@@ -73,7 +73,7 @@ function build(spec: Business35, id: string, version = '1.0.0') {
           { op: 'put', table: 'items', id: 'key', values: { xp: { arg: 0 } } }] },
         { name: 'turn', trigger: 'move', scope: 'personal', webhook: 'progress', operations: [
           { op: 'put', table: 'items', id: 'move', values: { xp: { fact: 'score' } } }] },
-        { name: 'invoice', trigger: 'beforePurchase', scope: 'personal', operations: [
+        { name: 'invoice', trigger: 'beforePurchase', scope: 'personal', webhook: 'billing', operations: [
           { op: 'put', table: 'items', id: 'draft', values: { xp: 1 } }] },
       ],
     },
@@ -152,9 +152,30 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     await checkout50(db, game, player, new Date());
     assert.equal(await db.extensionCall.count({ where: { installationId: id, token: 'checkout:' + order.id } }), 1);
     assert.ok((await call('read'))?.rows[0].some(record => record.id === 'draft'));
+    assert.equal(await db.extensionDelivery.count({ where: { installationId: id } }), 0,
+      'a configured progress endpoint never queues events for the unconfigured billing alias');
+    const destinations = seal50([
+      { alias: 'progress', url: targetUrl, secret }, { alias: 'billing', url: targetUrl, secret: randomUUID() },
+    ], key, id, revision);
+    await db.extensionPlatform.update({ where: { installationId: id }, data: { destinations } });
+    const paid = await db.transaction.create({ data: {
+      userId: user, amount: 100, currency: 'RUB', purchaseType: 'NEW', gatewayType: 'PLATEGA',
+    } });
+    await checkout50(db, game, player, new Date());
+    const invoice = await db.extensionDelivery.findFirstOrThrow({ where: {
+      installationId: id, entry: 'checkout:' + paid.id,
+    } });
+    let allowed: boolean | undefined;
+    await dispatch50(db, invoice.id, key, async (_target, _message, authorized) => {
+      await db.transaction.update({ where: { id: paid.id }, data: { status: 'COMPLETED', fulfilledAt: new Date() } });
+      allowed = await authorized();
+      return allowed;
+    });
+    assert.equal(allowed, false, 'a draft settled during DNS must not be delivered as pending');
+    assert.equal((await db.extensionDelivery.findUniqueOrThrow({ where: { id: invoice.id } })).status, 'canceled');
     assert.equal((await db.user.findUniqueOrThrow({ where: { id: user } })).points, 100);
     assert.equal((await play({ action: 'move', sequence: 1, move: 1, values: [5] }))?.reason, null);
-    const job = await db.extensionDelivery.findFirstOrThrow({ where: { installationId: id } });
+    const job = await db.extensionDelivery.findFirstOrThrow({ where: { installationId: id, route: 'turn' } });
     const sent: Message50[] = [];
     const send = async (target: { secret: string }, msg: Message50) => {
       assert.equal(target.secret, secret);
@@ -170,7 +191,7 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     assert.equal(rejected?.reason, 'invalid');
     assert.equal((await db.user.findUniqueOrThrow({ where: { id: other } })).points, 100);
     assert.equal((await play({ action: 'move', sequence: 1, move: 1, values: [5] }, other))?.reason, 'stale');
-    assert.equal(await db.extensionDelivery.count({ where: { installationId: id } }), 1);
+    assert.equal(await db.extensionDelivery.count({ where: { installationId: id, status: 'queued' } }), 1);
     await stop();
     assert.equal(await call('read'), null);
     assert.equal((await db.extensionDelivery.findUniqueOrThrow({ where: { id: job.id } })).status, 'canceled');
@@ -195,8 +216,8 @@ function build(spec: Business35, id: string, version = '1.0.0') {
   });
 
   it('requires an independent SDK 6 grant, caps usage, gates quotes and revokes before draft creation', async () => {
-    const fullHeaders = { ...headers, 'x-reiwa-capabilities': headers['x-reiwa-capabilities'] + ',web.extension-fullstack-v60' };
-    const game: Business35 = { ...spec, runtime: { ...spec.runtime!, placements: ['plans', 'admin', 'profile'], js: '/*' + 'x'.repeat(1_048_570) + '*/' },
+    const fullHeaders = { ...headers, 'x-reiwa-capabilities': headers['x-reiwa-capabilities'] + ',web.extension-fullstack-v60,web.extension-placements' };
+    const game: Business35 = { ...spec, runtime: { ...spec.runtime!, placements: ['plans', 'support', 'admin', 'profile'], js: '/*' + 'x'.repeat(1_048_570) + '*/' },
       platform: { ...spec.platform!, fullstack: { trust: 'server', service: { id: 'app', version: '1.0.0' },
         hooks: [{ id: 'a', on: 'purchase', currency: 'RUB', discountBps: 1200 },
           { id: 'b', on: 'purchase', currency: 'RUB', discountBps: 4000 },
@@ -211,16 +232,26 @@ function build(spec: Business35, id: string, version = '1.0.0') {
         scheduleHours: 1, budgets: [{ kind: 'points.credit', perAction: 1, perUserDay: 5, perUserMonth: 10, totalMonth: 20 }] };
       const approved = await admin.save(actor, install, { generation: detail.generation, policy });
       const base = { generation: approved.generation, action: 'configure', quota: 10, disabled: [], confirm: true, endpoints: [] };
-      const fullstack = { trust: 'server', hooks: ['a','c'], maxRows: 1, maxBytes: 8192, tables: 1, columns: 1, routes: 5,
+      const layout = [{ place: 'plans', position: 'before', order: 2, replace: false },
+        { place: 'support', position: 'hidden', order: 90, replace: false }];
+      const fullstack = { layout, trust: 'server', hooks: ['a','c'], maxRows: 1, maxBytes: 8192, tables: 1, columns: 1, routes: 5,
         control: [{ alias: 'control', url: 'https://control.example.org/v1/control', secret }] };
       await assert.rejects(platform.change(actor, install, base));
-      for (const bad of [{ trust: 'trusted' }, { hooks: ['other'] }, { hooks: ['a', 'a'] }, { routes: 1 }, { maxRows: 5 }]) {
+      for (const bad of [{ layout: [layout[0]] }, { layout: [layout[0], layout[0]] },
+        { layout: [{ ...layout[0], place: 'home' }, layout[1]] }, { layout: [{ ...layout[0], replace: true }, layout[1]] },
+        { layout: [{ ...layout[0], order: 100 }, layout[1]] }, { trust: 'trusted' }, { hooks: ['other'] }, { hooks: ['a', 'a'] }, { routes: 1 }, { maxRows: 5 }]) {
         await assert.rejects(platform.change(actor, install, { ...base, fullstack: { ...fullstack, ...bad } }));
       }
       await platform.change(actor, install, { ...base, fullstack });
       const cmd = { action: 'activate', generation: approved.generation + 1, requestId: randomUUID(),
         sha256: detail.current.sha256, grants: detail.current.manifest.permissions };
       const { generation } = await registry.command(actor, install, cmd);
+      assert.deepEqual((await platform.status(install)).approval?.layout, layout);
+      const placements = await registry.placement('cabinet.plans', fullHeaders);
+      assert.deepEqual(placements.find(item => item.id === install)?.placement, { position: 'before', order: 2 });
+      assert.deepEqual(await registry.placement('cabinet.support', fullHeaders), []);
+      const apps = await games.play(fullHeaders, { ...member(), input: { action: 'list' } });
+      assert.deepEqual(apps?.games.find(item => item.id === install)?.runtime?.placements, ['plans','admin','profile']);
       assert.equal((await registry.launches60()).some(r => r.id === install), true);
       assert.deepEqual(await registry.botLinks60(), [{ id: install, generation, name: label }]);
       assert.ok((await db.extensionPackage.findFirstOrThrow({ where: { installationId: install } })).archive.length > 1_048_576);

@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { endpoint50, open50, publicAddress50, seal50 } from '../src/modules/extensions/platform-webhook50';
+import { readControlReply60, sectionLayout60, type Approval60 } from '../src/modules/extensions/fullstack60';
 import { client50 } from '../src/modules/extensions/platform-data50';
-import { platform50 } from '../src/modules/extensions/platform-spec50';
+import { platform50, platform60 } from '../src/modules/extensions/platform-spec50';
 
 test('webhooks use only canonical operator HTTPS endpoints and pinned public IPv4', () => {
   for (const url of ['http://hooks.example.org/test', 'https://hooks.example.org:1234/test',
@@ -30,6 +31,20 @@ test('operator secrets are authenticated for one installation and one generation
   assert.equal(seal50([], key, 'one', 5), null);
 });
 
+test('SDK 6 agent responses confirm the requested effect and never leak arbitrary fields', () => {
+  const start = { action: 'start', version: '1.0.1' } as const;
+  const running = { state: 'running', version: start.version, previous: '1.0.0', backup: false, logs: [] };
+  assert.deepEqual(readControlReply60(start, running), running);
+  assert.throws(() => readControlReply60(start, { ...running, version: '1.0.0' }));
+  assert.throws(() => readControlReply60(start, { ...running, state: 'failed' }));
+  assert.throws(() => readControlReply60(start, { ...running, credentials: 'not-allowed' }));
+  for (const action of ['restore', 'stop', 'backup'] as const) {
+    assert.throws(() => readControlReply60({ ...start, action }, running));
+  }
+  assert.equal(readControlReply60({ ...start, action: 'rollback' }, { ...running, version: '1.0.0' }).version, '1.0.0');
+  assert.equal(readControlReply60({ ...start, action: 'stop' }, { ...running, state: 'absent' }).state, 'absent');
+});
+
 test('only approved API route names and disclosure flags reach the client', () => {
   const read = { scope: 'personal', trigger: 'api', operations: [{ op: 'list', table: 'history' }] };
   const app = platform50.parse({ ui: 'dom', storage: { version: 1, maxBytes: 2048, maxRows: 10,
@@ -37,4 +52,21 @@ test('only approved API route names and disclosure flags reach the client', () =
     routes: [{ ...read, name: 'read' }, { ...read, name: 'disabled' },
       { ...read, name: 'internal', trigger: 'login', webhook: 'secret' }] });
   assert.deepEqual(client50(app, ['disabled']), { ui: 'dom', routes: ['read'], readonly: ['read'], shared: false, webhook: true });
+});
+
+test('keeps prior section defaults and requires a reachable membership screen for a custom layout', () => {
+  const app = platform60.parse({ ui: 'dom', fullstack: { trust: 'trusted', replace: true },
+    storage: { version: 1, maxBytes: 2048, maxRows: 10,
+      tables: [{ name: 'history', columns: [{ name: 'value', type: 'int' }] }] },
+    routes: [{ scope: 'personal', trigger: 'api', name: 'list', operations: [{ op: 'list', table: 'history' }] }] });
+  const grant: Approval60 = { trust: 'trusted', sealed: null, maxRows: 10, maxBytes: 2048,
+    tables: 1, columns: 1, routes: 1, hooks: [] };
+  const hidden = { place: 'home', position: 'hidden', order: 0, replace: false } as const;
+  const before = { place: 'plans', position: 'before', order: 99, replace: true } as const;
+  assert.deepEqual(sectionLayout60(app, grant, ['admin','home','profile']),
+    [{ place: 'home', position: 'after', order: 90, replace: true }]);
+  assert.throws(() => sectionLayout60(app, { ...grant, layout: [hidden] }, ['home','admin']));
+  assert.throws(() => sectionLayout60(app, { ...grant, layout: [{ ...hidden, replace: true }] }, ['home','profile']));
+  assert.deepEqual(sectionLayout60(app, { ...grant, layout: [hidden, before] }, ['home','plans']), [hidden, before]);
+  assert.deepEqual(sectionLayout60(app, { ...grant, layout: [hidden] }, ['home','profile']), [hidden]);
 });

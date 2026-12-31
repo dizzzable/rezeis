@@ -89,11 +89,27 @@ export function journal(cfg, path) {
       db.prepare('DELETE FROM requests WHERE time<?').run(now - 8 * 86400000);
       if (message.action !== 'stop' &&
           db.prepare('SELECT count(*) AS n FROM requests').get().n >= 10000) return 'conflict';
-      db.prepare('INSERT INTO requests(id,fingerprint,time,action) VALUES(?,?,?,?)')
-        .run(message.id, fp, now, message.action);
+      // Save the stop intent before waiting for a running command. If the
+      // process exits during startup or Docker is unavailable, the next
+      // supervisor tick (or agent startup) must still enforce this stop.
+      if (get('pendingStop')) return 'conflict';
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.prepare('INSERT INTO requests(id,fingerprint,time,action) VALUES(?,?,?,?)')
+          .run(message.id, fp, now, message.action);
+        if (message.action === 'stop') set('pendingStop', message.id);
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
       return 'new';
     },
-    success: id => db.prepare("UPDATE requests SET result='ok' WHERE id=?").run(id),
+    success(id) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.prepare("UPDATE requests SET result='ok' WHERE id=?").run(id);
+        if (get('pendingStop') === id) set('pendingStop', '');
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+    },
     logs: () => db.prepare('SELECT time,action,result FROM requests ORDER BY rowid DESC LIMIT 10').all()
       .map(row => ({ at: new Date(row.time).toISOString(), action: row.action, result: row.result })),
   };
@@ -101,15 +117,22 @@ export function journal(cfg, path) {
 
 export class Conflict extends Error {}
 
+export async function recoverStop(log, engine) {
+  const id = log.get('pendingStop');
+  if (!id) return;
+  await engine.stop();
+  log.success(id);
+}
+
 // Single writer. A crash mid-command leaves a failed claim, never a repeated
 // destructive action. A successful retry returns current state without replay.
 export function controller(cfg, key, log, engine) {
   if (!secret(key)) throw new Error('Missing agent key');
   let active, stopping = false, last = 0, requests = 0;
-  async function run(m) {
+  async function run(m, claimed) {
     const read = m.action === 'status' || m.action === 'logs';
     if (!read) {
-      const result = log.claim(m);
+      const result = claimed ?? log.claim(m);
       if (result === 'new') {
         await engine[m.action]();
         log.success(m.id);
@@ -156,15 +179,20 @@ export function controller(cfg, key, log, engine) {
       for await (const chunk of req) chunks.push(chunk);
       const m = authenticate(cfg, h, Buffer.concat(chunks), key);
       if (!m) return reply(403);
-      reply(200, await serial(() => run(m), m.action === 'stop'));
+      const stop = m.action === 'stop';
+      const claimed = stop && !stopping ? log.claim(m) : undefined;
+      reply(200, await serial(() => run(m, claimed), stop));
     } catch (e) { reply(e instanceof Conflict ? 409 : 503); }
   });
   server.maxConnections = 32;
   // Default deny on revocation by timeout. Status checks do not extend a lease.
   const watcher = setInterval(() => {
     const expired = () => log.get('until') && Number(log.get('until')) <= Date.now();
-    if (stopping || !expired()) return;
-    serial(async () => { if (expired()) await engine.stop(); }, true)
+    if (stopping || (!log.get('pendingStop') && !expired())) return;
+    serial(async () => {
+      if (log.get('pendingStop')) await recoverStop(log, engine);
+      else if (expired()) await engine.stop();
+    }, true)
       .catch(() => console.warn('Lease stop deferred'));
   }, 2000).unref();
   return { server, async close() {

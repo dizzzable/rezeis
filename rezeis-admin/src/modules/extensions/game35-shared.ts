@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { sample37 } from './studio37';
 import { type Business35 } from './business35';
 import { readRegistered, type NoticePackage } from './extension-package';
+import { open50 } from './platform-webhook50';
 import { approved35, type Policy35 } from './policy35';
 
 export type Tx35 = Prisma.TransactionClient;
@@ -65,6 +66,15 @@ export async function game35(db: Tx35, id: string, key: string): Promise<Game35>
   return { row, pkg, spec: pkg.ui.business };
 }
 
+// Retain the decryption capability only on a verified server instance.
+// The guest, API DTO and event caller never obtain a target or its key.
+const aliases = new WeakMap<Active35, (blob: string) => Set<string>>();
+export function connectedAliases35(game: Active35, blob: string) {
+  const read = aliases.get(game);
+  if (!read) throw new ConflictException('EXTENSION_CONFLICT');
+  return read(blob);
+}
+
 export async function active35(db: Tx35, id: string, key: string): Promise<Active35> {
   const game = await game35(db, id, key);
   const { row, spec, pkg } = game;
@@ -73,7 +83,11 @@ export async function active35(db: Tx35, id: string, key: string): Promise<Activ
       pkg.manifest.permissions.length !== row.grants.length || pkg.manifest.permissions.some(g => !row.grants.includes(g))) {
     throw new NotFoundException();
   }
-  return { ...game, policy: approved35(spec, policy.policy), since: policy.activatedAt };
+  const verified = { ...game, policy: approved35(spec, policy.policy), since: policy.activatedAt };
+  if (spec.platform && row.grants.includes('platform.webhook')) {
+    aliases.set(verified, blob => new Set(open50(blob, key, id, row.generation).map(target => target.alias)));
+  }
+  return verified;
 }
 
 export async function locked35(tx: Tx35, game: Active35) {

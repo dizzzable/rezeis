@@ -117,7 +117,8 @@ export function selectCheckout60(hooks: readonly CheckoutHook60[], input: {
   on: 'purchase'|'renewal'; amountMinor: number; currency: string; planId: string;
 }) {
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0 ||
-      (input.currency !== 'USD' && input.currency !== 'RUB')) return null;
+      (input.currency !== 'USD' && input.currency !== 'RUB') ||
+      (input.currency === 'RUB' && input.amountMinor % 100 !== 0)) return null;
   // Round the benefit down to the actual billing quantum, never round the
   // discounted price. A one-ruble purchase must remain payable.
   const unit = BigInt(input.currency === 'RUB' ? 100 : 1);

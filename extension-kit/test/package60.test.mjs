@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempDisposableSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -130,7 +130,8 @@ test('6.0 checkout caps and exact integer arithmetic, deny arbitrary service ver
   const input = { on:'purchase', amountMinor:10000, planId:'demo-plan', currency:'RUB' };
   const lookup = patch => selectCheckout60(config.hooks,{ ...input,...patch });
   assert.equal(lookup({}).discountMinor,500);
-  assert.equal(lookup({ amountMinor:Number.MAX_SAFE_INTEGER }).discountMinor,450359962737000);
+  assert.equal(lookup({ amountMinor:Number.MAX_SAFE_INTEGER }),null);
+  assert.equal(lookup({ amountMinor:9_007_199_254_740_900 }).discountMinor,450359962737000);
   for (const patch of [{ amountMinor:9999 },{ amountMinor:-1 },{ amountMinor:0 },{ amountMinor:0.1 },
     { amountMinor:1e28 },{ planId:'other' },{ currency:'USD' }]) assert.equal(lookup(patch),null);
   const preview = new Preview(offers);
@@ -150,6 +151,7 @@ test('6.0 rounds the benefit down to whole rubles or cents and keeps every purch
     { id:'half',on:'purchase',currency,discountBps:5000 },
   ],{ on:'purchase',planId:'demo-plan',amountMinor,currency });
   assert.equal(discount(100,'RUB'),null);
+  assert.equal(discount(10099,'RUB'),null);
   assert.equal(discount(10100,'RUB').discountMinor,5000);
   assert.equal(discount(10000,'RUB').discountMinor,5000);
   assert.equal(discount(1,'USD'),null);
@@ -160,6 +162,7 @@ test('6.0 rounds the benefit down to whole rubles or cents and keeps every purch
       const result = discount(amount,currency)?.discountMinor ?? 0;
       assert.ok(result >= 0 && result * 2 <= amount && result < amount);
       assert.equal(result % unit,0);
+      if (currency === 'RUB' && amount % unit) assert.equal(result,0);
     }
   }
 });
@@ -290,6 +293,8 @@ test('dev atomically updates only valid 5.0/6.0 archives without replacing versi
     cli(true,'create',project,name);
     const { file } = cli(true,'build',project);
     const versioned = readFileSync(file);
+    // The development server ignores build outputs and toolchains under runtime.
+    mkdirSync(join(project,'runtime/node_modules/a/b/c/d/e'),{recursive:true});
     const child = spawn(process.execPath,['src/cli.mjs','dev',project],{cwd,windowsHide:true});
     const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
     const exit = once(child,'close');
@@ -313,7 +318,90 @@ test('dev atomically updates only valid 5.0/6.0 archives without replacing versi
       assert.equal(updated.file,first.file);
       assert.notEqual(updated.sha256,first.sha256);
       assert.equal(inspect(readFileSync(updated.file)).sha256,updated.sha256);
+      unlinkSync(updated.file);
+      const restored = JSON.parse((await lines.next()).value);
+      assert.equal(restored.event,'preview');
+      assert.equal(restored.revision,3);
+      assert.equal(restored.sha256,updated.sha256);
+      assert.equal(inspect(readFileSync(restored.file)).sha256,updated.sha256);
       assert.deepEqual(readFileSync(file),versioned);
     } finally { clearTimeout(timeout); child.kill(); await exit; }
   }
+});
+
+test('worker syntax is validated for imported archives and source without executing guest JS', () => {
+  for (const archive of [build(dir('runtime-pulse')),tasks,guide]) {
+    const broken = edit(archive,b => { b.runtime.js = '{ incomplete'; });
+    assert.throws(() => inspect(broken),error => error.issue?.code === 'SYNTAX');
+    const guest = edit(archive,b => { b.runtime.js = 'throw Error("guest must not execute")'; });
+    assert.match(inspect(guest).ui.business.runtime.js,/must not execute/);
+  }
+  using tmp = mkdtempDisposableSync(join(tmpdir(),'rzx60-syntax-'));
+  const file = join(tmp.path,'invalid.rzx');
+  writeFileSync(file,edit(guide,b => { b.runtime.js = 'const ='; }));
+  for (const command of ['inspect','validate','doctor']) {
+    assert.equal(cli(false,command,file).error.code,'SYNTAX');
+  }
+});
+
+test('templates lists available examples and doctor reports quotas, prices and route coverage with no raw values', () => {
+  const {templates} = cli(true,'templates');
+  assert.equal(templates.length,new Set(templates.map(t => t.template)).size);
+  assert.ok(templates.find(t => t.template === 'fullstack-guide' && t.scenario && t.apiVersion === '6.0'));
+  assert.ok(templates.find(t => t.template === 'platform-tasks' && t.scenario && t.apiVersion === '5.0'));
+  for (const spec of templates) {
+    const m = JSON.parse(readFileSync(join(dir(spec.template),'manifest.json'),'utf8'));
+    assert.equal(spec.apiVersion,m.apiVersion);
+    assert.deepEqual(spec.permissions,m.permissions);
+  }
+  const app = dir('fullstack-offers');
+  const report = cli(true,'doctor',app,'@' + join(app,'scenario.json'));
+  assert.equal(report.approval.trust,'server');
+  assert.deepEqual(report.layoutCandidates,['subscriptions','plans']);
+  assert.deepEqual(report.replacementCandidates,[]);
+  assert.equal(report.approval.storage.columns,1);
+  assert.equal(report.approval.storage.routes,2);
+  assert.deepEqual(report.approval.webhooks,['offers']);
+  assert.ok(report.approval.pricing.every(p => p.planCount === 1 && !p.allPlans));
+  assert.deepEqual(report.simulation.matchedOffers,['intro','annual','renew','international']);
+  assert.deepEqual(report.simulation.untestedRoutes,[]);
+  assert.deepEqual(report.simulation.unmatchedOffers,[]);
+  assert.deepEqual(report.simulation.coveredRoutes,['purchase_complete','last']);
+  assert.equal(report.simulation.steps,9);
+  assert.equal(report.publisherVerified,false);
+  assert.equal(report.guestJsExecuted,false);
+  assert.equal(report.sent,false);
+  assert.equal(report.charged,false);
+  assert.doesNotMatch(JSON.stringify(report),/demo-plan|sdk\.api|UPSERT|payableMinor|trace/);
+  assert.ok(report.requiredCapabilities.includes('web.extension-fullstack-v60'));
+  assert.equal(report.budgets.js.limit,1048576);
+  assert.equal(report.budgets.js.used,Buffer.byteLength(inspect(offers).ui.business.runtime.js));
+  const old = cli(true,'doctor',dir('platform-tasks'));
+  assert.equal(old.budgets.js.limit,262144);
+  assert.equal(old.simulation,null);
+  assert.ok(!old.requiredCapabilities.includes('web.extension-fullstack-v60'));
+  const base = cli(true,'doctor',dir('runtime-pulse'));
+  assert.equal(base.approval.storage,null);
+  assert.ok(!base.requiredCapabilities.includes('web.extension-platform-v50'));
+});
+
+test('doctor CI exits nonzero for invalid fixture, missing, oversized or duplicate inputs and redacts traces', () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(),'rzx60-doctor-'));
+  const fixture = join(tmp.path,'check.json');
+  const file = join(tmp.path,'guide.rzx');
+  writeFileSync(file,guide);
+  const check = () => cli(false,'doctor',file,'@'+fixture).error;
+  assert.equal(check().code,'SCENARIO');
+  writeFileSync(fixture,JSON.stringify({steps:[{route:'save',args:['fixture-secret']},{route:'invalid'}]}));
+  const failure = check();
+  assert.equal(failure.path,'scenario/steps/1');
+  assert.doesNotMatch(JSON.stringify(failure),/fixture-secret/);
+  writeFileSync(fixture,'{"steps":[],"steps":[{"route":"load"}]}');
+  assert.equal(check().code,'SCENARIO');
+  writeFileSync(fixture,' '.repeat(65536)+'{"steps":[{"route":"load"}]}');
+  assert.equal(check().code,'SCENARIO');
+  writeFileSync(fixture,'{"steps":[{"route":"load"}]}');
+  const report = cli(true,'doctor',file,'@'+fixture);
+  assert.deepEqual(report.simulation.untestedRoutes,['save']);
+  assert.deepEqual(report.simulation.coveredRoutes,['load']);
 });

@@ -1,3 +1,4 @@
+import { compileFunction } from 'node:vm';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 import { PayloadTooLargeException, UnprocessableEntityException } from '@nestjs/common';
@@ -431,7 +432,14 @@ export function inspectPackage(archive: Buffer): NoticePackage {
   }
   if (!bundle) return legacy(archive);
   const { manifest, ui, entries, unpackedBytes, assets } = bundle;
-  return checked(validate(manifest33, manifest, 'manifest.json'), validate(uiSchema, ui, 'ui.json'), sha(archive),
+  const parsed = validate(uiSchema, ui, 'ui.json');
+  if (parsed.business?.runtime) {
+    // Match the Kit's strict function body. Parse only on upload, never run it
+    // or send a parser exception containing source back to the operator.
+    try { compileFunction('"use strict";\n' + parsed.business.runtime.js + '\n', ['sdk']); }
+    catch { invalid('runtime/main.js', 'SYNTAX'); }
+  }
+  return checked(validate(manifest33, manifest, 'manifest.json'), parsed, sha(archive),
     validate(index33, {
       bytes: archive.length, entries, unpackedBytes,
       ...(bundle.modules.length && { modules: bundle.modules.map(({ path, offset, bytes }) =>

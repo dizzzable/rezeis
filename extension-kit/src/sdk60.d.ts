@@ -3,7 +3,11 @@
 interface Player60 {
   readonly state: readonly [number, number, number]
   readonly remaining: number
+  /** Moves are blocked if the action is busy or no move attempts remain. */
   readonly locked: boolean
+  /** A host action is in progress. Writes still require a fresh user gesture. */
+  readonly busy: boolean
+  readonly mediaEnabled: boolean
   readonly locale: "ru" | "en"
   readonly theme: Readonly<Record<"accent" | "surface" | "text" | "muted" | "accentText", string>>
   readonly reducedMotion: boolean
@@ -22,35 +26,88 @@ type Scalar60 = string | number | boolean
 interface Response60 {
   rows: Record<string, Scalar60 | null>[][]
 }
-interface Element60 {
+type Attribute60 = 'class' | 'id' | 'disabled' | 'hidden'
+interface Click60 {
+  readonly type: 'click'
+  readonly button: 0
+  readonly target: Element60
+  readonly currentTarget: Element60
+  readonly bubbles: true
+  readonly defaultPrevented?: boolean
+  readonly cancelBubble?: boolean
+  composedPath(): Element60[]
+  preventDefault(): void
+  stopPropagation(): void
+}
+type ClickHandler60 = (this: Element60, event: Click60) => void
+interface ClickTarget60 {
+  addEventListener(name:'click', fn:ClickHandler60, options?:boolean | {capture?:boolean}): void
+  removeEventListener(name:'click', fn:ClickHandler60): void
+}
+interface Selectors60 {
+  /** A single tag, .class or #id. No compound selectors. */
+  querySelector(selector:string): Element60 | null
+  querySelectorAll(selector:string): Element60[]
+}
+interface Element60 extends Selectors60, ClickTarget60 {
   readonly tagName: string
+  readonly localName: string
+  readonly nodeType: 1 | 3 | 8 | 11
+  readonly nodeName: string
+  readonly ownerDocument: Document60
+  readonly childNodes: readonly Element60[]
+  readonly children: readonly Element60[]
+  readonly firstChild: Element60 | null
+  readonly lastChild: Element60 | null
+  readonly parentElement: Element60 | null
+  readonly parentNode: Element60 | null
+  readonly nextSibling: Element60 | null
   id: string
   className: string
-  classList: { add(name:string):void, remove(name:string):void, contains(name:string):boolean }
+  readonly classList: {
+    add(...names:string[]):void
+    remove(...names:string[]):void
+    contains(name:string):boolean
+    toggle(name:string, show?:boolean):boolean
+  }
   textContent: string
+  nodeValue: string | null
+  data: string
   disabled: boolean
   hidden: boolean
-  onclick: (() => void) | null
-  addEventListener(name:'click', fn:() => void): void
+  onclick: ClickHandler60 | null
+  setAttribute(name:Attribute60, value:string): void
+  getAttribute(name:Attribute60): string | null
+  hasAttribute(name:Attribute60): boolean
+  removeAttribute(name:Attribute60): void
   append(...items:(Element60|string)[]): void
   appendChild(item:Element60): Element60
   insertBefore(item:Element60, reference:Element60|null): Element60
+  before(item:Element60): void
+  after(item:Element60): void
+  contains(item:Element60): boolean
+  cloneNode(deep?:boolean): Element60
   remove():void
   removeChild(item:Element60): Element60
-  replaceChildren(...items:Element60[]):void
+  replaceChildren(...items:(Element60|string)[]):void
 }
-interface Document60 {
-  body: Element60
-  createElement(tag:'div'|'span'|'p'|'strong'|'h1'|'h2'|'h3'|'small'|'em'|'button'|'main'|'header'|'footer'|
-    'article'|'section'|'nav'|'aside'|'ul'|'ol'|'li'|'figure'|'figcaption'|'b'|'i'|'code'|'pre'|'blockquote'|'time'|'h4'|'h5'|'h6'): Element60
+type Tag60 = 'div'|'span'|'p'|'strong'|'h1'|'h2'|'h3'|'small'|'em'|'button'|'main'|'header'|'footer'|
+  'article'|'section'|'nav'|'aside'|'ul'|'ol'|'li'|'figure'|'figcaption'|'b'|'i'|'code'|'pre'|'blockquote'|'time'|'h4'|'h5'|'h6'
+interface Document60 extends Selectors60, ClickTarget60 {
+  readonly body: Element60
+  readonly documentElement: Element60
+  createElement(tag:Tag60): Element60
   createTextNode(value:string): Element60
-  querySelector(selector:string): Element60 | null
+  createComment(value:string): Element60
+  createDocumentFragment(): Element60
+  importNode(item:Element60, deep?:boolean): Element60
   getElementById(id:string): Element60 | null
 }
 declare const sdk: {
+  /** Supplied only in dom and hybrid modes. */
   readonly document?: Document60
-  api(route:string, args?:Scalar60[]):Promise<Response60>
-  watch(route:string, args:Scalar60[], fn:(result:Response60 | null) => void, intervalMs?:number):() => void
+  api(route:string, args?:readonly Scalar60[]):Promise<Response60>
+  watch(route:string, args:readonly Scalar60[], fn:(result:Response60 | null) => void, intervalMs?:number):() => void
   readonly router: {
     readonly path: string
     push(path: string): void
@@ -59,7 +116,8 @@ declare const sdk: {
     subscribe(fn: (path:string) => void): () => void
   }
   media(id: string, kind: 'image/png'|'image/jpeg'|'image/webp'|'video/mp4'|'video/webm'|
-    'audio/mpeg'|'audio/ogg'|'font/woff2'|'path', base64OrSvgPath: string, caption: string): void
+    'audio/mpeg'|'audio/ogg'|'font/woff2'|'path', base64OrSvgPath: string, caption?: string): void
+  /** On older WebKit only the portable 2D command subset is available. */
   readonly canvas: OffscreenCanvas | null
   readonly surface: "2d" | "webgl2"
   on<K extends keyof Events60>(event: K, handler: (value: Events60[K]) => void): void
@@ -67,5 +125,5 @@ declare const sdk: {
   text(id: string, value: string): void
   visible(id: string, shown: boolean): void
   sound(hz: number, ms: number): void
-  move(index: number, values?: number[]): void
+  move(index: number, values?: readonly number[]): void
 }

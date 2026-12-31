@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { authenticate, configuration, controller, journal } from './control.mjs';
+import { authenticate, configuration, controller, journal, recoverStop } from './control.mjs';
 import { sealed } from './docker.mjs';
 
 const key = randomUUID();
@@ -145,4 +145,28 @@ test('disconnect after dispatch cannot lose a stop queued behind startup or dupl
   assert.equal((await send(stop)).status,200);
   assert.equal(starts,1);
   assert.equal(stops,1);
+});
+
+test('pending stop survives a crash and blocks lease renewals until the engine confirms it', async () => {
+  const folder = mkdtempSync(join(tmpdir(),'sdk60-stop-'));
+  const path = join(folder,'history.sqlite');
+  let log = journal(cfg,path);
+  try {
+    const stop = message('stop');
+    assert.equal(log.claim(stop),'new');
+    log.close();
+    log = journal(cfg,path);
+    await assert.rejects(recoverStop(log,{ async stop() { throw new Error('unavailable'); } }));
+    assert.equal(log.get('pendingStop'),stop.id);
+    assert.equal(log.claim(message('start')),'conflict');
+    assert.equal(log.claim(message('rollback')),'conflict');
+    let stops = 0;
+    const runtime = { async stop() { stops++; } };
+    await recoverStop(log,runtime);
+    await recoverStop(log,runtime);
+    assert.equal(stops,1);
+    assert.equal(log.get('pendingStop'),'');
+    assert.equal(log.claim(stop),'ok');
+    assert.equal(log.claim(message('start')),'new');
+  } finally { log.close(); rmSync(folder,{recursive:true}); }
 });

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { api } from '@/lib/api'
 import { renderWithProviders } from '@/test/test-utils'
 import { PlatformSettings } from './platform50-settings'
@@ -73,4 +73,35 @@ it('does not silently approve service access or a discount, and previews only th
     action: 'configure', generation: 3, quota: 60, disabled: [], confirm: true, endpoints: [],
     fullstack: { trust: 'server', maxRows: 100, maxBytes: 4096, tables: 1, columns: 1, routes: 2, hooks: ['welcome'], control: [] },
   }))
+})
+
+it('limits overrides to the selected places, with a separate opt-in for replacement and a remaining entry', async () => {
+  const full: Platform50 = { ...app, fullstack: { trust: 'trusted', replace: true } }
+  vi.spyOn(api, 'get').mockResolvedValue({ data })
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { generation: 4 } })
+  renderWithProviders(<PlatformSettings id="example" app={full} places={['home','admin','support']}
+    enabled={false} generation={3} approved locked={false} />)
+  const save = await screen.findByRole('button', { name: 'Save access' })
+  const home = within(screen.getByRole('group', { name: 'Home' }))
+  const help = within(screen.getByRole('group', { name: 'Support' }))
+  expect(screen.getAllByRole('combobox')).toHaveLength(2)
+  expect(home.getByRole('checkbox')).not.toBeChecked()
+  fireEvent.click(help.getByRole('checkbox'))
+  fireEvent.change(help.getByRole('combobox'), { target: { value: 'hidden' } })
+  fireEvent.change(home.getByRole('combobox'), { target: { value: 'hidden' } })
+  fireEvent.click(screen.getByRole('checkbox', { name: /Confirm changes/ }))
+  fireEvent.click(screen.getByRole('checkbox', { name: /Approve this access/ }))
+  expect(save).toBeDisabled()
+  expect(screen.getByRole('alert')).toHaveTextContent('Keep at least one')
+  fireEvent.change(home.getByRole('combobox'), { target: { value: 'before' } })
+  fireEvent.click(home.getByRole('checkbox'))
+  fireEvent.change(home.getByRole('spinbutton'), { target: { value: '100' } })
+  expect(save).toBeDisabled()
+  fireEvent.change(home.getByRole('spinbutton'), { target: { value: '0' } })
+  fireEvent.click(save)
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/extensions/installations/example/platform',
+    expect.objectContaining({ fullstack: expect.objectContaining({ layout: [
+      { place: 'home', position: 'before', order: 0, replace: true },
+      { place: 'support', position: 'hidden', order: 90, replace: false },
+    ] }) })))
 })

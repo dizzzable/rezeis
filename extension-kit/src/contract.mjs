@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compile, evaluate, evaluate34 } from './compute.mjs';
-import { encode33 } from './build33.mjs';
+import { checkWorkerSyntax, encode33 } from './build33.mjs';
 import { Package33Error, parsePackage33 } from './package33.ts';
 import { validPng } from './png.mjs';
 import Ajv from 'ajv';
@@ -164,6 +164,7 @@ function checkContent(manifest, ui, binaries = []) {
       throw new ContractError('BUSINESS', 'ui.json/business/' + field,
         'Проверьте правила, награды и ограничения игры', 'Check game rules, rewards and limits');
     }
+    if (rules.data.runtime) packageStep(() => checkWorkerSyntax(rules.data.runtime.js));
     const [move] = ui.compute.inputs;
     if (move.min !== 1 || move.max !== rules.data.moves.length) {
       throw new ContractError('MOVES', 'ui.json/compute/inputs',

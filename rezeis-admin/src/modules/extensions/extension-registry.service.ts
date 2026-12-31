@@ -13,6 +13,7 @@ import { z } from 'zod';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CurrentAdminInterface } from '../auth/interfaces/current-admin.interface';
+import { readApproval60, sectionLayout60 } from './fullstack60';
 import { cancel50 } from './platform-data50';
 import { activateGame35 } from './policy35';
 import { calculateChain, diagnostics34, inspectChain } from './wasm-registry';
@@ -821,13 +822,26 @@ export class ExtensionRegistryService {
         const runtime = support?.runtime && (!pkg.ui.business?.platform || support.platform) && pkg.ui.business?.runtime?.placements.find(place =>
           grants.includes('runtime.' + place));
         if (pkg.ui.hotfix || (pkg.ui.business ? !runtime : !grant)) continue;
+        let placement: { position: 'before' | 'after'; order: number } = { position: 'after', order: 90 };
+        let replace = false;
+        const business = pkg.ui.business;
+        if (runtime && business?.platform?.fullstack) {
+          const policy = await this.db.extensionPlatform.findFirst({
+            where: { installationId: row.id, generation: row.generation }, select: { approval: true },
+          });
+          const grant = readApproval60(business.platform, policy?.approval);
+          const chosen = sectionLayout60(business.platform, grant, business.runtime!.placements).find(item => item.place === runtime);
+          if (!chosen || chosen.position === 'hidden') continue;
+          placement = { position: chosen.position, order: chosen.order };
+          replace = chosen.replace;
+        }
         const app = grant?.startsWith('ui.admin.') ? pkg.ui.studio?.admin : pkg.ui.studio?.cabinet;
         if (app?.persist && !actor) continue;
         const state = app?.persist && actor ? await this.studioState(this.db, row, 'admin', actor.id, app, {}) : undefined;
         cards.push({
           ...(app && { app, state, revision: row.generation }),
           ...(pkg.ui.flow && { revision: row.generation }),
-          ...(runtime && { runtime, ...(pkg.ui.business?.platform?.fullstack?.replace && { replace: true as const }), revision: row.generation, placement: { position: 'after' as const, order: 90 } }),
+          ...(runtime && { runtime, ...(replace && { replace: true as const }), revision: row.generation, placement }),
           ...(!runtime && pkg.ui.compute && {
             revision: row.generation,
             compute: { action: pkg.ui.compute.action, inputs: pkg.ui.compute.inputs, outputs: pkg.ui.compute.outputs },

@@ -5,9 +5,9 @@ description: Create and check bilingual notices, game modules and version-specif
 
 ## SDK 6.0
 
-See SDK-6.0.en.md. Start with fullstack-guide for a virtual DOM app. Use fullstack-offers only for isolated tests of approved pricing and optional service management. Declare the minimum trust level and exact grants. Compare revisions with the CLI. Keep operator secrets and images outside the archive. Watch changes sends previews to the selected panel.
+See SDK-6.0.en.md. Start with fullstack-guide for a virtual DOM app. Use fullstack-offers only for isolated tests of approved pricing and optional service management. Declare the minimum trust level and exact grants. Run `node src/cli.mjs templates` to list starters and `node src/cli.mjs doctor demo "@demo/scenario.json"` for a strict offline gate on your sample. Compare revisions with the CLI. Keep operator secrets and images outside the archive. Watch changes sends previews to the selected panel.
 
-Изучите SDK-6.0.md. Начните с fullstack-guide. Используйте fullstack-offers только для изолированных проверок скидок и управления отдельным сервисом. Запрашивайте минимальный профиль доверия и точный набор прав. Сравните версии через CLI. Секреты и образы оператора храните вне архива. При отслеживании изменений сборки передаются выбранной панели.
+Изучите SDK-6.0.md. Начните с fullstack-guide. Используйте fullstack-offers только для изолированных проверок скидок и управления отдельным сервисом. Запрашивайте минимальный профиль доверия и точный набор прав. Команда `node src/cli.mjs templates` показывает шаблоны, `node src/cli.mjs doctor demo "@demo/scenario.json"` проверяет пакет и сценарий с ненулевым кодом при ошибке. Сравните версии через CLI. Секреты и образы оператора храните вне архива. При отслеживании изменений сборки передаются выбранной панели.
 
 ## SDK 5.0
 

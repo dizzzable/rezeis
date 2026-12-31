@@ -24,7 +24,7 @@ const status = z.object({
   wasm: z.object({ peakPages: count, cpuMs: count, errors: count, calls: count }).nullable(),
 })
 type Target = { alias: string; url: string; secret: string }
-type Props = { id: string; generation: number; app: Platform50; enabled: boolean; approved: boolean; locked: boolean }
+type Props = { id: string; generation: number; app: Platform50; places?: readonly string[]; enabled: boolean; approved: boolean; locked: boolean }
 const base = (id: string) => '/admin/extensions/installations/' + id + '/platform'
 
 export function PlatformSettings(props: Props) {
@@ -41,14 +41,14 @@ export function PlatformSettings(props: Props) {
   return <Controls key={id + ':' + generation} {...props} data={read.data} refresh={() => void read.refetch()} />
 }
 
-function Controls({ id, generation, app, enabled, locked, approved, data, refresh }: Props & {
+function Controls({ id, generation, app, places, enabled, locked, approved, data, refresh }: Props & {
   data: z.infer<typeof status>; refresh: () => void
 }) {
   const t = useOperationsWords()
   const { text, locale } = useLabels()
   const client = useQueryClient()
-  const [options, setOptions] = useState(() => initial60(app, data.approval))
-  const fullstack = app.fullstack ? approval60(app, options) : undefined
+  const [options, setOptions] = useState(() => initial60(app, data.approval, places))
+  const fullstack = app.fullstack ? approval60(app, options, places) : undefined
   const [disabled, setDisabled] = useState(data.disabled)
   const [quota, setQuota] = useState(data.quota)
   const [confirm, setConfirm] = useState(false)
@@ -84,7 +84,7 @@ function Controls({ id, generation, app, enabled, locked, approved, data, refres
         form.append('file', file)
         form.append('generation', String(generation))
         form.append('confirm', 'true')
-        await api.post(base(id) + '/restore', form)
+        await api.post(base(id) + '/restore', form, { timeout: 95000 })
       } else {
         await api.post(base(id), { action, generation, confirm: true,
           ...(action === 'configure' && { endpoints, disabled, quota, ...(fullstack && { fullstack }) }) })
@@ -125,7 +125,7 @@ function Controls({ id, generation, app, enabled, locked, approved, data, refres
     {enabled && app.fullstack?.service && data.approval?.control &&
       <Server60 url={base(id)} generation={generation} locked={locked || busy} />}
     <fieldset disabled={blocked || !approved} className="space-y-3">
-      {app.fullstack && <Permissions60 app={app} enabled={enabled} options={options} set={setOptions} />}
+      {app.fullstack && <Permissions60 app={app} places={places} enabled={enabled} options={options} set={setOptions} />}
       <Amount label={t('quota50','Запросов в минуту на участника','Requests per member per minute')} value={quota} min={1} max={120} set={setQuota} />
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="outline"

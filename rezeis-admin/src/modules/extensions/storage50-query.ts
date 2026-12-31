@@ -31,11 +31,15 @@ export async function query50(tx: Tx50, id: string, principal: string, table: Ta
     const conditions = Object.entries(filter ?? {}).map(([key, value]) => compare(table, key, value));
     const sort = op.op === 'list' ? op.orderBy ?? 'id' : 'id';
     const direction = op.op === 'list' && op.desc ? Prisma.sql`DESC` : Prisma.sql`ASC`;
-    const order = sort === 'id' ? Prisma.sql`id ${direction}`
-      : Prisma.sql`${indexKey50(sort, table)} ${direction}, ${column50(sort)} ${direction}, id`;
+    // An output alias named c_xp may coexist with the physical column c_xp
+    // of field xp. ORDER BY must never resolve to the output alias instead.
+    const indexedText = table.columns.some(c => c.name === sort && c.type === 'text' && !c.references);
+    const prefix = indexedText ? Prisma.sql`left(t.${column50(sort)},256) ${direction},` : Prisma.empty;
+    const order = sort === 'id' ? Prisma.sql`t.id ${direction}`
+      : Prisma.sql`${prefix} t.${column50(sort)} ${direction}, t.id`;
     const limit = op.op === 'list' ? op.limit ?? 20 : 1;
     const result = await tx.$queryRaw<Row50[]>(Prisma.sql`
-      SELECT ${projection(table)} FROM ${ref} WHERE principal = ${principal}
+      SELECT ${projection(table)} FROM ${ref} AS t WHERE principal = ${principal}
       ${conditions.length ? Prisma.sql`AND ${Prisma.join(conditions, ' AND ')}` : Prisma.empty}
       ORDER BY ${order} LIMIT ${limit}::int`);
     return { result, rows: 0, bytes: 0 };

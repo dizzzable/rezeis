@@ -1,6 +1,6 @@
 import { lstatSync, opendirSync, readFileSync } from 'node:fs';
 import { parseSql50 } from './sql50.ts';
-import { Script } from 'node:vm';
+import { compileFunction } from 'node:vm';
 import { join } from 'node:path';
 import { zipSync } from 'fflate';
 import { compile, compileBinary } from './compute.mjs';
@@ -43,8 +43,14 @@ function embedRuntime(root, runtime, fullstack) {
       runtime[field] = new TextDecoder('utf-8', { fatal: true }).decode(raw).replaceAll('\r\n', '\n');
     } catch { throw new Package33Error(path, 'RUNTIME'); }
   }
+  checkWorkerSyntax(runtime.js);
+}
+
+// A complete program is not necessarily a valid worker function body. Parse
+// the exact body in strict mode without calling it or loading dependencies.
+export function checkWorkerSyntax(source) {
   try {
-    new Script('(function(sdk){"use strict";\n' + runtime.js + '\n})', { filename: 'runtime/main.js' });
+    compileFunction('"use strict";\n' + source + '\n', ['sdk'], { filename: 'runtime/main.js' });
   } catch { throw new Package33Error('runtime/main.js', 'SYNTAX'); }
 }
 

@@ -31,9 +31,15 @@ async function prepare(tx: Tx35, job: ExtensionDelivery, key: string, now: Date)
     schemaId: schemaId35(game.spec), joinedAt: { lte: job.createdAt } } });
   if (!player) return;
   if (job.event === 'beforePurchase' || job.event === 'beforeRenewal') {
+    if (player.subscriptionId && job.event === 'beforePurchase') return;
     if (!job.entry.startsWith('checkout:') || !await tx.transaction.findFirst({ where: {
       id: job.entry.slice(9), userId: player.userId, status: 'PENDING', fulfilledAt: null, amount: { gt: 0 },
       purchaseType: job.event === 'beforePurchase' ? 'NEW' : 'RENEW',
+      createdAt: { gte: player.joinedAt },
+      ...(player.subscriptionId && { OR: [
+        { subscriptionId: player.subscriptionId, items: { none: {} } },
+        { items: { some: { subscriptionId: player.subscriptionId } } },
+      ] }),
     }, select: { id: true } })) return;
   } else if (!await tx.extensionGameEntry.findFirst({ where: { id: job.entry, playerId: player.id,
     generation, installationId, status: 'applied', event: job.event } })) return;
@@ -57,17 +63,36 @@ export async function dispatch50(db: PrismaService, id: string, key: string, tra
   const { target, job } = lease;
   // No DB transaction spans outbound I/O. Revocation cancels future sends,
   // but cannot recall a message that already left this process.
-  const authorized = async () => !recovery() && !!await db.extensionDelivery.findFirst({ where: { id,
+  const live = async () => !recovery() && !!await db.extensionDelivery.findFirst({ where: { id,
     status: 'queued', attempts: job.attempts + 1,
     installation: { generation: job.generation, enabled: true, removed: false, grants: { has: 'platform.webhook' },
       players: { some: { id: job.playerId, generation: job.generation, joinedAt: { lte: job.createdAt },
         user: { isBlocked: false, anonymizedAt: null } } } },
   }, select: { id: true } });
-  if (!await authorized()) return;
+  if (!await live()) return;
+  let revoked = false;
+  const authorized = async () => {
+    if (revoked) return false;
+    // DNS may outlive the invoice or a user's entitlement. Recheck all
+    // mutable prerequisites and the exact destination immediately before
+    // submitting. A transient database failure remains retryable.
+    const current = !recovery() && await db.$transaction(async tx => {
+      const now = new Date();
+      const claim = await tx.extensionDelivery.findFirst({ where: {
+        id, status: 'queued', attempts: job.attempts + 1, generation: job.generation,
+        nextAt: { gt: now }, createdAt: { gt: new Date(+now - day) },
+      } });
+      if (!claim) return false;
+      const fresh = await prepare(tx, claim, key, now);
+      return fresh?.alias === target.alias && fresh.url === target.url && fresh.secret === target.secret;
+    });
+    revoked = !current || recovery();
+    return !revoked;
+  };
   const ok = await transport(target, { id, event: job.event, route: job.route, at: job.createdAt.toISOString() },
     authorized).catch(() => false);
   await db.extensionDelivery.updateMany({ where: { id, status: 'queued', attempts: job.attempts + 1 },
-    data: { status: ok ? 'delivered' : job.attempts >= 3 ? 'failed' : 'queued',
+    data: { status: revoked ? 'canceled' : ok ? 'delivered' : job.attempts >= 3 ? 'failed' : 'queued',
       nextAt: new Date(Date.now() + 30_000 * (4 ** job.attempts)) } });
 }
 

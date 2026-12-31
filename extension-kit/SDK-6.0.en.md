@@ -9,8 +9,10 @@ Run these commands from Extension Kit with Node 26. [My guide](examples/fullstac
 ```sh
 npm ci
 npm test
+node src/cli.mjs templates
 node src/cli.mjs create demo fullstack-guide
 node src/cli.mjs validate demo
+node src/cli.mjs doctor demo "@demo/scenario.json"
 node src/cli.mjs preview demo
 node src/cli.mjs simulate demo "@demo/scenario.json"
 node src/cli.mjs debug demo "@demo/scenario.json"
@@ -19,7 +21,13 @@ node src/cli.mjs inspect demo/dist/org.example.fullstack-guide-1.0.0.rzx
 node src/cli.mjs dev demo
 ```
 
-The `dev` command prints one JSON object per event. Its `file` points to a new `dist/dev-…/preview.rzx`. Each valid change atomically replaces that file. An `invalid` event retains the last valid archive. Use Ctrl+C to stop. The CLI opens no network listener, installs nothing and never executes guest JavaScript.
+Run `templates` to list starters, API versions, permissions and available scenarios. Both `inspect` and `validate` parse the Worker body in prebuilt archives. A syntax check runs no client JavaScript and cannot establish browser compatibility.
+
+For automated checks on runtime apps from SDK 4.0 through 6.0 use `doctor` on a directory or a `.rzx` file. Review required cabinet capabilities, used and remaining archive, JSON, JS, HTML and CSS bytes, placements and replacements, storage quotas, read and write routes, webhook aliases, discounts and rewards. Check `allPlans` on offers and `approval.shared` for shared data.
+
+Optionally pass `@path` to a regular JSON file up to 64 KiB. Without this argument `simulation` is `null`. An invalid package or supplied scenario produces a nonzero exit code. On success `untestedRoutes` lists untouched routes and `unmatchedOffers` lists rules never selected. Empty lists do not establish host compatibility. The report omits application source and row values. For detailed traces use `debug` with synthetic data and check `debug.completed`. A successful `debug` command can return the partial trace of a failed scenario.
+
+The `dev` command prints one JSON object per event. Its `file` points to a new `dist/dev-…/preview.rzx`. Each valid change atomically replaces that file. An `invalid` event retains the last valid archive. Deleting the preview file triggers a rebuild of a valid project. Within runtime only the three built files are watched. Run your bundler's own watcher separately. Use Ctrl+C to stop. The CLI opens no network listener, installs nothing and never executes guest JavaScript.
 
 Open Developer workspace → Watch changes in Rezeis and select `preview.rzx`. Each update goes to your panel server for inspection while the workspace is open. Use your own test server only. Browsers without File System Access API can use Choose build again. Preview uses synthetic data. Installation requires separate confirmation.
 
@@ -47,13 +55,24 @@ Declare `ui.slots: ["cabinet.profile"]` and set `runtime.placements` to a subset
 - Attach local media to a unique `div` using `sdk.media(id, kind, content, caption)`. Use `path` for SVG path data up to 2048 characters on a 24×24 viewBox. For PNG, JPEG, WebP, WOFF2, MP4/WebM video and MPEG/OGG audio use the MIME type and raw Base64. Up to 12 items share a budget of 524288 characters. Audio and video require `runtime.audio`, `game.audio` and user opt-in. Codec support depends on the browser.
 - Allow up to 2 MiB of JSON and 50 MiB per archive. Size and execution limits apply.
 
+### Position launch buttons in Rezeis
+
+Disable the SDK 6.0 app and open Data and API → Cabinet placement. For a connected external service, run `stop` first. Settings apply only to supported sections declared in `runtime.placements`, listed below. No `.rzx` rebuild is required.
+
+- Choose Above content (`before`), Below content (`after`) or Hidden (`hidden`) per section. The order ranges from 0 to 99. Lower numbers come first in each group. The initial position is below content at order 90.
+- For `trusted` apps with `fullstack.replace`, select Offer section replacement separately for each eligible visible button. Members still choose whether to switch. New approvals start with these checkboxes cleared. Review retained positions and replacement choices when upgrading an existing approval.
+- Hiding removes the button and replacement offer in that section. It preserves declared placements and leaves APIs and handlers enabled while the app runs. Disable the relevant routes or the app itself to revoke access. Keep at least one member launch button.
+- `profile`, `bonuses` and `admin` keep their usual positions. The admin button does not count as a member entry point.
+
+Save access and enable the app. For the guide, try showing its button above Home at order 10, hiding it on Plans and showing it below Support at order 90.
+
 ### Opt-in section replacement
 
 In a separate test copy of `fullstack-guide`, set `business.platform.fullstack` in `ui.json` to `{"trust":"trusted","replace":true}`. Add `fullstack.replace` to `manifest.json` permissions and increment the package version. Run `validate` and `build`. At least one of the following placements is required — `home`, `subscriptions`, `plans`, `support`, `referrals`, `transactions`, `notifications`, `faq`, `promo`, `events`. After operator approval, the user opens the app and chooses to show it in place of the section. The user can restore the standard view. Login, payment confirmations and admin controls stay with the host. For a regular widget omit the field and permission and choose the lowest suitable profile.
 
 ## Framework components
 
-Add `<div id="root"></div>` to `view.html`. For ReactDOM use `createRoot(document.getElementById('root'))`. For Vue 3 use `createApp` with `render` and `h`. For Svelte 5 precompile with `{name:'Sample', fragments:'tree'}` and use `mount(Sample,{target:document.getElementById('root')})`. Give each interactive element a unique ID. Use a project bundler such as esbuild with `bundle:true`, `format:'iife'`, `conditions:['browser']`, `minify:true` and production defines. Copy the output to `runtime/main.js`. Dynamic HTML and external loaders are unavailable. Test specific Three.js and GSAP imports and rendering paths in the sandbox.
+Add `<div id="root"></div>` to `view.html`. For ReactDOM use `createRoot(document.getElementById('root'))`. For Vue 3 use `createApp` with `render` and `h`. For Svelte 5 precompile with `{name:'Sample', fragments:'tree'}` and use `mount(Sample,{target:document.getElementById('root')})`. Buttons in static `view.html` require unique IDs. Dynamic buttons with `onclick` or `addEventListener('click', fn)` may omit IDs. Use an ID for `sdk.on('click', fn)`. Dynamic buttons can contain text and safe inline elements such as `span`, `strong` and `em`. Framework comments remain in the virtual tree. Use a project bundler such as esbuild with `bundle:true`, `format:'iife'`, `conditions:['browser']`, `minify:true` and production defines. Copy the output to `runtime/main.js`. Dynamic HTML and external loaders are unavailable. Test specific Three.js and GSAP imports and rendering paths in the sandbox.
 
 ## Storage and services
 

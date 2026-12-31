@@ -11,6 +11,18 @@ describe('request timeout route policy', () => {
     assert.equal(resolveRequestTimeoutMs('/api/admin/extensions/installations/id/commands', 'POST'), 30_000);
   });
 
+  it('allows the SDK agent and signed restore to finish without raising unrelated route timeouts', () => {
+    const base = '/admin/extensions/installations/12c6eb68-2a14-49ef-a6aa-547e0cc43f38/platform';
+    for (const action of ['control', 'restore']) {
+      assert.equal(resolveRequestTimeoutMs(base + '/' + action, 'POST'), 120_000);
+      assert.equal(resolveRequestTimeoutMs('/api' + base + '/' + action + '/?trace=1', 'POST'), 120_000);
+      assert.equal(resolveRequestTimeoutMs('/api' + base + '/' + action, 'GET'), 30_000);
+      assert.equal(resolveRequestTimeoutMs(base + '/' + action + '/other', 'POST'), 30_000);
+    }
+    assert.equal(resolveRequestTimeoutMs(base, 'POST'), 30_000);
+    assert.equal(resolveRequestTimeoutMs('/api/admin/extensions/installations/id/platform/control', 'POST'), 30_000);
+  });
+
   it('gives the entry background upload the large-upload budget, not just the upload one', () => {
     // 100 MB (`AUTH_BACKGROUND_VIDEO_MAX_FILE_SIZE`) does not fit 120 s below
     // ~7 Mbps, and a phone-recorded clip is exactly the file somebody uploads

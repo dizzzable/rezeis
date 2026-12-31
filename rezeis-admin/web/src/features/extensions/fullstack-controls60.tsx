@@ -7,10 +7,11 @@ import { Input } from '@/components/ui/input'
 import { Amount } from './game-fields'
 import { selectCheckout60, type Platform50 } from './platform-spec50'
 import { useOperationsWords } from './use-extensions'
+import { SectionLayout60 } from './section-layout60'
 import type { Options } from './fullstack-policy60'
 
-export function Permissions60({ app, options, enabled, set }: {
-  app: Platform50; options: Options; enabled: boolean; set: (options: Options) => void
+export function Permissions60({ app, places, options, enabled, set }: {
+  app: Platform50; places?: readonly string[]; options: Options; enabled: boolean; set: (options: Options) => void
 }) {
   const t = useOperationsWords()
   const [amount, setAmount] = useState(10000)
@@ -36,13 +37,23 @@ export function Permissions60({ app, options, enabled, set }: {
     {full.replace && <p className="rounded-lg bg-muted p-3">{t('replace60',
       'Участник сможет открыть приложение вместо обычного раздела и в любой момент вернуть стандартный вид.',
       'Members can open this app in place of a section and restore the original view at any time.')}</p>}
-    <p className="text-muted-foreground">{t('requested60','Пакет запрашивает','Package requests')} · {options.tables} {t('tables60','табл.','tables')} · {options.columns} {t('columns60','полей в таблице','columns per table')} · {options.routes} {t('routes60','методов','routes')}</p>
+    <dl className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+      {[
+        [t('tableCount60','Таблицы','Tables'), options.tables],
+        [t('fieldCount60','Поля на таблицу','Fields per table'), options.columns],
+        [t('routeCount60','Методы','Routes'), options.routes],
+      ].map(([label, count]) => <div key={label} className="flex gap-2">
+        <dt>{label}</dt><dd className="font-medium tabular-nums text-foreground">{count}</dd>
+      </div>)}
+    </dl>
     <div className="grid gap-3 sm:grid-cols-2">
       <Amount label={t('rows60','Лимит записей','Row limit')} min={1} max={app.storage.maxRows} value={options.maxRows} set={maxRows => patch({ maxRows })} />
       <Amount label={t('bytes60','Лимит данных в байтах','Data limit in bytes')} min={1024} max={app.storage.maxBytes} value={options.maxBytes} set={maxBytes => patch({ maxBytes })} />
     </div>
     {options.maxBytes > 8 * 1024 * 1024 && <p>{t('large60','Для больших объёмов подготовьте резервное копирование PostgreSQL. В панели можно выгрузить до 16 МиБ.',
       'Set up PostgreSQL backups for large stores. The panel exports up to 16 MiB.')}</p>}
+    {options.layout && <SectionLayout60 layout={options.layout} allowReplace={!!full.replace}
+      otherLaunch={!!places?.some(p => p === 'profile' || p === 'bonuses')} update={layout => patch({ layout })} />}
     {!!hooks.length && <div className="space-y-3 border-t pt-3">
       <h5 className="font-medium">{t('prices60','Скидки для участников','Member discounts')}</h5>
       <p className="text-muted-foreground">{t('stack60','Применяется одна наибольшая скидка к разовой оплате без других скидок. Диапазон указан в копейках или центах.',

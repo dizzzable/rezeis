@@ -5,7 +5,9 @@ import { lstatSync, mkdirSync, opendirSync, readFileSync, renameSync, writeFileS
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { build, ContractError, inspect } from './contract.mjs';
-import { MAX_PACKAGE33 } from './package33.ts';
+import { MAX_PACKAGE33, MAX_JSON33, MAX_JSON60, json33, limits33 } from './package33.ts';
+import { isRead50, replacePlacements60 } from './platform-spec50.ts';
+import { Preview, runtimeSummary40 } from './preview.mjs';
 
 const invalid = () => { throw new ContractError('PATH', 'input', 'Проверьте папку проекта', 'Check the project directory'); };
 const safeStat = path => lstatSync(path, { throwIfNoEntry:false, bigint:true });
@@ -66,6 +68,106 @@ export function compare60(fromPath, toPath) {
   };
 }
 
+function readScenario(input) {
+  // A diagnostic scenario must be an explicit, regular UTF-8 JSON file.
+  // Never search a project for credentials or use production account state.
+  try {
+    if (!input.startsWith('@') || !input.toLowerCase().endsWith('.json')) throw Error();
+    const path = input.slice(1);
+    const stat = safeStat(path);
+    if (!stat?.isFile() || stat.nlink !== 1n || stat.size > 65536n) throw Error();
+    const bytes = readFileSync(path);
+    if (bytes.length > 65536) throw Error();
+    return json33(bytes,'ui.json',true);
+  } catch {
+    throw new ContractError('SCENARIO','scenario',
+      'Укажите @путь к обычному JSON до 64 КиБ без повторов ключей',
+      'Use @path to a regular JSON file up to 64 KiB with unique keys');
+  }
+}
+
+// A strict, non-interactive check for CI. Keep trace data, source text and
+// literal values out of the report, including on an invalid scenario.
+export function doctor60(bytes, pkg, input) {
+  const { manifest, ui, packageStats: stats } = pkg;
+  const game = ui.business;
+  if (!game?.runtime || !stats) {
+    throw new ContractError('RUNTIME','doctor',
+      'Выберите приложение с runtime SDK 4.0, 5.0 или 6.0',
+      'Choose a runtime app built with SDK 4.0, 5.0 or 6.0');
+  }
+  const { runtime, platform } = game;
+  const full = platform?.fullstack;
+  const caps = [
+    'web.extension-packages-v33','web.extension-cards','web.extension-compute',
+    'web.extension-business-v35','web.extension-canvas-v1','web.extension-runtime-v40',
+    ...(platform ? ['web.extension-platform-v50'] : []),
+    ...(full ? ['web.extension-fullstack-v60'] : []),
+    ...(runtime.placements.some(p => p !== 'profile' && p !== 'admin') ? ['web.extension-placements'] : []),
+  ];
+  const reviewed = new Set();
+  const matched = new Set();
+  let simulation = null;
+  if (input !== undefined) {
+    const scenario = readScenario(input);
+    const policy = { grants:manifest.permissions, supported:ui.slots };
+    const preview = new Preview(bytes);
+    preview.enable(policy);
+    const debug = preview.debug(scenario,policy);
+    if (!debug?.completed) {
+      const field = debug?.failure?.field;
+      const path = typeof field === 'string' && /^steps\/[0-9]+(?:\/[a-zA-Z0-9]+)*$/.test(field)
+        ? 'scenario/' + field : 'scenario';
+      throw new ContractError('SCENARIO',path,
+        'Сценарий не прошёл. Подробности доступны в debug', 'Scenario failed. Run debug for details');
+    }
+    for (const step of debug.trace) {
+      if (step.matched) matched.add(step.matched.id);
+      for (const call of step.calls ?? []) reviewed.add(call.route);
+    }
+    simulation = {
+      completed:true, steps:debug.trace.length, coveredRoutes:[...reviewed], matchedOffers:[...matched],
+      untestedRoutes:platform?.routes.filter(r => !reviewed.has(r.name)).map(r => r.name) ?? [],
+      unmatchedOffers:full?.hooks?.filter(rule => !matched.has(rule.id)).map(rule => rule.id) ?? [],
+    };
+  }
+  const meter = (used, limit) => ({ used,limit,remaining:limit-used });
+  const sizes = runtimeSummary40(runtime).bytes;
+  const declarations = platform?.storage;
+  const routes = platform?.routes ?? [];
+  const json = stats.entries.reduce((n, file) => n + (file.path.endsWith('.json') ? file.bytes : 0),0);
+  return {
+    apiVersion:manifest.apiVersion, publisherVerified:false, guestJsExecuted:false, sent:false, charged:false,
+    requiredCapabilities:caps, placements:runtime.placements,
+    layoutCandidates:full ? runtime.placements.filter(p => replacePlacements60.includes(p)) : [],
+    replacementCandidates:full?.replace ? runtime.placements.filter(p => replacePlacements60.includes(p)) : [],
+    budgets:{
+      archive:meter(bytes.length,limits33[manifest.kind]), json:meter(json,full ? MAX_JSON60 : MAX_JSON33),
+      js:meter(sizes.js,full ? 1048576 : 262144), html:meter(sizes.html,16384), css:meter(sizes.css,16384),
+    },
+    approval: {
+      trust:full?.trust ?? null,
+      storage: declarations ? {
+        version:declarations.version, maxRows:declarations.maxRows, maxBytes:declarations.maxBytes,
+        tables:declarations.tables.length, columns:Math.max(...declarations.tables.map(t => t.columns.length)),
+        routes:routes.length,
+      } : null,
+      reads:routes.filter(r => r.trigger === 'api' && isRead50(r)).map(r => r.name),
+      writes:routes.filter(r => r.trigger === 'api' && !isRead50(r)).map(r => r.name),
+      shared:routes.filter(r => r.scope === 'shared').map(r => r.name),
+      webhooks:[...new Set(routes.filter(r => r.webhook).map(r => r.webhook))],
+      service:full?.service ?? null,
+      pricing:full?.hooks?.map(rule => ({
+        id:rule.id, on:rule.on, currency:rule.currency, discountBps:rule.discountBps,
+        allPlans:!rule.planIds, planCount:rule.planIds?.length ?? null,
+      })) ?? [],
+      rewards:game.rewards.map(({kind,amount}) => ({kind,amount})),
+      moveCosts:game.moves.map(move => move.cost),
+    },
+    simulation,
+  };
+}
+
 // Scan only known package inputs and never follow directory links. Watching
 // source folders recursively could include dist/, private notes and symlinks.
 function stamp(root) {
@@ -86,7 +188,13 @@ function stamp(root) {
       hash.update([path,stat.ino,stat.ctimeNs,stat.mtimeNs,stat.size].join('\0') + '\0');
     }
   }
-  for (const key of ['manifest.json','ui.json','logic.wat','runtime','assets','pages','components','modules','scenario.json']) {
+  // The encoder reads exactly these three runtime source files. A project's
+  // own node_modules/ or build cache can be much larger than the archive.
+  const runtime = join(root,'runtime');
+  const folder = safeStat(runtime);
+  if (folder && !folder.isDirectory()) invalid();
+  if (folder) for (const name of ['main.js','view.html','style.css']) scan(join(runtime,name),0);
+  for (const key of ['manifest.json','ui.json','logic.wat','assets','pages','components','modules']) {
     scan(join(root,key),0);
   }
   return hash.digest('hex');
@@ -101,7 +209,13 @@ export function develop60(root, emit) {
   mkdirSync(folder, { mode:0o700 });
   const targets = [root, dist, folder].map(path => ({ path, stat:safeStat(path) }));
   const file = join(folder,'preview.rzx');
-  let signature, published, previousError;
+  let signature, published, outputStamp, previousError;
+  const output = () => {
+    const stat = safeStat(file);
+    if (!stat) return null;
+    if (!stat.isFile() || stat.nlink !== 1n) invalid();
+    return [stat.ino,stat.ctimeNs,stat.mtimeNs,stat.size].join('/');
+  };
   let revision = 0;
   function poll() {
     try {
@@ -110,16 +224,19 @@ export function develop60(root, emit) {
         if (!current?.isDirectory() || current.ino !== stat.ino || current.dev !== stat.dev) invalid();
       }
       const next = stamp(root);
-      if (next === signature && !previousError) return;
-      if (next === signature && previousError && previousError !== 'IO') return;
+      const currentOutput = output();
+      const intact = published && outputStamp === currentOutput;
+      if (next === signature && intact && !previousError) return;
+      if (next === signature && previousError?.code && previousError.code !== 'IO') return;
       signature = next;
       const bytes = build(root);
       const { sha256, manifest } = inspect(bytes);
       if (stamp(root) !== next) { signature = undefined; return; }
-      if (!published || published.sha256 !== sha256) {
+      if (!intact || published.sha256 !== sha256) {
         const temp = join(folder, randomUUID() + '.tmp');
         writeFileSync(temp, bytes, { flag:'wx', mode:0o600 });
         renameSync(temp,file);
+        outputStamp = output();
         published = { file, sha256, id:manifest.id, version:manifest.version, revision:++revision };
       }
       previousError = undefined;
@@ -128,8 +245,13 @@ export function develop60(root, emit) {
       const issue = error instanceof ContractError ? error.issue : {
         code:'IO', path:'input', ru:'Проверьте путь и доступ к файлам', en:'Check path and file access',
       };
-      if (previousError !== issue.code) emit({ ok:false, event:'invalid', error:issue, retained:published ?? null });
-      previousError = issue.code;
+      if (issue.code === 'PATH' || issue.code === 'IO') signature = undefined;
+      if (!isDeepStrictEqual(previousError,issue)) {
+        let retained = null;
+        try { if (published && outputStamp === output()) retained = published; } catch { /* No safe output. */ }
+        emit({ ok:false, event:'invalid', error:issue, retained });
+      }
+      previousError = issue;
     }
   }
   poll();

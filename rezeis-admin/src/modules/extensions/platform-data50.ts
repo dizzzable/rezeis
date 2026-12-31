@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { bind50, bind60, checkout50, isRead50, type Platform50, type Route50 } from './platform-spec50';
 import { readApproval60 } from './fullstack60';
 import { executeStorage50 } from './storage50';
-import { type Active35, type Tx35, intDay, principal35 } from './game35-shared';
+import { type Active35, type Tx35, connectedAliases35, intDay, principal35 } from './game35-shared';
 import type { Facts35 } from './policy35';
 
 export const apiInput50 = z.strictObject({
@@ -25,12 +25,13 @@ export function client50(app: Platform50, disabled: string[]) {
 export async function policy50(tx: Tx35, game: Active35) {
   const policy = await tx.extensionPlatform.findUnique({ where: { installationId: game.row.id } });
   if (!policy || policy.generation !== game.row.generation) throw new ConflictException();
-  if (game.spec.platform?.fullstack) readApproval60(game.spec.platform, policy.approval);
-  return policy;
+  const caps = game.spec.platform?.fullstack ? readApproval60(game.spec.platform, policy.approval) : undefined;
+  return { ...policy, caps };
 }
 
 type Context = { game: Active35; player: ExtensionPlayer; f: Facts35; now: Date; score: number; sequence: number; move: number };
-async function run(tx: Tx35, ctx: Context, route: Route50, args: (string | boolean | number)[]) {
+async function run(tx: Tx35, ctx: Context, route: Route50, args: (string | boolean | number)[],
+  caps: Awaited<ReturnType<typeof policy50>>['caps']) {
   const { player, f, now, score, sequence, move, game: { row, spec } } = ctx;
   const app = spec.platform;
   if (!app || (route.scope === 'shared' && (spec.readUser || spec.readSubscription))) throw new ConflictException();
@@ -40,7 +41,6 @@ async function run(tx: Tx35, ctx: Context, route: Route50, args: (string | boole
     ...(spec.readSubscription && { planId: f.planId ?? '', daysLeft: f.daysLeft }),
   });
   const principal = route.scope === 'shared' ? 'shared:all' : 'personal:' + player.userId;
-  const caps = app.fullstack ? readApproval60(app, (await policy50(tx, ctx.game)).approval) : undefined;
   return executeStorage50(tx, row.id, app.storage, principal, values, caps);
 }
 
@@ -51,10 +51,13 @@ export async function hooks50(tx: Tx35, ctx: Context, event: string, entry: stri
   if (!app) return;
   const policy = await policy50(tx, ctx.game);
   const { installationId, generation } = policy;
+  let connected: Set<string> | undefined;
   for (const route of app.routes) {
     if (event === 'api' || route.trigger !== event || policy.disabled.includes(route.name)) continue;
-    await run(tx, ctx, route, args);
+    await run(tx, ctx, route, args, policy.caps);
     if (!route.webhook || !policy.destinations) continue;
+    connected ??= connectedAliases35(ctx.game, policy.destinations);
+    if (!connected.has(route.webhook)) continue;
     const queued = await tx.extensionDelivery.count({ where: { installationId, generation, status: 'queued' } });
     if (queued >= 500) throw new ConflictException();
     await tx.extensionDelivery.create({ data: {
@@ -78,7 +81,7 @@ export async function call50(tx: Tx35, ctx: Context, input: z.infer<typeof apiIn
   if (await tx.extensionCall.count({ where: { installationId, principal, createdAt } }) >= policy.quota ||
       await tx.extensionCall.count({ where: { installationId, createdAt } }) >= 1200 ||
       await tx.extensionCall.findUnique({ where: { installationId_generation_principal_token: key } })) return null;
-  const rows = await run(tx, ctx, route, input.args);
+  const rows = await run(tx, ctx, route, input.args, policy.caps);
   if (Buffer.byteLength(JSON.stringify({ rows })) > 65536) throw new ConflictException();
   await tx.extensionCall.create({ data: { ...key, route: route.name, duration: Math.ceil(performance.now() - start) } });
   return { rows };

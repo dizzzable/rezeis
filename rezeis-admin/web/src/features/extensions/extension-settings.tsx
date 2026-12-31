@@ -136,7 +136,7 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
             <TabsTrigger value="versions" className="gap-2"><History className="size-4" />{text('versions')}</TabsTrigger>
           </TabsList>
           {game?.platform && <TabsContent value="platform">
-            <PlatformSettings key={row.id + row.generation} app={game.platform} id={row.id} enabled={enabled}
+            <PlatformSettings key={row.id + row.generation} app={game.platform} places={game.runtime?.placements} id={row.id} enabled={enabled}
               generation={row.generation} approved={economy.approved} locked={busy || saving || pendingPolicy || dirty} />
           </TabsContent>}
           {game && <GamePanels id={row.id} enabled={enabled} game={game} economy={economy} busy={busy} dirty={dirty}

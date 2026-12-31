@@ -4,9 +4,16 @@ import { Resolver } from 'node:dns/promises';
 import { request } from 'node:https';
 import { z } from 'zod';
 import { endpoints50, open50, publicAddress50, seal50 } from './platform-webhook50';
-import type { Platform50 } from './platform-spec50';
+import { placements60, replacePlacements60, type Platform50 } from './platform-spec50';
+
+const layout = z.array(z.strictObject({
+  place: z.enum(['home', 'subscriptions', ...placements60]),
+  position: z.enum(['before', 'after', 'hidden']),
+  order: z.int().min(0).max(99), replace: z.boolean(),
+})).min(1).max(replacePlacements60.length);
 
 const policy = z.strictObject({
+  layout: layout.optional(),
   trust: z.enum(['standard', 'extended', 'server', 'trusted']),
   hooks: z.array(z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/)).max(16),
   maxRows: z.int().positive().max(1_000_000),
@@ -31,6 +38,24 @@ export function readApproval60(app: Platform50, value: unknown): Approval60 {
   return grant;
 }
 
+// The manifest remains the upper bound. An override must describe exactly
+// the declared cabinet sections, leaving profile, bonuses and admin intact.
+export function sectionLayout60(app: Platform50, grant: Approval60, places: readonly string[]) {
+  const sections = places.filter(place => replacePlacements60.includes(place));
+  if (grant.layout) {
+    const ids = new Set(grant.layout.map(item => item.place));
+    if (ids.size !== grant.layout.length || ids.size !== sections.length ||
+      grant.layout.some(item => !sections.includes(item.place) ||
+        (item.replace && (!app.fullstack?.replace || item.position === 'hidden')))) reject60();
+    // Never strand a participant with no remaining way to leave.
+    if (!places.some(place => place !== 'admin' && !sections.includes(place)) &&
+      grant.layout.every(item => item.position === 'hidden')) reject60();
+    return grant.layout;
+  }
+  // Existing approvals retain the original presentation.
+  return sections.map(place => ({ place, position: 'after' as const, order: 90, replace: !!app.fullstack?.replace }));
+}
+
 export function storeApproval60(app: Platform50, raw: unknown, key: string, id: string, generation: number) {
   const { control = [], ...options } = approve60.parse(raw);
   if (control.length > 1 || control.some(t => t.alias !== 'control' || new URL(t.url).pathname !== '/v1/control')) reject60();
@@ -48,6 +73,18 @@ const reply60 = z.strictObject({
   logs: z.array(z.strictObject({ at: z.iso.datetime(), action: manager60.shape.action, result: z.enum(['ok', 'failed']) })).max(10),
 });
 type Payload = Omit<z.infer<typeof manager60>, 'confirm'> & { installationId: string; appId: string; version: string };
+
+// A syntactically valid response can describe an older instance. Do not
+// record success for a stale version, a failed stop or a missing snapshot.
+export function readControlReply60(payload: Pick<Payload, 'action' | 'version'>, body: unknown) {
+  const result = reply60.parse(body);
+  if (payload.action === 'start' && (result.state !== 'running' || result.version !== payload.version)) reject60();
+  if ((payload.action === 'stop' || payload.action === 'restore') &&
+      result.state !== 'stopped' && result.state !== 'absent') reject60();
+  if (payload.action === 'backup' && !result.backup) reject60();
+  if (payload.action === 'rollback' && (result.state !== 'running' || !result.version)) reject60();
+  return result;
+}
 
 // The management credential has a separate encryption context. A webhook
 // alias can never route a guest message to the supervisor using this key.
@@ -80,8 +117,9 @@ export async function control60(key: string, sealed: string, payload: Payload, v
         chunks.push(chunk);
       });
       res.once('end', () => {
-        try { resolve(reply60.parse(JSON.parse(Buffer.concat(chunks).toString()))); }
-        catch { fail(); }
+        try {
+          resolve(readControlReply60(payload, JSON.parse(Buffer.concat(chunks).toString())));
+        } catch { fail(); }
       });
     });
     req.once('error', fail);

@@ -18,7 +18,7 @@ import { game35 } from './game35-shared';
 import { dropStorage50, exportStorage50, restoreStorage50, statsStorage50 } from './storage50';
 import { endpoints50, open50, seal50 } from './platform-webhook50';
 import { active35 } from './game35-shared';
-import { approve60, control60, manager60, readApproval60, storeApproval60 } from './fullstack60';
+import { sectionLayout60, approve60, control60, manager60, readApproval60, storeApproval60 } from './fullstack60';
 import { cancel50 } from './platform-data50';
 
 const generation = z.int().positive();
@@ -59,7 +59,8 @@ export class AdminPlatform50Controller {
       const recent = await tx.extensionDelivery.findMany({ where, orderBy: { createdAt: 'desc' }, take: 12,
         select: { event: true, route: true, status: true, attempts: true, createdAt: true } });
       return { generation: row.generation,
-        ...(decision && { approval: { trust: decision.trust, hooks: decision.hooks, control: !!decision.sealed,
+        ...(decision && { approval: { trust: decision.trust, hooks: decision.hooks,
+          ...(decision.layout && { layout: decision.layout }), control: !!decision.sealed,
           maxRows: decision.maxRows, maxBytes: decision.maxBytes, tables: decision.tables, columns: decision.columns, routes: decision.routes } }),
         storage, destinations, disabled: settings?.disabled ?? [],
         quota: settings?.quota ?? 60, calls: calls._count, elapsed: calls._sum.duration ?? 0, wasm, recent,
@@ -99,10 +100,15 @@ export class AdminPlatform50Controller {
     });
     const check = () => this.db.$transaction(async tx => {
       await lockRegistry(tx, actor);
-      return !recovery() && !!await tx.extensionInstallation.findFirst({ where: {
-        id, enabled: true, removed: false, generation, grants: { has: 'fullstack.service' },
-        platform: { generation },
-      }, select: { id: true } });
+      if (recovery()) return false;
+      const decision = await tx.extensionPlatform.findFirst({ where: {
+        installationId: id, generation,
+        installation: { enabled: true, removed: false, generation, grants: { has: 'fullstack.service' } },
+      }, select: { approval: true } });
+      // Re-read the exact encrypted destination. An already resolved address
+      // is no longer authorized after a control key or endpoint is revoked.
+      return !!decision && !!decision.approval && typeof decision.approval === 'object' &&
+        !Array.isArray(decision.approval) && decision.approval.sealed === grant.sealed;
     });
     try {
       const result = await control60(this.key, grant.sealed, { id: input.id, installationId: id, generation,
@@ -141,6 +147,7 @@ export class AdminPlatform50Controller {
       const metadata = { installationId: id, generation: row.generation, version: row.currentVersion,
         ...(input.action === 'configure' && { disabled: input.disabled, quota: input.quota,
           ...(input.fullstack && { trust: input.fullstack.trust, hooks: input.fullstack.hooks,
+            ...(input.fullstack.layout && { layout: input.fullstack.layout }),
             control: !!input.fullstack.control?.length, maxRows: input.fullstack.maxRows, maxBytes: input.fullstack.maxBytes }),
           destinations: input.endpoints.map(t => ({ alias: t.alias, origin: new URL(t.url).origin })) }) };
       await tx.adminAuditLog.create({ data: { adminUserId: actor.id, action: 'extensions.platform.' + input.action, metadata } });
@@ -151,6 +158,7 @@ export class AdminPlatform50Controller {
         const { routes } = spec.platform;
         if (!!input.fullstack !== !!spec.platform.fullstack) reject();
         const approval = input.fullstack ? storeApproval60(spec.platform, input.fullstack, this.key, id, next + 1) : undefined;
+        if (approval) sectionLayout60(spec.platform, approval, spec.runtime!.placements);
         if (input.fullstack?.control?.some(t => input.endpoints.some(d => d.secret === t.secret || d.url === t.url))) reject();
         const { disabled, endpoints, quota } = input;
         if (new Set(disabled).size !== disabled.length || disabled.some(d => !routes.some(r => r.name === d)) ||

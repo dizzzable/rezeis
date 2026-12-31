@@ -102,6 +102,15 @@ const alice = 'personal:a';
     ]), [[{ id: 'one' }], [{ id: 'tool' }]]);
   });
 
+  it('orders by the declared physical column even if an output alias uses its generated name', async () => {
+    const spec = { ...initial, tables: [{ ...initial.tables[0], columns: [
+      ...initial.tables[0].columns, { name: 'c_xp', type: 'int' as const },
+    ] }] };
+    const id = await setup(spec);
+    const rows = await execute(id, [put('a', { xp: 1, c_xp: 9 }), put('b', { xp: 2, c_xp: 2 }), list], alice, spec);
+    assert.deepEqual(rows[2].map(r => r.id), ['b', 'a']);
+  });
+
   it('rolls back a whole batch even if the caller catches its failure, and serializes the final quota slot', async () => {
     const spec = { ...initial, maxRows: 1, maxBytes: 1024 };
     const id = await setup(spec);

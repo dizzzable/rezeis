@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import { configuration, controller, journal } from './control.mjs';
+import { configuration, controller, journal, recoverStop } from './control.mjs';
 import { engine } from './docker.mjs';
 
 async function main() {
@@ -18,6 +18,7 @@ async function main() {
     [key, process.env['SDK60_' + key.toUpperCase()]]));
   const log = journal(allow, folder + '/' + allow.scope + '.sqlite');
   const runtime = await engine(allow, log, keys);
+  await recoverStop(log, runtime);
   await runtime.reconcile();
   const api = controller(allow, keys.control, log, runtime);
   api.server.listen(Number(port),'127.0.0.1');

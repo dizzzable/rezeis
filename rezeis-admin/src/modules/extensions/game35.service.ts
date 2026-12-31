@@ -19,6 +19,7 @@ import { day, intDay, principal35, active35, identity35, input35, locked35, obje
 import { eligible35, needsSub35 } from './policy35';
 import { schemaId35, validMove40, view40 } from './runtime40';
 
+import { sectionLayout60 } from './fullstack60';
 import { apiInput50, call50, client50, policy50 } from './platform-data50';
 
 const request = z.strictObject({ identity: identity35, input: input35 });
@@ -109,9 +110,15 @@ export class Game35Service {
     } : undefined;
     const studio = await studioView(this.db, game, player, now);
     const league = spec.runtime?.tournament && mayRun && player ? await league40(this.db, game, player, now) : null;
-    const runtime = spec.runtime ? {
-      ...(spec.platform && { platform: client50(spec.platform, (await policy50(this.db, game)).disabled) }),
-      ...await view40(this.db, spec.runtime, mayRun ? player : null, known), ...(league && { league }),
+    const access = spec.platform ? await policy50(this.db, game) : null;
+    const sections = spec.platform && access?.caps
+      ? sectionLayout60(spec.platform, access.caps, spec.runtime!.placements) : null;
+    const display = spec.runtime && sections ? { ...spec.runtime,
+      placements: spec.runtime.placements.filter(place => !sections.some(item => item.place === place && item.position === 'hidden')),
+    } : spec.runtime;
+    const runtime = display ? {
+      ...(spec.platform && access && { platform: client50(spec.platform, access.disabled) }),
+      ...await view40(this.db, display, mayRun ? player : null, known), ...(league && { league }),
     } : null;
     const live = await this.db.extensionInstallation.findFirst({
       where: { id: row.id, generation: row.generation, removed: false, enabled: true,
