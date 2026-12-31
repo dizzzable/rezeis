@@ -1,5 +1,6 @@
 // Canonical business ABI for the Kit and Rezeis. Sync using scripts/sync-package33.mjs.
 import { z } from 'zod/v4';
+import { studio37 } from './studio37';
 
 // Numeric event IDs in WASM are 1-based. Keep the order stable.
 export const events35 = [
@@ -18,7 +19,7 @@ export const rewardLimits35: Readonly<Record<RewardKind35, number>> = {
   'subscription.devices.add': 100, 'discount.grant': 90, 'promocode.issue': 365, 'notification.send.self': 1,
 };
 export const businessPermissions35 = [
-  'game.state', 'game.leaderboard', 'game.canvas', 'user.read.self', 'subscription.read.self',
+  'game.state', 'game.leaderboard', 'game.canvas', 'game.studio', 'user.read.self', 'subscription.read.self',
   'points.debit', 'events.subscribe', 'scheduler.run', ...rewardKinds35,
 ] as const;
 
@@ -54,6 +55,7 @@ export const arena35 = z.strictObject({
 export type Arena35 = z.infer<typeof arena35>;
 
 export const business35 = z.strictObject({
+  studio: studio37.optional(),
   board: z.strictObject({
     columns: z.int().min(1).max(5),
     actions: z.array(z.strictObject({
@@ -75,12 +77,16 @@ export const business35 = z.strictObject({
   game.events.length === 0 && game.moves.length === 2 && game.moves.every(move => move.cost === 0) &&
   (!game.arena.dailyCodes.length || game.leaderboard) &&
   game.arena.dailyCodes.every(i => game.rewards[i - 1]?.kind === 'promocode.issue')
-), { path: ['arena'] });
+), { path: ['arena'] }).refine(game => !game.studio || (
+  !game.board && !game.arena && game.moves.length === 2 && game.moves.every(move => move.cost === 0) &&
+  (!game.studio.tournament || (game.leaderboard && game.studio.tournament.prizes.every(i => !!game.rewards[i - 1])))
+), { path: ['studio'] });
 export type Business35 = z.infer<typeof business35>;
 
 export function businessGrants35(b: Business35): string[] {
   const grants = new Set<string>(['game.state']);
-  if (b.arena || b.board) grants.add('game.canvas');
+  if (b.arena || b.board || b.studio) grants.add('game.canvas');
+  if (b.studio) grants.add('game.studio');
   if (b.leaderboard) grants.add('game.leaderboard');
   if (b.readUser) grants.add('user.read.self');
   if (b.readSubscription) grants.add('subscription.read.self');

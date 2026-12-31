@@ -1,4 +1,6 @@
-# Rezeis Extension Kit · SDK 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+# Rezeis Extension Kit · SDK 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+
+[Game Studio 3.7](SDK-3.7.md) · [Маяки, четыре сцены](examples/studio-arcade/ui.json) · [Схема редактора](schemas/studio37.schema.json)
 
 [SDK 3.6](SDK-3.6.md) · локальная проверка обновляемых модулей официального издателя. Для сторонних разработчиков по-прежнему доступны декларативные пакеты и WASM.
 

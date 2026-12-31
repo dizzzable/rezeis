@@ -1,5 +1,6 @@
 import type { Business35 } from './business35'
 import { eventLabels, grantLabels } from './business-data'
+import { StudioReview } from './game-studio/review'
 import { useLabels } from './use-extensions'
 
 type Copy = { ru: string; en: string }
@@ -31,6 +32,7 @@ export function GameOverview({ game, title, message }: { game: Business35; title
         </>}
       </details>
     ))}
+    {game.studio && <StudioReview game={game} allowDownload />}
     {!!game.events.length && <div>
       <h4 className="mb-1 font-semibold">{text('bizEvents')}</h4>
       <p>{game.events.map(event => text(eventLabels[event])).join(' · ')}</p>

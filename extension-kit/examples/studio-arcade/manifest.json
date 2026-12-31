@@ -1,0 +1,24 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "3.7",
+  "type": "module",
+  "kind": "game",
+  "id": "org.example.studio-arcade",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Маяки · Аркада",
+    "en": "Beacon Arcade"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "run.module.compute",
+    "game.state",
+    "game.canvas",
+    "game.leaderboard",
+    "points.credit",
+    "promocode.issue",
+    "game.studio",
+    "scheduler.run"
+  ]
+}

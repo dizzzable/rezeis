@@ -166,13 +166,35 @@ async function processOne(tx: Tx35, candidate: Candidate) {
   const result = payment ? refundStatus35(payment) : 'manual';
   if (!result) return;
 
+  // A later renewal can be the current payment at claim time. A refund of
+  // an earlier contributing payment must also reach the award, even after
+  // disable or upgrade. Follow at most one authenticated result-to-prize
+  // link, under the same installation lock. Never re-run a manual decision.
+  const prizeId = object35(entry.snapshot).studioPrizeId;
+  if (entry.token.startsWith('studio:result:') && typeof prizeId === 'string') {
+    const prize = await tx.extensionGameEntry.findFirst({
+      where: { id: prizeId, installationId: entry.installationId, generation: entry.generation,
+        playerId: entry.playerId, principal: entry.principal, status: 'applied', token: { startsWith: 'studio:prize:' },
+        snapshot: { path: ['studioSources'], array_contains: [entry.sourceId] } },
+    });
+    if (prize) {
+      // The manual review and fingerprint must refer to the actual refund.
+      const linked = await tx.extensionGameEntry.update({ where: { id: prize.id }, data: { sourceId: entry.sourceId } });
+      await reverseEntry(tx, linked, player, entry.sourceId, result === 'full' ? payment?.userId : undefined);
+    }
+  }
+  await reverseEntry(tx, entry, player, entry.sourceId, result === 'full' ? payment?.userId : undefined);
+}
+
+async function reverseEntry(tx: Tx35, entry: ExtensionGameEntry, player: ExtensionPlayer | null,
+  sourceId: string, payer: string | undefined) {
   let reversed = false;
-  if (result === 'full' && payment && player) {
+  if (payer && player) {
     // A move may combine a paid turn, a reward, and state. A refusal of
     // any leg must leave all three untouched, while persisting the pause.
     await tx.$executeRaw`SAVEPOINT plugin_refund`;
     try {
-      reversed = await compensate(tx, entry, player, payment.userId);
+      reversed = await compensate(tx, entry, player, payer);
     } catch (error) {
       if (!(error instanceof ConflictException)) throw error;
     }
@@ -180,7 +202,7 @@ async function processOne(tx: Tx35, candidate: Candidate) {
     await tx.$executeRaw`RELEASE SAVEPOINT plugin_refund`;
   }
   if (reversed) await tx.extensionGameEntry.update({ where: { id: entry.id }, data: { status: 'reversed' } });
-  else await stamp(tx, entry, await paymentFingerprint(tx, entry.sourceId), 'manual');
+  else await stamp(tx, entry, await paymentFingerprint(tx, sourceId), 'manual');
 }
 
 // Keep the scan bounded even for long-lived installations. Do not copy

@@ -147,7 +147,7 @@ const manifestSchema = z.strictObject({
   permissions: grantsSchema,
 });
 const kind33 = z.enum(['fix', 'theme', 'page', 'game', 'module']);
-const manifest33 = manifestSchema.extend({ apiVersion: z.enum(['3.3','3.4','3.5']), kind: kind33 });
+const manifest33 = manifestSchema.extend({ apiVersion: z.enum(['3.3','3.4','3.5','3.7']), kind: kind33 });
 const modulePath = z.string().regex(/^modules\/[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.wasm$/);
 const index33 = z.strictObject({
   declaredPages: z.int().min(0).max(2048).optional(),
@@ -369,7 +369,8 @@ function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manif
   }
   const chain = ui.compute && 'modules' in ui.compute ? ui.compute.modules : undefined;
   const game = ui.business;
-  if ((manifest.apiVersion === '3.5') !== !!game) invalid('ui.json/business', 'BINDING');
+  const gameVersion = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7';
+  if (gameVersion !== !!game || (manifest.apiVersion === '3.7') !== !!game?.studio) invalid('ui.json/business', 'BINDING');
   if (game) {
     const spec = ui.compute;
     if (!spec || ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile' ||
@@ -379,7 +380,7 @@ function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manif
       invalid('ui.json/business', 'BINDING');
     }
   } else if (manifest.permissions.length > 12) invalid('manifest.json/permissions', 'GRANTS');
-  if (manifest.apiVersion === '3.4' || manifest.apiVersion === '3.5') {
+  if (manifest.apiVersion === '3.4' || gameVersion) {
     if (!module || manifest.kind !== (game ? 'game' : 'module') || !program || !chain || !index?.modules ||
         chain.length !== index.modules.length || new Set(chain).size !== chain.length ||
         chain.some((path, i) => index.modules?.[i].path !== path)) invalid('ui.json/compute/modules', 'BINDING');

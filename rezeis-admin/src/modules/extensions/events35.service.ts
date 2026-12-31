@@ -7,6 +7,7 @@ import { shouldRunSchedules } from '../../common/runtime/process-role.util';
 import { recovery } from './extension-operations';
 import { active35, intDay, paused35, principal35, type Active35 } from './game35-shared';
 import { perform35, schedule35, type Trigger35 } from './game35-ledger';
+import { activeRound37 } from './studio-round37';
 import { reverse35 } from './refunds35';
 import type { Event35 } from './business35';
 
@@ -16,6 +17,9 @@ type Member = ExtensionPlayer & { user: { createdAt: Date } };
 // Never accept an event or its timestamp from the web client. Each fact is
 // claimed by a stable business ID across retries, versions and re-enrolment.
 export async function due35(db: PrismaService, game: Active35, player: Member, now: Date): Promise<Trigger35[]> {
+  // A tick can take its lease just before a start. Defer events without
+  // consuming their keys. The ledger also checks again under the write lock.
+  if (game.spec.studio && await activeRound37(db, game, player, now)) return [];
   const events = game.spec.events;
   const { installationId, userId, subscriptionId, lastVisit, joinedAt } = player;
   const principal = principal35(installationId, userId);

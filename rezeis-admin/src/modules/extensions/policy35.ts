@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import type { ExtensionInstallation, Prisma } from '@prisma/client';
 import { z } from 'zod';
+import { sample37 } from './studio37';
 import { businessGrants35, businessPermissions35, events35, rewardKinds35, type Business35, type Event35 } from './business35';
 
 const positive = z.int().positive().max(1_000_000_000);
@@ -49,6 +50,9 @@ const value = z.int().min(0).max(1_000_000);
 const state35 = z.tuple([value, value, value]);
 export const preview35 = z.strictObject({
   hits: z.int().min(0).max(240).optional(),
+  sceneId: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional(),
+  samples: z.array(sample37).min(1).max(200).optional(),
+  seed: z.int().min(1).max(2_147_483_647).optional(),
   generation: z.int().positive(), policy: policy35, move: z.int().min(0).max(8), event: z.enum(events35).nullable(),
   storage: z.array(z.int32()).length(64).optional(),
   state: state35, roll: z.int().min(0).max(9999), ageDays: z.int().min(0).max(100_000),
@@ -79,6 +83,7 @@ export function args35(b: Business35, move: number, state: number[], roll: numbe
 export function result35(b: Business35, output: number[] | null, event: Event35 | null) {
   if (!output || output.length !== 4 || !state35.safeParse(output.slice(0, 3)).success ||
       !Number.isInteger(output[3]) || output[3] < 0 || output[3] > b.rewards.length || b.arena?.dailyCodes.includes(output[3]) ||
+      b.studio?.tournament?.prizes.includes(output[3]) ||
       (output[3] !== 0 && (event === 'refund' || event === 'chargeback'))) return null;
   return { state: output.slice(0, 3), reward: output[3] };
 }

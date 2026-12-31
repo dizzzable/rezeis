@@ -11,11 +11,19 @@ import manifestSchema from '../schemas/manifest.schema.json' with { type: 'json'
 import manifest33Schema from '../schemas/manifest33.schema.json' with { type: 'json' };
 import manifest34Schema from '../schemas/manifest34.schema.json' with { type: 'json' };
 import manifest35Schema from '../schemas/manifest35.schema.json' with { type: 'json' };
+import manifest37Schema from '../schemas/manifest37.schema.json' with { type: 'json' };
+import studio37Schema from '../schemas/studio37.schema.json' with { type: 'json' };
+import ui37Schema from '../schemas/ui37.schema.json' with { type: 'json' };
 import ui35Schema from '../schemas/ui35.schema.json' with { type: 'json' };
 import { business35, businessGrants35 } from './business35.ts';
 import uiSchema from '../schemas/ui.schema.json' with { type: 'json' };
 
 const ajv = new Ajv({ strict: true, allErrors: true });
+ajv.addFormat('date', value => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10) === value;
+});
 import skinSchema from '../schemas/skin.schema.json' with { type: 'json' };
 ajv.addSchema(skinSchema, 'skin.schema.json');
 import studioSchema from '../schemas/studio.schema.json' with { type: 'json' };
@@ -31,6 +39,9 @@ const manifest33 = ajv.compile(manifest33Schema);
 const manifest34 = ajv.compile(manifest34Schema);
 const manifest35 = ajv.compile(manifest35Schema);
 const ui35 = ajv.compile(ui35Schema);
+const manifest37 = ajv.compile(manifest37Schema);
+ajv.addSchema(studio37Schema, 'studio37.schema.json');
+const ui37 = ajv.compile(ui37Schema);
 const settingsSchema = ajv.compile({
   definitions: uiSchema.definitions,
   ...uiSchema.definitions.settings,
@@ -117,7 +128,7 @@ function checkContent(manifest, ui, binaries = []) {
   if (ui.page?.image && !validPng(ui.page.image.png)) {
     throw new ContractError('PNG', 'ui.json/page/image/png', 'Проверьте размер и формат PNG', 'Check PNG dimensions and format');
   }
-  const game = manifest.apiVersion === '3.5';
+  const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7';
   if (game) {
     const rules = business35.safeParse(ui.business);
     if (!rules.success) {
@@ -257,7 +268,7 @@ export function build(dir) {
     if (!stat?.isFile()) throw new ContractError('MISSING', file, 'Нужен обычный файл', 'Expected a regular file');
     if (stat.size > maxFile) throw new ContractError('SIZE', file, 'Допустимо до 8 КиБ', 'Maximum size is 8 KiB');
     input[file] = readFileSync(path);
-    if (file === 'manifest.json' && ['3.3', '3.4', '3.5'].includes(parse(input[file], file)?.apiVersion)) {
+    if (file === 'manifest.json' && ['3.3', '3.4', '3.5', '3.7'].includes(parse(input[file], file)?.apiVersion)) {
       const bytes = packageStep(() => encode33(dir));
       inspect(bytes);
       return bytes;
@@ -288,9 +299,9 @@ export function inspect(bytes, { includeModules = false } = {}) {
   const bundle = packageStep(() => parsePackage33(bytes));
   if (bundle) {
     const { manifest, ui, entries, assets, unpackedBytes, files: count } = bundle;
-    const game = manifest.apiVersion === '3.5';
-    check(game ? manifest35 : manifest.apiVersion === '3.4' ? manifest34 : manifest33, manifest, 'manifest.json');
-    check(game ? ui35 : files['ui.json'], ui, 'ui.json');
+    const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7';
+    check(manifest.apiVersion === '3.7' ? manifest37 : game ? manifest35 : manifest.apiVersion === '3.4' ? manifest34 : manifest33, manifest, 'manifest.json');
+    check(manifest.apiVersion === '3.7' ? ui37 : game ? ui35 : files['ui.json'], ui, 'ui.json');
     const binaries = bundle.modules.map(m => m.bytes);
     const { memoryPages } = checkContent(manifest, ui, binaries);
     return {

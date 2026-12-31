@@ -1,0 +1,310 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "sprites": {
+      "maxItems": 16,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+          },
+          "fps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 24
+          },
+          "frames": {
+            "minItems": 1,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "minItems": 1,
+              "maxItems": 32,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[.1-9a-f]{1,32}$"
+              }
+            }
+          }
+        },
+        "required": [
+          "id",
+          "fps",
+          "frames"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "scenes": {
+      "minItems": 1,
+      "maxItems": 8,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+          },
+          "title": {
+            "type": "object",
+            "properties": {
+              "ru": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^(?=.*\\S)[^\\p{Cc}\\u202a-\\u202e\\u2066-\\u2069]+$"
+              },
+              "en": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^(?=.*\\S)[^\\p{Cc}\\u202a-\\u202e\\u2066-\\u2069]+$"
+              }
+            },
+            "required": [
+              "ru",
+              "en"
+            ],
+            "additionalProperties": false
+          },
+          "seconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 180
+          },
+          "shots": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "intervalMs": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 5000
+          },
+          "goal": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "gesture": {
+            "type": "string",
+            "enum": [
+              "tap",
+              "swipe",
+              "hold",
+              "launch"
+            ]
+          },
+          "holdMs": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 2500
+          },
+          "gravity": {
+            "type": "integer",
+            "minimum": -2000,
+            "maximum": 2000
+          },
+          "bounce": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "wind": {
+            "type": "integer",
+            "minimum": -1000,
+            "maximum": 1000
+          },
+          "objects": {
+            "minItems": 1,
+            "maxItems": 40,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "target",
+                    "hazard",
+                    "decoration",
+                    "wall"
+                  ]
+                },
+                "shape": {
+                  "type": "string",
+                  "enum": [
+                    "circle",
+                    "box"
+                  ]
+                },
+                "x": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "y": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "w": {
+                  "type": "integer",
+                  "minimum": 10,
+                  "maximum": 1000
+                },
+                "h": {
+                  "type": "integer",
+                  "minimum": 10,
+                  "maximum": 1000
+                },
+                "vx": {
+                  "type": "integer",
+                  "minimum": -1500,
+                  "maximum": 1500
+                },
+                "vy": {
+                  "type": "integer",
+                  "minimum": -1500,
+                  "maximum": 1500
+                },
+                "fromMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 180000
+                },
+                "toMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 180000
+                },
+                "points": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5000
+                },
+                "sprite": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                },
+                "tone": {
+                  "type": "string",
+                  "enum": [
+                    "accent",
+                    "ink",
+                    "text",
+                    "surface"
+                  ]
+                },
+                "motion": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "pulse",
+                    "spin",
+                    "float"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "shape",
+                "x",
+                "y",
+                "w",
+                "h",
+                "vx",
+                "vy",
+                "fromMs",
+                "toMs",
+                "points",
+                "tone",
+                "motion"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "seconds",
+          "shots",
+          "intervalMs",
+          "goal",
+          "gesture",
+          "holdMs",
+          "gravity",
+          "bounce",
+          "wind",
+          "objects"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "tournament": {
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90
+        },
+        "scoring": {
+          "type": "string",
+          "enum": [
+            "best",
+            "sum"
+          ]
+        },
+        "prizes": {
+          "minItems": 1,
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          }
+        },
+        "startsOn": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+        },
+        "sceneIds": {
+          "minItems": 1,
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+          }
+        }
+      },
+      "required": [
+        "days",
+        "scoring",
+        "prizes"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "sprites",
+    "scenes"
+  ],
+  "additionalProperties": false
+}

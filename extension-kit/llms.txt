@@ -1,4 +1,6 @@
-# Rezeis Extensions · 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 + 2.0 + 1-preview.1
+# Rezeis Extensions · 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 + 2.0 + 1-preview.1
+
+[Game Studio RU](SDK-3.7.md) · [Game Studio EN](SDK-3.7.en.md) · [Manifest](schemas/manifest37.schema.json) · [Studio](schemas/studio37.schema.json) · [Example](examples/studio-arcade/ui.json)
 
 [SDK 3.5 RU](SDK-3.5.md) · [SDK 3.5 EN](SDK-3.5.en.md) · [Manifest 3.5](schemas/manifest35.schema.json)
 

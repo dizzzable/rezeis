@@ -27,11 +27,11 @@ function compileModule(root, ui) {
 
 // Only visit package directories. Never resolve a reference as a
 // filesystem path. Authoring notes, dist/ and unrelated root files stay local.
-export function encode33(root) {
+export function encode33(root, uiOverride) {
   const entries = {};
   const manifest = json33(regular(root, 'manifest.json', 8192), 'manifest.json', true);
   let remaining = limits33[packageKind33(manifest)];
-  const game = manifest.apiVersion === '3.5';
+  const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7';
   const compute34 = game || manifest.apiVersion === '3.4';
   if (compute34 && (manifest.type !== 'module' || manifest.kind !== (game ? 'game' : 'module'))) {
     throw new Package33Error('manifest.json/kind', 'KIND');
@@ -78,7 +78,9 @@ export function encode33(root) {
     const source = sources.get(path) ?? path;
     const limit = entryLimit33(path, compute34);
     const wat = source.endsWith('.wat');
-    const raw = regular(root, source, wat ? limit : Math.min(limit, remaining, isJson ? json : Infinity));
+    const raw = path === 'ui.json' && uiOverride ? uiOverride :
+      regular(root, source, wat ? limit : Math.min(limit, remaining, isJson ? json : Infinity));
+    if (raw.length > limit || (isJson && raw.length > json)) throw new Package33Error(path, 'SIZE');
     if (isJson) {
       const value = json33(raw, path, true);
       if (path === 'ui.json') {

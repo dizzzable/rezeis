@@ -1,3 +1,4 @@
+import { ExtensionSelect } from './game-studio/select'
 import { Diagnostics } from './operations-view'
 import { Resources } from './package-resources'
 import { AdminTabs } from './extension-tabs'
@@ -8,7 +9,7 @@ import { lazyWithChunkRecovery as lazy } from '@/lib/lazy-chunk'
 import { Suspense, useRef, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { Activity, Blocks, Boxes, ChevronRight, CodeXml, Copy, PackageOpen, Search, Upload } from 'lucide-react'
+import { Activity, Blocks, Boxes, ChevronRight, CodeXml, Copy, Gamepad2, PackageOpen, Search, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageTitle } from '@/components/layout/page-title'
 import { Button } from '@/components/ui/button'
@@ -23,6 +24,7 @@ import { PackageDialog } from './extension-review'
 import { ExtensionSettings } from './extension-settings'
 import { useLabels, useOperationsWords } from './use-extensions'
 
+const GameStudio = lazy(() => import('./game-studio/editor'))
 const Builder = lazy(() => import('./extension-builder'))
 
 function statuses(row: Summary) {
@@ -53,20 +55,20 @@ function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void 
           <Input type="search" className="pl-9" placeholder={text('search')} aria-label={text('search')}
             value={search} onChange={e => setSearch(e.target.value)} />
         </div>
-        <select className="h-10 max-w-full rounded-md border bg-background px-3 text-sm" aria-label={text('allPlaces')} value={place} onChange={e => setPlace(e.target.value)}>
+        <ExtensionSelect aria-label={text('allPlaces')} value={place} onChange={e => setPlace(e.target.value)}>
           <option value="">{text('allPlaces')}</option>
           {Array.from(new Set(rows.flatMap(r => r.slots))).sort().map(slot =>
             <option key={slot} value={slot}>{text(placementLabel(slot))}</option>)}
-        </select>
-        <select className="h-10 rounded-md border bg-background px-3 text-sm" aria-label={text('allKinds')} value={kind} onChange={e => setKind(e.target.value)}>
+        </ExtensionSelect>
+        <ExtensionSelect aria-label={text('allKinds')} value={kind} onChange={e => setKind(e.target.value)}>
           <option value="">{text('allKinds')}</option><option value="declarative">{text('kindNotice')}</option>
           <option value="module">{text('kindModule')}</option><option value="hotfix">{text('hotfix')}</option>
-        </select>
-        <select className="h-10 rounded-md border bg-background px-3 text-sm" aria-label={text('filter')}
+        </ExtensionSelect>
+        <ExtensionSelect aria-label={text('filter')}
           value={filter} onChange={e => setFilter(e.target.value)}>
           {(['all', 'enabled', 'disabled', 'wasmStopped', 'waiting', 'incompatible', 'removed', 'broken'] as const).map(key =>
             <option key={key} value={key}>{text(key)}</option>)}
-        </select>
+        </ExtensionSelect>
       </div>
       <div className="divide-y overflow-hidden rounded-xl border bg-card">
         <div className="hidden gap-3 px-4 py-3 text-xs text-muted-foreground lg:grid lg:grid-cols-[2fr_1fr_1fr_5rem_1rem]">
@@ -106,6 +108,7 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
   const { text } = useLabels()
   const [template, setTemplate] = useState('station-modes')
   const examples = {
+    'studio-arcade': 'Game Studio · SDK 3.7',
     'treasure-island': text('bizTemplate'),
     'compute-chain': text('wasmTemplate'),
     'studio-gallery': text('galleryTemplate'),
@@ -162,10 +165,10 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
         <p className="text-sm">{text('limits')}</p>
         <label className="grid gap-2 text-sm font-medium">
           {text('template')}
-          <select className="h-10 w-full min-w-0 rounded-md border bg-background px-3" value={template}
+          <ExtensionSelect value={template}
             onChange={event => setTemplate(event.target.value)}>
             {Object.entries(examples).map(([id, label]) => <option key={id} value={id}>{label} · {id}</option>)}
-          </select>
+          </ExtensionSelect>
         </label>
         <p className="text-sm text-muted-foreground">{text('editProject')}</p>
         <pre className="overflow-auto rounded-lg border bg-background p-4 text-xs">{commands.join('\n')}</pre>
@@ -180,6 +183,7 @@ function Workspace() {
   const { text } = useLabels()
   const [params, setParams] = useSearchParams()
   const id = params.get('id') ?? ''
+  const [studioOpened, setStudioOpened] = useState(false)
   const [builderOpened, setBuilderOpened] = useState(false)
   const [workspaceTab, setWorkspaceTab] = useState('installed')
   const [file, setFile] = useState<File>()
@@ -228,12 +232,17 @@ function Workspace() {
         <ExtensionSettings key={id} row={detail.data} stale={stale} onError={access.onError} upload={upload} back={back}
           reload={() => void detail.refetch()} />
       ) : (
-        <Tabs value={workspaceTab} onValueChange={v => { setWorkspaceTab(v); if (v === 'builder') setBuilderOpened(true) }}>
-          <TabsList className="flex-wrap">
+        <Tabs value={workspaceTab} onValueChange={v => {
+          setWorkspaceTab(v)
+          if (v === 'builder') setBuilderOpened(true)
+          if (v === 'game-studio') setStudioOpened(true)
+        }}>
+          <TabsList className="max-w-full flex-wrap">
             <TabsTrigger value="installed" className="gap-2"><Boxes className="size-4" />{text('installed')}</TabsTrigger>
             <TabsTrigger value="diagnostics">{words('title','Диагностика','Diagnostics')}</TabsTrigger>
             <TabsTrigger value="resources">{text('packageResources')}</TabsTrigger>
             <TabsTrigger value="builder">{text('builder')}</TabsTrigger>
+            <TabsTrigger value="game-studio" className="gap-2"><Gamepad2 className="size-4" aria-hidden />Game Studio</TabsTrigger>
             <TabsTrigger value="developers" className="gap-2"><CodeXml className="size-4" />{text('developers')}</TabsTrigger>
           </TabsList>
           <TabsContent value="installed" className="mt-5 space-y-5">
@@ -256,6 +265,9 @@ function Workspace() {
           <TabsContent value="resources" className="mt-5"><Resources open={id => setParams({ id })} /></TabsContent>
           {builderOpened && <TabsContent value="builder" forceMount hidden={workspaceTab !== 'builder'} className="mt-5 data-[state=inactive]:hidden">
             <Suspense fallback={null}><Builder inspect={setFile} /></Suspense>
+          </TabsContent>}
+          {studioOpened && <TabsContent value="game-studio" forceMount hidden={workspaceTab !== 'game-studio'} className="mt-5 data-[state=inactive]:hidden">
+            <Suspense fallback={<Skeleton className="h-48" />}><GameStudio active={workspaceTab === 'game-studio'} /></Suspense>
           </TabsContent>}
           <TabsContent value="developers" className="mt-5"><DeveloperKit expanded /></TabsContent>
         </Tabs>

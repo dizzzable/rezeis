@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import type { ExtensionInstallation, Prisma } from '@prisma/client';
 import { z } from 'zod';
+import { sample37 } from './studio37';
 import { type Business35 } from './business35';
 import { readRegistered, type NoticePackage } from './extension-package';
 import { approved35, type Policy35 } from './policy35';
@@ -31,10 +32,13 @@ const command = { id: z.uuid(), revision: z.int().positive(), sequence: z.int().
   subscriptionId: z.string().min(1).max(96).nullable(), requestId: z.uuid() };
 export const input35 = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list') }),
-  z.strictObject({ action: z.literal('start'), ...command }),
+  z.strictObject({ action: z.literal('start'), ...command, sceneId: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional() }),
   z.strictObject({ action: z.literal('podium'), ...command }),
   z.strictObject({ action: z.literal('finish'), ...command, roundId: z.uuid(),
-    samples: z.array(z.tuple([z.int().min(0).max(1000), z.int().min(0).max(1000), z.int().min(0).max(180000)])).min(1).max(240) }),
+    samples: z.union([
+      z.array(z.tuple([z.int().min(0).max(1000), z.int().min(0).max(1000), z.int().min(0).max(180000)])).min(1).max(240),
+      z.array(sample37).min(1).max(200),
+    ]) }),
   z.strictObject({ action: z.literal('leave'), ...command }),
   z.strictObject({ action: z.literal('join'), ...command }),
   z.strictObject({ action: z.literal('move'), ...command, move: z.int().min(1).max(8),
@@ -50,7 +54,8 @@ export async function game35(db: Tx35, id: string, key: string): Promise<Game35>
   });
   if (!file) throw new NotFoundException();
   const pkg = readRegistered(Buffer.from(file.archive), file.sha256, key);
-  if (!pkg.ui.business || pkg.manifest.apiVersion !== '3.5' || pkg.manifest.id !== row.extensionId ||
+  if (!pkg.ui.business || pkg.manifest.apiVersion !== (pkg.ui.business.studio ? '3.7' : '3.5') ||
+      pkg.manifest.id !== row.extensionId ||
       pkg.manifest.version !== row.currentVersion || pkg.manifest.publisher !== row.publisher || pkg.sha256 !== file.sha256) {
     throw new NotFoundException();
   }

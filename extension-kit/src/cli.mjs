@@ -1,5 +1,9 @@
 #!/usr/bin/env node
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { encode33 } from './build33.mjs';
+import { studio37 } from './studio37.ts';
+import { copyFileSync, renameSync, unlinkSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { build, ContractError, inspect, slots } from './contract.mjs';
 import { MAX_PACKAGE33 } from './package33.ts';
@@ -9,11 +13,50 @@ import { Preview, preview } from './preview.mjs';
 const formulas = ['data-planner', 'capacity-planner', 'compute-example'];
 const gallery = ['pages/home.json', 'pages/info.json', 'components/hero.json', 'assets/art/hills.png'];
 const templates = [
-  'compute-chain', 'treasure-island', 'snow-delivery', 'tap-star',
+  'compute-chain', 'studio-arcade', 'treasure-island', 'snow-delivery', 'tap-star',
   ...formulas, 'entry-theme', 'trail-game', 'studio-gallery', 'studio-entry', 'studio-club', 'studio-home', 'studio-calculator', 'home-layout', 'club-tab', 'adaptive-entry', 'split-entry', 'transaction-links', 'entry-layout', 'renewal-guide', 'partner-links', 'withdrawal-links',
   'service-status', 'operator-notes', 'support-hours', 'loyalty-demo', 'summit-club',
   'personal-goal', 'club-actions', 'search-fix', 'csv-header', 'signal-station', 'station-modes', 'club-settings',
 ];
+
+// Authoring only. Check both the current project and the complete proposed archive before replacing ui.json.
+function importStudio(root, input) {
+  function regular(path) {
+    const file = lstatSync(path);
+    if (!file.isFile() || file.nlink !== 1 || file.size > 1048576)
+      throw new ContractError('PATH','studio','Нужен обычный JSON до 1 МиБ','Expected a regular JSON file up to 1 MiB');
+    return readFileSync(path);
+  }
+  if (!lstatSync(root).isDirectory()) throw new ContractError('PATH','studio','Выберите папку проекта','Select the project directory');
+  const current = inspect(build(root));
+  if (current.manifest.apiVersion !== '3.7')
+    throw new ContractError('KIND','studio','Нужен проект SDK 3.7','Requires a 3.7 project');
+  const filename = join(root,'ui.json');
+  const previous = regular(filename);
+  const parse = bytes => JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+  const ui = parse(previous);
+  const studio = studio37.safeParse(parse(regular(input)));
+  if (!studio.success || !ui.business?.studio || ui.business.studio.$ref ||
+      (current.manifest.id === 'org.example.studio-arcade' && studio.data.tournament?.prizes.includes(1)))
+    throw new ContractError('STUDIO','ui.json/business/studio',
+      'Проверьте сцены и места турнира. В шаблоне награда 1 зарезервирована за победу.',
+      'Check scenes and tournament prizes. The template reserves reward 1 for a winning round.');
+  // A trip through the editor can reorder object keys. Preserve the archive
+  // digest when no scene, sprite or tournament rule actually changed.
+  if (isDeepStrictEqual(ui.business.studio, studio.data)) {
+    return { file: filename, scenes: studio.data.scenes.length, sha256: current.sha256 };
+  }
+  ui.business.studio = studio.data;
+  const next = Buffer.from(JSON.stringify(ui,null,2)+'\n');
+  const candidate = inspect(encode33(root,next));
+  if (!regular(filename).equals(previous)) throw new ContractError('CONFLICT','ui.json','Файл изменился','File changed');
+  if (!next.equals(previous)) {
+    const temp = join(root,'.studio-'+randomUUID()+'.tmp');
+    writeFileSync(temp,next,{flag:'wx',mode:0o600});
+    try { renameSync(temp,filename); } catch (error) { unlinkSync(temp); throw error; }
+  }
+  return { file: filename, scenes: studio.data.scenes.length, sha256: candidate.sha256 };
+}
 
 function run(command, target, ...extra) {
   if (command === 'slots' && !target) {
@@ -25,10 +68,10 @@ function run(command, target, ...extra) {
           : slot === 'admin.dashboard' ? ['notice', 'compute', 'home', 'studio'] : slot === 'cabinet.dashboard' ? ['notice', 'placement', 'home', 'studio'] : ['notice', 'placement', 'studio'],
     })) };
   }
-  const invalidArgs = command === 'simulate' ? extra.length < 1 || extra.length > 2
+  const invalidArgs = command === 'studio' ? extra.length !== 1 : command === 'simulate' ? extra.length < 1 || extra.length > 2
     : command === 'create' ? extra.length > 1 : extra.length !== 0;
   if (!target || invalidArgs ||
-      !['simulate', 'create', 'validate', 'inspect', 'build', 'preview', 'image'].includes(command)) {
+      !['studio', 'simulate', 'create', 'validate', 'inspect', 'build', 'preview', 'image'].includes(command)) {
     throw new ContractError('USAGE', 'args',
       'Укажите команду и путь, для simulate добавьте ввод', 'Specify a command and path, plus input for simulate');
   }
@@ -42,6 +85,7 @@ function run(command, target, ...extra) {
     if (existsSync(path)) throw new ContractError('EXISTS', 'path', 'Выберите новую папку', 'Choose a new directory');
     mkdirSync(path);
     const extras = formulas.includes(template) ? ['logic.wat'] : template === 'studio-gallery' ? gallery :
+      template === 'studio-arcade' ? ['modules/arcade.wat'] :
       template === 'tap-star' ? ['modules/star.wat'] :
       template === 'snow-delivery' ? ['modules/roofs.wat'] :
       template === 'treasure-island' ? ['modules/island.wat'] :
@@ -57,6 +101,7 @@ function run(command, target, ...extra) {
     return { directory: path, template };
   }
 
+  if (command === 'studio') return importStudio(path, resolve(extra[0]));
   if (command === 'image') {
     const file = lstatSync(path);
     const png = file.isFile() && file.size <= 3072 ? readFileSync(path).toString('base64') : '';
@@ -87,7 +132,7 @@ function run(command, target, ...extra) {
       let fixture;
       if (/^[1-8]$/.test(extra[0]) && (extra.length === 1 || /^\d{1,4}$/.test(extra[1]))) {
         fixture = { steps: [{ move: Number(extra[0]), roll: Number(extra[1] ?? 5000) }] };
-      } else if (extra.length === 1 && extra[0].length <= 4096) {
+      } else if (extra.length === 1 && extra[0].length <= (ui.business.studio ? 65536 : 4096)) {
         try { fixture = JSON.parse(extra[0]); } catch { /* Report a safe bilingual validation error. */ }
       }
       result.simulation = demo.simulate(fixture, policy);

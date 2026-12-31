@@ -48,6 +48,9 @@ export function GameJournal({ id, economy, data, locked, enabled, birthday, onEr
   id: string; economy: Economy; data: BusinessSnapshot; locked: boolean; enabled: boolean; birthday: boolean; onError: (error: unknown) => void
 }) {
   const { text, locale } = useLabels()
+  const studioEvents = locale === 'ru'
+    ? { start: 'Старт серии', result: 'Результат серии', prize: 'Награда за место' }
+    : { start: 'Round started', result: 'Round result', prize: 'Tournament prize' }
   const [target, setTarget] = useState<string>()
   const [consent, setConsent] = useState(false)
   const { write, read } = economy
@@ -69,10 +72,16 @@ export function GameJournal({ id, economy, data, locked, enabled, birthday, onEr
     {!data.journal.length && <p className="rounded-xl border p-5 text-muted-foreground">{text('bizNothing')}</p>}
     {data.journal.map(entry => <article key={entry.id} className="space-y-2 rounded-xl border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">{text(eventLabels[entry.event])}</h3>
+        <h3 className="font-medium">{entry.studio ? studioEvents[entry.studio.type] : text(eventLabels[entry.event])}</h3>
         <span className="rounded-lg bg-muted px-2 py-1 text-xs">{text(statusLabels[entry.status])}</span>
       </div>
       <time className="block text-xs text-muted-foreground" dateTime={entry.at}>{new Date(entry.at).toLocaleString(locale)}</time>
+      {entry.studio && <p className="flex flex-wrap gap-3 text-xs tabular-nums">
+        {entry.studio.sceneId && <code>{entry.studio.sceneId}</code>}
+        {entry.studio.season !== undefined && <span>{locale === 'ru' ? 'Сезон' : 'Season'} · {entry.studio.season}</span>}
+        {entry.studio.score !== undefined && <span>{locale === 'ru' ? 'Очки' : 'Score'} · {entry.studio.score}</span>}
+        {entry.studio.rank !== undefined && <span>{locale === 'ru' ? 'Место' : 'Rank'} · {entry.studio.rank}</span>}
+      </p>}
       {entry.kind && <p>{text(grantLabels[entry.kind])} · {entry.amount.toLocaleString(locale)}</p>}
       {entry.cost > 0 && <p>{text('bizFee')} · {entry.cost.toLocaleString(locale)}</p>}
       <p className="text-xs text-muted-foreground">{text('bizEntry')} · <code>{entry.id}</code></p>

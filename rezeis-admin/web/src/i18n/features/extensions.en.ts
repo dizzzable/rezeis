@@ -590,5 +590,6 @@ export const en = {
     bizTransaction: "Transaction ID",
     bizEntry: "Operation ID",
     bizJournalOrder: "Flagged entries appear first. Up to 50 operations are shown.",
+    bizStudio: "Game scenes, gestures and server-side scoring",
   },
 }

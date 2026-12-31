@@ -133,14 +133,15 @@ const artifact = z.object({
 function verified<T extends z.infer<typeof artifact>>(pkg: T): T {
   const { manifest, ui } = pkg
   const { business, compute } = ui
-  if (manifest.apiVersion === '3.5' || business) {
+  const gameStudio = manifest.apiVersion === '3.7'
+  if (gameStudio || manifest.apiVersion === '3.5' || business) {
     const required = ['ui.cabinet.profile', 'run.module.compute', ...(business ? businessGrants35(business) : [])]
-    if (manifest.apiVersion !== '3.5' || !business || ui.component !== 'compute' || !compute?.modules ||
+    if ((!gameStudio && manifest.apiVersion !== '3.5') || !business || gameStudio !== !!business.studio || ui.component !== 'compute' || !compute?.modules ||
       ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile' || compute.parameters.length ||
       compute.inputs.length !== 1 || compute.inputs[0].min !== 1 || compute.inputs[0].max !== business.moves.length ||
       compute.outputs.length !== 4 || compute.outputs.some(o => o.labels) ||
       required.length !== manifest.permissions.length || manifest.permissions.some(g => !required.includes(g)) ||
-      new Set(manifest.permissions).size !== required.length) throw new Error('SDK 3.5')
+      new Set(manifest.permissions).size !== required.length) throw new Error(gameStudio ? 'SDK 3.7' : 'SDK 3.5')
   } else if (businessPermissions35.some(grant => manifest.permissions.includes(grant))) throw new Error('SDK 3.5')
   return pkg
 }

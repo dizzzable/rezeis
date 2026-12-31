@@ -1,4 +1,4 @@
-// Canonical SDK 3.3/3.4/3.5 archive reader. Run scripts/sync-package33.mjs after editing.
+// Canonical SDK 3.3/3.4/3.5/3.7 archive reader. Run scripts/sync-package33.mjs after editing.
 // Shared by the offline CLI and Nest. No extraction, path resolution or package code.
 import { brotliDecompressSync, crc32, inflateSync } from 'node:zlib';
 
@@ -186,8 +186,8 @@ export function parsePackage33(archive: Buffer): Package33 | null {
   const length = archive.readUInt32LE(18);
   if (length > 8192 || 43 + length > archive.length) return null;
   const manifest = json33(archive.subarray(43, 43 + length), 'manifest.json');
-  if (!object(manifest) || (manifest.apiVersion !== '3.3' && manifest.apiVersion !== '3.4' && manifest.apiVersion !== '3.5')) return null;
-  const game = manifest.apiVersion === '3.5';
+  if (!object(manifest) || (manifest.apiVersion !== '3.3' && manifest.apiVersion !== '3.4' && manifest.apiVersion !== '3.5' && manifest.apiVersion !== '3.7')) return null;
+  const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7';
   const compute34 = game || manifest.apiVersion === '3.4';
   const kind = packageKind33(manifest);
   if (compute34 && (kind !== (game ? 'game' : 'module') || manifest.type !== 'module')) fail('manifest.json/kind', 'KIND');
@@ -252,6 +252,7 @@ export function parsePackage33(archive: Buffer): Package33 | null {
   const ui = expand(parts, assets);
   if (game) {
     if (!object(ui.business)) fail('ui.json/business', 'KIND');
+    if ((manifest.apiVersion === '3.7') !== Object.prototype.hasOwnProperty.call(ui.business, 'studio')) fail('ui.json/business/studio', 'KIND');
   } else {
     if ('business' in ui) fail('ui.json/business', 'KIND');
     checkKind(kind, manifest.type, ui);

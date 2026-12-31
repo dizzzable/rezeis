@@ -1,9 +1,11 @@
 import { z } from 'zod'
+import { sample37 } from './studio37'
 import { api } from '@/lib/api'
 import { businessGrants35, businessPermissions35, events35, rewardKinds35, type Business35 } from './business35'
 import type { Label } from './use-extensions'
 
 export const grantLabels = {
+  'game.studio': 'bizStudio',
   'game.canvas': 'bizCanvas',
   'game.state': 'bizState',
   'game.leaderboard': 'bizBoard',
@@ -59,6 +61,12 @@ const snapshot = z.object({
   plans: z.array(z.object({ id: z.string(), name: z.string() })),
   journal: z.array(z.object({
     id: z.string(), at: z.iso.datetime({ offset: true }), userId: z.string().nullish(), sourceId: z.string().nullish(), event: z.enum(['move', ...events35]), kind: kind.nullable(),
+    studio: z.object({
+      type: z.enum(['start', 'result', 'prize']),
+      sceneId: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional(),
+      score: z.int().nonnegative().optional(), rank: z.int().positive().optional(),
+      season: z.int().nonnegative().optional(),
+    }).optional(),
     amount: z.int(), cost: z.int(), status: z.enum(['applied', 'reversed', 'manual', 'blocked', 'resolved']),
   })),
 })
@@ -98,6 +106,9 @@ export function validPolicy(business: Business35, value: Policy35, plans: Busine
 const counter = z.int().min(0).max(1_000_000)
 export const trial = z.object({
   hits: z.int().min(0).max(240).optional(),
+  sceneId: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional(),
+  samples: z.array(sample37).min(1).max(200).optional(),
+  seed: z.int().min(1).max(2147483647).optional(),
   storage: z.array(z.int32()).length(64).optional(),
   move: z.int().min(0).max(8), event: z.enum(events35).nullable(), roll: z.int().min(0).max(9999),
   state: z.tuple([counter, counter, counter]), ageDays: z.int().min(0).max(100_000),

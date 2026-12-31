@@ -14,12 +14,19 @@ import { validate } from './extension-package';
 import { recovery } from './extension-operations';
 import { lockRegistry } from './extension-storage';
 import { boardBlocked35 } from './business35';
-import { game35 } from './game35-shared';
+import { game35, object35 } from './game35-shared';
+import { replaySlot37, result37, writeFacts37 } from './studio-round37';
 import { resolveRefund35 } from './refunds35';
 import { approved35, args35, eligible35, policy35, preview35, result35 } from './policy35';
 import { runChain } from './wasm-registry';
 
 const generation = z.int().positive();
+const studioJournal = z.object({
+  type: z.enum(['start', 'result', 'prize']),
+  sceneId: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional(),
+  score: z.int().min(0).max(1_000_000).optional(), rank: z.int().min(1).max(10).optional(),
+  season: z.int().nonnegative().optional(),
+});
 function conflict(): never { throw new ConflictException('EXTENSION_CONFLICT'); }
 
 @Controller('admin/extensions/installations/:id/business')
@@ -45,6 +52,8 @@ export class AdminGame35Controller {
       select: { id: true, userId: true } });
     const journal = [...pending, ...history].slice(0, 50).map(e => ({
       id: e.id, at: e.createdAt.toISOString(), event: e.event, status: e.status, kind: e.kind,
+      // Never relay the seed, winning player IDs or WASM memory from the ledger.
+      ...(e.token.startsWith('studio:') && { studio: studioJournal.safeParse(object35(e.snapshot).studio).data }),
       amount: e.amount, cost: e.cost, userId: users.find(u => u.id === e.playerId && e.status === 'manual')?.userId ?? null,
       sourceId: e.status === 'manual' ? e.sourceId : null,
     }));
@@ -126,15 +135,26 @@ export class AdminGame35Controller {
     const { row, spec, pkg } = await game35(this.db, id, this.key);
     if (row.generation !== input.generation) conflict();
     const policy = approved35(spec, input.policy);
-    const { state, event, move, roll } = input;
+    const { state, event, roll, sceneId, samples, seed } = input;
+    let move = input.move;
     const deny = (reason: string) => ({ state, reason, reward: 0, cost: 0 });
     if (event ? move !== 0 || !spec.events.includes(event) : !spec.moves[move - 1]) return deny('invalid');
+    const storage: number[] = input.storage ?? Array(64).fill(0);
+    const studio = spec.studio;
+    if (studio && !event) {
+      const scene = studio.scenes.find(s => s.id === sceneId);
+      if (!scene || !samples || !seed) return deny('invalid');
+      const result = await replaySlot37('preview:' + id,
+        () => result37(studio, scene.id, samples, seed, scene.seconds * 1000));
+      if (!result) return deny('invalid');
+      move = result.move;
+      writeFacts37(storage, result, new Date(), input.attempts + 1);
+    } else if (samples || sceneId || seed) return deny('invalid');
     if (move && boardBlocked35(spec, move, state)) return deny('invalid');
     const reversal = event === 'refund' || event === 'chargeback';
     const reason = eligible35(spec, policy, input, move);
     if (reason && !reversal) return deny(reason);
     const args = args35(spec, move, state, roll, event, input);
-    const storage: number[] = input.storage ?? Array(64).fill(0);
     if (spec.arena) {
       if (input.hits === undefined || input.hits > spec.arena.shots || move !== (input.hits >= spec.arena.threshold ? 2 : 1)) return deny('invalid');
       args[5] = input.hits;

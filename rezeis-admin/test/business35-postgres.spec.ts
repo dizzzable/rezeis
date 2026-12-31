@@ -13,6 +13,7 @@ import { Game35Service } from '../src/modules/extensions/game35.service';
 import { active35, day } from '../src/modules/extensions/game35-shared';
 import { facts35, perform35 } from '../src/modules/extensions/game35-ledger';
 import { reverse35 } from '../src/modules/extensions/refunds35';
+import { lockPrizeSources37, podium37 } from '../src/modules/extensions/tournament37';
 import { CabinetView } from '../src/modules/reiwa-peers/cabinet-capabilities';
 import type { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-registry.service';
 import type { CurrentAdminInterface } from '../src/modules/auth/interfaces/current-admin.interface';
@@ -33,7 +34,7 @@ function build(spec: Business35, id: string, version = '1.0.0') {
   // No state changes. Select reward 1 except for refund and chargeback, which must yield zero.
   const binary = '0061736d01000000010e0160097f7f7f7f7f7f7f7f7f017f03020100070b0107636f6d7075746500000a1b0119002000410346047f2006410846200641094672450541000b0b';
   return Buffer.from(zipSync({
-    'manifest.json': json({ manifestVersion: 1, apiVersion: '3.5', type: 'module', kind: 'game',
+    'manifest.json': json({ manifestVersion: 1, apiVersion: spec.studio ? '3.7' : '3.5', type: 'module', kind: 'game',
       id, version, publisher: 'test', name: label, permissions: ['ui.cabinet.profile', 'run.module.compute', ...businessGrants35(spec)] }),
     'ui.json': json({ component: 'compute', slots: ['cabinet.profile'], business: spec, defaults: { tone: 'info', message: label },
       compute: { modules: ['modules/main.wasm'], action: label, inputs: [{ label, min: 1, max: spec.moves.length, initial: 1 }],
@@ -75,7 +76,7 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     await db.$disconnect();
   });
 
-  async function setup(spec: Business35, suffix: string, totalMonth = 100) {
+  async function setup(spec: Business35, suffix: string, totalMonth = 100, paidOnly = false) {
     const bytes = build(spec, prefix + suffix);
     const review = await registry.inspect(actor, bytes);
     const { id } = await registry.confirm(actor, bytes, { requestId: randomUUID(), review: review.review });
@@ -84,14 +85,17 @@ function build(spec: Business35, id: string, version = '1.0.0') {
         grants: review.manifest.permissions, sha256: review.sha256,
       }),
     });
-    const policy = { grants: businessGrants35(spec), planIds: [], paidOnly: false, attemptsPerDay: 4, minAgeDays: 0,
+    const policy = { grants: businessGrants35(spec), planIds: [], paidOnly, attemptsPerDay: 4, minAgeDays: 0,
       scheduleHours: 1, budgets: [...spec.rewards.map(r => r.kind), ...(spec.moves[0].cost ? ['points.debit'] : [])]
         .map(kind => ({ kind, perAction: totalMonth, perUserDay: totalMonth, perUserMonth: totalMonth, totalMonth })) };
     await assert.rejects(command(1, 'activate'));
     await assert.rejects(admin.save(actor, id, { generation: 1, policy: { ...policy, grants: [] } }));
     assert.equal((await admin.save(actor, id, { generation: 1, policy })).generation, 2);
     await command(2, 'activate');
-    const play = (input: object, userId: string = user) => games.play(headers, { identity: { userId }, input });
+    const caller = spec.studio
+      ? { ...headers, 'x-reiwa-capabilities': headers['x-reiwa-capabilities'] + ',web.extension-game-studio-v37' }
+      : headers;
+    const play = (input: object, userId: string = user) => games.play(caller, { identity: { userId }, input });
     const join = (sub: string | null, owner = user) => play({ action: 'join', id, revision: 3, sequence: 0,
       subscriptionId: sub, requestId: randomUUID() }, owner);
     const move = (sub: string | null, sequence = 1) => ({ action: 'move', id, revision: 3, sequence,
@@ -343,5 +347,180 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     assert.equal(await db.extensionGameEntry.count({ where: { ...where, kind: 'promocode.issue' } }), 1);
     await command(3, 'disable');
     assert.equal(await card(), undefined);
+  });
+
+  it('reserves one Studio round across scenes, defers events, freezes prizes and rejects stale or fabricated inputs', async () => {
+    const scene = {
+      id: 'plain', title: label, seconds: 30, shots: 1, intervalMs: 100, goal: 5, gesture: 'tap' as const,
+      holdMs: 200, gravity: 0, bounce: 0, wind: 0,
+      objects: [{ id: 'dot', kind: 'target' as const, shape: 'circle' as const, x: 500, y: 500, w: 200, h: 200,
+        vx: 0, vy: 0, fromMs: 0, toMs: 30000, points: 10, tone: 'accent' as const, motion: 'none' as const }],
+    };
+    const studio = { sprites: [], scenes: [scene, { ...scene, id: 'high', goal: 15 }, { ...scene, id: 'practice' }],
+      tournament: { days: 7, startsOn: '2020-01-01', sceneIds: ['plain', 'high'], scoring: 'sum' as const, prizes: [2, 2] } };
+    const { id, play, move, join, command, policy } = await setup({
+      ...base, studio, events: ['schedule'], moves: [{ label, cost: 0 }, { label, cost: 0 }],
+      rewards: [{ kind: 'points.credit', amount: 1, label }, { kind: 'promocode.issue', amount: 2, label }],
+    }, '-studio');
+    const card = async (owner = user) => (await play({ action: 'list' }, owner))?.games.find(g => g.id === id);
+    const input = { id, revision: 3, sequence: 1, subscriptionId: b, requestId: randomUUID() };
+    const samples = [[500,500,500,500,0,0]];
+    const roundStart = { ...input, action: 'start', sceneId: 'plain' };
+    const legacy = await games.play(headers, { identity: { userId: user }, input: { action: 'list' } });
+    assert.ok(!legacy?.games.some(g => g.id === id));
+    assert.deepEqual((await card())?.studio?.prizeLabels, [label, label]);
+    const preview = await admin.preview(id, { generation: 3, policy, event: null, move: 1,
+      roll: 77, ageDays: 5, daysLeft: 20, state: [0, 0, 0], points: 100, paid: true, planId: 'target', attempts: 0,
+      sceneId: 'plain', seed: 1, samples });
+    assert.ok('storage' in preview);
+    assert.deepEqual(preview.storage.slice(56,62), [1,10,1,1,1,0]);
+    assert.equal(await db.extensionGameEntry.count({ where: { installationId: id } }), 0);
+    assert.equal((await join(b))?.reason, null);
+    assert.equal((await join(foreign, other))?.reason, null);
+    assert.equal((await play(move(b)))?.reason, 'invalid');
+    assert.equal((await play({ ...input, action: 'start' }))?.reason, 'invalid');
+    assert.equal((await play({ ...roundStart, sceneId: 'absent' }))?.reason, 'invalid');
+    await assert.rejects(play({ ...roundStart, seed: 12 }));
+    await Promise.all([play(roundStart), play(roundStart)]);
+    const opened = await card();
+    const round = opened?.studio?.round;
+    assert.ok(round);
+    assert.equal(opened.remaining, 3);
+    assert.equal(round.sceneId, 'plain');
+    assert.equal(round.deadline - round.start, 30000);
+    assert.equal((await card(other))?.studio?.round, null);
+    const player = await db.extensionPlayer.findFirstOrThrow({ where: { installationId: id, userId: user } });
+    const worker = new Events35Service(db, config);
+    const due = async () => {
+      await db.extensionPlayer.update({ where: { id: player.id },
+        data: { joinedAt: new Date(Date.now() - 2 * 3600000), nextCheck: new Date(0) } });
+      await worker.process(id);
+    };
+    await due();
+    assert.equal((await card())?.studio?.round?.id, round.id);
+    assert.equal((await play({ ...roundStart, sequence: 2, sceneId: 'high', requestId: randomUUID() }))?.reason, 'stale');
+    const finish = { ...input, sequence: 2, action: 'finish', roundId: round.id, samples };
+    await assert.rejects(play({ ...finish, score: 90000 }));
+    assert.equal((await play({ ...finish, samples: [[500,500,0]] }))?.reason, 'invalid');
+    assert.equal((await play({ ...finish, subscriptionId: a }))?.reason, 'stale');
+    assert.equal((await play({ ...finish, samples: [[500,500,500,500,29000,29000]] }))?.reason, 'invalid');
+    await Promise.all([play(finish), play(finish)]);
+    assert.equal((await play(finish))?.reason, 'stale');
+    const settled = await card();
+    assert.equal(settled?.remaining, 3);
+    assert.equal(settled?.studio?.lastScore, 10);
+    assert.equal(settled?.studio?.rank, null);
+    assert.deepEqual(settled?.studio?.standings, [{ rank: 1, score: 10, self: true }]);
+    assert.deepEqual((await card(other))?.studio?.standings, [{ rank: 1, score: 10, self: false }]);
+    assert.equal((await play({ ...roundStart, sequence: 3 }))?.reason, 'stale');
+    await due();
+    assert.equal((await card())?.sequence, 4);
+    assert.equal((await admin.detail(id)).journal.filter(entry => entry.event === 'schedule').length, 1);
+    const second = await play({ ...roundStart, sequence: 4, requestId: randomUUID(), sceneId: 'high' });
+    const secondId = second?.games.find(g => g.id === id)?.studio?.round?.id;
+    assert.ok(secondId);
+    assert.equal((await play({ ...finish, sequence: 5, roundId: secondId }))?.reason, null);
+    assert.deepEqual((await card())?.studio?.standings, [{ rank: 1, score: 20, self: true }]);
+    const otherStart = await play({ ...roundStart, subscriptionId: foreign, requestId: randomUUID() }, other);
+    const otherId = otherStart?.games.find(g => g.id === id)?.studio?.round?.id;
+    assert.ok(otherId);
+    assert.equal((await play({ ...finish, roundId: otherId, subscriptionId: foreign }, other))?.reason, null);
+    const practice = await play({ ...roundStart, sequence: 3, sceneId: 'practice', subscriptionId: foreign, requestId: randomUUID() }, other);
+    const practiceId = practice?.games.find(g => g.id === id)?.studio?.round?.id;
+    assert.ok(practiceId);
+    assert.equal((await play({ ...finish, sequence: 4, roundId: practiceId, subscriptionId: foreign }, other))?.reason, null);
+    assert.deepEqual((await card(other))?.studio?.standings,
+      [{ rank: 1, score: 20, self: false }, { rank: 2, score: 10, self: true }]);
+    const previousWindow = new Date(Date.now() - 7 * day);
+    await db.extensionGame.update({ where: { installationId: id }, data: { activatedAt: previousWindow } });
+    const resultWhere = { installationId: id, token: { startsWith: 'studio:result:' } };
+    await db.extensionGameEntry.updateMany({ where: resultWhere, data: { createdAt: previousWindow } });
+    assert.equal((await card())?.studio?.rank, 1);
+    assert.equal((await card(other))?.studio?.rank, 2);
+    const claim = { ...input, sequence: 6, action: 'podium' };
+    await assert.rejects(play({ ...claim, rank: 1 }));
+    await Promise.all([play(claim), play(claim)]);
+    const rewarded = await card();
+    assert.ok(rewarded?.last?.promoCode);
+    assert.equal(rewarded.studio?.rank, null);
+    assert.equal(rewarded.remaining, 2);
+    // A withdrawn score after the first claim cannot change another player's place.
+    await db.extensionGameEntry.updateMany({ where: { ...resultWhere, playerId: player.id }, data: { status: 'reversed' } });
+    assert.equal((await card(other))?.studio?.rank, 2);
+    assert.equal((await play({ ...claim, subscriptionId: foreign, sequence: 5 }, other))?.reason, null);
+    const awards = await db.extensionGameEntry.count({ where: { installationId: id, kind: 'promocode.issue' } });
+    assert.equal(awards, 2);
+    const audit = (await admin.detail(id)).journal.filter(entry => entry.studio?.type === 'prize');
+    assert.equal(audit.length, 2);
+    assert.ok(audit.every(entry => !JSON.stringify(entry).includes('winners')));
+    const final = await play({ ...roundStart, sequence: 7, requestId: randomUUID() });
+    const finalId = final?.games.find(g => g.id === id)?.studio?.round?.id;
+    assert.ok(finalId);
+    await db.extensionGameEntry.update({ where: { id: finalId }, data: { createdAt: new Date(Date.now() - 60000) } });
+    assert.equal((await play({ ...finish, sequence: 8, roundId: finalId }))?.reason, 'stale');
+    await command(3, 'disable');
+    assert.equal(await card(), undefined);
+    assert.deepEqual(await play({ action: 'list' }), { reason: null, games: [] });
+    assert.equal(await games.play(headers, { identity: { userId: user }, input: { action: 'list' } }), null);
+  });
+
+  it('pins all contributing Studio payments across renewal and reverses the prize only once', async () => {
+    const { id, play, join, command } = await setup({
+      ...base, moves: [{ label, cost: 0 }, { label, cost: 0 }],
+      rewards: [{ kind: 'points.credit', amount: 1, label }, { kind: 'promocode.issue', amount: 2, label }],
+      studio: {
+        sprites: [], tournament: { days: 7, scoring: 'sum', prizes: [2] },
+        scenes: [{ id: 'dot', title: label, seconds: 10, shots: 1, intervalMs: 100, goal: 5, gesture: 'tap',
+          holdMs: 200, gravity: 0, bounce: 0, wind: 0,
+          objects: [{ id: 'target', kind: 'target', shape: 'circle', x: 500, y: 500, w: 200, h: 200,
+            vx: 0, vy: 0, fromMs: 0, toMs: 10000, points: 10, tone: 'accent', motion: 'none' }] }],
+      },
+    }, '-paid-studio', 100, true);
+    const renew = () => db.transaction.create({ data: { subscriptionId: b, userId: user, amount: 50, currency: 'RUB',
+      purchaseType: 'RENEW', gatewayType: 'PLATEGA', fulfilledAt: new Date(), status: 'COMPLETED' } });
+    const input = { id, revision: 3, subscriptionId: b };
+    const round = async (sequence: number) => {
+      const start = await play({ ...input, action: 'start', sequence, sceneId: 'dot', requestId: randomUUID() });
+      const roundId = start?.games.find(g => g.id === id)?.studio?.round?.id;
+      assert.ok(roundId);
+      assert.equal((await play({ ...input, action: 'finish', sequence: sequence + 1, roundId,
+        requestId: randomUUID(), samples: [[500,500,500,500,0,0]] }))?.reason, null);
+    };
+    const first = await renew();
+    assert.equal((await join(b))?.reason, null);
+    await round(1);
+    const second = await renew();
+    await round(3);
+    const latest = await renew();
+    const previous = new Date(Date.now() - 7 * day);
+    await db.extensionGame.update({ where: { installationId: id }, data: { activatedAt: previous } });
+    await db.extensionGameEntry.updateMany({ where: { installationId: id, token: { startsWith: 'studio:result:' } },
+      data: { createdAt: previous } });
+    const game = await active35(db, id, key);
+    const member = await db.extensionPlayer.findFirstOrThrow({ where: { installationId: id, userId: user } });
+    const award = await podium37(db, game, member, new Date());
+    assert.ok(award);
+    assert.equal(award.winners[0].score, 20);
+    // Simulate a refund after the winners were calculated but before the final payment locks.
+    await assert.rejects(db.$transaction(async tx => {
+      await tx.transaction.update({ where: { id: first.id }, data: { status: 'REFUNDED' } });
+      assert.equal(await lockPrizeSources37(tx, game, member, award, latest.id), null);
+      throw new Error('rollback synthetic refund');
+    }), /rollback synthetic refund/);
+    const claim = await play({ ...input, action: 'podium', sequence: 5, requestId: randomUUID() });
+    const code = claim?.games.find(g => g.id === id)?.last?.promoCode;
+    assert.ok(code);
+    const prize = () => db.extensionGameEntry.findFirstOrThrow({ where: { installationId: id, kind: 'promocode.issue' } });
+    assert.equal((await prize()).sourceId, latest.id);
+    await command(3, 'disable');
+    await db.transaction.update({ where: { id: first.id }, data: { status: 'REFUNDED' } });
+    await reverse35(db, id);
+    const reversed = await prize();
+    assert.equal(reversed.status, 'reversed');
+    assert.equal(reversed.sourceId, first.id);
+    assert.equal((await db.promocode.findFirstOrThrow({ where: { code, ownerUserId: user } })).isActive, false);
+    await db.transaction.updateMany({ where: { id: { in: [second.id, latest.id] } }, data: { status: 'REFUNDED' } });
+    await reverse35(db, id);
+    assert.deepEqual(await prize(), reversed);
   });
 });

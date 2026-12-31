@@ -106,10 +106,11 @@ function checked(pkg: ExtensionPackage | null, key?: string): NoticePackage {
   return parsed;
 }
 
-type ProfileSupport = { canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
+type ProfileSupport = { gameStudio?: boolean; canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
 
 function supported({ ui, index }: NoticePackage, support: ProfileSupport): boolean {
-  if ((ui.business?.arena || ui.business?.board) && !support.canvas) return false;
+  if ((ui.business?.arena || ui.business?.board || ui.business?.studio) && !support.canvas) return false;
+  if (ui.business?.studio && !support.gameStudio) return false;
   if (ui.business && !support.business) return false;
   if (index && !support.packages && ui.slots.some(place => place.startsWith('cabinet.'))) return false;
   if ((ui.studio?.cabinet || ui.skin) && !support.studio) return false;
@@ -185,6 +186,7 @@ export class ExtensionRegistryService {
       cards,
       business: cards && status.view.can(CABINET_CAPABILITY.extensionBusiness),
       canvas: cards && status.view.can(CABINET_CAPABILITY.extensionCanvas),
+      gameStudio: cards && status.view.can(CABINET_CAPABILITY.extensionGameStudio),
       packages: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionPackages),
       studio: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionStudio),
       tabs: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionTabs),

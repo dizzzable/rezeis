@@ -1,0 +1,1146 @@
+{
+  "component": "compute",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Выберите поле. Достигните цели и получите балл. За призовое место недели — личный код.",
+      "en": "Pick a scene. Reach the goal for a point. Weekly winners earn a personal code."
+    }
+  },
+  "compute": {
+    "modules": [
+      "modules/arcade.wasm"
+    ],
+    "action": {
+      "ru": "Сделать ход",
+      "en": "Take a turn"
+    },
+    "inputs": [
+      {
+        "label": {
+          "ru": "Ход",
+          "en": "Move"
+        },
+        "min": 1,
+        "max": 2,
+        "initial": 1
+      }
+    ],
+    "parameters": [],
+    "outputs": [
+      {
+        "label": {
+          "ru": "Счёт",
+          "en": "Score"
+        }
+      },
+      {
+        "label": {
+          "ru": "Серии",
+          "en": "Rounds"
+        }
+      },
+      {
+        "label": {
+          "ru": "Лучший счёт",
+          "en": "Best round"
+        }
+      },
+      {
+        "label": {
+          "ru": "Приз",
+          "en": "Prize"
+        }
+      }
+    ]
+  },
+  "business": {
+    "schema": 1,
+    "leaderboard": true,
+    "events": [
+      "schedule"
+    ],
+    "readUser": false,
+    "readSubscription": false,
+    "moves": [
+      {
+        "label": {
+          "ru": "Серия завершена",
+          "en": "Round finished"
+        },
+        "cost": 0
+      },
+      {
+        "label": {
+          "ru": "Победа",
+          "en": "Victory"
+        },
+        "cost": 0
+      }
+    ],
+    "rewards": [
+      {
+        "kind": "points.credit",
+        "amount": 1,
+        "label": {
+          "ru": "Победа в серии",
+          "en": "Round won"
+        }
+      },
+      {
+        "kind": "promocode.issue",
+        "amount": 7,
+        "label": {
+          "ru": "Код победителя",
+          "en": "Winner code"
+        }
+      },
+      {
+        "kind": "promocode.issue",
+        "amount": 3,
+        "label": {
+          "ru": "Код победителя",
+          "en": "Winner code"
+        }
+      },
+      {
+        "kind": "promocode.issue",
+        "amount": 1,
+        "label": {
+          "ru": "Код победителя",
+          "en": "Winner code"
+        }
+      }
+    ],
+    "studio": {
+      "sprites": [
+        {
+          "id": "star",
+          "fps": 3,
+          "frames": [
+            [
+              "......7......",
+              ".....787.....",
+              ".....7e7.....",
+              "....78e87....",
+              "7777888887777",
+              ".7eeee888887.",
+              "..788e88887..",
+              "...78f8f87...",
+              "...7888887...",
+              "..788888887..",
+              "..788777887..",
+              "..787...787..",
+              "..77.....77.."
+            ],
+            [
+              "......7......",
+              ".....7e7.....",
+              ".....717.....",
+              "....7e1e7....",
+              "7777eeeee7777",
+              ".71111eeeee7.",
+              "..7ee1eeee7..",
+              "...7efefe7...",
+              "...7eeeee7...",
+              "..7eeeeeee7..",
+              "..7ee777ee7..",
+              "..7e7...7e7..",
+              "..77.....77.."
+            ]
+          ]
+        },
+        {
+          "id": "orbit",
+          "fps": 2,
+          "frames": [
+            [
+              ".................",
+              "......bbbbb......",
+              "....bbaaaaabb....",
+              "...baeeeaaaabb...",
+              "...aeeaaaaaabb.88",
+              "..baaaaaaaabbb87.",
+              "..baaaaaabbb887..",
+              "..baaaabbb887bb..",
+              "..bbbbbb887bbcb..",
+              "..bbb8887bbbccb..",
+              "..88877bbbbcccb..",
+              ".88bbbbbbccccc...",
+              "87.bbbbccccccb...",
+              "....bcccccccb....",
+              ".....bbcccbb.....",
+              ".......bbb.......",
+              "................."
+            ],
+            [
+              ".................",
+              "......bbbbb......",
+              "....bbaaaaabb....",
+              "...ba111aaaabb...",
+              "...a11aaaaaabb.ee",
+              "..baaaaaaaabbbe7.",
+              "..baaaaaabbbee7..",
+              "..baaaabbbee7bb..",
+              "..bbbbbbee7bbcb..",
+              "..bbbeee7bbbccb..",
+              "..eee77bbbbcccb..",
+              ".eebbbbbbccccc...",
+              "e7.bbbbccccccb...",
+              "....bcccccccb....",
+              ".....bbcccbb.....",
+              ".......bbb.......",
+              "................."
+            ]
+          ]
+        },
+        {
+          "id": "gem",
+          "fps": 4,
+          "frames": [
+            [
+              "......b......",
+              ".....beb.....",
+              "....beebb....",
+              "...beeaacb...",
+              "..beaaabccb..",
+              ".beaaabbcccb.",
+              "beaaabbbccccb",
+              ".bbaabbbcccb.",
+              "..bbaabbccb..",
+              "...bbaabcb...",
+              "....bbacb....",
+              ".....bcb.....",
+              "......b......"
+            ],
+            [
+              "......b......",
+              ".....b1b.....",
+              "....b11bb....",
+              "...b11aacb...",
+              "..b1aaabccb..",
+              ".b1aaabbcccb.",
+              "b1aaabbbccccb",
+              ".bbaabbbcccb.",
+              "..bbaabbccb..",
+              "...bbaabcb...",
+              "....bbacb....",
+              ".....bcb.....",
+              "......b......"
+            ]
+          ]
+        },
+        {
+          "id": "beacon",
+          "fps": 2,
+          "frames": [
+            [
+              ".....11111.....",
+              "...11eeeee11...",
+              "..1eebbbbbee1..",
+              ".1ebbbbbbbbbe1.",
+              ".1ebb11111bbe1.",
+              "1ebb1eeeee1bbe1",
+              "1ebb1e888e1bbe1",
+              "1ebb1e888e1bbe1",
+              "1ebb1e888e1bbe1",
+              "1ebb1eeeee1bbe1",
+              ".1ebb11111bbe1.",
+              ".1ebbbbbbbbbe1.",
+              "..1eebbbbbee1..",
+              "...11eeeee11...",
+              ".....11111....."
+            ],
+            [
+              ".....88888.....",
+              "...881111188...",
+              "..811bbbbb118..",
+              ".81bbbbbbbbb18.",
+              ".81bb88888bb18.",
+              "81bb8111118bb18",
+              "81bb81eee18bb18",
+              "81bb81eee18bb18",
+              "81bb81eee18bb18",
+              "81bb8111118bb18",
+              ".81bb88888bb18.",
+              ".81bbbbbbbbb18.",
+              "..811bbbbb118..",
+              "...881111188...",
+              ".....88888....."
+            ]
+          ]
+        },
+        {
+          "id": "dust",
+          "fps": 2,
+          "frames": [
+            [
+              "...1...",
+              "...e...",
+              "..181..",
+              "1e888e1",
+              "..181..",
+              "...e...",
+              "...1..."
+            ],
+            [
+              "...8...",
+              "...1...",
+              "..8e8..",
+              "81eee18",
+              "..8e8..",
+              "...1...",
+              "...8..."
+            ]
+          ]
+        }
+      ],
+      "scenes": [
+        {
+          "id": "sky",
+          "title": {
+            "ru": "Созвездие",
+            "en": "Constellation"
+          },
+          "gesture": "tap",
+          "seconds": 30,
+          "shots": 5,
+          "goal": 40,
+          "intervalMs": 450,
+          "holdMs": 500,
+          "gravity": 0,
+          "bounce": 0,
+          "wind": 0,
+          "objects": [
+            {
+              "id": "star",
+              "kind": "target",
+              "shape": "circle",
+              "x": 250,
+              "y": 280,
+              "w": 150,
+              "h": 150,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 15000,
+              "points": 10,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "star"
+            },
+            {
+              "id": "sun",
+              "kind": "target",
+              "shape": "circle",
+              "x": 750,
+              "y": 680,
+              "w": 150,
+              "h": 150,
+              "vx": -125,
+              "vy": 50,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 10,
+              "tone": "accent",
+              "motion": "none",
+              "sprite": "star"
+            },
+            {
+              "id": "bright",
+              "kind": "target",
+              "shape": "circle",
+              "x": 230,
+              "y": 730,
+              "w": 150,
+              "h": 150,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 10000,
+              "toMs": 180000,
+              "points": 20,
+              "tone": "accent",
+              "motion": "spin",
+              "sprite": "star"
+            },
+            {
+              "id": "shadow",
+              "kind": "hazard",
+              "shape": "circle",
+              "x": 500,
+              "y": 500,
+              "w": 150,
+              "h": 150,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 5,
+              "tone": "text",
+              "motion": "pulse"
+            },
+            {
+              "id": "glow0",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 130,
+              "y": 560,
+              "w": 22,
+              "h": 22,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow1",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 680,
+              "y": 155,
+              "w": 30,
+              "h": 30,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow2",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 855,
+              "y": 850,
+              "w": 38,
+              "h": 38,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow3",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 395,
+              "y": 110,
+              "w": 22,
+              "h": 22,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow4",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 920,
+              "y": 355,
+              "w": 30,
+              "h": 30,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow5",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 260,
+              "y": 904,
+              "w": 38,
+              "h": 38,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow6",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 68,
+              "y": 189,
+              "w": 22,
+              "h": 22,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow7",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 579,
+              "y": 811,
+              "w": 30,
+              "h": 30,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            }
+          ]
+        },
+        {
+          "id": "trail",
+          "title": {
+            "ru": "Млечный путь",
+            "en": "Star trail"
+          },
+          "gesture": "swipe",
+          "seconds": 30,
+          "shots": 5,
+          "goal": 40,
+          "intervalMs": 450,
+          "holdMs": 500,
+          "gravity": 0,
+          "bounce": 0,
+          "wind": 0,
+          "objects": [
+            {
+              "id": "spark",
+              "kind": "target",
+              "shape": "circle",
+              "x": 500,
+              "y": 400,
+              "w": 180,
+              "h": 180,
+              "vx": 140,
+              "vy": 85,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 10,
+              "tone": "accent",
+              "motion": "none",
+              "sprite": "gem"
+            },
+            {
+              "id": "arc",
+              "kind": "target",
+              "shape": "circle",
+              "x": 350,
+              "y": 750,
+              "w": 150,
+              "h": 150,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 3000,
+              "toMs": 180000,
+              "points": 20,
+              "tone": "accent",
+              "motion": "none",
+              "sprite": "gem"
+            },
+            {
+              "id": "fog",
+              "kind": "hazard",
+              "shape": "circle",
+              "x": 700,
+              "y": 740,
+              "w": 150,
+              "h": 150,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 10,
+              "tone": "text",
+              "motion": "float"
+            },
+            {
+              "id": "glow0",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 130,
+              "y": 560,
+              "w": 30,
+              "h": 30,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow1",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 680,
+              "y": 155,
+              "w": 38,
+              "h": 38,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow2",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 855,
+              "y": 850,
+              "w": 22,
+              "h": 22,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow3",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 395,
+              "y": 110,
+              "w": 30,
+              "h": 30,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow4",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 920,
+              "y": 355,
+              "w": 38,
+              "h": 38,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow5",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 260,
+              "y": 904,
+              "w": 22,
+              "h": 22,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow6",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 68,
+              "y": 189,
+              "w": 30,
+              "h": 30,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow7",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 579,
+              "y": 811,
+              "w": 38,
+              "h": 38,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            }
+          ]
+        },
+        {
+          "id": "orbit",
+          "title": {
+            "ru": "На орбите",
+            "en": "In orbit"
+          },
+          "gesture": "hold",
+          "seconds": 30,
+          "shots": 5,
+          "goal": 40,
+          "intervalMs": 450,
+          "holdMs": 650,
+          "gravity": 0,
+          "bounce": 0,
+          "wind": 0,
+          "objects": [
+            {
+              "id": "ring",
+              "kind": "target",
+              "shape": "circle",
+              "x": 500,
+              "y": 500,
+              "w": 310,
+              "h": 310,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 10,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "orbit"
+            },
+            {
+              "id": "meteor",
+              "kind": "hazard",
+              "shape": "circle",
+              "x": 250,
+              "y": 240,
+              "w": 150,
+              "h": 150,
+              "vx": 280,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 10,
+              "tone": "ink",
+              "motion": "none"
+            },
+            {
+              "id": "dust",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 820,
+              "y": 750,
+              "w": 48,
+              "h": 48,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 10,
+              "tone": "surface",
+              "motion": "spin",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow0",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 130,
+              "y": 560,
+              "w": 38,
+              "h": 38,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow1",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 680,
+              "y": 155,
+              "w": 22,
+              "h": 22,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow2",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 855,
+              "y": 850,
+              "w": 30,
+              "h": 30,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow3",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 395,
+              "y": 110,
+              "w": 38,
+              "h": 38,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow4",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 920,
+              "y": 355,
+              "w": 22,
+              "h": 22,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow5",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 260,
+              "y": 904,
+              "w": 30,
+              "h": 30,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow6",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 68,
+              "y": 189,
+              "w": 38,
+              "h": 38,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow7",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 579,
+              "y": 811,
+              "w": 22,
+              "h": 22,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            }
+          ]
+        },
+        {
+          "id": "comet",
+          "title": {
+            "ru": "Полёт кометы",
+            "en": "Comet flight"
+          },
+          "gesture": "launch",
+          "seconds": 30,
+          "shots": 5,
+          "goal": 50,
+          "intervalMs": 1000,
+          "holdMs": 500,
+          "gravity": 460,
+          "bounce": 75,
+          "wind": 25,
+          "objects": [
+            {
+              "id": "finish",
+              "kind": "target",
+              "shape": "circle",
+              "x": 800,
+              "y": 480,
+              "w": 190,
+              "h": 190,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 25,
+              "tone": "accent",
+              "motion": "none",
+              "sprite": "beacon"
+            },
+            {
+              "id": "platform",
+              "kind": "wall",
+              "shape": "box",
+              "x": 500,
+              "y": 800,
+              "w": 600,
+              "h": 45,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "ink",
+              "motion": "none"
+            },
+            {
+              "id": "cloud",
+              "kind": "hazard",
+              "shape": "circle",
+              "x": 440,
+              "y": 180,
+              "w": 150,
+              "h": 150,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 10,
+              "tone": "text",
+              "motion": "float"
+            },
+            {
+              "id": "glow0",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 130,
+              "y": 560,
+              "w": 22,
+              "h": 22,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow1",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 680,
+              "y": 155,
+              "w": 30,
+              "h": 30,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow2",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 855,
+              "y": 850,
+              "w": 38,
+              "h": 38,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow3",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 395,
+              "y": 110,
+              "w": 22,
+              "h": 22,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow4",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 920,
+              "y": 355,
+              "w": 30,
+              "h": 30,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow5",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 260,
+              "y": 904,
+              "w": 38,
+              "h": 38,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow6",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 68,
+              "y": 189,
+              "w": 22,
+              "h": 22,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "float",
+              "sprite": "dust"
+            },
+            {
+              "id": "glow7",
+              "kind": "decoration",
+              "shape": "circle",
+              "x": 579,
+              "y": 811,
+              "w": 30,
+              "h": 30,
+              "vx": 0,
+              "vy": 0,
+              "fromMs": 0,
+              "toMs": 180000,
+              "points": 0,
+              "tone": "accent",
+              "motion": "pulse",
+              "sprite": "dust"
+            }
+          ]
+        }
+      ],
+      "tournament": {
+        "days": 7,
+        "scoring": "best",
+        "prizes": [
+          2,
+          3,
+          4
+        ]
+      }
+    }
+  }
+}

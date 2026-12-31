@@ -193,7 +193,9 @@ export class Preview {
     if (ui.business) {
       const key = ui.business.schema;
       const result = simulateGame35(ui.business, this.#current.binaries, input, this.#state.get(key));
-      if (result) this.#state.set(key, { state: [...result.state], storage: [...result.storage] });
+      if (result) this.#state.set(key, {
+        state: [...result.state], storage: [...result.storage], attempts: result.attempts,
+      });
       return result;
     }
     if (ui.compute) return calculate(ui.compute, input, settings.parameters, this.#current.binaries);
@@ -271,6 +273,11 @@ export class Preview {
       ...(ui.auth && { auth: ui.auth, skin: ui.skin }),
       ...(ui.placement && { placement: ui.placement }),
       ...(ui.business && { business: {
+        ...(ui.business.studio && {
+          scenes: ui.business.studio.scenes.map(s => ({ id:s.id, title:s.title[locale], seconds:s.seconds, shots:s.shots,
+            gesture:s.gesture, goal:s.goal, objects:s.objects.length })),
+          tournament: ui.business.studio.tournament,
+        }),
         moves: ui.business.moves.map(m => ({ cost: m.cost, label: m.label[locale] })),
         rewards: ui.business.rewards.map(r => ({ ...r, label: r.label[locale] })),
         events: ui.business.events, leaderboard: ui.business.leaderboard,

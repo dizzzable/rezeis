@@ -1,4 +1,7 @@
 import { activeRound, podium35, podiumToken, type Podium, type VerifiedRound } from './arena35';
+import { activeRound37, result37, writeFacts37 } from './studio-round37';
+import { linkPrize37, lockPrizeSources37, podium37, prizeToken37, type Prize37 } from './tournament37';
+import { seasonWindow37, type Sample37 } from './studio37';
 import { ConflictException } from '@nestjs/common';
 import { randomInt, randomUUID } from 'node:crypto';
 import type { ExtensionPlayer, Prisma } from '@prisma/client';
@@ -13,7 +16,11 @@ import {
   day, intDay, locked35, object35, paused35, principal35, subPlan35, sync35, type Active35, type Tx35,
 } from './game35-shared';
 
-export type Trigger35 = { event: Event35 | null; token: string; move: number; sourceId?: string; relatedId?: string; round?: VerifiedRound; podium?: Podium };
+export type Trigger35 = {
+  event: Event35 | null; token: string; move: number; sourceId?: string; relatedId?: string;
+  round?: VerifiedRound; podium?: Podium;
+  studioFinish?: { id: string; samples: Sample37[] }; studioPrize?: Prize37;
+};
 const economy = new Economy35Service();
 
 export function paid35(payment: { status: string; fulfilledAt: Date | null; amount: Prisma.Decimal; gatewayData: unknown }) {
@@ -25,7 +32,8 @@ export function paid35(payment: { status: string; fulfilledAt: Date | null; amou
 export async function attempts35(db: Tx35, installationId: string, userId: string, now: Date) {
   return db.extensionGameEntry.count({ where: {
     installationId, principal: principal35(installationId, userId), event: 'move',
-    NOT: [{ token: { startsWith: 'arena:result:' } }, { token: { startsWith: 'arena:prize:' } }],
+    NOT: [{ token: { startsWith: 'arena:result:' } }, { token: { startsWith: 'arena:prize:' } },
+      { token: { startsWith: 'studio:result:' } }, { token: { startsWith: 'studio:prize:' } }],
     createdAt: { gte: new Date(intDay(now) * day) },
   } });
 }
@@ -100,7 +108,7 @@ function check(game: Active35, facts: Facts | null, trigger: Trigger35, player: 
   if (trigger.event === 'refund' || trigger.event === 'chargeback') return null;
   if (player.subscriptionId && !facts.active && trigger.event !== 'expiry') return 'subscription';
   // The attempt was already consumed at the start. Recheck all current account and subscription conditions.
-  return eligible35(game.spec, game.policy, facts, trigger.round || trigger.podium ? 0 : trigger.move);
+  return eligible35(game.spec, game.policy, facts, trigger.round || trigger.podium || trigger.studioFinish || trigger.studioPrize ? 0 : trigger.move);
 }
 
 async function sourceValid(tx: Tx35, player: ExtensionPlayer, trigger: Trigger35, facts: Facts, game: Active35, now: Date) {
@@ -160,7 +168,7 @@ async function sourceValid(tx: Tx35, player: ExtensionPlayer, trigger: Trigger35
 
 export async function perform35(db: PrismaService, game: Active35, player: ExtensionPlayer, trigger: Trigger35) {
   const { row, spec, policy } = game;
-  const { event, move, token } = trigger;
+  const { event, move, token, studioFinish, studioPrize } = trigger;
   const { userId, subscriptionId } = player;
   if (player.installationId !== row.id || player.schemaId !== spec.schema || player.generation !== row.generation ||
       (event ? !spec.events.includes(event) || move !== 0 : !Number.isInteger(move) || !spec.moves[move - 1])) return 'stale';
@@ -169,6 +177,13 @@ export async function perform35(db: PrismaService, game: Active35, player: Exten
     if (!!round === !!podium || event || (round && token !== 'arena:result:' + round.id) ||
         (podium && token !== podiumToken(podium))) return 'invalid';
   } else if (round || podium) return 'invalid';
+  if (spec.studio) {
+    // Background events are distinct from plays. Old 'move' requests cannot
+    // invoke the winning branch or consume an additional attempt.
+    if (event ? !!studioFinish || !!studioPrize : !!studioFinish === !!studioPrize) return 'invalid';
+    if ((studioFinish && token !== 'studio:result:' + studioFinish.id) ||
+        (studioPrize && token !== prizeToken37(game, studioPrize.season, studioPrize.rank))) return 'invalid';
+  } else if (studioFinish || studioPrize) return 'invalid';
   const paymentEvent = event && ['firstPurchase', 'renewal', 'addon', 'referral', 'refund', 'chargeback'].includes(event);
   if (paymentEvent ? !trigger.sourceId || token !== event + ':' + trigger.sourceId : trigger.sourceId !== undefined) return 'stale';
   if (event === 'referral' && !trigger.relatedId) return 'stale';
@@ -176,14 +191,22 @@ export async function perform35(db: PrismaService, game: Active35, player: Exten
   const duplicate = (tx: Tx35) => tx.extensionGameEntry.findUnique({
     where: { installationId_principal_token: key }, select: { status: true },
   });
-  if (await duplicate(db)) return null;
+  if (await duplicate(db)) return studioFinish || studioPrize ? 'stale' : null;
   if (await paused35(db, row.id)) return 'paused';
+  const start = spec.studio ? await activeRound37(db, game, player, new Date()) : null;
+  if (start && !studioFinish) return 'busy';
+  if (studioFinish && start?.id !== studioFinish.id) return 'stale';
   const before = await facts35(db, game, userId, subscriptionId, new Date());
   const denied = check(game, before, trigger, player);
   if (!before || denied) return denied ?? 'stale';
   if (player.values.length !== 3 && player.values.length !== 67) return 'invalid';
   const storage: number[] = player.values.length === 3 ? Array(64).fill(0) : player.values.slice(3);
-  const args = args35(spec, move, player.values.slice(0, 3), randomInt(10_000), event, before);
+  const result = studioFinish && start && spec.studio
+    ? await result37(spec.studio, start.sceneId, studioFinish.samples, start.seed, start.serverNow - start.start)
+    : null;
+  if (studioFinish && !result) return 'invalid';
+  const args = args35(spec, result?.move ?? move, player.values.slice(0, 3), randomInt(10_000), event, before);
+  if (result && start) writeFacts37(storage, result, new Date(start.start), before.attempts);
   if (round) {
     // An arena does not subscribe to business events. Its sixth argument is verified hits.
     args[5] = round.hits;
@@ -192,12 +215,14 @@ export async function perform35(db: PrismaService, game: Active35, player: Exten
     storage[62] = round.day;
     storage[63] = before.attempts;
   }
-  const outcome = podium ? { state: player.values.slice(0, 3), reward: podium.reward }
+  const reserved = podium ?? studioPrize;
+  const outcome = reserved ? { state: player.values.slice(0, 3), reward: reserved.reward }
     : result35(spec, await runChain(db, row, game.pkg, args, false, storage), event);
   if (!outcome) return 'invalid';
   const persisted = storage.some(n => n !== 0) ? [...outcome.state, ...storage] : outcome.state;
   const prize = spec.rewards[outcome.reward - 1];
-  const cost = spec.moves[move - 1]?.cost ?? 0;
+  const cost = spec.moves[(result?.move ?? move) - 1]?.cost ?? 0;
+  if (spec.studio && cost) return 'invalid';
 
   // WASM has exited. No database lock is held while a guest is executing.
   return db.$transaction(async tx => {
@@ -224,9 +249,25 @@ export async function perform35(db: PrismaService, game: Active35, player: Exten
       const winner = await podium35(tx, game, current, now);
       if (!winner || winner.date !== podium.date || winner.rank !== podium.rank || winner.reward !== podium.reward) return 'stale';
     }
+    let award: Prize37 | null = null;
+    if (spec.studio) {
+      const currentRound = await activeRound37(tx, game, current, now);
+      if (currentRound && !studioFinish) return 'busy';
+      if (studioFinish && (!currentRound || !start || currentRound.id !== start.id ||
+          currentRound.seed !== start.seed || currentRound.sceneId !== start.sceneId ||
+          currentRound.start !== start.start || intDay(now) !== intDay(new Date(start.start)))) return 'stale';
+      if (studioPrize) {
+        award = await podium37(tx, game, current, now);
+        if (!award || award.reward !== studioPrize.reward || award.rank !== studioPrize.rank ||
+            award.season !== studioPrize.season) return 'stale';
+      }
+    }
     const f = await facts35(tx, game, userId, subscriptionId, now);
     const reason = check(game, f, trigger, player);
     if (!f || reason) return reason ?? 'stale';
+    const studioSources = award && policy.paidOnly && f.paymentId
+      ? await lockPrizeSources37(tx, game, current, award, f.paymentId) : undefined;
+    if (studioSources === null) return 'stale';
     if (f.paymentId !== before.paymentId || f.daysLeft !== before.daysLeft || f.ageDays !== before.ageDays ||
         f.planId !== before.planId || !await sourceValid(tx, current, trigger, f, game, now)) return 'stale';
     const id = randomUUID();
@@ -235,9 +276,20 @@ export async function perform35(db: PrismaService, game: Active35, player: Exten
     const sequence = player.sequence + 1;
     const common = { id, ...key, event: event ?? 'move', playerId: player.id, sequence,
       generation: row.generation, createdAt: now };
+    const league = spec.studio?.tournament;
+    const window = league && seasonWindow37(league, now.getTime());
+    const season = result && window?.active && (!league?.sceneIds || league.sceneIds.includes(result.sceneId))
+      ? window.index : undefined;
+    const studioSnapshot = result
+      ? { studio: { type: 'result', sceneId: result.sceneId, score: result.score, ...(season !== undefined && { season }) } }
+      : award
+        ? { studio: { type: 'prize', rank: award.rank, season: award.season }, winners: award.winners,
+            ...(studioSources && { studioSources: studioSources.map(item => item.payment) }) }
+        : {};
+    const advance = { sequence, ...(result && { nextCheck: now }) };
     const refused = async (reason: string) => {
-      await tx.extensionGameEntry.create({ data: { ...common, status: 'blocked', snapshot: {} } });
-      await tx.extensionPlayer.update({ where: { id: player.id }, data: { sequence } });
+      await tx.extensionGameEntry.create({ data: { ...common, status: 'blocked', snapshot: studioSnapshot } });
+      await tx.extensionPlayer.update({ where: { id: player.id }, data: advance });
       return reason;
     };
     if (blocked) return refused('budget');
@@ -261,17 +313,18 @@ export async function perform35(db: PrismaService, game: Active35, player: Exten
     }
     await tx.$executeRaw`RELEASE SAVEPOINT game_effects`;
     await sync35(tx, reward?.syncSubscriptionId ?? null);
+    if (studioSources) await linkPrize37(tx, id, studioSources.map(item => item.entry));
     await tx.extensionGameEntry.create({ data: { ...common, status: 'applied', cost,
       kind: prize?.kind ?? null, amount: prize?.amount ?? 0,
       sourceId: event === 'refund' || event === 'chargeback' ? null : trigger.sourceId ?? f.paymentId,
-      snapshot: { before: player.values, after: persisted, rewardIndex: outcome.reward,
+      snapshot: { ...studioSnapshot, before: player.values, after: persisted, rewardIndex: outcome.reward,
         ...(round && { hits: round.hits, streak: round.streak, elapsed: round.elapsed }),
         ...(podium && { rank: podium.rank, date: podium.date }),
         ...(reward && { rewardReceipt: reward.receipt }), ...(debit && { debitReceipt: debit.receipt }),
       },
     } });
     await tx.extensionPlayer.update({ where: { id: player.id },
-      data: { sequence, values: persisted, score: outcome.state[0] } });
+      data: { ...advance, values: persisted, score: outcome.state[0] } });
     return null;
   });
 }

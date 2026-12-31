@@ -1,4 +1,6 @@
-# Rezeis Extension Kit · SDK 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+# Rezeis Extension Kit · SDK 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+
+[Game Studio 3.7](SDK-3.7.en.md) · [Beacon Arcade, four scenes](examples/studio-arcade/ui.json) · [Editor schema](schemas/studio37.schema.json)
 
 [SDK 3.6](SDK-3.6.en.md) · local preview of independently updated official modules. Third-party developers can continue using declarative packages and WASM.
 
