@@ -29,7 +29,7 @@ async function describe(db: PrismaService, row: Row, key: string) {
   const places = runtime.placements.filter(place => place !== 'admin' &&
     !sections.some(item => item.place === place && item.position === 'hidden'));
   if (!places.length) return null;
-  return { id:row.id, revision:row.generation, title:game.pkg.manifest.name,
+  return { ...(row.grants.includes('fullstack.forms') && {forms:true}), id:row.id, revision:row.generation, title:game.pkg.manifest.name,
     kind:game.spec.app ? 'app' as const : 'game' as const,
     places, sections:sections.filter(s => s.position !== 'hidden')
       .map(s => ({place:s.place,order:s.order,position:s.position,replace:s.replace})) };

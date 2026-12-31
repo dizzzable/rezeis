@@ -6,7 +6,7 @@ import { useLabels } from './use-extensions'
 
 type Copy = { ru: string; en: string }
 
-export function GameOverview({ game, title, message }: { game: Business35; title: Copy; message: Copy }) {
+export function GameOverview({ game, title, message, sdkVersion }: { sdkVersion?: string; game: Business35; title: Copy; message: Copy }) {
   const { text, translated, locale } = useLabels()
   return <section className="space-y-3 text-sm [overflow-wrap:anywhere]">
     {(['ru', 'en'] as const).map(lang => (
@@ -33,7 +33,7 @@ export function GameOverview({ game, title, message }: { game: Business35; title
         </>}
       </details>
     ))}
-    {game.runtime && <RuntimeReview sdk70={game.sdk70} simple={game.app} app={game.runtime} platform={game.platform} rewards={game.rewards} inspect />}
+    {game.runtime && <RuntimeReview sdkVersion={sdkVersion} sdk70={game.sdk70} simple={game.app} app={game.runtime} platform={game.platform} rewards={game.rewards} inspect />}
     {game.studio && <StudioReview game={game} allowDownload />}
     {!!game.events.length && <div>
       <h4 className="mb-1 font-semibold">{text('bizEvents')}</h4>

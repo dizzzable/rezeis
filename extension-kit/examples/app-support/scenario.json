@@ -1,0 +1,27 @@
+{
+  "steps": [
+    {
+      "route": "load",
+      "readonly": true
+    },
+    {
+      "route": "save",
+      "args": [
+        true
+      ]
+    },
+    {
+      "route": "load",
+      "readonly": true
+    },
+    {
+      "hostForm": "support",
+      "confirm": true,
+      "values": {
+        "topic": "Подключение / Connection",
+        "details": "Sample connection issue",
+        "attachment": ""
+      }
+    }
+  ]
+}

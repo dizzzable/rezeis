@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CurrentAdminInterface } from '../auth/interfaces/current-admin.interface';
 import { readApproval60, sectionLayout60 } from './fullstack60';
+import { rehearse80 } from './rehearsal80';
 import { cancel50 } from './platform-data50';
 import { activateGame35 } from './policy35';
 import { calculateChain, diagnostics34, inspectChain } from './wasm-registry';
@@ -108,10 +109,11 @@ function checked(pkg: ExtensionPackage | null, key?: string): NoticePackage {
   return parsed;
 }
 
-type ProfileSupport = { catalog?: boolean; fullstack?: boolean; platform?: boolean; runtime?: boolean; gameStudio?: boolean; canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
+type ProfileSupport = { forms?: boolean; catalog?: boolean; fullstack?: boolean; platform?: boolean; runtime?: boolean; gameStudio?: boolean; canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
 
 function supported({ ui, index }: NoticePackage, support: ProfileSupport): boolean {
   if ((ui.business?.arena || ui.business?.board || ui.business?.studio) && !support.canvas) return false;
+  if (ui.business?.platform?.fullstack?.forms && !support.forms) return false;
   if (ui.business?.sdk70 && (!support.catalog ||
       (!support.placements && ui.business.runtime?.placements.some(place => !['profile','admin'].includes(place))))) return false;
   if (ui.business?.platform?.fullstack && !support.fullstack) return false;
@@ -193,6 +195,7 @@ export class ExtensionRegistryService {
       cards,
       business: cards && status.view.can(CABINET_CAPABILITY.extensionBusiness),
       canvas: cards && status.view.can(CABINET_CAPABILITY.extensionCanvas),
+      forms: cards && status.view.can(CABINET_CAPABILITY.extensionForms),
       catalog: cards && status.view.can(CABINET_CAPABILITY.extensionCatalog),
       fullstack: cards && status.view.can(CABINET_CAPABILITY.extensionFullstack),
       platform: cards && status.view.can(CABINET_CAPABILITY.extensionPlatform),
@@ -229,6 +232,27 @@ export class ExtensionRegistryService {
     return createHmac('sha256', purposeKey)
       .update(JSON.stringify([actor.id, actor.tokenVersion, digest, row?.id, row?.generation, deadline]))
       .digest('hex');
+  }
+
+  public async trial(actor: Actor, id:string, body:unknown, bytes?:Buffer) {
+    const input=validate(z.strictObject({ generation:z.coerce.number().int().positive(),
+      version:archivedVersion, sha256:z.hash('sha256') }),body,'trial');
+    if (recovery()) conflict();
+    const upload=bytes && inspectUpload(bytes);
+    return this.db.$transaction(async tx=>{
+      await lockRegistry(tx,actor);
+      const row=await tx.extensionInstallation.findUnique({where:{id}});
+      if (!row || row.enabled || row.removed || row.generation!==input.generation ||
+          row.currentVersion===input.version || row.extensionId.startsWith('hot:')) conflict();
+      const a=await this.current(tx,row);
+      const b=upload || await this.current(tx,row,input.version);
+      if (b.sha256!==input.sha256 || b.manifest.version!==input.version || b.manifest.id!==row.extensionId ||
+          b.manifest.publisher!==row.publisher || b.manifest.type!==a.manifest.type ||
+          (upload && !newer(input.version,row.currentVersion))) conflict();
+      if (upload) await checkLimits(tx,b);
+      resolveSettings(b,row.settings);
+      return rehearse80(tx,id,a,b);
+    },{timeout:90_000}).catch(()=>conflict());
   }
 
   public async inspect(actor: Actor, bytes: Buffer) {
@@ -568,6 +592,7 @@ export class ExtensionRegistryService {
         !caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements)) return [];
     const support = await this.profileSupport();
     if (!support.placements) return [];
+    support.forms &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionForms);
     support.catalog &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionCatalog);
     support.fullstack &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionFullstack);
     support.platform &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPlatform);
@@ -592,6 +617,7 @@ export class ExtensionRegistryService {
         !caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements)) return null;
     const support = await this.profileSupport();
     if (!support.tabs || !support.placements) return null;
+    support.forms &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionForms);
     support.catalog &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionCatalog);
     support.fullstack &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionFullstack);
     support.platform &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPlatform);
@@ -1008,6 +1034,10 @@ export class ExtensionRegistryService {
           data.grants = [];
           data.removed = cmd.action === 'uninstall';
           break;
+      }
+      if (row.grants.includes('fullstack.forms')) {
+        await tx.$executeRaw`UPDATE extension_submissions80 SET state='withdrawn',payload=NULL
+          WHERE installation_id=${id} AND state='pending'`;
       }
       const updated = await tx.extensionInstallation.update({ where: { id }, data });
       if (cmd.action !== 'activate' && (row.grants.includes('platform.storage') ||

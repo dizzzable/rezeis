@@ -1,0 +1,141 @@
+{
+  "component": "app",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Выберите категорию и укажите состав команды. Перед отправкой проверьте получателя.",
+      "en": "Choose a division and team size. Check the recipient before submitting."
+    }
+  },
+  "business": {
+    "runtime": {
+      "placements": [
+        "profile",
+        "events",
+        "admin"
+      ]
+    },
+    "platform": {
+      "ui": "dom",
+      "fullstack": {
+        "trust": "server",
+        "forms": [
+          {
+            "id": "tournament",
+            "title": {
+              "ru": "Участие в турнире",
+              "en": "Enter the tournament"
+            },
+            "fields": [
+              {
+                "name": "nickname",
+                "label": {
+                  "ru": "Псевдоним",
+                  "en": "Nickname"
+                },
+                "type": "text",
+                "required": true
+              },
+              {
+                "name": "division",
+                "label": {
+                  "ru": "Категория",
+                  "en": "Division"
+                },
+                "type": "select",
+                "required": true,
+                "options": [
+                  "Личная / Solo",
+                  "Командная / Team"
+                ]
+              },
+              {
+                "name": "players",
+                "label": {
+                  "ru": "Количество игроков",
+                  "en": "Number of players"
+                },
+                "type": "integer",
+                "required": true
+              },
+              {
+                "name": "accepted",
+                "label": {
+                  "ru": "Принимаю правила турнира",
+                  "en": "I agree to the tournament rules"
+                },
+                "type": "checkbox",
+                "required": true
+              }
+            ],
+            "route": "register"
+          }
+        ],
+        "integrations": [
+          {
+            "route": "register",
+            "fields": [
+              "nickname",
+              "division",
+              "players",
+              "accepted"
+            ],
+            "result": [
+              "status"
+            ]
+          }
+        ]
+      },
+      "storage": {
+        "version": 1,
+        "maxRows": 10000,
+        "maxBytes": 2097152,
+        "tables": [
+          {
+            "name": "tips",
+            "columns": [
+              {
+                "name": "expanded",
+                "type": "bool"
+              }
+            ]
+          }
+        ]
+      },
+      "routes": [
+        {
+          "name": "load",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "op": "get",
+              "table": "tips",
+              "id": "recent"
+            }
+          ]
+        },
+        {
+          "name": "save",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "op": "put",
+              "table": "tips",
+              "id": "recent",
+              "values": {
+                "expanded": {
+                  "arg": 0
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

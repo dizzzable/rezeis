@@ -2,7 +2,11 @@ import { crc32, inflateSync } from 'node:zlib';
 
 // Static 8-bit RGB/RGBA. No metadata, animation, palette or interlacing.
 export function validPng(base64: string): boolean {
-  if (base64.length > 4096) return false;
+  return validAttachment80(base64,4096);
+}
+
+export function validAttachment80(base64: string, limit=40960): boolean {
+  if (base64.length > limit) return false;
   const bytes = Buffer.from(base64, 'base64');
   if (bytes.length < 58 || bytes.toString('base64') !== base64 ||
       bytes.toString('hex', 0, 8) !== '89504e470d0a1a0a') return false;

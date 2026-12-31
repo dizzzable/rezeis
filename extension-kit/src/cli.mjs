@@ -4,6 +4,7 @@ import { z } from 'zod/v4';
 import { isDeepStrictEqual } from 'node:util';
 import { encode33 } from './build33.mjs';
 import { parseSql50 } from './sql50.ts';
+import { types80 } from './types80.mjs';
 import { compare60, develop60, doctor60 } from './develop60.mjs';
 import { template50, template60, placements60, replacePlacements60 } from './platform-spec50.ts';
 import { studio37 } from './studio37.ts';
@@ -17,7 +18,7 @@ import { Preview, preview, runtimeSummary40 } from './preview.mjs';
 const formulas = ['data-planner', 'capacity-planner', 'compute-example'];
 const gallery = ['pages/home.json', 'pages/info.json', 'components/hero.json', 'assets/art/hills.png'];
 const templates = [
-  'app-guide', 'app-service', 'game-diary', 'fullstack-guide', 'fullstack-offers', 'compute-chain', 'platform-diary', 'platform-tasks', 'runtime-cup', 'runtime-portal', 'runtime-referral', 'runtime-pulse', 'studio-arcade', 'treasure-island', 'snow-delivery', 'tap-star',
+  'app-support', 'app-tournament', 'app-guide', 'app-service', 'game-diary', 'fullstack-guide', 'fullstack-offers', 'compute-chain', 'platform-diary', 'platform-tasks', 'runtime-cup', 'runtime-portal', 'runtime-referral', 'runtime-pulse', 'studio-arcade', 'treasure-island', 'snow-delivery', 'tap-star',
   ...formulas, 'entry-theme', 'trail-game', 'studio-gallery', 'studio-entry', 'studio-club', 'studio-home', 'studio-calculator', 'home-layout', 'club-tab', 'adaptive-entry', 'split-entry', 'transaction-links', 'entry-layout', 'renewal-guide', 'partner-links', 'withdrawal-links',
   'service-status', 'operator-notes', 'support-hours', 'loyalty-demo', 'summit-club',
   'personal-goal', 'club-actions', 'search-fix', 'csv-header', 'signal-station', 'station-modes', 'club-settings',
@@ -107,9 +108,10 @@ function run(command, target, ...extra) {
   }
   const invalidArgs = command === 'studio' || command === 'debug' ? extra.length !== 1
     : command === 'simulate' ? extra.length < 1 || extra.length > 2
+    : command === 'types' ? extra.length > 1 || (extra.length === 1 && extra[0] !== '--check')
     : command === 'create' || command === 'doctor' ? extra.length > 1 : extra.length !== 0;
   if (!target || invalidArgs ||
-      !['studio', 'simulate', 'debug', 'doctor', 'create', 'validate', 'inspect', 'build', 'preview', 'image'].includes(command)) {
+      !['studio', 'simulate', 'debug', 'doctor', 'types', 'create', 'validate', 'inspect', 'build', 'preview', 'image'].includes(command)) {
     throw new ContractError('USAGE', 'args',
       'Укажите команду и путь, для simulate добавьте ввод', 'Specify a command and path, plus input for simulate');
   }
@@ -123,7 +125,7 @@ function run(command, target, ...extra) {
     if (existsSync(path)) throw new ContractError('EXISTS', 'path', 'Выберите новую папку', 'Choose a new directory');
     mkdirSync(path);
     const extras = formulas.includes(template) ? ['logic.wat'] : template === 'studio-gallery' ? gallery :
-      template === 'app-guide' || template === 'app-service'
+      template.startsWith('app-')
         ? ['runtime/main.js','runtime/view.html','runtime/style.css','scenario.json'] :
       template === 'game-diary'
         ? ['runtime/main.js','runtime/view.html','runtime/style.css','scenario.json','modules/diary.wat'] :
@@ -150,7 +152,9 @@ function run(command, target, ...extra) {
     if (['runtime-cup', 'runtime-pulse', 'runtime-referral'].includes(template)) {
       copyFileSync(new URL('./sdk40.d.ts', import.meta.url), join(path, 'runtime/sdk40.d.ts'));
     }
-    if (template.startsWith('app-') || template === 'game-diary') {
+    if (template === 'app-support' || template === 'app-tournament' || template === 'app-service') {
+      types80(path,inspect(build(path)));
+    } else if (template.startsWith('app-') || template === 'game-diary') {
       copyFileSync(new URL('./sdk70.d.ts', import.meta.url), join(path, 'runtime/sdk70.d.ts'));
       if (template === 'game-diary') {
         copyFileSync(new URL('./sdk70-game.d.ts', import.meta.url), join(path, 'runtime/sdk70-game.d.ts'));
@@ -184,6 +188,7 @@ function run(command, target, ...extra) {
   const pkg = inspect(bytes);
   const { manifest, ui, sha256, packageStats } = pkg;
   const result = { id: manifest.id, version: manifest.version, permissions: manifest.permissions, sha256 };
+  if (command === 'types') return { ...result, declarations:types80(path,pkg,extra[0] === '--check') };
   if (command === 'doctor') return { ...result, ...doctor60(bytes,pkg,extra[0]) };
   if (command === 'inspect') {
     const business = ui.business?.runtime ? { ...ui.business, runtime: runtimeSummary40(ui.business.runtime) } : ui.business;
@@ -192,7 +197,7 @@ function run(command, target, ...extra) {
   }
   if (packageStats) Object.assign(result, { kind: manifest.kind, bytes: bytes.length, files: packageStats.files });
   if (command === 'debug' && !ui.business?.runtime) {
-    throw new ContractError('RUNTIME', 'debug', 'Нужен модуль SDK 4.0–7.0', 'Expected a runtime module for SDK 4.0–7.0');
+    throw new ContractError('RUNTIME', 'debug', 'Нужен модуль SDK 4.0–8.0', 'Expected a runtime module for SDK 4.0–8.0');
   }
   if (command === 'simulate' || command === 'debug') {
     const policy = { grants: manifest.permissions, supported: ui.slots, panelVersion: ui.hotfix?.panelVersion };

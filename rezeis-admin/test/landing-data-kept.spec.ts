@@ -271,7 +271,7 @@ describe('every backup still dumps the landing tables', () => {
     mock.restoreAll();
   });
 
-  it('pg_dump is given the whole database: no table or schema filter', async () => {
+  it('pg_dump includes every schema and all persistent data, omitting only in-flight SDK transfers', async () => {
     const calls: Array<{ command: string; args: readonly string[] }> = [];
     mock.method(childProcess, 'spawn', (command: string, args: readonly string[]) => {
       calls.push({ command, args: [...args] });
@@ -313,8 +313,11 @@ describe('every backup still dumps the landing tables', () => {
     );
     assert.deepEqual(
       filters,
-      [],
-      'a filtered dump would leave the landing tables out of every backup, and a restore would lose them',
+      [
+        '--exclude-table-data=public.extension_transfers80',
+        '--exclude-table-data=public.extension_chunks80',
+      ],
+      'preserve all tables including landing data and the transfer schema, never restore unfinished uploads',
     );
   });
 });

@@ -54,16 +54,21 @@ export function open50(blob: string, key: string, id: string, generation: number
 
 export type Message50 = { id: string; event: string; route: string; at: string };
 export type JobMessage70 = Message50 & { reverses?: string; reversal?: 'partial' | 'full' | 'chargeback' };
+export function envelope80(secret: string, message: JobMessage70) {
+  const body = JSON.stringify({ id: message.id, event: message.event, route: message.route, at: message.at,
+    ...(message.event === 'paymentReversed' && { reverses: message.reverses, reversal: message.reversal }) });
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = createHmac('sha256', secret).update(timestamp + '.' + body).digest('hex');
+  return { body, timestamp, signature };
+}
+
 export async function send50(target: Targets[number], message: JobMessage70, authorized: () => Promise<boolean>) {
   if (!endpoint50(target.url)) return false;
   const url = new URL(target.url);
   const resolver = new Resolver({ timeout: 1000, tries: 1 });
   const addresses = await resolver.resolve4(url.hostname);
   if (!addresses.length || !addresses.every(publicAddress50) || !await authorized()) return false;
-  const body = JSON.stringify({ id: message.id, event: message.event, route: message.route, at: message.at,
-    ...(message.event === 'paymentReversed' && { reverses: message.reverses, reversal: message.reversal }) });
-  const timestamp = String(Math.floor(Date.now() / 1000));
-  const signature = createHmac('sha256', target.secret).update(timestamp + '.' + body).digest('hex');
+  const { body, timestamp, signature } = envelope80(target.secret, message);
   return new Promise<boolean>(resolve => {
     // Connect to the checked address itself. TLS still authenticates the
     // approved DNS name. Never pass an auth header or consume a response body.

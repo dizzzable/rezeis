@@ -23,7 +23,8 @@ function Preview({ selected }: { selected: Hint }) {
   if (query.isPending && !query.isPaused) return <p role="status">{locale === 'ru' ? 'Проверяем доступ…' : 'Checking access…'}</p>
   const business = query.data && query.isFetchedAfterMount && !query.isPaused && !query.isError && eligible60(query.data, selected)
   if (!business) return <p role="status">{locale === 'ru' ? 'Предпросмотр недоступен.' : 'Preview unavailable.'}</p>
-  return <Suspense fallback={null}><Sandbox business={business} /></Suspense>
+  return <Suspense fallback={null}><Sandbox business={business} installation={{id:selected.id,generation:selected.generation}}
+    candidate={{id:selected.extensionId,version:selected.currentVersion,sha256:query.data!.current.sha256}} /></Suspense>
 }
 
 export default function Launches60() {

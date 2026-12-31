@@ -12,6 +12,8 @@ import { recovery } from './extension-operations';
 import { lockRegistry } from './extension-storage';
 import { open50, seal50 } from './platform-webhook50';
 import type { Fullstack70 } from './platform-spec50';
+import { health80 } from './delivery80';
+import { probeInput80, rehearseDelivery80 } from './probe80';
 import { activeJobs70, aliases70, configureJobs70, rejectJobs70, sealScope70, targets70 } from './jobs70';
 
 @Controller('admin/extensions/installations/:id/jobs')
@@ -52,7 +54,8 @@ export class AdminJobs70Controller {
       const recent = await tx.extensionJob.findMany({ where, orderBy: [{ at: 'desc' }, { id: 'desc' }], take: 20,
         select: { id: true, event: true, at: true, state: true, attempts: true, reason: true, nextAt: true,
           expiresAt: true, reversal: true, reverses: true, source: true } });
-      return { generation: row.generation, revision: policy?.revision ?? null,
+      const delivery = await health80(tx, id, row.generation);
+      return { delivery, generation: row.generation, revision: policy?.revision ?? null,
         ...(stopped && stored && { stoppedRevision: stored.revision }),
         events: full?.events ?? null, calendar: full?.calendar ?? null,
         kinds: policy?.kinds ?? [], schedules: policy?.schedules ?? [], targets,
@@ -60,6 +63,20 @@ export class AdminJobs70Controller {
         recent: recent.map(({ source, ...job }) => ({ ...job,
           ...(job.event === 'calendar' && source && { schedule: source }),
         })) };
+    });
+  }
+
+  @Post('probe')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  async probe(@CurrentAdmin() actor: CurrentAdminInterface, @Param('id', ParseUUIDPipe) id: string, @Body() raw: unknown) {
+    const input = probeInput80.safeParse(raw).data;
+    if (!input || recovery()) rejectJobs70();
+    return this.db.$transaction(async tx => {
+      await lockRegistry(tx, actor);
+      const { full } = await activeJobs70(tx, id, input.generation, this.key);
+      if (input.event === 'calendar' ? !full.calendar : !full.events?.kinds.includes(input.event)) rejectJobs70();
+      return rehearseDelivery80(input.event);
     });
   }
 

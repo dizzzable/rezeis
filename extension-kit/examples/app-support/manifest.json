@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "8.0",
+  "type": "module",
+  "kind": "app",
+  "id": "org.example.app-support",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Заявка в поддержку",
+    "en": "Support request"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "catalog.launch",
+    "app.runtime",
+    "runtime.support",
+    "runtime.admin",
+    "platform.storage",
+    "platform.api",
+    "platform.ui",
+    "fullstack.ui",
+    "fullstack.forms"
+  ]
+}

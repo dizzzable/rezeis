@@ -2317,6 +2317,9 @@ export class BackupService implements OnModuleInit {
         '-U', this.databaseConfiguration.user,
         '-d', this.databaseConfiguration.name,
         '--clean', '--if-exists', '--no-owner', '--no-privileges',
+        // Restore the workspace schema, never an in-flight browser transfer.
+        '--exclude-table-data=public.extension_transfers80',
+        '--exclude-table-data=public.extension_chunks80',
       ];
       const dump = spawn('pg_dump', args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
       const gzip = zlib.createGzip();

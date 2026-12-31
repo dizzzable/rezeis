@@ -1,0 +1,26 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "8.0",
+  "type": "module",
+  "kind": "app",
+  "id": "org.example.app-tournament",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Заявка на турнир",
+    "en": "Tournament entry"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "catalog.launch",
+    "app.runtime",
+    "runtime.events",
+    "runtime.admin",
+    "platform.storage",
+    "platform.api",
+    "platform.ui",
+    "fullstack.ui",
+    "fullstack.forms",
+    "fullstack.integrations"
+  ]
+}

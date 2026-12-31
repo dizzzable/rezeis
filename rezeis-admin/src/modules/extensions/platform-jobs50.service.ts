@@ -7,6 +7,7 @@ import { shouldRunSchedules } from '../../common/runtime/process-role.util';
 import { recovery } from './extension-operations';
 import { active35, day, locked35, paused35, type Tx35 } from './game35-shared';
 import { policy50 } from './platform-data50';
+import { budgetedDelivery80 } from './delivery80';
 import { open50, send50 } from './platform-webhook50';
 import { schemaId35 } from './runtime40';
 import { facts35 } from './game35-ledger';
@@ -89,9 +90,16 @@ export async function dispatch50(db: PrismaService, id: string, key: string, tra
     revoked = !current || recovery();
     return !revoked;
   };
-  const ok = await transport(target, { id, event: job.event, route: job.route, at: job.createdAt.toISOString() },
+  const ok = await budgetedDelivery80(db, transport, target, { id, event: job.event, route: job.route, at: job.createdAt.toISOString() },
     authorized).catch(() => false);
-  await db.extensionDelivery.updateMany({ where: { id, status: 'queued', attempts: job.attempts + 1 },
+  const fence = { id, status: 'queued', attempts: job.attempts + 1, nextAt: new Date(+now + 60_000) };
+  if (ok === 'throttled') {
+    await db.extensionDelivery.updateMany({ where: fence, data: {
+      attempts: { decrement: 1 }, nextAt: new Date(Date.now() + 30_000),
+    } });
+    return;
+  }
+  await db.extensionDelivery.updateMany({ where: fence,
     data: { status: revoked ? 'canceled' : ok ? 'delivered' : job.attempts >= 3 ? 'failed' : 'queued',
       nextAt: new Date(Date.now() + 30_000 * (4 ** job.attempts)) } });
 }

@@ -81,7 +81,7 @@ export default function DeveloperCenter60({ inspect }: { inspect: (file: File) =
   ]
   return <section className="mb-5 space-y-4 rounded-xl border bg-card p-4 text-sm">
     <h3 className="flex items-center gap-2 font-semibold"><CodeXml className="size-4" />
-      {t('studio60','Стенд разработчика','Developer workspace')} · SDK {review?.manifest.apiVersion ?? '7.0'}</h3>
+      {t('studio60','Стенд разработчика','Developer workspace')} · SDK {review?.manifest.apiVersion ?? '8.0'}</h3>
     <p className="text-muted-foreground">{t('previewHelp60',
       'Выберите тестовый .rzx. Панель проверит пакет на вашем сервере. Предпросмотр использует вымышленные данные. Установка подтверждается отдельно.',
       'Choose a test .rzx. Your server checks the package. Preview uses synthetic data. Installation requires separate confirmation.')}</p>
@@ -101,7 +101,7 @@ export default function DeveloperCenter60({ inspect }: { inspect: (file: File) =
       {picked && <Button variant="outline" type="button" onClick={() => choose(null)}><Square />{t('stop60','Остановить','Stop')}</Button>}
     </div>
     {busy && <p role="status">{t('checking60','Проверяем сборку…','Checking build…')}</p>}
-    {failed && <p role="alert">{t('error70','Не удалось проверить пакет. Выберите .rzx для SDK 6.0 или 7.0 и запустите validate.','Package check failed. Choose an SDK 6.0 or 7.0 .rzx and run validate.')}</p>}
+    {failed && <p role="alert">{t('error80','Не удалось проверить пакет. Выберите .rzx для SDK 6.0–8.0 и запустите validate.','Package check failed. Choose an SDK 6.0–8.0 .rzx and run validate.')}</p>}
     {failed && picked && <Button variant="outline" type="button" disabled={busy}
       onClick={() => {setFailed(false);setBusy(true);setRetry(n => n+1)}}>
       {t('retry70','Проверить ещё раз','Retry check')}
@@ -120,7 +120,8 @@ export default function DeveloperCenter60({ inspect }: { inspect: (file: File) =
         <Button type="button" disabled={busy} onClick={() => { choose(null); inspect(result.file) }}>
           {t('review60','Перейти к проверке прав','Review permissions')}</Button>
       </div>
-      {show && review.ui.business && <Suspense fallback={null}><Preview key={review.sha256} business={review.ui.business} /></Suspense>}
+      {show && review.ui.business && <Suspense fallback={null}><Preview key={review.sha256} business={review.ui.business}
+        candidate={{id:review.manifest.id,version:review.manifest.version,sha256:review.sha256}} /></Suspense>}
     </div>}
   </section>
 }

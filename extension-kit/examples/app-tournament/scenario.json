@@ -1,0 +1,28 @@
+{
+  "steps": [
+    {
+      "route": "load",
+      "readonly": true
+    },
+    {
+      "route": "save",
+      "args": [
+        true
+      ]
+    },
+    {
+      "route": "load",
+      "readonly": true
+    },
+    {
+      "hostForm": "tournament",
+      "confirm": true,
+      "values": {
+        "nickname": "Demo-01",
+        "division": "Командная / Team",
+        "players": "3",
+        "accepted": "true"
+      }
+    }
+  ]
+}

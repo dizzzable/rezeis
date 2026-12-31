@@ -29,7 +29,7 @@ function nonce(index: number) {
   return b;
 }
 
-export async function export70(tx: Tx50, id: string, key: string, file: FileHandle) {
+export async function export70(tx: Tx50, id: string, key: string, file: {writeFile(data:Buffer):Promise<void>}) {
   const meta = await lockedCatalog50(tx, id, 'offline');
   if (!meta) reject50();
   const header = Buffer.concat([magic, randomBytes(16)]);
@@ -83,7 +83,10 @@ export async function export70(tx: Tx50, id: string, key: string, file: FileHand
   return bytes;
 }
 
-export async function restore70(tx: Tx50, id: string, spec: Storage50, key: string, file: FileHandle) {
+export async function restore70(tx: Tx50, id: string, spec: Storage50, key: string, file: {
+  stat(): Promise<{ size: number }>;
+  read(bytes: Buffer, start: number, length: number, offset: number): Promise<{ bytesRead: number }>;
+}) {
   const { size } = await file.stat();
   if (size > maximum70) reject50();
   let offset = 0, index = 0;

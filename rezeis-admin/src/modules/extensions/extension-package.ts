@@ -148,7 +148,7 @@ const manifestSchema = z.strictObject({
   permissions: grantsSchema,
 });
 const kind33 = z.enum(['fix', 'theme', 'page', 'game', 'module', 'app']);
-const manifest33 = manifestSchema.extend({ apiVersion: z.enum(['3.3','3.4','3.5','3.7','4.0','5.0','6.0','7.0']), kind: kind33 });
+const manifest33 = manifestSchema.extend({ apiVersion: z.enum(['3.3','3.4','3.5','3.7','4.0','5.0','6.0','7.0','8.0']), kind: kind33 });
 const modulePath = z.string().regex(/^modules\/[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.wasm$/);
 const index33 = z.strictObject({
   declaredPages: z.int().min(0).max(2048).optional(),
@@ -331,7 +331,10 @@ function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manif
   const module = manifest.type === 'module';
   const fix = manifest.type === 'hotfix';
   const app = ui.component === 'app';
-  const seven = manifest.apiVersion === '7.0';
+  const seven = manifest.apiVersion === '7.0' || manifest.apiVersion === '8.0';
+  if (ui.business?.platform?.fullstack?.forms && (manifest.apiVersion !== '8.0' || !app)) {
+    invalid('ui.json/business/platform/fullstack/forms', 'BINDING');
+  }
   if (seven !== !!ui.business?.sdk70 || app !== !!ui.business?.app ||
       app !== ('kind' in manifest && manifest.kind === 'app') || (app && !module)) invalid('ui.json/component', 'BINDING');
   const program = ui.component === 'compute';

@@ -1,4 +1,6 @@
-# Rezeis Extension Kit · SDK 7.0 + 6.0 + 5.0 + 4.0 + 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+# Rezeis Extension Kit · SDK 8.0 + 7.0 + 6.0 + 5.0 + 4.0 + 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+
+[SDK 8.0](SDK-8.0.md) · [Типы приложения](src/sdk80.d.ts) · [Заявка в поддержку](examples/app-support/) · [Турнир](examples/app-tournament/)
 
 [SDK 7.0](SDK-7.0.md) · [Приложение без WASM](examples/app-guide/) · [События и интеграции](examples/app-service/) · [Игра](examples/game-diary/)
 

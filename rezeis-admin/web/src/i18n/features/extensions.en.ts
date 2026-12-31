@@ -12,6 +12,7 @@ export const en = {
     appPackage: 'Application',
     appCatalog: 'Show in the app catalog',
     appRuntime: 'Launch an isolated app',
+    appForms: 'Receive requests through cabinet forms',
     appIntegrations: 'Send form fields to connected services',
     appCalendar: 'Run calendar jobs',
     appEvents: 'Receive service events',

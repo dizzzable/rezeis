@@ -1,3 +1,4 @@
+import { Trial80 } from './trial80'
 import { grantLabels } from './business-data'
 import { GameOverview } from './game-overview'
 import { PackagePreview, PreflightNotes } from './operations-view'
@@ -72,7 +73,7 @@ export function Messages({ pkg, settings, previous, assetFiles }: {
       </>}
     </section>
   )
-  if (pkg.ui.business && !previous) return <GameOverview game={pkg.ui.business} title={title} message={settings.message} />
+  if (pkg.ui.business && !previous) return <GameOverview sdkVersion={pkg.manifest.apiVersion} game={pkg.ui.business} title={title} message={settings.message} />
   const program = pkg.ui.compute
   if (program && !previous) return (
     <section className="space-y-3 text-sm [overflow-wrap:anywhere]">
@@ -248,6 +249,9 @@ function PackageReview({ pkg, file }: { pkg: Review; file: File }) {
         {!!removed.length && <p>{text('lessGrants')} · <code>{removed.join(', ')}</code></p>}
       </div>}
       <PreflightNotes data={pkg.preflight} />
+      {pkg.operation==='update' && pkg.installationId && !pkg.preflight?.invalidUpdate && !pkg.preflight?.disableFirst &&
+        <Trial80 key={pkg.review} id={pkg.installationId} generation={Number(pkg.review.split('.')[1])}
+          version={pkg.manifest.version} sha256={pkg.sha256} file={file} />}
       <Permissions pkg={pkg} />
       <div className="space-y-2 border-t pt-3 text-sm">
         {pkg.ui.hotfix || pkg.preflight?.invalidUpdate || pkg.preflight?.disableFirst || pkg.preflight?.conflicts.length ? null : pkg.unsupported.length ? <p className="font-semibold">{text('unsupported')}</p>

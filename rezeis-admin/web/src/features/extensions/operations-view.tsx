@@ -1,3 +1,4 @@
+import { Trial80 } from './trial80'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, ChevronLeft, ChevronRight, History, ShieldAlert, TriangleAlert } from 'lucide-react'
@@ -168,6 +169,8 @@ export function VersionHistory({
                     {w('bytes', 'байт', 'bytes')}
                     <code className="block break-all text-xs text-muted-foreground">SHA-256 {v.sha256}</code>
                   </div>
+                  {!hot && current!==v.version && <Trial80 key={generation} id={id} generation={generation}
+                    version={v.version} sha256={v.sha256} disabled={locked||query.isFetching} />}
                   {current === v.version ? (
                     <span>{w('current', 'Текущая', 'Current')}</span>
                   ) : (

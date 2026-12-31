@@ -3,6 +3,12 @@ name: rezeis-extension-development
 description: Create and check bilingual notices, game modules and version-specific fixes for Rezeis Extensions preview. Создание и проверка карточек, игр и временных исправлений Rezeis на двух языках.
 ---
 
+## SDK 8.0
+
+See SDK-8.0.en.md. Use app-support for local forms and app-tournament for a form with confirmed external delivery. Use `types <project>` to generate project declarations, `types <project> --check` to verify them. Never invoke a form destination in guest code. Use synthetic fixtures only.
+
+Смотрите SDK-8.0.md. Выберите app-support для локальной формы, app-tournament для формы с подтверждаемой внешней передачей. Команда `types <проект>` генерирует декларации, `types <проект> --check` проверяет их. Методы формы принадлежат хосту. Используйте синтетические данные.
+
 ## SDK 7.0
 
 Start with SDK-7.0.en.md. Use app-guide for an app without WASM or game permissions, app-service for optional integrations and events, game-diary for the game ABI. Inspect operator-approved fields and keep keys and URLs outside the archive. Check early reversals, duplicate UUIDs, unavailable integrations and expired grants. Use synthetic data only.

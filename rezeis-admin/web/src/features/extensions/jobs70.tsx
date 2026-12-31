@@ -8,9 +8,12 @@ import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import { adminQueryKeys } from '@/lib/admin-query-keys'
 import { calendar70, serviceEventKinds70, serviceEvents70, type ServiceEvent70 } from './platform-spec50'
+import { Delivery80 } from './delivery80'
+import { delivery80 } from './delivery80-state'
 import { useLabels, useOperationsWords } from './use-extensions'
 
 const response = z.object({
+  delivery:delivery80.optional(),
   generation: z.int().positive(), revision: z.uuid().nullable(), stoppedRevision: z.uuid().optional(), unavailable: z.literal(true).optional(),
   events: serviceEvents70.nullable(), calendar: calendar70.nullable(),
   schedules: z.array(z.string()), kinds: z.array(z.enum(serviceEventKinds70)),
@@ -170,6 +173,8 @@ function Editor({id,data,refresh,locked}:{id:string;data:State;refresh:()=>void;
         setTargets({}); setSchedules(data.schedules); setKinds(data.kinds); setConfirm(false); setEditing(!editing)
       }}>{editing ? t('jobsBack70','Отмена','Cancel') : t('jobsEdit70','Изменить','Edit')}</Button>}
     </div>
+    {data.delivery && <Delivery80 delivery={data.delivery} id={id} generation={data.generation}
+      names={names} locked={blocked} variants={[...data.events?.kinds ?? [], ...(data.calendar ? ['calendar' as const] : [])]} />}
     <details className="border-t pt-3">
       <summary className="cursor-pointer font-medium">{t('jobsHistory70','Последние задания','Recent jobs')} · {data.recent.length}</summary>
       <ul className="divide-y">
@@ -181,6 +186,7 @@ function Editor({id,data,refresh,locked}:{id:string;data:State;refresh:()=>void;
           </div>
           <div className="text-xs text-muted-foreground">
             {stamp(item.at)} · {t('jobsAttempts70','Попыток','Attempts')} {item.attempts}
+            {item.reason === 'domain-limit' && <> · {t('deliveryHeld80','Ожидают лимита','Rate limited')}</>}
             {item.state === 'queued' && <> · {t('jobsRetry70','Проверка','Check')} {stamp(item.nextAt)}
               {' · '}{t('jobsUntil70','До','Until')} {stamp(item.expiresAt)}</>}
           </div>

@@ -51,6 +51,7 @@ export function compare60(fromPath, toPath) {
     integrations:pkg.ui.business?.platform?.fullstack?.integrations ?? [],
     events:pkg.ui.business?.platform?.fullstack?.events ?? null,
     calendar:pkg.ui.business?.platform?.fullstack?.calendar ?? null,
+    forms:pkg.ui.business?.platform?.fullstack?.forms ?? [],
     hooks:pkg.ui.business?.platform?.fullstack?.hooks ?? [],
     storageVersion:pkg.ui.business?.platform?.storage.version ?? null,
   });
@@ -96,8 +97,8 @@ export function doctor60(bytes, pkg, input) {
   const game = ui.business;
   if (!game?.runtime || !stats) {
     throw new ContractError('RUNTIME','doctor',
-      'Выберите приложение с runtime SDK 4.0–7.0',
-      'Choose a runtime app built with SDK 4.0–7.0');
+      'Выберите приложение с runtime SDK 4.0–8.0',
+      'Choose a runtime app built with SDK 4.0–8.0');
   }
   const { runtime, platform } = game;
   const full = platform?.fullstack;
@@ -107,11 +108,13 @@ export function doctor60(bytes, pkg, input) {
     ...(platform ? ['web.extension-platform-v50'] : []),
     ...(full ? ['web.extension-fullstack-v60'] : []),
     ...(game.sdk70 ? ['web.extension-catalog-v70'] : []),
+    ...(full?.forms ? ['web.extension-forms-v80'] : []),
     ...(runtime.placements.some(p => p !== 'profile' && p !== 'admin') ? ['web.extension-placements'] : []),
   ];
-  const integrations = full?.integrations ?? [];
+  const formRoutes = new Set(full?.forms?.map(form => form.route));
+  const integrations = full?.integrations?.filter(method => !formRoutes.has(method.route)) ?? [];
   const reviewed = new Set();
-  const matched = new Set(), events = new Set(), schedules = new Set();
+  const matched = new Set(), events = new Set(), schedules = new Set(), forms = new Set();
   let simulation = null;
   if (input !== undefined) {
     const scenario = readScenario(input);
@@ -127,6 +130,7 @@ export function doctor60(bytes, pkg, input) {
         'Сценарий не прошёл. Подробности доступны в debug', 'Scenario failed. Run debug for details');
     }
     for (const step of debug.trace) {
+      if (step.form) forms.add(step.form);
       if (step.eventId) events.add(step.trigger);
       if (step.schedule && step.due) schedules.add(step.schedule);
       if (step.matched) matched.add(step.matched.id);
@@ -136,6 +140,7 @@ export function doctor60(bytes, pkg, input) {
       completed:true, steps:debug.trace.length, coveredRoutes:[...reviewed], matchedOffers:[...matched],
       untestedRoutes:[...(platform?.routes.map(r => r.name) ?? []),...integrations.map(item => item.route)]
         .filter(route => !reviewed.has(route)),
+      ...(full?.forms && { untestedForms:full.forms.filter(f => !forms.has(f.id)).map(f => f.id) }),
       unmatchedOffers:full?.hooks?.filter(rule => !matched.has(rule.id)).map(rule => rule.id) ?? [],
       ...(game.sdk70 && {
         untestedEvents:full.events?.kinds.filter(kind => !events.has(kind)) ?? [],
@@ -162,7 +167,7 @@ export function doctor60(bytes, pkg, input) {
       storage: declarations ? {
         version:declarations.version, maxRows:declarations.maxRows, maxBytes:declarations.maxBytes,
         tables:declarations.tables.length, columns:Math.max(...declarations.tables.map(t => t.columns.length)),
-        routes:routes.length + integrations.length,
+        routes:routes.length + (full?.integrations?.length ?? 0),
       } : null,
       reads:routes.filter(r => r.trigger === 'api' && isRead50(r)).map(r => r.name),
       writes:routes.filter(r => r.trigger === 'api' && !isRead50(r)).map(r => r.name),
@@ -170,6 +175,8 @@ export function doctor60(bytes, pkg, input) {
       webhooks:[...new Set(routes.filter(r => r.webhook).map(r => r.webhook))],
       service:full?.service ?? null,
       ...(game.sdk70 && { integrations, calendar:full.calendar ?? null, events:full.events ?? null }),
+      ...(full?.forms && { forms:full.forms.map(form => ({id:form.id,route:form.route ?? null,
+        fields:form.fields.map(field => ({ name:field.name, type:field.type, required:field.required }))})) }),
       pricing:full?.hooks?.map(rule => ({
         id:rule.id, on:rule.on, currency:rule.currency, discountBps:rule.discountBps,
         allPlans:!rule.planIds, planCount:rule.planIds?.length ?? null,

@@ -14,6 +14,7 @@ import { AdminJobs70Controller } from '../src/modules/extensions/admin-jobs70.co
 import { businessGrants35, type Business35 } from '../src/modules/extensions/business35';
 import { ExtensionRegistryService } from '../src/modules/extensions/extension-registry.service';
 import { Game35Service } from '../src/modules/extensions/game35.service';
+import { acquireDomain80, releaseDomain80, repairSources80 } from '../src/modules/extensions/delivery80';
 import { dropStorage50 } from '../src/modules/extensions/storage50';
 import { calendarBatch70, deliverJob70, dueJobs70, scheduleJobs70 } from '../src/modules/extensions/jobs70.service';
 import type { JobMessage70 } from '../src/modules/extensions/platform-webhook50';
@@ -58,9 +59,21 @@ function build() {
   let id: string;
   let generation: number;
   const lookup = {alias:'lookup',url:'https://integrations.example.org/v1/lookup',secret:randomUUID()};
-  const endpoint = {alias:'offers',url:'https://hooks.example.org/v1/hooks/rezeis',secret};
+  const endpoint = {alias:'offers',url:'https://jobs-'+randomUUID()+'.example.org/v1/hooks/rezeis',secret};
   const change = () => ({ generation, revision:null, confirm:true, action:'configure',
     kinds, schedules:['daily'], endpoints:[endpoint] });
+  // Docker Desktop can lag the host clock by a fraction of a second. A DB
+  // trigger must see a timestamp after the *real* grant in this fixture.
+  // Never weaken or backdate the application's consent checks for this.
+  async function waitForApprovalClock() {
+    const [bounds] = await db.$queryRaw<{ delay:number }[]>`
+      SELECT ceil(extract(epoch FROM activated_at-clock_timestamp())*1000)::int AS delay
+      FROM extension_job_policies WHERE installation_id=${id}`;
+    if (bounds?.delay >= 0) {
+      assert.ok(bounds.delay < 5000, 'test database clock is over 5 seconds behind');
+      await new Promise(resolve=>setTimeout(resolve,bounds.delay+10));
+    }
+  }
   const pay = (userId = user) => ({ userId, status:'COMPLETED', fulfilledAt:new Date(), amount:99,
     currency:'RUB', purchaseType:'NEW', gatewayType:'PLATEGA' } as const);
 
@@ -112,6 +125,12 @@ function build() {
     const where = { installationId:id };
     await db.transaction.create({ data:pay() });
     assert.equal(await db.extensionJob.count({where}),0);
+    const probe = {generation,event:'paymentReversed'};
+    await assert.rejects(jobs.probe(actor,id,{...probe,generation:generation+1}));
+    await assert.rejects(jobs.probe(actor,id,{...probe,url:endpoint.url}));
+    await assert.rejects(jobs.probe({...actor,tokenVersion:100} as CurrentAdminInterface,id,probe));
+    assert.deepEqual(await jobs.probe(actor,id,probe),{event:'paymentReversed',first:201,replay:200,tampered:401,conflict:409,outbound:false});
+    assert.equal(await db.extensionJob.count({where}),0);
     await assert.rejects(jobs.change(actor,id,{ ...change(),kinds:['purchaseConfirmed'] }));
     await assert.rejects(jobs.change(actor,id,{ ...change(),endpoints:[{ ...endpoint,url:lookup.url }] }));
     await assert.rejects(jobs.change(actor,id,{ ...change(),endpoints:[{ ...endpoint,secret:lookup.secret }] }));
@@ -120,6 +139,7 @@ function build() {
     await assert.rejects(jobs.change(actor,id,{ ...change(),endpoints:[{ ...endpoint,url:'https://127.0.0.1/' }] }));
     await jobs.change(actor,id,change());
     await assert.rejects(jobs.change(actor,id,change()));
+    await waitForApprovalClock();
     assert.ok(!JSON.stringify(await jobs.status(actor,id)).includes(secret));
     await assert.rejects(db.$transaction(async tx=>{
       await tx.transaction.create({data:pay()});
@@ -185,6 +205,50 @@ function build() {
     assert.ok(!status.includes(ticket.id) && !status.includes('private-body') && !status.includes(sub.id));
   });
 
+  it('repairs support receipts with fresh permission checks and refuses to deliver without evidence',async()=>{
+    const ticket=await db.supportTicket.create({data:{userId:user,subject:'local only'}});
+    const message = await db.$transaction(async tx=>{
+      await tx.$executeRaw`ALTER TABLE support_ticket_messages DISABLE TRIGGER sdk70_support_event`;
+      const reply = await tx.supportTicketMessage.create({data:{ticketId:ticket.id,content:'never-sent',authorType:'ADMIN'}});
+      await tx.$executeRaw`ALTER TABLE support_ticket_messages ENABLE TRIGGER sdk70_support_event`;
+      return reply;
+    });
+    const where={installationId:id,source:message.id};
+    assert.equal(await db.extensionJob.count({where}),0);
+    assert.equal((await jobs.status(actor,id)).delivery.repair.missing,1);
+    await repairSources80(db);
+    const recovered=await db.extensionJob.findFirstOrThrow({where});
+    await db.extensionJob.update({where:{id:recovered.id},data:{nextAt:new Date(0)}});
+    const held = await Promise.all([acquireDomain80(db,endpoint.url),acquireDomain80(db,endpoint.url+'/another')]);
+    let called = false;
+    try {
+      await deliverJob70(db,recovered.id,key,async()=>{ called=true; return true; });
+      const delayed = await db.extensionJob.findUniqueOrThrow({where:{id:recovered.id}});
+      assert.equal(called,false);
+      assert.equal(delayed.state,'queued');
+      assert.equal(delayed.reason,'domain-limit');
+      assert.equal(delayed.attempts,0);
+      const summary = await jobs.status(actor,id);
+      assert.equal(summary.delivery.byEvent.find(r=>r.event==='supportReply')?.throttled,1);
+    } finally {
+      for (const token of held) if (token) await releaseDomain80(db,token);
+    }
+    await db.extensionJob.update({where:{id:recovered.id},data:{nextAt:new Date(0)}});
+    let accepted=false;
+    await deliverJob70(db,recovered.id,key,async (_target,payload,allowed)=>{
+      if (JSON.stringify(payload).includes(message.id)) return false;
+      accepted=await allowed();
+      return false;
+    });
+    assert.ok(accepted);
+    await db.$executeRaw`DELETE FROM extension_sources80 WHERE id=${recovered.id}`;
+    await db.extensionJob.update({where:{id:recovered.id},data:{nextAt:new Date(0)}});
+    let dispatched=false;
+    await deliverJob70(db,recovered.id,key,async()=>{dispatched=true;return true;});
+    assert.equal(dispatched,false);
+    assert.equal((await db.extensionJob.findUniqueOrThrow({where:{id:recovered.id}})).state,'canceled');
+  });
+
   it('preserves revocation access with broken credentials and prevents stale decisions from re-enabling delivery', async () => {
     const where = { installationId:id };
     const previous = await db.extensionJobPolicy.findUniqueOrThrow({where});
@@ -202,6 +266,7 @@ function build() {
     const disabled = await jobs.status(actor,id);
     assert.ok(disabled.stoppedRevision);
     await jobs.change(actor,id,{...change(),revision:disabled.stoppedRevision});
+    await waitForApprovalClock();
     await assert.rejects(jobs.change(actor,id,stop));
   });
 

@@ -3,11 +3,15 @@ import { z } from 'zod/v4'
 import { isRead50, type Platform50 } from './platform-spec50'
 import type { PlatformProvider, PlatformRows, PlatformView } from './runtime40/bridge'
 
+// Host-managed forms are not callable from the guest, even in a dry run.
+export function previewIntegrations(spec:Platform50) {
+  return spec.fullstack?.integrations?.filter(method=>!spec.fullstack?.forms?.some(form=>form.route===method.route)) ?? []
+}
 export function previewView(spec: Platform50): PlatformView {
   const api = spec.routes.filter(route => route.trigger === 'api')
   return {
     ...('fullstack' in spec && spec.fullstack ? { fullstack: true as const } : {}),
-    ui: spec.ui, routes: [...api.map(route => route.name), ...(spec.fullstack?.integrations?.map(i => i.route) ?? [])], readonly: api.filter(isRead50).map(route => route.name),
+    ui: spec.ui, routes: [...api.map(route => route.name), ...previewIntegrations(spec).map(i => i.route)], readonly: api.filter(isRead50).map(route => route.name),
     shared: spec.routes.some(route => route.scope === 'shared'), webhook: spec.routes.some(route => !!route.webhook),
   }
 }
@@ -29,9 +33,10 @@ export function mockProvider(spec: Platform50, source: string, facts?:PreviewFac
       const storage = previewStorage60(spec, records, facts)
       return async (call,signal,deliver) => {
         if (signal.aborted) return
-        const remote = spec.fullstack?.integrations?.find(i => i.route === call.route)
+        const remote = previewIntegrations(spec).find(i => i.route === call.route)
         if (!remote) return storage(call,signal,deliver)
-        if (call.args.length !== remote.fields.length || call.readonly || call.intervalMs) return deliver(null)
+        if (call.args.length !== remote.fields.length || call.readonly || call.intervalMs ||
+            call.args.some(arg => typeof arg !== 'string' || arg.length>256 || /[\p{Cc}\p{Cs}]/u.test(arg))) return deliver(null)
         // No real request, secrets or form values enter the test response.
         deliver({rows:[[Object.fromEntries(remote.result.map(field=>[field,field === 'status' ? 'ok' : 'demo']))]]})
       }

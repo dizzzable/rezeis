@@ -2,10 +2,13 @@ import { Boxes, CodeXml, MonitorPlay, Users } from 'lucide-react'
 import type { Business35, Runtime40 } from './business35'
 import { useLabels } from './use-extensions'
 
-export function RuntimeReview({ app, platform, rewards, sdk70, simple, inspect = false }: { sdk70?: boolean; simple?: boolean; app: Runtime40;
+export function RuntimeReview({ app, platform, rewards, sdk70, sdkVersion, simple, inspect = false }: { sdk70?: boolean; sdkVersion?: string; simple?: boolean; app: Runtime40;
   platform?: Business35['platform']; rewards?: Business35['rewards']; inspect?: boolean }) {
   const { locale } = useLabels()
   const ru = locale === 'ru'
+  const fieldTypes = ru
+    ? { text: 'Текст', integer: 'Целое число', select: 'Выбор', checkbox: 'Флажок', image: 'Изображение' }
+    : { text: 'Text', integer: 'Integer', select: 'Choice', checkbox: 'Checkbox', image: 'Image' }
   const locations = ru
     ? { profile: 'Профиль', home: 'Главная', subscriptions: 'Подписка', bonuses: 'Бонусы', admin: 'Стенд панели',
         plans: 'Тарифы', support: 'Поддержка', referrals: 'Приглашения', transactions: 'Транзакции',
@@ -19,7 +22,7 @@ export function RuntimeReview({ app, platform, rewards, sdk70, simple, inspect =
     [Users, ru ? 'Общие комнаты' : 'Shared rooms', app.rooms || (ru ? 'Нет' : 'Off')],
   ] as const
   return <section className="min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm">
-    <h4 className="flex items-center gap-2 font-semibold"><CodeXml className="size-4" aria-hidden />Plugin SDK {sdk70 ? '7.0' : platform?.fullstack ? '6.0' : platform ? '5.0' : '4.0'}</h4>
+    <h4 className="flex items-center gap-2 font-semibold"><CodeXml className="size-4" aria-hidden />Plugin SDK {sdk70 ? sdkVersion ?? '7.0' : platform?.fullstack ? '6.0' : platform ? '5.0' : '4.0'}</h4>
     {platform && <div className="space-y-2 text-muted-foreground">
       <p>PostgreSQL · {platform.storage.tables.length} {ru ? 'табл.' : 'tables'} · {platform.storage.maxRows.toLocaleString(locale)}
         {ru ? ' строк' : ' rows'} · {Math.ceil(platform.storage.maxBytes / 1024)} KiB</p>
@@ -45,6 +48,26 @@ export function RuntimeReview({ app, platform, rewards, sdk70, simple, inspect =
         <dd className="font-medium tabular-nums">{value}</dd>
       </div>)}
     </dl>
+    {platform?.fullstack?.forms && <details className="rounded-lg border p-3 [overflow-wrap:anywhere]">
+      <summary className="cursor-pointer font-medium">
+        {ru ? 'Проверить формы и получателей' : 'Review forms and recipients'} · {platform.fullstack.forms.length}
+      </summary>
+      {platform.fullstack.forms.map(form => <section key={form.id} className="mt-3 space-y-2 border-t pt-3">
+        <h5 className="font-semibold"><bdi>{form.title[locale]}</bdi> · <code>{form.id}</code></h5>
+        <p>{form.route
+          ? <>{ru ? 'Внешний сервис после согласия участника' : 'External service with member consent'} · <code>{form.route}</code></>
+          : ru ? 'Только в панели' : 'Panel only'}</p>
+        <ul className="space-y-2">
+          {form.fields.map(field => <li key={field.name}>
+            <bdi>{field.label[locale]}</bdi> · <code>{field.name}</code>
+            <p className="text-xs text-muted-foreground">
+              {fieldTypes[field.type]} · {field.required ? ru ? 'Обязательно' : 'Required' : ru ? 'Необязательно' : 'Optional'}
+              {field.options && <> · <bdi>{field.options.join(' / ')}</bdi></>}
+            </p>
+          </li>)}
+        </ul>
+      </section>)}
+    </details>}
     {platform?.fullstack?.integrations?.map(i => <p key={i.route} className="break-all">
       HTTPS · {i.route} ({i.fields.join(', ')}) → {i.result.join(', ')}
     </p>)}

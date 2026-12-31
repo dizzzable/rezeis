@@ -22,7 +22,7 @@ export function client50(app: Platform50, disabled: string[], grant?: Approval60
     ...(app.routes.some(r => checkout50.some(trigger => r.trigger === trigger)) && { checkout: true as const }),
     ...(app.fullstack?.events && { webhookEvents: app.fullstack.events.kinds }),
     ...(grant?.origins?.length && { integrations: [...new Set(grant.origins.map(t => t.host))] }),
-    routes: [...routes.map(r => r.name), ...grant?.origins?.map(t => t.alias) ?? []], readonly: routes.filter(isRead50).map(r => r.name),
+    routes: [...routes.map(r => r.name), ...grant?.origins?.filter(t=>!app.fullstack?.forms?.some(f=>f.route===t.alias)).map(t => t.alias) ?? []], readonly: routes.filter(isRead50).map(r => r.name),
     shared: app.routes.some(r => r.scope === 'shared'), webhook: !!(app.fullstack?.events || app.fullstack?.calendar) || app.routes.some(r => !!r.webhook) };
 }
 

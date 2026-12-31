@@ -2,6 +2,7 @@
 // storage. Restrict each simulation to a disposable, synthetic principal.
 import { z } from 'zod/v4';
 import { bind50, bind60, serviceEventKinds70, selectCheckout60, checkout50, isRead50, validOperations50 } from './platform-spec50.ts';
+import { validAttachment80 } from './png.mjs';
 import { simulateGame35 } from './game35.mjs';
 
 const nowField = z.int().min(0).max(8_640_000_000_000_000).optional();
@@ -61,6 +62,34 @@ function calendarTick70(step, schedule, emitted) {
   if (due) emitted.add(token);
   return { trigger:'calendar', schedule:schedule.id, now, due, duplicate, sent:false,
     ...(due && !duplicate && { at:slot, expiresAt:slot+schedule.ttlMinutes*60000 }) };
+}
+
+// Synthetic host action only. Values never enter a guest method, trace,
+// database, webhook or the generated route declarations.
+const formStep80 = z.strictObject({
+  hostForm:z.string().min(1).max(32), confirm:z.literal(true), now:nowField,
+  values:z.record(z.string().regex(/^[a-z][a-z0-9_]{0,30}$/),z.string().max(40960)),
+});
+function hostForm80(step, spec) {
+  const { hostForm, values } = formStep80.parse(step);
+  const form = spec?.forms?.find(item => item.id === hostForm);
+  check(form && Object.keys(values).length === form.fields.length &&
+    Buffer.byteLength(JSON.stringify(values)) <= 48000,'FORM');
+  for (const field of form.fields) {
+    check(Object.hasOwn(values,field.name),'FORM');
+    const value = values[field.name];
+    if (!value && !field.required) continue;
+    check(value.trim(),'REQUIRED');
+    if (field.type === 'image') {
+      check(validAttachment80(value),'IMAGE');
+      continue;
+    }
+    check(string70.safeParse(value).success && !/[\u202a-\u202e\u2066-\u2069]/u.test(value),'TEXT');
+    if (field.type === 'integer') check(/^-?(0|[1-9]\d{0,8})$/.test(value) && value !== '-0','INTEGER');
+    if (field.type === 'select') check(field.options.includes(value),'SELECT');
+    if (field.type === 'checkbox') check(value === 'true' || (!field.required && value === 'false'),'CHECKBOX');
+  }
+  return { trigger:'hostForm', form:form.id, external:!!form.route, sent:false };
 }
 
 const quote60 = z.strictObject({
@@ -151,6 +180,11 @@ export function simulate50(game, modules, fixture, debug = false) {
       const at = step.now ?? now + 1000;
       check(Number.isSafeInteger(at) && at >= now && at <= 8_640_000_000_000_000, 'TIME');
       now = at;
+      if ('hostForm' in step) {
+        check(game.app && fullstack?.forms,'FORM');
+        trace.push({ ...hostForm80(step,fullstack), now:at });
+        continue;
+      }
       if ('serviceEvent' in step) {
         const { id, serviceEvent, reverses, reversal } = event70.parse(step);
         check(game.sdk70 && fullstack?.events?.kinds.includes(serviceEvent), 'EVENT');
@@ -192,6 +226,7 @@ export function simulate50(game, modules, fixture, debug = false) {
       if ('route' in step) {
         const integration = fullstack?.integrations?.find(r => r.route === step.route);
         if (game.sdk70 && integration) {
+          check(!fullstack.forms?.some(form => form.route === step.route), 'HOST_ONLY');
           trace.push({ trigger:'integration', now, calls:[externalCall70(step,integration)] });
           continue;
         }

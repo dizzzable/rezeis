@@ -20,6 +20,8 @@ import { endpoints50, seal50 } from './platform-webhook50';
 import { active35 } from './game35-shared';
 import { sectionLayout60, approve60, checkedTargets60, control60, manager60, readApproval60, storeApproval60 } from './fullstack60';
 import { chunk70, download70, export70, maximum70, restore70, upload70 } from './backup70';
+import { inbox80, review80 } from './forms80';
+import { stage80, reader80, export80, part80 } from './transfer80';
 import { cancel50 } from './platform-data50';
 
 const generation = z.int().positive();
@@ -145,6 +147,94 @@ export class AdminPlatform50Controller {
     }, { timeout: 240_000 })).catch(() => reject());
     return new StreamableFile(stream, { length, type: 'application/octet-stream',
       disposition: 'attachment; filename="extension.rzx70"' });
+  }
+
+  @Post('forms')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  async submissions(@CurrentAdmin() actor:CurrentAdminInterface,@Param('id',ParseUUIDPipe) id:string,@Body() body:unknown) {
+    const input=z.union([review80,z.strictObject({generation,page:z.int().min(0).max(499)})]).safeParse(body).data;
+    if (!input||recovery()) reject();
+    return this.db.$transaction(async tx=>{
+      await lockRegistry(tx,actor);
+      const {row,spec}=await active35(tx,id,this.key);
+      const forms=spec.platform?.fullstack?.forms;
+      if (!forms||!row.grants.includes('fullstack.forms')||row.generation!==input.generation||recovery()) reject();
+      if ('page' in input) return inbox80(tx,this.key,id,row.generation,forms,input.page);
+      const changed=await tx.$executeRaw`UPDATE extension_submissions80 SET state=${input.state},payload=NULL
+        WHERE request_id=${input.requestId} AND installation_id=${id} AND generation=${row.generation} AND state='pending'`;
+      if (!changed) reject();
+      await tx.adminAuditLog.create({data:{adminUserId:actor.id,action:'extensions.forms.'+input.state,
+        metadata:{installationId:id,generation:row.generation,request:input.requestId}}});
+      return {ok:true};
+    });
+  }
+
+  @Post('archive/download')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  async download(@CurrentAdmin() actor:CurrentAdminInterface,@Param('id',ParseUUIDPipe) id:string,@Body() body:unknown) {
+    const input=z.union([z.strictObject({generation}),z.strictObject({generation,token:z.uuid(),
+      offset:z.int().nonnegative().max(maximum70)})]).safeParse(body).data;
+    if (!input||recovery()) reject();
+    const result=await this.db.$transaction(async tx=>{
+      await lockRegistry(tx,actor);
+      const where={id,generation:input.generation,enabled:false,removed:false};
+      if(recovery()||!await tx.extensionInstallation.findFirst({where,select:{id:true}})) reject();
+      const scope={actor,id,generation:input.generation};
+      if ('token' in input) return part80(tx,this.key,scope,input.token,input.offset);
+      if (!(await game35(tx,id,this.key)).spec.platform) reject();
+      const snapshot=await export80(tx,this.key,scope);
+      await tx.adminAuditLog.create({data:{adminUserId:actor.id,action:'extensions.platform.archive',
+        metadata:{id,generation:input.generation,bytes:snapshot.total}}});
+      return snapshot;
+    },{timeout:240_000}).catch(()=>reject());
+    return Buffer.isBuffer(result) ? new StreamableFile(result,{type:'application/octet-stream',length:result.length}):result;
+  }
+
+  @Post('archive/stage')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  @UseInterceptors(UploadBudget, FileInterceptor('file', {
+    limits: { files: 1, fields: 5, fieldSize: 64, fileSize: chunk70 + 1, parts: 7 },
+  }))
+  async stage(@CurrentAdmin() actor: CurrentAdminInterface, @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown, @UploadedFile() part?: Express.Multer.File) {
+    const input = z.strictObject({ generation: z.coerce.number().int().positive(),
+      offset: z.coerce.number().int().nonnegative(), total: z.coerce.number().int().positive().max(maximum70),
+      token: z.uuid().optional(), reset: z.literal('true').optional() }).safeParse(body).data;
+    if (!input || !part?.buffer?.length || recovery()) reject();
+    return this.db.$transaction(async tx => {
+      await lockRegistry(tx, actor);
+      const where = { id, enabled:false, removed:false, generation:input.generation };
+      if (recovery() || !await tx.extensionInstallation.findFirst({ where, select:{ id:true } })) reject();
+      if (!input.offset && !(await game35(tx,id,this.key)).spec.platform) reject();
+      return stage80(tx,this.key,{ actor,id,generation:input.generation },{ ...input,reset:!!input.reset },part.buffer);
+    }).catch(() => reject());
+  }
+
+  @Post('archive/apply')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  async commitArchive(@CurrentAdmin() actor: CurrentAdminInterface, @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown) {
+    const input = z.strictObject({ generation, token:z.uuid(), digest:z.hash('sha256'), confirm:z.literal(true) }).safeParse(body).data;
+    if (!input || recovery()) reject();
+    return this.db.$transaction(async tx => {
+      await lockRegistry(tx,actor);
+      const { spec,row } = await game35(tx,id,this.key);
+      if (recovery() || row.enabled || row.generation!==input.generation || !spec.platform) reject();
+      const reader = await reader80(tx,this.key,{actor,id,generation:input.generation},input.token);
+      await restore70(tx,id,spec.platform.storage,this.key,reader);
+      if (reader.fingerprint()!==input.digest || recovery()) reject();
+      await tx.extensionInstallation.update({where:{id,generation:input.generation,enabled:false,removed:false},
+        data:{generation:{increment:1}}});
+      await cancel50(tx,id);
+      await tx.$executeRaw`DELETE FROM extension_transfers80 WHERE token=${input.token}`;
+      await tx.adminAuditLog.create({data:{adminUserId:actor.id,action:'extensions.platform.restore',
+        metadata:{id,generation:input.generation,bytes:(await reader.stat()).size}}});
+      return { applied:true, generation:input.generation+1 };
+    },{timeout:240_000}).catch(() => reject());
   }
 
   @Post('archive/restore')

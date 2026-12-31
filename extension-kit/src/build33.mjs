@@ -79,7 +79,7 @@ export function encode33(root, uiOverride) {
   const entries = {};
   const manifest = json33(regular(root, 'manifest.json', 8192), 'manifest.json', true);
   let remaining = limitOf33(packageKind33(manifest));
-  const sdk70 = manifest.apiVersion === '7.0';
+  const sdk70 = manifest.apiVersion === '7.0' || manifest.apiVersion === '8.0';
   const app = sdk70 && manifest.kind === 'app';
   const fullstack = sdk70 || manifest.apiVersion === '6.0';
   const game = fullstack || manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' ||

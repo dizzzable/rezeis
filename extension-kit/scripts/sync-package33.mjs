@@ -1,6 +1,6 @@
 // The CLI runs directly on Node. Nest builds a local copy with tsc.
 import { z } from 'zod/v4';
-import { platform50, platform60, platform70, platformPermissions60, platformPermissions70 } from '../src/platform-spec50.ts';
+import { platform50, platform60, platform70, platform80, platformPermissions60, platformPermissions70, platformPermissions80 } from '../src/platform-spec50.ts';
 import { runtime40, runtime60 } from '../src/business35.ts';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
@@ -33,7 +33,7 @@ sync('web/src/features/extensions/runtime40/markup.ts', markup);
 if (process.argv.includes('--reiwa')) sync('../../reiwa/web/src/features/extensions/runtime40/markup.ts', markup);
 sync('../extension-kit/schemas/runtime40.schema.json', JSON.stringify(z.toJSONSchema(runtime40, { target: 'draft-7' }), null, 2) + '\n');
 sync('../extension-kit/schemas/platform50.schema.json', JSON.stringify(z.toJSONSchema(platform50, { target: 'draft-7' }), null, 2) + '\n');
-for (const [file, contract] of [['runtime60', runtime60], ['platform60', platform60], ['platform70', platform70]]) {
+for (const [file, contract] of [['runtime60', runtime60], ['platform60', platform60], ['platform70', platform70], ['platform80', platform80]]) {
   sync('../extension-kit/schemas/' + file + '.schema.json', JSON.stringify(z.toJSONSchema(contract, { target: 'draft-7' }), null, 2) + '\n');
 }
 function schema50(name) {
@@ -83,6 +83,21 @@ Object.assign(app70.properties.business.properties, {
   leaderboard:{ const:false }, readUser:{ const:false }, readSubscription:{ const:false },
 });
 for (const [file, schema] of [['manifest70',manifest70],['ui70',game70],['ui70-app',app70]]) {
+  sync('../extension-kit/schemas/' + file + '.schema.json', JSON.stringify(schema, null, 2) + '\n');
+}
+const manifest80 = structuredClone(manifest70);
+manifest80.title = 'Rezeis FullStack 8.0';
+manifest80.properties.apiVersion.const = '8.0';
+manifest80.properties.permissions.items.enum.push(...platformPermissions80);
+manifest80.then.properties.permissions.items.enum.push(...platformPermissions80);
+manifest80.else.properties.permissions.items.not.enum.push(...platformPermissions80);
+const app80 = structuredClone(app70);
+app80.title = 'FullStack application / Приложение SDK 8.0';
+app80.properties.business.properties.platform.allOf[0].$ref = 'platform80.schema.json';
+// Games deliberately use the 7.0 platform: forms are host-only for apps.
+const game80 = structuredClone(game70);
+game80.title = 'FullStack game / Игра SDK 8.0';
+for (const [file, schema] of [['manifest80',manifest80],['ui80',game80],['ui80-app',app80]]) {
   sync('../extension-kit/schemas/' + file + '.schema.json', JSON.stringify(schema, null, 2) + '\n');
 }
 const common = business.replace("from './platform-spec50.ts'", "from './platform-spec50'").replace("from './markup.ts'", "from './markup'").replace("from './studio37.ts'", "from './studio37'");

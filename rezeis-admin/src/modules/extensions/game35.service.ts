@@ -1,3 +1,5 @@
+import { favorites80 } from './favorites80';
+import { forms80 } from './forms80';
 import { Catalog70, CATALOG_GRANT } from './catalog70';
 import { boardBlocked35 } from './business35';
 import { activeRound37, replaySlot37, reserve37 } from './studio-round37';
@@ -53,7 +55,8 @@ export class Game35Service {
     const items = await this.catalog.list(this.db, this.key);
     const compute = caller.capabilities.includes(CABINET_CAPABILITY.extensionCompute) &&
       peers.view.can(CABINET_CAPABILITY.extensionCompute);
-    return compute ? items : items.filter(item => item.kind === 'app');
+    const forms = caller.capabilities.includes(CABINET_CAPABILITY.extensionForms) && peers.view.can(CABINET_CAPABILITY.extensionForms);
+    return items.flatMap(({forms:needed,...item})=>(compute||item.kind==='app') && (!needed||forms) ? [item] : []);
   }
 
   private async games(headers: HeaderBag, target?: string, onlyCatalog = false) {
@@ -77,6 +80,8 @@ export class Game35Service {
     for (const { id } of records) {
       try {
         const game = await active35(this.db, id, this.key);
+        if (game.spec.platform?.fullstack?.forms && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionForms) ||
+            !peers.view.can(CABINET_CAPABILITY.extensionForms))) continue;
         if (!!game.spec.sdk70 !== !!selected) continue;
         if (!game.spec.app && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionCompute) ||
             !peers.view.can(CABINET_CAPABILITY.extensionCompute))) continue;
@@ -167,6 +172,7 @@ export class Game35Service {
     }
     return {
       id: row.id, revision: row.generation, title: pkg.manifest.name,
+      ...(spec.platform?.fullstack?.forms && {forms80:true as const}),
       ...(spec.sdk70 && { sdk70:true as const }), ...(spec.app && { app:true as const }),
       ...(runtime && { runtime }),
       ...(studio && { studio }),
@@ -193,6 +199,8 @@ export class Game35Service {
       if ((player?.sequence ?? 0) !== cmd.sequence) return 'stale';
       if (cmd.action === 'leave') {
         if (!player || player.generation !== cmd.revision) return 'stale';
+        if (game.spec.platform?.fullstack?.forms) await tx.$executeRaw`UPDATE extension_submissions80
+          SET state='withdrawn',payload=NULL WHERE player_id=${player.id} AND state='pending'`;
         await tx.extensionPlayer.update({ where, data: { generation: 0, subscriptionId: null, sequence: { increment: 1 } } });
         return null;
       }
@@ -325,6 +333,7 @@ export class Game35Service {
     const game = (await this.games(headers,input.id)).find(item => item.row.id === input.id);
     if (!game?.spec.platform || game.row.generation !== input.revision || !game.row.grants.includes('platform.api')) return null;
     try {
+      if (game.spec.platform.fullstack?.forms?.some(form=>form.route===input.route)) return null;
       const external = game.spec.platform.fullstack?.integrations?.find(r => r.route === input.route);
       // An invalid form cannot be dispatched. Do not spend a participant's
       // request ID or the installation's external budget on it.
@@ -372,6 +381,19 @@ export class Game35Service {
     const { identity, input } = validate(request, body, 'game');
     const empty: {reason:null; games:NonNullable<Awaited<ReturnType<Game35Service['project']>>>[]; confirmation?:never} =
       {reason:null, games:[]};
+    if (input.action === 'forms') {
+      if (!('userId' in identity)) return null;
+      const game = (await this.games(headers,input.id,true)).find(g=>g.row.id===input.id);
+      if (!game) return null;
+      try { return {...empty,forms:await forms80(this.db,this.key,game,identity.userId,input)}; }
+      catch { return null; }
+    }
+    if (input.action === 'favorites' || input.action === 'favorite') {
+      if (!('userId' in identity)) return null;
+      const visible = await this.directory(headers);
+      const favorites = await favorites80(this.db, identity.userId, visible, input);
+      return favorites ? { ...empty, favorites } : null;
+    }
     if (input.action === 'catalog') {
       const items = await this.directory(headers);
       const account = items.length && await this.db.user.findFirst({ where: { isBlocked: false, anonymizedAt: null,

@@ -10,6 +10,24 @@ permissions:
   contents: read
 
 jobs:
+  extension-kit:
+    name: Extension Kit contracts and generated types
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension-kit
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: extension-kit/package-lock.json
+      - run: npm ci --prefer-offline --ignore-scripts
+      - run: node scripts/sync-package33.mjs --check
+      - run: npm run check:types
+      - run: node --test --test-concurrency=2 'test/*.test.mjs'
+
   backend-quality:
     name: Backend quality
     runs-on: ubuntu-latest
@@ -386,6 +404,9 @@ jobs:
           test/storage50-postgres.spec.ts
           test/platform50-postgres.spec.ts
           test/extension-jobs70-postgres.spec.ts
+          test/extension-delivery80-postgres.spec.ts
+          test/extension-favorites-postgres.spec.ts
+          test/extension-workspace80-postgres.spec.ts
           test/economy35-postgres.spec.ts
           test/extensions-registry-postgres.spec.ts
           test/extensions-hot-postgres.spec.ts

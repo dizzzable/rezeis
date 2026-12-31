@@ -136,10 +136,10 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
             <TabsTrigger value="versions" className="gap-2"><History className="size-4" />{text('versions')}</TabsTrigger>
           </TabsList>
           {game?.platform && <TabsContent value="platform">
-            <PlatformSettings key={row.id + row.generation} sdk70={game.sdk70} simple={game.app} app={game.platform} places={game.runtime?.placements} id={row.id} enabled={enabled}
+            <PlatformSettings sdkVersion={pkg.manifest.apiVersion} key={row.id + row.generation} sdk70={game.sdk70} simple={game.app} app={game.platform} places={game.runtime?.placements} id={row.id} enabled={enabled}
               generation={row.generation} approved={economy.approved} locked={busy || saving || pendingPolicy || dirty} />
           </TabsContent>}
-          {game && <GamePanels id={row.id} enabled={enabled} game={game} economy={economy} busy={busy} dirty={dirty}
+          {game && <GamePanels sdkVersion={pkg.manifest.apiVersion} id={row.id} enabled={enabled} game={game} economy={economy} busy={busy} dirty={dirty}
             onError={onError} reload={reload} />}
           <TabsContent value="settings" className="mt-5 space-y-4">
             {game && !enabled && economy.data && !economy.data.paused && <p className="rounded-lg bg-muted p-3 text-sm">
@@ -249,9 +249,13 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
             <DialogTitle>{text(action)} · {action === 'rollback' ? row.previousVersion : row.currentVersion}</DialogTitle>
             <DialogDescription>{text(action === 'activate' ? game?.app ? 'appActivation' : game ? 'bizActivation' : activationScope : `${action}Hint`)}</DialogDescription>
           </DialogHeader>
+          {enabled && game?.platform?.fullstack?.forms && (action === 'disable' || action === 'uninstall') &&
+            <p role="alert" className="rounded-lg border p-3 text-sm">{locale === 'ru'
+              ? 'Все заявки на рассмотрении будут отозваны, а их содержимое удалено. Сначала проверьте очередь в разделе «Данные и API».'
+              : 'All pending requests will be withdrawn and their contents erased. Review the queue in Data & API first.'}</p>}
           {action === 'activate' && <><Permissions pkg={pkg} /><Messages pkg={pkg} settings={effectiveSettings} /></>}
           {action === 'activate' && game && economy.data?.policy && (
-            <PolicySummary policy={economy.data.policy} game={game} plans={economy.data.plans} />
+            <PolicySummary sdkVersion={pkg.manifest.apiVersion} policy={economy.data.policy} game={game} plans={economy.data.plans} />
           )}
           {action === 'activate' && consentLabel && (
             <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">

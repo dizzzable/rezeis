@@ -1,4 +1,4 @@
-// Canonical SDK 5.0 / 6.0 / 7.0 declarations. Keep the validator pure for the CLI and host copies.
+// Canonical SDK 5.0 / 6.0 / 7.0 / 8.0 declarations. Keep the validator pure for the CLI and host copies.
 import { z } from 'zod/v4';
 
 const name = z.string().regex(/^[a-z][a-z0-9_]{0,30}$/)
@@ -94,6 +94,8 @@ export const platformPermissions70 = [
   'catalog.launch', 'app.runtime', 'app.audio', 'fullstack.integrations', 'fullstack.events', 'fullstack.calendar',
 ] as const;
 
+export const platformPermissions80 = ['fullstack.forms'] as const;
+
 const alias = z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/)
   .refine(key => key !== 'constructor' && key !== 'prototype');
 export const checkoutHook60 = z.strictObject({
@@ -181,6 +183,43 @@ export const fullstack70 = fullstack60.safeExtend({
 }).refine(spec => (!spec.integrations || spec.trust !== 'standard') &&
   (!(spec.events || spec.calendar) || !!spec.service));
 export type Fullstack70 = z.infer<typeof fullstack70>;
+
+// The host owns the form, consent, submission and any external handoff.
+// Application code never receives the submitted fields or upload handles.
+function publicName80(key: string) {
+  const lower = key.toLowerCase();
+  const compact = lower.replaceAll('_','');
+  return !['id','constructor','prototype','principal','userid','accountid','subscriptionid',
+    'installationid','generation','ownerid','telegramid','role','admin','state','status',
+    'createdat','updatedat','deletedat','formid','requestid','sessionid','system','key','pin'].includes(compact) &&
+    !/(?:password|passwd|passphrase|passcode|credential|secret|token|apikey|privatekey|accesskey|auth|otp|mfa|2fa|cookie|session|login|username|email|telephone|phone|cardnumber|creditcard|cvv|cvc|passwordhash|pincode)/.test(compact);
+}
+const human80 = (max: number) => z.string().min(1).max(max).refine(value =>
+  !!value.trim() && !/[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(value));
+const label80 = z.strictObject({ ru:human80(80), en:human80(80) });
+export const formField80 = z.strictObject({
+  name: name.refine(publicName80), label:label80,
+  type:z.enum(['text','integer','select','checkbox','image']), required:z.boolean(),
+  options:z.array(human80(64)).min(2).max(12).refine(values =>
+    new Set(values.map(value => value.trim().normalize('NFC'))).size === values.length).optional(),
+}).refine(field => (field.type === 'select') === !!field.options);
+export type FormField80 = z.infer<typeof formField80>;
+export const form80 = z.strictObject({
+  id:z.string().regex(/^[a-z][a-zA-Z0-9]{0,31}$/).refine(publicName80),
+  title:label80, fields:z.array(formField80).min(1).max(8).refine(distinct), route:routeName.optional(),
+}).refine(form => !form.route || !form.fields.some(field => field.type === 'image'));
+export type Form80 = z.infer<typeof form80>;
+export const forms80 = z.array(form80).min(1).max(4)
+  .refine(forms => new Set(forms.map(form => form.id)).size === forms.length);
+export const fullstack80 = fullstack70.safeExtend({ forms:forms80.optional() }).refine(spec =>
+  !spec.forms || ((spec.trust === 'server' || spec.trust === 'trusted') &&
+    spec.forms.every(form => {
+      if (!form.route) return true;
+      const integration = spec.integrations?.find(method => method.route === form.route);
+      return !!integration && integration.fields.length === form.fields.length &&
+        integration.fields.every((name,index) => name === form.fields[index].name);
+    })));
+export type Fullstack80 = z.infer<typeof fullstack80>;
 
 const fact = z.enum(['principal', 'day', 'score', 'sequence', 'move', 'ageDays', 'daysLeft', 'planId', 'points']);
 const placeholder = z.union([
@@ -313,7 +352,16 @@ export const platform70 = platform60.safeExtend({
     integrations.every(item => !routes.some(route => route.name === item.route));
 });
 export type Platform70 = z.infer<typeof platform70>;
-export type Platform50 = z.infer<typeof platform50> & { fullstack?: Fullstack70 };
+export const platform80 = platform60.safeExtend({
+  fullstack: fullstack80, routes: z.array(route60).max(96).refine(distinct).refine(boundedFanout),
+}).refine(({ routes, fullstack }) => {
+  const integrations = fullstack.integrations ?? [];
+  const count = routes.length + integrations.length;
+  return !!(count || fullstack.events || fullstack.calendar || fullstack.forms) && count <= 96 &&
+    integrations.every(item => !routes.some(route => route.name === item.route));
+});
+export type Platform80 = z.infer<typeof platform80>;
+export type Platform50 = z.infer<typeof platform50> & { fullstack?: Fullstack80 };
 
 export function platformGrants50(spec: Platform50): string[] {
   return [
@@ -323,6 +371,7 @@ export function platformGrants50(spec: Platform50): string[] {
     ...(spec.fullstack?.service ? ['fullstack.service'] : []),
     ...(spec.fullstack?.hooks ? ['fullstack.hooks'] : []),
     ...(spec.fullstack?.events ? ['fullstack.events'] : []),
+    ...(spec.fullstack?.forms ? ['fullstack.forms'] : []),
     ...(spec.fullstack?.calendar ? ['fullstack.calendar'] : []),
     ...(spec.fullstack?.integrations ? ['fullstack.integrations'] : []),
     ...(spec.ui !== 'canvas' ? ['platform.ui'] : []),

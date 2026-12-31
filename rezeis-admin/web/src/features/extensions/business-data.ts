@@ -8,6 +8,7 @@ export const grantLabels = {
   'catalog.launch': 'appCatalog',
   'app.runtime': 'appRuntime',
   'app.audio': 'bizAudio',
+  'fullstack.forms': 'appForms',
   'fullstack.integrations': 'appIntegrations',
   'fullstack.calendar': 'appCalendar',
   'fullstack.events': 'appEvents',

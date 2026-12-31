@@ -13,6 +13,10 @@ import manifest34Schema from '../schemas/manifest34.schema.json' with { type: 'j
 import manifest35Schema from '../schemas/manifest35.schema.json' with { type: 'json' };
 import pageManifest40Schema from '../schemas/manifest40-page.schema.json' with { type: 'json' };
 import pageUi40Schema from '../schemas/ui40-page.schema.json' with { type: 'json' };
+import platform80Schema from '../schemas/platform80.schema.json' with { type: 'json' };
+import manifest80Schema from '../schemas/manifest80.schema.json' with { type: 'json' };
+import ui80Schema from '../schemas/ui80.schema.json' with { type: 'json' };
+import app80Schema from '../schemas/ui80-app.schema.json' with { type: 'json' };
 import platform70Schema from '../schemas/platform70.schema.json' with { type: 'json' };
 import manifest70Schema from '../schemas/manifest70.schema.json' with { type: 'json' };
 import ui70Schema from '../schemas/ui70.schema.json' with { type: 'json' };
@@ -71,6 +75,10 @@ const manifest70 = ajv.compile(manifest70Schema);
 ajv.addSchema(platform70Schema, 'platform70.schema.json');
 const ui70 = ajv.compile(ui70Schema);
 const app70 = ajv.compile(app70Schema);
+const manifest80 = ajv.compile(manifest80Schema);
+ajv.addSchema(platform80Schema, 'platform80.schema.json');
+const ui80 = ajv.compile(ui80Schema);
+const app80 = ajv.compile(app80Schema);
 const manifest37 = ajv.compile(manifest37Schema);
 ajv.addSchema(studio37Schema, 'studio37.schema.json');
 const ui37 = ajv.compile(ui37Schema);
@@ -164,8 +172,9 @@ function checkContent(manifest, ui, binaries = []) {
   if (ui.page?.image && !validPng(ui.page.image.png)) {
     throw new ContractError('PNG', 'ui.json/page/image/png', 'Проверьте размер и формат PNG', 'Check PNG dimensions and format');
   }
-  const app = manifest.apiVersion === '7.0' && manifest.kind === 'app';
-  const game = manifest.apiVersion === '7.0' || manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0' ||
+  const catalog = manifest.apiVersion === '7.0' || manifest.apiVersion === '8.0';
+  const app = catalog && manifest.kind === 'app';
+  const game = catalog || manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0' ||
     (manifest.apiVersion === '4.0' && manifest.type !== 'declarative');
   if (game) {
     const rules = business35.safeParse(ui.business);
@@ -308,7 +317,7 @@ export function build(dir) {
     if (!stat?.isFile()) throw new ContractError('MISSING', file, 'Нужен обычный файл', 'Expected a regular file');
     if (stat.size > maxFile) throw new ContractError('SIZE', file, 'Допустимо до 8 КиБ', 'Maximum size is 8 KiB');
     input[file] = readFileSync(path);
-    if (file === 'manifest.json' && ['3.3', '3.4', '3.5', '3.7', '4.0', '5.0', '6.0', '7.0'].includes(parse(input[file], file)?.apiVersion)) {
+    if (file === 'manifest.json' && ['3.3', '3.4', '3.5', '3.7', '4.0', '5.0', '6.0', '7.0', '8.0'].includes(parse(input[file], file)?.apiVersion)) {
       const bytes = packageStep(() => encode33(dir));
       inspect(bytes);
       return bytes;
@@ -348,6 +357,7 @@ export function inspect(bytes, { includeModules = false } = {}) {
       '5.0': [manifest50, ui50],
       '6.0': [manifest60, ui60],
       '7.0': [manifest70, manifest.kind === 'app' ? app70 : ui70],
+      '8.0': [manifest80, manifest.kind === 'app' ? app80 : ui80],
     }[manifest.apiVersion];
     check(schemas[0], manifest, 'manifest.json');
     check(schemas[1], ui, 'ui.json');

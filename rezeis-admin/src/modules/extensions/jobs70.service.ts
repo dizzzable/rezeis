@@ -10,6 +10,7 @@ import { day, paused35, type Tx35 } from './game35-shared';
 import { eligible35, needsSub35 } from './policy35';
 import { schemaId35 } from './runtime40';
 import { activeJobs70, aliases70, calendarSlots70, targets70 } from './jobs70';
+import { budgetedDelivery80, cleanupDelivery80, repairSources80 } from './delivery80';
 import { send50, type JobMessage70 } from './platform-webhook50';
 
 const attempts = 6;
@@ -59,6 +60,24 @@ async function prepare(db: PrismaService, job: ExtensionJob, key: string, now: D
       user: { isBlocked: false, anonymizedAt: null },
     } });
     if (!player) return;
+    // A replay of a journalled fact cannot cross a leave/rejoin boundary,
+    // even if both joins happened during the same clock millisecond.
+    const [proof] = await db.$queryRaw<{valid:boolean}[]>`
+      SELECT EXISTS (
+        SELECT 1 FROM extension_members80 m JOIN extension_approvals80 a
+          ON a.installation_id=m.installation_id AND a.generation=m.generation
+        LEFT JOIN extension_sources80 s ON s.id=${job.id}
+        WHERE m.installation_id=${installationId} AND m.generation=${generation}
+          AND m.player_id=${player.id} AND m.joined_at=${player.joinedAt} AND m.closed_at IS NULL
+          AND a.revision=${revision} AND a.closed_at IS NULL AND ${event}=ANY(a.kinds)
+          AND a.destination_hash=sha256(convert_to(${policy.destinations}::text,'UTF8'))
+          AND ((s.epoch=m.epoch AND s.revision=a.revision AND s.event=${event}
+              AND s.source=${source} AND s.token=${job.token} AND s.state NOT IN ('expired','denied'))
+            -- A live SDK 7 job queued before both history baselines may
+            -- finish. Never synthesize or backfill those pre-migration jobs.
+            OR (s.id IS NULL AND m.opened_at>${job.at} AND a.opened_at>${job.at}))
+      ) AS valid`;
+    if (!proof?.valid) return;
     const { userId, subscriptionId } = player;
     // A refund can itself invalidate paidOnly or expire a subscription. Still
     // deliver the compensating record for this exact, still-consenting member.
@@ -108,7 +127,7 @@ export async function deliverJob70(db: PrismaService, id: string, key: string, t
   });
   const job = claim[0];
   if (!job) return;
-  let sent = false;
+  let sent: boolean | 'throttled' = false;
   let revoked = false;
   try {
     const payload = await prepare(db, job, key, new Date());
@@ -121,13 +140,23 @@ export async function deliverJob70(db: PrismaService, id: string, key: string, t
           recovery() || Date.now() >= Math.min(+leaseEnd, +job.expiresAt);
         return !revoked;
       };
-      sent = await transport(payload.target, payload.message, approved);
+      sent = await budgetedDelivery80(db, transport, payload.target, payload.message, approved);
     }
   } catch { /* No customer or endpoint details in logs. Retry with a stable ID. */ }
+  const fence = { id, state: 'queued', attempts: job.attempts, nextAt: leaseEnd };
+  if (sent === 'throttled') {
+    // No HTTP attempt was made. Keep the same event id and retry budget.
+    const nextAt = new Date(Date.now() + 30_000);
+    await db.extensionJob.updateMany({ where: fence, data: {
+      state: nextAt >= job.expiresAt ? 'expired' : 'queued', reason: 'domain-limit',
+      attempts: { decrement: 1 }, nextAt,
+    } });
+    return;
+  }
   const nextAt = new Date(Date.now() + 30_000 * (2 ** (job.attempts - 1)));
   const state = revoked ? 'canceled' : sent ? 'sent' : job.attempts >= attempts ? 'failed' :
     nextAt >= job.expiresAt ? 'expired' : 'queued';
-  await db.extensionJob.updateMany({ where: { id, state: 'queued', attempts: job.attempts },
+  await db.extensionJob.updateMany({ where: fence,
     data: { state, nextAt, reason: revoked ? 'revoked' : sent ? null : 'delivery' } });
 }
 
@@ -192,9 +221,13 @@ export class Jobs70Service {
 
   @Cron('*/1 * * * *', { name: 'extension-jobs-70' })
   async tick() {
-    if (this.busy || !shouldRunSchedules() || recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return;
+    if (this.busy || !shouldRunSchedules()) return;
     this.busy = true;
     try {
+      await cleanupDelivery80(this.db, () => this.log.warn('Deferred extension retention sweep'));
+      if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return;
+      try { await repairSources80(this.db); }
+      catch { this.log.warn('Extension journal repair deferred'); }
       const key = this.config.getOrThrow<string>('REZEIS_CRYPT_KEY');
       const now = new Date();
       const scheduled = await calendarBatch70(this.db, now, this.calendarAfter);

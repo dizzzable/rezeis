@@ -155,6 +155,17 @@ export class AdminExtensionsController {
     return this.registry.calculate(id, body, 'dashboard');
   }
 
+  @Post('installations/:id/trial')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  @UseInterceptors(UploadBudget, FileInterceptor('file', {
+    limits:{files:1,fields:3,parts:5,fieldSize:128,fieldNameSize:32,fileSize:MAX_PACKAGE33+1},
+  }))
+  public trial(@CurrentAdmin() actor:CurrentAdminInterface, @Param('id',ParseUUIDPipe) id:string,
+    @Body() body:unknown, @UploadedFile() file?:Express.Multer.File) {
+    return this.registry.trial(actor,id,body,file && archive(file));
+  }
+
   @Post('inspect')
   @HttpCode(200)
   @ApiConsumes('multipart/form-data')

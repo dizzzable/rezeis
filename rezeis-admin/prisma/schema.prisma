@@ -988,6 +988,7 @@ model ExtensionDelivery {
 }
 
 model ExtensionInstallation {
+  favorites ExtensionFavorite[]
   platform ExtensionPlatform?
   calls ExtensionCall[]
   deliveries ExtensionDelivery[]
@@ -2027,6 +2028,7 @@ model NeixConnectCursor {
 }
 
 model User {
+  extensionFavorites ExtensionFavorite[]
   pluginPlayers ExtensionPlayer[]
   studioStates ExtensionState[]
   extensionProgress ExtensionProgress[]
@@ -6399,4 +6401,17 @@ model ExtensionJob {
   @@index([installationId, at])
   @@index([expiresAt])
   @@map("extension_jobs")
+}
+
+/// Private preference only. A favorite is not membership or an access grant.
+model ExtensionFavorite {
+  userId         String                @map("user_id")
+  installationId String                @map("installation_id")
+  generation     Int
+  user           User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  installation   ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@id([userId, installationId])
+  @@index([installationId, generation])
+  @@map("extension_favorites")
 }

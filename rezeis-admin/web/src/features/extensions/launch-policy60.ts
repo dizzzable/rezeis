@@ -15,7 +15,7 @@ export function eligible60(row: Detail, selected: Hint) {
   const bundle = ui.business
   return row.id === selected.id && row.extensionId === selected.extensionId && row.generation === selected.generation &&
     row.enabled && !row.autoDisabled && !row.removed && manifest.id === row.extensionId &&
-    (manifest.apiVersion === '6.0' || (manifest.apiVersion === '7.0' && row.grants.includes('catalog.launch'))) && row.currentVersion === selected.currentVersion &&
+    (manifest.apiVersion === '6.0' || ((manifest.apiVersion === '7.0' || manifest.apiVersion === '8.0') && row.grants.includes('catalog.launch'))) && row.currentVersion === selected.currentVersion &&
     manifest.version === row.currentVersion && row.grants.length === manifest.permissions.length &&
     manifest.permissions.every(p => row.grants.includes(p)) && row.grants.includes('runtime.admin') &&
     row.grants.includes('fullstack.ui') && !!bundle?.platform?.fullstack && bundle.runtime?.placements.includes('admin')

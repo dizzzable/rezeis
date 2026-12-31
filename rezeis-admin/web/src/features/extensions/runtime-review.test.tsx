@@ -69,3 +69,41 @@ it('shows platform handlers without executing them, and will not downgrade them 
   expect(screen.getByText('inventory')).toBeTruthy()
   expect(rendered.container.querySelector('iframe,script,canvas')).toBeNull()
 })
+
+it('reviews SDK 8 forms, required fields and recipients without rendering live controls', async () => {
+  const platform: NonNullable<Business35['platform']> = {
+    ui: 'dom', storage: { version: 1, maxBytes: 8192, maxRows: 100,
+      tables: [{ name: 'items', columns: [{ name: 'active', type: 'bool' }] }] },
+    routes: [],
+    fullstack: {
+      trust: 'server', integrations: [{ route: 'send', fields: ['topic'], result: ['status'] }],
+      forms: [
+        { id: 'help', title: label, fields: [{ name: 'picture', label, type: 'image', required: false }] },
+        { id: 'team', title: label, route: 'send', fields: [
+          { name: 'topic', label, type: 'select', required: true, options: ['First','Second'] },
+        ] },
+      ],
+    },
+  }
+  const runtime = { ...app, rooms: 0, inventory: 0 }
+  const spec = { ...business, app: true as const, sdk70: true as const, moves: [], runtime, platform }
+  const permissions = ['ui.cabinet.profile', ...businessGrants35(spec)]
+  const post = vi.spyOn(api, 'post')
+  const file = new File([], 'forms.rzx')
+  const data = { ...response, manifest: { ...manifest, permissions, apiVersion: '8.0' },
+    ui: { business: spec, slots: ['cabinet.profile'], component: 'app' } }
+  post.mockResolvedValueOnce({ data })
+  expect((await extensionsApi.inspect(file)).ui.business?.platform).toEqual(platform)
+  post.mockResolvedValueOnce({ data: { ...data, manifest: { ...data.manifest, apiVersion: '7.0' } } })
+  await expect(extensionsApi.inspect(file)).rejects.toThrow()
+  const { container } = renderWithProviders(
+    <RuntimeReview app={runtime} platform={platform} sdk70 sdkVersion="8.0" simple inspect />,
+  )
+  expect(screen.getByText('Plugin SDK 8.0')).toBeTruthy()
+  expect(screen.getByText('send')).toBeTruthy()
+  expect(screen.getByText('First / Second')).toBeTruthy()
+  expect(container.textContent).toMatch(/Panel only|Только в панели/)
+  expect(container.textContent).toMatch(/Required|Обязательно/)
+  expect(container.textContent).toMatch(/Optional|Необязательно/)
+  expect(container.querySelector('input,form,select,iframe,script,canvas')).toBeNull()
+})

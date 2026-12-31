@@ -12,14 +12,14 @@ const labels = {
   perAction: 'bizAction', perUserDay: 'bizDaily', perUserMonth: 'bizMonthly', totalMonth: 'bizTotal',
 } as const
 
-export function PolicySummary({ policy, plans, game }: {
-  policy: Policy35; plans: BusinessSnapshot['plans']; game: Business35
+export function PolicySummary({ policy, plans, game, sdkVersion }: {
+  sdkVersion?: string; policy: Policy35; plans: BusinessSnapshot['plans']; game: Business35
 }) {
   const { text, locale } = useLabels()
   return <section className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
     <h3 className="font-semibold">{text(game.app ? 'appAccess' : 'bizEconomy')}</h3>
     {game.arena && <ArenaRules game={game} />}
-    {game.runtime && <RuntimeReview sdk70={game.sdk70} simple={game.app} app={game.runtime} platform={game.platform} rewards={game.rewards} />}
+    {game.runtime && <RuntimeReview sdkVersion={sdkVersion} sdk70={game.sdk70} simple={game.app} app={game.runtime} platform={game.platform} rewards={game.rewards} />}
     {game.studio && <StudioReview game={game} />}
     {!game.app && <p>{text('bizAttempts')} · {policy.attemptsPerDay}</p>}
     <p>{text('bizAge')} · {policy.minAgeDays}</p>
@@ -39,8 +39,8 @@ export function PolicySummary({ policy, plans, game }: {
   </section>
 }
 
-export function GameEconomy({ economy, policy, data, game, locked, enabled }: {
-  economy: Economy; policy: Policy35; data: BusinessSnapshot; game: Business35; locked: boolean; enabled: boolean
+export function GameEconomy({ economy, policy, data, game, sdkVersion, locked, enabled }: {
+  sdkVersion?: string; economy: Economy; policy: Policy35; data: BusinessSnapshot; game: Business35; locked: boolean; enabled: boolean
 }) {
   const { text, locale } = useLabels()
   const { change, valid, edited, write } = economy
@@ -57,7 +57,7 @@ export function GameEconomy({ economy, policy, data, game, locked, enabled }: {
     {enabled && <p className="rounded-lg border p-3">{text(game.app ? 'appDisable' : 'bizNeedDisable')}</p>}
     <fieldset disabled={blocked} className="min-w-0 space-y-4">
       {game.arena && <ArenaRules game={game} />}
-      {game.runtime && <RuntimeReview sdk70={game.sdk70} simple={game.app} app={game.runtime} platform={game.platform} rewards={game.rewards} />}
+      {game.runtime && <RuntimeReview sdkVersion={sdkVersion} sdk70={game.sdk70} simple={game.app} app={game.runtime} platform={game.platform} rewards={game.rewards} />}
       {game.studio && <StudioReview game={game} />}
       {game.board && <div className="rounded-lg border p-3 text-sm text-muted-foreground">
         {locale === 'ru'

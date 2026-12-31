@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import type { ExtensionInstallation, Prisma } from '@prisma/client';
 import { z } from 'zod';
+import { formAction80 } from './form-command80';
 import { sample37 } from './studio37';
 import { type Business35 } from './business35';
 import { readRegistered, type NoticePackage } from './extension-package';
@@ -35,7 +36,10 @@ const knownRuntimes = z.array(z.strictObject({ id: command.id, revision: command
   .min(1).max(4).refine(items => new Set(items.map(item => item.id)).size === items.length).optional();
 export const input35 = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list'), knownRuntimes }),
+  formAction80,
   z.strictObject({ action: z.literal('catalog') }),
+  z.strictObject({ action: z.literal('favorites') }),
+  z.strictObject({ action: z.literal('favorite'), id:command.id, revision:command.revision, enabled:z.boolean() }),
   z.strictObject({ action: z.literal('open'), id: command.id, revision: command.revision, knownRuntimes }),
   z.strictObject({ action: z.literal('start'), ...command, sceneId: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional() }),
   z.strictObject({ action: z.literal('podium'), ...command }),
@@ -50,7 +54,7 @@ export const input35 = z.discriminatedUnion('action', [
     values: z.array(z.int32()).max(8).optional(), roomVersion: z.int32().nonnegative().optional(),
     confirmation: z.string().regex(/^\d{13}\.[a-f0-9]{64}$/).optional() }),
 ]);
-export type Command35 = Exclude<z.infer<typeof input35>, { action: 'list' | 'open' | 'catalog' }>;
+export type Command35 = Exclude<z.infer<typeof input35>, { action: 'list' | 'open' | 'catalog' | 'favorite' | 'favorites' | 'forms' }>;
 
 export async function game35(db: Tx35, id: string, key: string): Promise<Game35> {
   const row = await db.extensionInstallation.findUnique({ where: { id } });
@@ -60,12 +64,15 @@ export async function game35(db: Tx35, id: string, key: string): Promise<Game35>
   });
   if (!file) throw new NotFoundException();
   const pkg = readRegistered(Buffer.from(file.archive), file.sha256, key);
-  if (!pkg.ui.business || pkg.manifest.apiVersion !== (pkg.ui.business.sdk70 ? '7.0' : pkg.ui.business.platform?.fullstack ? '6.0' : pkg.ui.business.platform ? '5.0' : pkg.ui.business.runtime ? '4.0' : pkg.ui.business.studio ? '3.7' : '3.5') ||
+  const version = pkg.manifest.apiVersion;
+  const spec = pkg.ui.business;
+  if (!spec || (spec.sdk70 ? version !== '7.0' && version !== '8.0' :
+      version !== (spec.platform?.fullstack ? '6.0' : spec.platform ? '5.0' : spec.runtime ? '4.0' : spec.studio ? '3.7' : '3.5')) ||
       pkg.manifest.id !== row.extensionId ||
       pkg.manifest.version !== row.currentVersion || pkg.manifest.publisher !== row.publisher || pkg.sha256 !== file.sha256) {
     throw new NotFoundException();
   }
-  return { row, pkg, spec: pkg.ui.business };
+  return { row, pkg, spec };
 }
 
 // Retain the decryption capability only on a verified server instance.

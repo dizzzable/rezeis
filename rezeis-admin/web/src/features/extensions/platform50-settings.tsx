@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Database, Download, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { z } from 'zod'
@@ -12,7 +12,9 @@ import { useLabels, useOperationsWords } from './use-extensions'
 import { isRead50, type Platform50 } from './platform-spec50'
 import { approval60, decision60, initial60 } from './fullstack-policy60'
 import { Permissions60, Server60 } from './fullstack-controls60'
-import { maxArchive70, uploadArchive70 } from './transfer70'
+import { downloadArchive80, uploadArchive80, type Download80 } from './transfer80'
+import { maxArchive70 } from './transfer70'
+import { Inbox80 } from './inbox80'
 import { Jobs70 } from './jobs70'
 import { Amount } from './game-fields'
 
@@ -27,7 +29,7 @@ const status = z.object({
   wasm: z.object({ peakPages: count, cpuMs: count, errors: count, calls: count }).nullable(),
 })
 type Target = { alias: string; url: string; secret: string }
-type Props = { sdk70?: boolean; simple?: boolean; id: string; generation: number; app: Platform50; places?: readonly string[]; enabled: boolean; approved: boolean; locked: boolean }
+type Props = { sdkVersion?: string; sdk70?: boolean; simple?: boolean; id: string; generation: number; app: Platform50; places?: readonly string[]; enabled: boolean; approved: boolean; locked: boolean }
 const base = (id: string) => '/admin/extensions/installations/' + id + '/platform'
 
 export function PlatformSettings(props: Props) {
@@ -44,7 +46,7 @@ export function PlatformSettings(props: Props) {
   return <Controls key={id + ':' + generation} {...props} data={read.data} refresh={() => void read.refetch()} />
 }
 
-function Controls({ sdk70, simple, id, generation, app, places, enabled, locked, approved, data, refresh }: Props & {
+function Controls({ sdkVersion, sdk70, simple, id, generation, app, places, enabled, locked, approved, data, refresh }: Props & {
   data: z.infer<typeof status>; refresh: () => void
 }) {
   const t = useOperationsWords()
@@ -57,6 +59,8 @@ function Controls({ sdk70, simple, id, generation, app, places, enabled, locked,
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [file, setFile] = useState<File>()
+  const resume = useRef<Download80 | undefined>(undefined)
+  const [restart, setRestart] = useState(false)
   const [progress, setProgress] = useState<number>()
   const [connections, setConnections] = useState<Target[]>([])
   const [targets, setTargets] = useState<Target[]>([])
@@ -76,8 +80,7 @@ function Controls({ sdk70, simple, id, generation, app, places, enabled, locked,
     try {
       if (action === 'export' || action === 'archive') {
         const { data: bytes } = action === 'archive'
-          ? await api.post<Blob>(base(id) + '/archive', { generation }, { responseType: 'blob', timeout: 250000,
-            onDownloadProgress: e => { if (e.total) setProgress(Math.floor(100 * e.loaded / e.total)) } })
+          ? { data: await downloadArchive80(base(id),generation,resume,setProgress) }
           : await api.post<Blob>(base(id), { action, generation }, { responseType: 'blob' })
         const url = URL.createObjectURL(bytes)
         const link = document.createElement('a')
@@ -88,7 +91,10 @@ function Controls({ sdk70, simple, id, generation, app, places, enabled, locked,
         return
       }
       if (action === 'restore' && file && file.name.toLowerCase().endsWith('.rzx70')) {
-        await uploadArchive70(base(id), generation, file, setProgress)
+        resume.current=undefined
+        if (!await uploadArchive80(base(id), generation, file, setProgress,
+          () => window.confirm(t('apply80','Все части загружены. Проверить копию и заменить данные?','All parts uploaded. Verify and replace data?')), restart)) return
+        setFile(undefined)
       } else if (action === 'restore' && file) {
         const form = new FormData()
         form.append('file', file)
@@ -102,6 +108,7 @@ function Controls({ sdk70, simple, id, generation, app, places, enabled, locked,
       toast.success(text('saved'))
     } catch { toast.error(t('platformError', 'Проверьте версию, параметры и права доступа.', 'Check the revision, settings and permissions.')) }
     finally {
+      setRestart(false)
       setProgress(undefined)
       setBusy(false)
       setConfirm(false)
@@ -110,7 +117,7 @@ function Controls({ sdk70, simple, id, generation, app, places, enabled, locked,
   }
   return <section className="min-w-0 space-y-4 text-sm">
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="flex items-center gap-2 font-semibold"><Database className="size-4" aria-hidden />{sdk70 ? 'Plugin SDK 7.0' : app.fullstack ? 'FullStack Platform · SDK 6.0' : 'Developer Platform · SDK 5.0'}</h3>
+      <h3 className="flex items-center gap-2 font-semibold"><Database className="size-4" aria-hidden />{sdk70 ? 'Plugin SDK ' + (sdkVersion ?? '7.0') : app.fullstack ? 'FullStack Platform · SDK 6.0' : 'Developer Platform · SDK 5.0'}</h3>
       <Button type="button" variant="outline" disabled={busy} onClick={refresh}><RefreshCw className="size-4" />{t('refresh50','Обновить','Refresh')}</Button>
     </header>
     {data.accessUnavailable && <p role="alert" className="rounded-xl border p-3">{t('invalidAccess70',
@@ -204,6 +211,14 @@ function Controls({ sdk70, simple, id, generation, app, places, enabled, locked,
       </div>}
     </fieldset>
     {data.integrations?.map(item => <p className="break-all" key={item.alias}>{item.alias} → {item.host}</p>)}
+    {app.fullstack?.forms && <div className="space-y-2 rounded-xl border p-3">
+      <strong>{t('forms80','Формы кабинета','Cabinet forms')}</strong>
+      {app.fullstack.forms.map(f=><div key={f.id}>
+        <bdi>{f.title[locale]}</bdi> · {f.route??t('local80','только панель','panel only')}
+        <p className="text-sm text-muted-foreground">{f.fields.map(field=>field.label[locale]+(field.required?' *':'')).join(' · ')}</p>
+      </div>)}
+      {enabled&&<Inbox80 key={id+':'+generation} forms={app.fullstack.forms} base={base(id)} generation={generation} locked={locked||busy}/>}
+    </div>}
     {enabled && (app.fullstack?.events || app.fullstack?.calendar) && <Jobs70 locked={locked || busy} id={id} generation={generation} enabled={enabled} />}
     {data.destinations.map(d => <p key={d.alias} className="break-all">{d.alias} → {d.origin}</p>)}
     <details className="rounded-xl border p-4">
@@ -223,13 +238,22 @@ function Controls({ sdk70, simple, id, generation, app, places, enabled, locked,
       <p className="text-muted-foreground">{t('restoreKey70',
         'До 300 МиБ. Для восстановления нужны эта установка и исходный ключ панели. Старый формат .rzxdata без шифрования ограничен 16 МиБ.',
         'Up to 300 MiB. Restoring requires this installation and the original panel key. Legacy unencrypted .rzxdata files are limited to 16 MiB.')}</p>
-      {progress !== undefined && <progress className="w-full" max={100} value={progress} />}
+      <p className="text-muted-foreground">{t('resumeDownload80',
+        'После обрыва снова нажмите «Скачать» в этой вкладке в течение 10 минут. Закрытие вкладки сбрасывает прогресс скачивания.',
+        'If interrupted, click Download again in this tab within 10 minutes. Closing the tab resets download progress.')}</p>
+      {file?.name.toLowerCase().endsWith('.rzx70') && <>
+        <p>{t('resume80','После обрыва выберите ту же копию в течение 10 минут. Проверка и замена данных начнутся после отдельного подтверждения.',
+          'After a disconnect, select the same file within 10 minutes. Verification and replacement require separate confirmation.')}</p>
+        <label><input type="checkbox" checked={restart} onChange={ev => setRestart(ev.target.checked)} /> {t('restart80','Загрузить с начала','Restart transfer')}</label>
+      </>}
+      {progress !== undefined && <div role="status">{progress>100 ? t('checking80','Проверяем копию и применяем изменения…','Verifying backup and applying changes…') : progress+'%'}
+        <progress className="w-full" max={100} value={progress>100 ? undefined : progress} /></div>}
       <Button variant="outline" type="button" disabled={!storage.version || storage.bytes >= 16 * 1024 * 1024} onClick={() => void submit('export')}><Download className="size-4" />
         {t('export50','Скачать копию','Download backup')} · .rzxdata</Button>
       <Input type="file" accept=".rzxdata,.rzx70" aria-label={t('backupFile50','Файл копии','Backup file')} onChange={event => setFile(event.target.files?.[0])} />
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" disabled={!confirm || !file || file.size > (file.name.toLowerCase().endsWith('.rzx70') ? maxArchive70 : 16 * 1024 * 1024)}
-          onClick={() => { if (window.confirm(t('restoreConfirm50','Заменить данные расширения из копии?','Replace extension data from this backup?'))) void submit('restore') }}>
+          onClick={() => { if (file?.name.toLowerCase().endsWith('.rzx70') || window.confirm(t('restoreConfirm50','Заменить данные расширения из копии?','Replace extension data from this backup?'))) void submit('restore') }}>
           {t('restore50','Восстановить','Restore')}</Button>
         <Button type="button" variant="destructive" disabled={!confirm || !storage.version}
           onClick={() => { if (window.confirm(t('eraseConfirm50','Безвозвратно удалить таблицы этого расширения?','Permanently delete the tables of this extension?'))) void submit('erase') }}>
