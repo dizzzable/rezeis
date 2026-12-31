@@ -1,4 +1,6 @@
-# Rezeis Extension Kit · SDK 4.0 + 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+# Rezeis Extension Kit · SDK 5.0 + 4.0 + 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+
+[SDK 5.0](SDK-5.0.en.md) · [Setup checklist](examples/platform-tasks/) · [Orbit journal](examples/platform-diary/)
 
 [SDK 4.0](SDK-4.0.en.md) · [Shared game](examples/runtime-pulse/) · [Orbit Cup](examples/runtime-cup/) · [Personal code](examples/runtime-referral/) · [Panel and cabinet pages](examples/runtime-portal/)
 

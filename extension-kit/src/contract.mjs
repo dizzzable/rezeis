@@ -13,6 +13,9 @@ import manifest34Schema from '../schemas/manifest34.schema.json' with { type: 'j
 import manifest35Schema from '../schemas/manifest35.schema.json' with { type: 'json' };
 import pageManifest40Schema from '../schemas/manifest40-page.schema.json' with { type: 'json' };
 import pageUi40Schema from '../schemas/ui40-page.schema.json' with { type: 'json' };
+import manifest50Schema from '../schemas/manifest50.schema.json' with { type: 'json' };
+import platform50Schema from '../schemas/platform50.schema.json' with { type: 'json' };
+import ui50Schema from '../schemas/ui50.schema.json' with { type: 'json' };
 import manifest40Schema from '../schemas/manifest40.schema.json' with { type: 'json' };
 import runtime40Schema from '../schemas/runtime40.schema.json' with { type: 'json' };
 import ui40Schema from '../schemas/ui40.schema.json' with { type: 'json' };
@@ -49,6 +52,9 @@ const pageUi40 = ajv.compile(pageUi40Schema);
 const manifest40 = ajv.compile(manifest40Schema);
 ajv.addSchema(runtime40Schema, 'runtime40.schema.json');
 const ui40 = ajv.compile(ui40Schema);
+const manifest50 = ajv.compile(manifest50Schema);
+ajv.addSchema(platform50Schema, 'platform50.schema.json');
+const ui50 = ajv.compile(ui50Schema);
 const manifest37 = ajv.compile(manifest37Schema);
 ajv.addSchema(studio37Schema, 'studio37.schema.json');
 const ui37 = ajv.compile(ui37Schema);
@@ -80,6 +86,7 @@ export class ContractError extends Error {
 }
 
 const messages33 = {
+  SQL: ['Проверьте параметры и синтаксис SQL', 'Check SQL syntax and parameters'],
   RUNTIME: ['Проверьте папку runtime и файлы JS, HTML и CSS', 'Check the runtime directory and JS, HTML and CSS files'],
   SYNTAX: ['Проверьте синтаксис скрипта', 'Check the worker script syntax'],
   MODULE: ['Укажите в modules/ исходник .wat или готовый .wasm для каждого шага', 'Provide one .wat source or .wasm binary per step under modules/'],
@@ -140,7 +147,7 @@ function checkContent(manifest, ui, binaries = []) {
   if (ui.page?.image && !validPng(ui.page.image.png)) {
     throw new ContractError('PNG', 'ui.json/page/image/png', 'Проверьте размер и формат PNG', 'Check PNG dimensions and format');
   }
-  const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' ||
+  const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' ||
     (manifest.apiVersion === '4.0' && manifest.type !== 'declarative');
   if (game) {
     const rules = business35.safeParse(ui.business);
@@ -282,7 +289,7 @@ export function build(dir) {
     if (!stat?.isFile()) throw new ContractError('MISSING', file, 'Нужен обычный файл', 'Expected a regular file');
     if (stat.size > maxFile) throw new ContractError('SIZE', file, 'Допустимо до 8 КиБ', 'Maximum size is 8 KiB');
     input[file] = readFileSync(path);
-    if (file === 'manifest.json' && ['3.3', '3.4', '3.5', '3.7', '4.0'].includes(parse(input[file], file)?.apiVersion)) {
+    if (file === 'manifest.json' && ['3.3', '3.4', '3.5', '3.7', '4.0', '5.0'].includes(parse(input[file], file)?.apiVersion)) {
       const bytes = packageStep(() => encode33(dir));
       inspect(bytes);
       return bytes;
@@ -313,10 +320,16 @@ export function inspect(bytes, { includeModules = false } = {}) {
   const bundle = packageStep(() => parsePackage33(bytes));
   if (bundle) {
     const { manifest, ui, entries, assets, unpackedBytes, files: count } = bundle;
-    const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' ||
-      (manifest.apiVersion === '4.0' && manifest.type !== 'declarative');
-    check(manifest.apiVersion === '4.0' ? (game ? manifest40 : pageManifest40) : manifest.apiVersion === '3.7' ? manifest37 : game ? manifest35 : manifest.apiVersion === '3.4' ? manifest34 : manifest33, manifest, 'manifest.json');
-    check(manifest.apiVersion === '4.0' ? (game ? ui40 : pageUi40) : manifest.apiVersion === '3.7' ? ui37 : game ? ui35 : files['ui.json'], ui, 'ui.json');
+    const schemas = {
+      '3.3': [manifest33, files['ui.json']],
+      '3.4': [manifest34, files['ui.json']],
+      '3.5': [manifest35, ui35],
+      '3.7': [manifest37, ui37],
+      '4.0': manifest.type === 'declarative' ? [pageManifest40, pageUi40] : [manifest40, ui40],
+      '5.0': [manifest50, ui50],
+    }[manifest.apiVersion];
+    check(schemas[0], manifest, 'manifest.json');
+    check(schemas[1], ui, 'ui.json');
     const binaries = bundle.modules.map(m => m.bytes);
     const { memoryPages } = checkContent(manifest, ui, binaries);
     return {

@@ -10,6 +10,7 @@ import { perform35, schedule35, type Trigger35 } from './game35-ledger';
 import { activeRound37 } from './studio-round37';
 import { reverse35 } from './refunds35';
 import type { Event35 } from './business35';
+import { checkout50 } from './platform-checkout50';
 import { schemaId35 } from './runtime40';
 
 type Candidate = { event: Event35; ref: string; related?: string };
@@ -115,7 +116,7 @@ export class Events35Service {
       await reverse35(this.db);
       if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true || recovery()) return;
       const games = await this.db.extensionInstallation.findMany({
-        where: { removed: false, enabled: true, grants: { hasSome: ['scheduler.run', 'events.subscribe'] } },
+        where: { removed: false, enabled: true, grants: { hasSome: ['scheduler.run', 'events.subscribe', 'platform.checkout'] } },
         orderBy: { id: 'asc' }, take: 4, select: { id: true },
       });
       for (const { id } of games) {
@@ -129,7 +130,7 @@ export class Events35Service {
   async process(id: string) {
     if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true || await paused35(this.db, id)) return;
     const game = await active35(this.db, id, this.config.getOrThrow<string>('REZEIS_CRYPT_KEY'));
-    if (!game.spec.events.length) return;
+    if (!game.spec.events.length && !game.row.grants.includes('platform.checkout')) return;
     const now = new Date();
     const members = await this.db.extensionPlayer.findMany({
       where: { installationId: id, generation: game.row.generation, schemaId: schemaId35(game.spec), nextCheck: { lte: now },
@@ -145,6 +146,11 @@ export class Events35Service {
       }, data: { nextCheck: new Date(now.getTime() + 45_000) } });
       if (!lease.count) continue;
       try {
+        if (game.row.grants.includes('platform.checkout')) {
+          try { await checkout50(this.db, game, player, now); }
+          catch { this.log.warn('Deferred extension checkout event'); }
+          if (!game.spec.events.length) continue;
+        }
         const pending = await due35(this.db, game, player, now);
         for (const trigger of pending) {
           const fresh = await this.db.extensionPlayer.findUnique({ where: { id: player.id } });

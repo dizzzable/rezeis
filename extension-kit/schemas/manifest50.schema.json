@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Rezeis SDK 5.0 game / Игра Rezeis SDK 5.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manifestVersion", "apiVersion", "kind", "type", "id", "publisher", "version", "name", "permissions"],
+  "properties": {
+    "manifestVersion": { "$ref": "manifest.schema.json#/properties/manifestVersion" },
+    "apiVersion": { "const": "5.0" },
+    "kind": { "const": "game" },
+    "type": { "const": "module" },
+    "id": { "$ref": "manifest.schema.json#/properties/id" },
+    "publisher": { "$ref": "manifest.schema.json#/properties/publisher" },
+    "version": { "$ref": "manifest.schema.json#/properties/version" },
+    "name": { "$ref": "manifest.schema.json#/properties/name" },
+    "permissions": {
+      "type": "array", "uniqueItems": true, "minItems": 6, "maxItems": 30,
+      "items": { "enum": [
+        "ui.cabinet.profile", "run.module.compute", "game.state", "game.leaderboard", "game.canvas",
+        "game.runtime", "game.audio", "game.inventory", "game.rooms",
+        "platform.api", "platform.storage", "platform.shared", "platform.webhook", "platform.ui", "platform.checkout",
+        "runtime.admin", "runtime.home", "runtime.bonuses", "runtime.subscriptions",
+        "user.read.self", "subscription.read.self", "points.debit", "events.subscribe",
+        "scheduler.run", "points.credit", "subscription.extend", "subscription.traffic.add",
+        "subscription.devices.add", "discount.grant", "promocode.issue", "notification.send.self"
+      ] }
+    }
+  }
+}

@@ -937,7 +937,59 @@ model ExtensionGameRoom {
   @@map("extension_game_rooms")
 }
 
+model ExtensionPlatform {
+  installationId String @id @map("installation_id")
+  generation Int
+  disabled String[] @default([])
+  destinations String?
+  quota Int @default(60)
+  installation ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@map("extension_platforms")
+}
+
+model ExtensionCall {
+  installationId String @map("installation_id")
+  generation Int
+  principal String
+  token String
+  route String
+  duration Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  installation ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@id([installationId, generation, principal, token])
+  @@index([installationId, principal, createdAt])
+  @@index([installationId, createdAt])
+  @@index([createdAt])
+  @@map("extension_calls")
+}
+
+model ExtensionDelivery {
+  id String @id @default(uuid())
+  installationId String @map("installation_id")
+  generation Int
+  playerId String @map("player_id")
+  route String
+  event String
+  entry String
+  status String @default("queued")
+  attempts Int @default(0)
+  nextAt DateTime @default(now()) @map("next_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  installation ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@unique([installationId, entry, route])
+  @@index([status, nextAt])
+  @@index([installationId, createdAt])
+  @@index([createdAt])
+  @@map("extension_deliveries")
+}
+
 model ExtensionInstallation {
+  platform ExtensionPlatform?
+  calls ExtensionCall[]
+  deliveries ExtensionDelivery[]
   gameRooms ExtensionGameRoom[]
   game ExtensionGame?
   players ExtensionPlayer[]

@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
+import { mockProvider, previewView } from './platform-preview50'
 import { useMutation } from '@tanstack/react-query'
 import { RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -18,6 +19,11 @@ export default function RuntimePractice({ id, generation, app, policy, game, ini
   const fresh = (): Session => ({ input: initial, lastMoveAt: null, now: Date.now(), steps: [] })
   const [{ input, lastMoveAt, now, steps }, set] = useState(fresh)
   const [reset, restart] = useState(0)
+  const [sample, setSample] = useState('{}')
+  const [applied, setApplied] = useState('{}')
+  const platform = game.platform ? previewView(game.platform) : undefined
+  const provider = useMemo(() => game.platform ? mockProvider(game.platform, applied) : null, [game.platform, applied])
+  const valid = useMemo(() => !game.platform || !!mockProvider(game.platform, sample), [game.platform, sample])
   const ru = locale === 'ru'
   const simulation = useMutation({
     mutationFn: (command: Trial) => businessApi.preview(id, generation, policy, command),
@@ -55,7 +61,30 @@ export default function RuntimePractice({ id, generation, app, policy, game, ini
     <p className="text-muted-foreground">{ru
       ? 'Временный игрок и отдельная комната. Все начисления и списания учебные. Подробные параметры хода можно проверить ниже.'
       : 'Temporary player and isolated room. Credits and charges are simulated. Test individual inputs below.'}</p>
-    <Runtime40 key={reset} app={{ ...app, inventoryValues, serverNow: now, lastMoveAt, room }}
+    {platform && <details className="space-y-2 rounded-lg border p-3 text-sm">
+      <summary className="cursor-pointer font-medium">{ru ? 'Тестовые ответы API' : 'Test API responses'}</summary>
+      <p className="text-muted-foreground">{ru
+        ? 'Плагин получает только введённые здесь примеры. Используйте вымышленные значения. Запись отключена.'
+        : 'Only the examples you provide here reach the plugin. Use fictional data. Writes are disabled.'}</p>
+      {platform.readonly.length === 0 ? <p>{ru ? 'Нет запросов на чтение.' : 'No read routes.'}</p> : <>
+        <p className="break-all font-mono">{platform.readonly.join(' · ')}</p>
+        <label className="grid gap-1">
+          <span>{ru ? 'Ответы по имени запроса, JSON' : 'Response data by route, JSON'}</span>
+          <textarea className="w-full rounded-lg border bg-background p-2 font-mono text-xs" rows={4} maxLength={65_536}
+            spellCheck={false} value={sample} onChange={event => setSample(event.target.value)} aria-invalid={!valid}
+            placeholder={JSON.stringify({[platform.readonly[0]]:[[{id:'test'}]]})} />
+        </label>
+        {!valid && <p role="alert" className="text-destructive">{ru
+          ? 'Проверьте JSON, имена запросов и размер до 64 КиБ.'
+          : 'Check JSON, route names and the 64 KiB limit.'}</p>}
+        <Button type="button" size="sm" variant="outline" disabled={!valid || simulation.isPending}
+          onClick={() => { setApplied(sample); restart(n => n + 1) }}>
+          {ru ? 'Применить и перезапустить' : 'Apply and restart'}
+        </Button>
+      </>}
+    </details>}
+    <Runtime40 key={reset} app={{ ...app, inventoryValues, serverNow: now, lastMoveAt, room, platform }}
+      onPlatform={provider ?? undefined}
       state={input.state} locale={locale} remaining={remaining} sequence={input.attempts} receivedAt={now} locked={locked} moveCount={game.moves.length}
       onMove={(move, values) => {
         if (!locked && game.moves[move - 1]) simulation.mutate({ ...input, move, values,

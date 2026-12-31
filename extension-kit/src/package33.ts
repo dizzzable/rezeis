@@ -1,4 +1,4 @@
-// Canonical SDK 3.3/3.4/3.5/3.7/4.0 archive reader. Run scripts/sync-package33.mjs after editing.
+// Canonical SDK 3.3/3.4/3.5/3.7/4.0/5.0 archive reader. Run scripts/sync-package33.mjs after editing.
 // Shared by the offline CLI and Nest. No extraction, path resolution or package code.
 import { brotliDecompressSync, crc32, inflateSync } from 'node:zlib';
 
@@ -186,8 +186,8 @@ export function parsePackage33(archive: Buffer): Package33 | null {
   const length = archive.readUInt32LE(18);
   if (length > 8192 || 43 + length > archive.length) return null;
   const manifest = json33(archive.subarray(43, 43 + length), 'manifest.json');
-  if (!object(manifest) || (manifest.apiVersion !== '3.3' && manifest.apiVersion !== '3.4' && manifest.apiVersion !== '3.5' && manifest.apiVersion !== '3.7' && manifest.apiVersion !== '4.0')) return null;
-  const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' ||
+  if (!object(manifest) || (manifest.apiVersion !== '3.3' && manifest.apiVersion !== '3.4' && manifest.apiVersion !== '3.5' && manifest.apiVersion !== '3.7' && manifest.apiVersion !== '4.0' && manifest.apiVersion !== '5.0')) return null;
+  const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' ||
     (manifest.apiVersion === '4.0' && manifest.type !== 'declarative');
   const compute34 = game || manifest.apiVersion === '3.4';
   const kind = packageKind33(manifest);
@@ -253,7 +253,12 @@ export function parsePackage33(archive: Buffer): Package33 | null {
   const ui = expand(parts, assets);
   if (game) {
     if (!object(ui.business)) fail('ui.json/business', 'KIND');
-    if ((manifest.apiVersion === '4.0') !== Object.prototype.hasOwnProperty.call(ui.business, 'runtime')) fail('ui.json/business/runtime', 'KIND');
+    if ((manifest.apiVersion === '5.0') !== Object.prototype.hasOwnProperty.call(ui.business, 'platform')) {
+      fail('ui.json/business/platform', 'KIND');
+    }
+    if ((manifest.apiVersion === '4.0' || manifest.apiVersion === '5.0') !== Object.prototype.hasOwnProperty.call(ui.business, 'runtime')) {
+      fail('ui.json/business/runtime', 'KIND');
+    }
     if ((manifest.apiVersion === '3.7') !== Object.prototype.hasOwnProperty.call(ui.business, 'studio')) fail('ui.json/business/studio', 'KIND');
   } else {
     if (manifest.apiVersion === '4.0' && (kind !== 'page' || ui.component !== 'notice' ||

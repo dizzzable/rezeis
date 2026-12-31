@@ -10,6 +10,13 @@ import { Game35Service } from './game35.service';
 export class InternalGame35Controller {
   constructor(private readonly games: Game35Service) {}
 
+  @Post('platform')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  platform(@Headers() headers: HeaderBag, @Body() body: unknown) {
+    return this.games.platform(headers, body);
+  }
+
   @Post('game')
   @HttpCode(200)
   @Header('Cache-Control', 'private, no-store')

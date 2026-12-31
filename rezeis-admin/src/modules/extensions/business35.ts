@@ -3,11 +3,8 @@ import { z } from 'zod/v4';
 import { parseMarkup } from './markup';
 import { studio37 } from './studio37';
 
-// Numeric event IDs in WASM are 1-based. Keep the order stable.
-export const events35 = [
-  'registration', 'firstPurchase', 'renewal', 'addon', 'referral', 'login',
-  'birthday', 'refund', 'chargeback', 'expiry', 'schedule',
-] as const;
+import { events35, platform50, platformGrants50, platformPermissions50, validRoutes50 } from './platform-spec50';
+export { events35 };
 export type Event35 = typeof events35[number];
 
 export const rewardKinds35 = [
@@ -23,7 +20,7 @@ export const businessPermissions35 = [
   'game.state', 'game.leaderboard', 'game.canvas', 'game.studio',
   'game.runtime', 'game.rooms', 'game.audio', 'game.inventory',
   'runtime.home', 'runtime.subscriptions', 'runtime.bonuses', 'runtime.admin', 'user.read.self', 'subscription.read.self',
-  'points.debit', 'events.subscribe', 'scheduler.run', ...rewardKinds35,
+  'points.debit', 'events.subscribe', 'scheduler.run', ...rewardKinds35, ...platformPermissions50,
 ] as const;
 
 const text = z.string().min(1).max(120).regex(/^(?=.*\S)[^\p{Cc}\u202a-\u202e\u2066-\u2069]+$/u)
@@ -59,7 +56,7 @@ export type Arena35 = z.infer<typeof arena35>;
 
 const boundedText = (limit: number) => z.string().max(limit).refine(value =>
   !value.includes('\0') && !/[\uD800-\uDFFF]/u.test(value) && new TextEncoder().encode(value).length <= limit);
-export const runtime40 = z.strictObject({
+const runtimeBody = z.strictObject({
   js: boundedText(262144).refine(source => source.trim().length > 0),
   html: boundedText(16384), css: boundedText(16384),
   width: z.int().min(240).max(1280), height: z.int().min(160).max(960),
@@ -73,16 +70,19 @@ export const runtime40 = z.strictObject({
   }).optional(),
   placements: z.array(z.enum(['profile', 'home', 'subscriptions', 'bonuses', 'admin'])).min(1).max(5)
     .refine(values => new Set(values).size === values.length),
-}).superRefine((runtime, ctx) => {
-  try { parseMarkup(runtime.html, runtime.css); }
+});
+function validMarkup(runtime: z.infer<typeof runtimeBody>, ctx: z.RefinementCtx, dynamic: boolean) {
+  try { parseMarkup(runtime.html, runtime.css, dynamic); }
   catch (error) {
     ctx.addIssue({ code: 'custom', path: [error instanceof RangeError && error.message === 'css' ? 'css' : 'html'] });
   }
-});
+}
+export const runtime40 = runtimeBody.superRefine((runtime, ctx) => validMarkup(runtime, ctx, false));
 export type Runtime40 = z.infer<typeof runtime40>;
 
 export const business35 = z.strictObject({
-  runtime: runtime40.optional(),
+  runtime: runtimeBody.optional(),
+  platform: platform50.optional(),
   studio: studio37.optional(),
   board: z.strictObject({
     columns: z.int().min(1).max(5),
@@ -100,6 +100,9 @@ export const business35 = z.strictObject({
   events: z.array(z.enum(events35)).max(events35.length).refine(values => new Set(values).size === values.length),
   readUser: z.boolean(),
   readSubscription: z.boolean(),
+}).superRefine((game, ctx) => {
+  if (game.runtime) validMarkup(game.runtime, ctx, !!game.platform && game.platform.ui !== 'canvas');
+  if (game.platform && !validRoutes50(game.platform, game)) ctx.addIssue({ code: 'custom', path: ['platform', 'routes'] });
 }).refine(game => !game.board || (!game.arena && game.board.actions.length === game.moves.length),
   { path: ['board'] }).refine(game => !game.arena || (
   game.events.length === 0 && game.moves.length === 2 && game.moves.every(move => move.cost === 0) &&
@@ -126,6 +129,7 @@ export function businessGrants35(b: Business35): string[] {
     if (b.runtime.inventory) grants.add('game.inventory');
     for (const slot of b.runtime.placements) if (slot !== 'profile') grants.add('runtime.' + slot);
   }
+  if (b.platform) for (const grant of platformGrants50(b.platform)) grants.add(grant);
   if (b.studio) grants.add('game.studio');
   if (b.leaderboard) grants.add('game.leaderboard');
   if (b.readUser) grants.add('user.read.self');

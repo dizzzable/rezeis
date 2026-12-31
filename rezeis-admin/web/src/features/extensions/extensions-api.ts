@@ -136,7 +136,8 @@ function verified<T extends z.infer<typeof artifact>>(pkg: T): T {
   const gameStudio = manifest.apiVersion === '3.7'
   const portal = manifest.apiVersion === '4.0' && ui.component === 'notice'
   if (portal && (!ui.studio || ui.auth || ui.skin || ui.compute || business)) throw new Error('SDK 4.0')
-  const runtime = manifest.apiVersion === '4.0' && !portal
+  const runtime = (manifest.apiVersion === '4.0' && !portal) || manifest.apiVersion === '5.0'
+  if ((manifest.apiVersion === '5.0') !== !!business?.platform) throw new Error('SDK 5.0')
   if (runtime || gameStudio || manifest.apiVersion === '3.5' || business) {
     const required = ['ui.cabinet.profile', 'run.module.compute', ...(business ? businessGrants35(business) : [])]
     if ((!runtime && !gameStudio && manifest.apiVersion !== '3.5') || !business || runtime !== !!business.runtime || gameStudio !== !!business.studio || ui.component !== 'compute' || !compute?.modules ||

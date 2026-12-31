@@ -1,0 +1,195 @@
+import 'reflect-metadata';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { after, before, describe, it } from 'node:test';
+import { ConfigService } from '@nestjs/config';
+import { zipSync } from 'fflate';
+import { PrismaService } from '../src/common/prisma/prisma.service';
+import { AdminGame35Controller } from '../src/modules/extensions/admin-game35.controller';
+import { businessGrants35, type Business35 } from '../src/modules/extensions/business35';
+import { ExtensionRegistryService } from '../src/modules/extensions/extension-registry.service';
+import { Game35Service } from '../src/modules/extensions/game35.service';
+import { active35 } from '../src/modules/extensions/game35-shared';
+import { CabinetView } from '../src/modules/reiwa-peers/cabinet-capabilities';
+import type { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-registry.service';
+import type { CurrentAdminInterface } from '../src/modules/auth/interfaces/current-admin.interface';
+
+import { AdminPlatform50Controller } from '../src/modules/extensions/admin-platform50.controller';
+import { checkout50 } from '../src/modules/extensions/platform-checkout50';
+import { dispatch50 } from '../src/modules/extensions/platform-jobs50.service';
+import { dropStorage50 } from '../src/modules/extensions/storage50';
+import type { Message50 } from '../src/modules/extensions/platform-webhook50';
+
+const url = process.env.TEST_DATABASE_URL;
+const label = { ru: 'Клад', en: 'Treasure' };
+const headers = {
+  'x-reiwa-client': 'surface=api; version=0.9.7.76; instance=reiwa',
+  'x-reiwa-capabilities': 'web.extension-cards,web.extension-compute,web.extension-packages-v33,web.extension-business-v35,web.extension-canvas-v1,web.extension-runtime-v40,web.extension-platform-v50',
+};
+const guest = '0061736d01000000010e0160097f7f7f7f7f7f7f7f7f017f030201000504010101010606017f0041100b072103066d656d6f72790200' +
+  '0a67616d655f7374617465030007636f6d7075746500000a7301710020004504404110411028020041d0012802006a360200411441f8012802' +
+  '003602004118418c02280200360200411c2006360200412041fc0128020036020041e00041b70436020041b00141b00128020041d001280200' +
+  '6a36020041f80141857f360200200241016a0f0b20004103460b';
+function build(spec: Business35, id: string, version = '1.0.0') {
+  const json = (v: unknown) => Buffer.from(JSON.stringify(v));
+  return Buffer.from(zipSync({
+    'manifest.json': json({ manifestVersion: 1, apiVersion: '5.0', type: 'module', kind: 'game',
+      id, version, publisher: 'test', name: label, permissions: ['ui.cabinet.profile', 'run.module.compute', ...businessGrants35(spec)] }),
+    'ui.json': json({ component: 'compute', slots: ['cabinet.profile'], business: spec, defaults: { tone: 'info', message: label },
+      compute: { modules: ['modules/main.wasm'], action: label, inputs: [{ label, min: 1, max: spec.moves.length, initial: 1 }],
+        outputs: Array.from({ length: 4 }, () => ({ label })), parameters: [] } }),
+    'modules/main.wasm': Buffer.from(guest, 'hex'),
+  }, { level: 0, mtime: new Date(2000, 0, 1) }));
+}
+
+(url ? describe : describe.skip)('SDK 5.0 host authority', () => {
+  const key = randomUUID();
+  const config = new ConfigService({ REZEIS_CRYPT_KEY: key, REZEIS_EXTENSIONS_PREVIEW: true });
+  const actor = { id: randomUUID(), tokenVersion: 0 } as CurrentAdminInterface;
+  const peers = { surfaceStatus: async () => ({ state: 'live', view: CabinetView.all() }) } as unknown as ReiwaPeerRegistry;
+  const user = randomUUID(), other = randomUUID(), name = 'org.test.p' + randomUUID();
+  const targetUrl = 'https://hooks.example.org/callback';
+  const secret = randomUUID();
+  let db: PrismaService;
+  let id: string;
+  let revision = 0;
+  let registry: ExtensionRegistryService;
+  let admin: AdminGame35Controller;
+  let platform: AdminPlatform50Controller;
+  let games: Game35Service;
+  const spec: Business35 = {
+    moves: [{ label, cost: 0 }], schema: 1, rewards: [{ kind: 'points.credit', amount: 1, label }],
+    leaderboard: false, events: [], readSubscription: false, readUser: false,
+    runtime: { js: '/* example */', html: '', css: '', placements: ['profile'], width: 320, height: 240,
+      surface: '2d', audio: false, inputs: [{ min: 0, max: 10 }], inventory: 5, rooms: 0 },
+    platform: {
+      ui: 'dom', storage: { version: 1, maxBytes: 16384, maxRows: 3,
+        tables: [{ name: 'items', columns: [{ name: 'xp', type: 'int' }] }] },
+      routes: [
+        { name: 'read', trigger: 'api', scope: 'personal', operations: [{ op: 'list', table: 'items' }] },
+        { name: 'hidden', trigger: 'api', scope: 'personal', operations: [{ op: 'list', table: 'items' }] },
+        { name: 'write', trigger: 'api', scope: 'personal', operations: [
+          { op: 'put', table: 'items', id: 'key', values: { xp: { arg: 0 } } }] },
+        { name: 'turn', trigger: 'move', scope: 'personal', webhook: 'progress', operations: [
+          { op: 'put', table: 'items', id: 'move', values: { xp: { fact: 'score' } } }] },
+        { name: 'invoice', trigger: 'beforePurchase', scope: 'personal', operations: [
+          { op: 'put', table: 'items', id: 'draft', values: { xp: 1 } }] },
+      ],
+    },
+  };
+  before(async () => {
+    process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+    db = new PrismaService();
+    await db.$connect();
+    await db.adminUser.create({ data: { id: actor.id, login: actor.id, loginNormalized: actor.id, role: 'DEV', passwordHash: 'unused' } });
+    await db.user.createMany({ data: [user, other].map(id => ({ id, points: 100 })) });
+    registry = new ExtensionRegistryService(db, config, peers);
+    admin = new AdminGame35Controller(db, config);
+    platform = new AdminPlatform50Controller(db, config);
+    games = new Game35Service(db, config, peers);
+  });
+  after(async () => {
+    if (id) {
+      await db.extensionInstallation.update({ where: { id }, data: { enabled: false } });
+      await db.$transaction(tx => dropStorage50(tx, id));
+      await db.extensionInstallation.delete({ where: { id } });
+    }
+    await db.adminAuditLog.deleteMany({ where: { adminUserId: actor.id } });
+    await db.adminUser.delete({ where: { id: actor.id } });
+    await db.transaction.deleteMany({ where: { userId: user } });
+    await db.user.deleteMany({ where: { id: { in: [user, other] } } });
+    await db.$disconnect();
+  });
+  async function activate() {
+    const detail = await registry.detail(id);
+    const policy = { grants: businessGrants35(spec), planIds: [], paidOnly: false, attemptsPerDay: 4, minAgeDays: 0,
+      scheduleHours: 1, budgets: [{ kind: 'points.credit', perAction: 1, perUserDay: 5, perUserMonth: 10, totalMonth: 20 }] };
+    const approved = await admin.save(actor, id, { generation: detail.generation, policy });
+    assert.equal(approved.platformReady, false);
+    await assert.rejects(registry.command(actor, id, { action: 'activate', generation: approved.generation,
+      requestId: randomUUID(), grants: detail.current.manifest.permissions, sha256: detail.current.sha256 }));
+    const settings = { generation: approved.generation, action: 'configure', quota: 20, disabled: ['hidden'],
+      confirm: true, endpoints: [{ alias: 'progress', url: targetUrl, secret }] };
+    await assert.rejects(platform.change(actor, id, { ...settings, endpoints: [{ alias: 'progress', url: 'https://127.0.0.1/', secret }] }));
+    await platform.change(actor, id, settings);
+    await assert.rejects(platform.change(actor, id, settings));
+    const action = { action: 'activate', generation: approved.generation + 1, sha256: detail.current.sha256 };
+    await assert.rejects(registry.command(actor, id, { ...action, requestId: randomUUID(), grants: [] }));
+    revision = (await registry.command(actor, id, { ...action, requestId: randomUUID(), grants: detail.current.manifest.permissions })).generation;
+    assert.equal(JSON.stringify(await platform.status(id)).includes(secret), false);
+  }
+  const member = (userId = user) => ({ identity: { userId } });
+  const play = (input: object, userId = user) => games.play(headers, { ...member(userId), input: {
+    id, revision, requestId: randomUUID(), subscriptionId: null, ...input,
+  } });
+  const call = (route: string, args: unknown[] = [], extra = {}, userId = user) =>
+    games.platform(headers, { ...member(userId), input: { id, revision, requestId: randomUUID(), route, args, ...extra } });
+  const stop = () => registry.command(actor, id, { requestId: randomUUID(), generation: revision, action: 'disable' });
+
+  it('gates SDK 5.0 on host, member, approved generation, method, consent and replay token', async () => {
+    const bytes = build(spec, name);
+    const review = await registry.inspect(actor, bytes);
+    id = (await registry.confirm(actor, bytes, { requestId: randomUUID(), review: review.review })).id;
+    await activate();
+    assert.equal(await call('read'), null);
+    for (const owner of [user, other]) assert.equal((await play({ action: 'join', sequence: 0 }, owner))?.reason, null);
+    const old = { ...headers, 'x-reiwa-capabilities': headers['x-reiwa-capabilities'].split(',web.extension-platform')[0] };
+    assert.equal(await games.platform(old, { ...member(), input: { id, revision, requestId: randomUUID(), route: 'read', args: [] } }), null);
+    assert.equal(await call('hidden'), null);
+    assert.equal(await call('turn'), null);
+    assert.equal(await call('write', [3], { readonly: true }), null);
+    assert.equal(await call('write', ['invalid']), null);
+    const requestId = randomUUID();
+    const results = await Promise.all([call('write', [7], { requestId }), call('write', [7], { requestId })]);
+    assert.equal(results.filter(Boolean).length, 1);
+    assert.deepEqual((await call('read', [], { readonly: true }))?.rows, [[{ id: 'key', xp: 7 }]]);
+    assert.deepEqual((await call('read', [], {}, other))?.rows, [[]]);
+    const order = await db.transaction.create({ data: { userId: user, amount: 100, currency: 'RUB', purchaseType: 'NEW', gatewayType: 'PLATEGA' } });
+    const game = await active35(db, id, key);
+    const player = await db.extensionPlayer.findFirstOrThrow({ where: { userId: user, installationId: id } });
+    await checkout50(db, game, player, new Date());
+    await checkout50(db, game, player, new Date());
+    assert.equal(await db.extensionCall.count({ where: { installationId: id, token: 'checkout:' + order.id } }), 1);
+    assert.ok((await call('read'))?.rows[0].some(record => record.id === 'draft'));
+    assert.equal((await db.user.findUniqueOrThrow({ where: { id: user } })).points, 100);
+    assert.equal((await play({ action: 'move', sequence: 1, move: 1, values: [5] }))?.reason, null);
+    const job = await db.extensionDelivery.findFirstOrThrow({ where: { installationId: id } });
+    const sent: Message50[] = [];
+    const send = async (target: { secret: string }, msg: Message50) => {
+      assert.equal(target.secret, secret);
+      sent.push(msg);
+      return false;
+    };
+    await Promise.all([dispatch50(db, job.id, key, send), dispatch50(db, job.id, key, send)]);
+    assert.deepEqual(sent, [{ id: job.id, event: 'move', route: 'turn', at: job.createdAt.toISOString() }]);
+    await assert.rejects(platform.change(actor, id, { generation: revision, action: 'erase', confirm: true }));
+    // Exhaust the authorized 3-row store. A conditional storage failure
+    // consumes the attempt and rolls back the reward in the same transaction.
+    const rejected = await play({ action: 'move', sequence: 1, move: 1, values: [5] }, other);
+    assert.equal(rejected?.reason, 'invalid');
+    assert.equal((await db.user.findUniqueOrThrow({ where: { id: other } })).points, 100);
+    assert.equal((await play({ action: 'move', sequence: 1, move: 1, values: [5] }, other))?.reason, 'stale');
+    assert.equal(await db.extensionDelivery.count({ where: { installationId: id } }), 1);
+    await stop();
+    assert.equal(await call('read'), null);
+    assert.equal((await db.extensionDelivery.findUniqueOrThrow({ where: { id: job.id } })).status, 'canceled');
+    assert.equal(await db.extensionPlatform.findUnique({ where: { installationId: id } }), null);
+    const generation = revision + 1;
+    const archive = await platform.change(actor, id, { action: 'export', generation });
+    if (!('getStream' in archive)) throw new Error('expected export');
+    const parts: Buffer[] = [];
+    for await (const part of archive.getStream()) parts.push(part);
+    await platform.change(actor, id, { generation, action: 'erase', confirm: true });
+    assert.equal((await platform.status(id)).storage.rows, 0);
+    await platform.restore(actor, id, { generation: generation + 1, confirm: 'true' },
+      { buffer: Buffer.concat(parts) } as Express.Multer.File);
+    assert.equal((await platform.status(id)).storage.rows, 3);
+    await activate();
+    assert.equal(await call('read'), null);
+    assert.equal((await play({ action: 'join', sequence: 2 }))?.reason, null);
+    assert.ok((await call('read'))?.rows[0].some(record => record.id === 'key' && record.xp === 7));
+    assert.equal(await call('read', [], { revision: generation - 1 }), null);
+    assert.equal((await play({ action: 'leave', sequence: 3 }))?.reason, null);
+    assert.equal(await call('read'), null);
+  });
+});

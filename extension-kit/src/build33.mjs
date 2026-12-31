@@ -1,4 +1,5 @@
 import { lstatSync, opendirSync, readFileSync } from 'node:fs';
+import { parseSql50 } from './sql50.ts';
 import { Script } from 'node:vm';
 import { join } from 'node:path';
 import { zipSync } from 'fflate';
@@ -27,7 +28,7 @@ function compileModule(root, ui) {
 }
 
 // No relative file references in guest JSON. Only these three files may
-// enter a 4.0 package. Check source syntax without running guest code.
+// enter a 4.0 or 5.0 package. Check source syntax without running guest code.
 function embedRuntime(root, runtime) {
   const folder = lstatSync(join(root, 'runtime'), { throwIfNoEntry: false });
   if (!folder?.isDirectory() || !runtime || typeof runtime !== 'object' || Array.isArray(runtime) ||
@@ -47,13 +48,31 @@ function embedRuntime(root, runtime) {
   } catch { throw new Package33Error('runtime/main.js', 'SYNTAX'); }
 }
 
+// SQL is only syntactic sugar in the authoring directory. No source
+// strings, commands or raw expressions are permitted on the host wire.
+function compileRoutes50(platform) {
+  if (!Array.isArray(platform?.routes)) return;
+  for (const [i, route] of platform.routes.entries()) {
+    if (!Array.isArray(route?.operations)) continue;
+    route.operations = route.operations.map((entry,j) => {
+      if (!entry || !Object.hasOwn(entry, 'sql')) return entry;
+      try {
+        if (Object.keys(entry).some(k => k !== 'sql' && k !== 'params')) throw Error();
+        return parseSql50(entry.sql, entry.params);
+      } catch {
+        throw new Package33Error('ui.json/business/platform/routes/' + i + '/operations/' + j, 'SQL');
+      }
+    });
+  }
+}
+
 // Only visit package directories. Never resolve a reference as a
 // filesystem path. Authoring notes, dist/ and unrelated root files stay local.
 export function encode33(root, uiOverride) {
   const entries = {};
   const manifest = json33(regular(root, 'manifest.json', 8192), 'manifest.json', true);
   let remaining = limits33[packageKind33(manifest)];
-  const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' ||
+  const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' ||
     (manifest.apiVersion === '4.0' && manifest.type !== 'declarative');
   const compute34 = game || manifest.apiVersion === '3.4';
   if (!game && manifest.apiVersion === '4.0' &&
@@ -114,7 +133,8 @@ export function encode33(root, uiOverride) {
       if (path === 'ui.json') {
         if (typeof value?.component !== 'string') throw new Package33Error(path, 'KIND');
         if (!compute34) compileModule(root, value);
-        if (game && manifest.apiVersion === '4.0') embedRuntime(root, value.business?.runtime);
+        if (manifest.apiVersion === '5.0') compileRoutes50(value.business?.platform);
+        if (game && (manifest.apiVersion === '4.0' || manifest.apiVersion === '5.0')) embedRuntime(root, value.business?.runtime);
       }
       entries[path] = Buffer.from(JSON.stringify(value));
       json -= raw.length;

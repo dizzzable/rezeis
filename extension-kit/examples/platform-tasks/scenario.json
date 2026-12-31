@@ -1,0 +1,36 @@
+{
+  "steps": [
+    {
+      "route": "list"
+    },
+    {
+      "route": "save",
+      "args": [
+        "install",
+        false
+      ]
+    },
+    {
+      "route": "save",
+      "args": [
+        "install",
+        true
+      ]
+    },
+    {
+      "route": "filter",
+      "args": [
+        true
+      ]
+    },
+    {
+      "route": "remove",
+      "args": [
+        "install"
+      ]
+    },
+    {
+      "route": "list"
+    }
+  ]
+}

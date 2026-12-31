@@ -1,0 +1,186 @@
+{
+  "component": "compute",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Соберите личный список задач и отмечайте выполненные. Ваши устройства и подписки останутся без изменений.",
+      "en": "Build your checklist and mark tasks as done. Your devices and subscriptions will stay unchanged."
+    }
+  },
+  "compute": {
+    "modules": [
+      "modules/tasks.wasm"
+    ],
+    "action": {
+      "ru": "Сделать ход",
+      "en": "Take a turn"
+    },
+    "inputs": [
+      {
+        "label": {
+          "ru": "Ход",
+          "en": "Move"
+        },
+        "min": 1,
+        "max": 1,
+        "initial": 1
+      }
+    ],
+    "parameters": [],
+    "outputs": [
+      {
+        "label": {
+          "ru": "Проверки",
+          "en": "Reviews"
+        }
+      },
+      {
+        "label": {
+          "ru": "Серия",
+          "en": "Streak"
+        }
+      },
+      {
+        "label": {
+          "ru": "Рекорд",
+          "en": "Best"
+        }
+      },
+      {
+        "label": {
+          "ru": "Приз",
+          "en": "Prize"
+        }
+      }
+    ]
+  },
+  "business": {
+    "schema": 1,
+    "leaderboard": false,
+    "events": [],
+    "readUser": false,
+    "readSubscription": false,
+    "moves": [
+      {
+        "label": {
+          "ru": "Отметить проверку",
+          "en": "Log review"
+        },
+        "cost": 0
+      }
+    ],
+    "rewards": [],
+    "runtime": {
+      "width": 640,
+      "height": 200,
+      "surface": "2d",
+      "audio": false,
+      "inputs": [],
+      "inventory": 0,
+      "rooms": 0,
+      "placements": [
+        "profile",
+        "home",
+        "admin"
+      ]
+    },
+    "platform": {
+      "ui": "dom",
+      "storage": {
+        "version": 1,
+        "maxRows": 1024,
+        "maxBytes": 1048576,
+        "tables": [
+          {
+            "name": "tasks",
+            "columns": [
+              {
+                "name": "done",
+                "type": "bool"
+              },
+              {
+                "name": "day",
+                "type": "int"
+              }
+            ],
+            "indexes": [
+              "done"
+            ]
+          }
+        ]
+      },
+      "routes": [
+        {
+          "name": "list",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "sql": "SELECT * FROM tasks ORDER BY id LIMIT 20"
+            }
+          ]
+        },
+        {
+          "name": "save",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "sql": "UPSERT INTO tasks (id,done,day) VALUES ($1,$2,$3)",
+              "params": [
+                {
+                  "arg": 0
+                },
+                {
+                  "arg": 1
+                },
+                {
+                  "fact": "day"
+                }
+              ]
+            },
+            {
+              "sql": "SELECT * FROM tasks ORDER BY id LIMIT 20"
+            }
+          ]
+        },
+        {
+          "name": "remove",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "sql": "DELETE FROM tasks WHERE id = $1",
+              "params": [
+                {
+                  "arg": 0
+                }
+              ]
+            },
+            {
+              "sql": "SELECT * FROM tasks ORDER BY id LIMIT 20"
+            }
+          ]
+        },
+        {
+          "name": "filter",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "sql": "SELECT * FROM tasks WHERE done = $1 LIMIT 20",
+              "params": [
+                {
+                  "arg": 0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

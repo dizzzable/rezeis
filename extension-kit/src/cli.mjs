@@ -2,6 +2,8 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { encode33 } from './build33.mjs';
+import { parseSql50 } from './sql50.ts';
+import { template50 } from './platform-spec50.ts';
 import { studio37 } from './studio37.ts';
 import { copyFileSync, renameSync, unlinkSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -13,7 +15,7 @@ import { Preview, preview, runtimeSummary40 } from './preview.mjs';
 const formulas = ['data-planner', 'capacity-planner', 'compute-example'];
 const gallery = ['pages/home.json', 'pages/info.json', 'components/hero.json', 'assets/art/hills.png'];
 const templates = [
-  'compute-chain', 'runtime-cup', 'runtime-portal', 'runtime-referral', 'runtime-pulse', 'studio-arcade', 'treasure-island', 'snow-delivery', 'tap-star',
+  'compute-chain', 'platform-diary', 'platform-tasks', 'runtime-cup', 'runtime-portal', 'runtime-referral', 'runtime-pulse', 'studio-arcade', 'treasure-island', 'snow-delivery', 'tap-star',
   ...formulas, 'entry-theme', 'trail-game', 'studio-gallery', 'studio-entry', 'studio-club', 'studio-home', 'studio-calculator', 'home-layout', 'club-tab', 'adaptive-entry', 'split-entry', 'transaction-links', 'entry-layout', 'renewal-guide', 'partner-links', 'withdrawal-links',
   'service-status', 'operator-notes', 'support-hours', 'loyalty-demo', 'summit-club',
   'personal-goal', 'club-actions', 'search-fix', 'csv-header', 'signal-station', 'station-modes', 'club-settings',
@@ -59,6 +61,14 @@ function importStudio(root, input) {
 }
 
 function run(command, target, ...extra) {
+  if (command === 'sql' && target && extra.length <= 1) {
+    try {
+      const params = extra[0] ? JSON.parse(extra[0]) : [];
+      return { operation: template50.parse(parseSql50(target, params)) };
+    } catch {
+      throw new ContractError('SQL', 'sql', 'Проверьте синтаксис SQL и параметры', 'Check SQL syntax and parameters');
+    }
+  }
   if (command === 'slots' && !target) {
     return { runtime: ['profile', 'home', 'subscriptions', 'bonuses', 'admin'].map(placement => ({
       placement, grant: placement === 'profile' ? 'ui.cabinet.profile' : 'runtime.' + placement,
@@ -89,6 +99,8 @@ function run(command, target, ...extra) {
     if (existsSync(path)) throw new ContractError('EXISTS', 'path', 'Выберите новую папку', 'Choose a new directory');
     mkdirSync(path);
     const extras = formulas.includes(template) ? ['logic.wat'] : template === 'studio-gallery' ? gallery :
+      template === 'platform-tasks' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/tasks.wat', 'scenario.json'] :
+      template === 'platform-diary' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/diary.wat', 'scenario.json'] :
       template === 'runtime-cup' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/cup.wat', 'scenario.json'] :
       template === 'runtime-referral' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/referral.wat', 'scenario.json'] :
       template === 'runtime-pulse' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/pulse.wat', 'scenario.json'] :
@@ -107,6 +119,9 @@ function run(command, target, ...extra) {
     }
     if (['runtime-cup', 'runtime-pulse', 'runtime-referral'].includes(template)) {
       copyFileSync(new URL('./sdk40.d.ts', import.meta.url), join(path, 'runtime/sdk40.d.ts'));
+    }
+    if (template === 'platform-diary' || template === 'platform-tasks') {
+      copyFileSync(new URL('./sdk50.d.ts', import.meta.url), join(path, 'runtime/sdk50.d.ts'));
     }
     return { directory: path, template };
   }
@@ -136,7 +151,7 @@ function run(command, target, ...extra) {
   }
   if (packageStats) Object.assign(result, { kind: manifest.kind, bytes: bytes.length, files: packageStats.files });
   if (command === 'debug' && !ui.business?.runtime) {
-    throw new ContractError('RUNTIME', 'debug', 'Нужна игра SDK 4.0', 'Expected an SDK 4.0 game');
+    throw new ContractError('RUNTIME', 'debug', 'Нужна игра SDK 4.0 или 5.0', 'Expected an SDK 4.0 or 5.0 game');
   }
   if (command === 'simulate' || command === 'debug') {
     const policy = { grants: manifest.permissions, supported: ui.slots, panelVersion: ui.hotfix?.panelVersion };

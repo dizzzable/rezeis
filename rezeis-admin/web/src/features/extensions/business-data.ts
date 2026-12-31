@@ -5,6 +5,12 @@ import { businessGrants35, businessPermissions35, events35, rewardKinds35, type 
 import type { Label } from './use-extensions'
 
 export const grantLabels = {
+  'platform.checkout': 'bizPlatformCheckout',
+  'platform.storage': 'bizPlatformStorage',
+  'platform.api': 'bizPlatformApi',
+  'platform.shared': 'bizPlatformShared',
+  'platform.webhook': 'bizPlatformWebhook',
+  'platform.ui': 'bizPlatformUi',
   'game.runtime': 'bizRuntime',
   'game.rooms': 'bizRooms',
   'game.audio': 'bizAudio',
@@ -55,7 +61,7 @@ const budget = z.object({
 }).refine(row => row.perAction <= row.perUserDay && row.perUserDay <= row.perUserMonth && row.perUserMonth <= row.totalMonth)
 
 const policy = z.object({
-  grants: z.array(z.enum(businessPermissions35)).min(1).max(24),
+  grants: z.array(z.enum(businessPermissions35)).min(1).max(28),
   attemptsPerDay: z.int().min(1).max(1500), minAgeDays: z.int().min(0).max(3650),
   paidOnly: z.boolean(), planIds: z.array(z.string().min(1).max(96)).max(500), scheduleHours: z.int().min(1).max(720),
   budgets: z.array(budget).max(8),
@@ -65,6 +71,7 @@ export type Budget35 = z.infer<typeof budget>
 export type Grant35 = Policy35['grants'][number]
 
 const snapshot = z.object({
+  platformReady: z.boolean().optional(),
   generation: z.int().positive(), policy: policy.nullable(), draft: policy.extend({ grants: z.array(z.never()).max(0) }).optional(), paused: z.boolean(),
   plans: z.array(z.object({ id: z.string(), name: z.string() })),
   journal: z.array(z.object({

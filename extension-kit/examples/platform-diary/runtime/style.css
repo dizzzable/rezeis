@@ -1,0 +1,6 @@
+.journal {display:flex;flex-direction:column;gap:8px;color:var(--text);padding:12px}
+#progress {font-size:20px;font-weight:700}
+#status {font-size:14px;color:var(--muted)}
+.action {border-radius:16px;padding:12px;background:var(--accent);color:var(--accent-text)}
+.option {border-radius:16px;padding:12px;background:var(--surface);color:var(--text);border-style:solid;border-width:1px;border-color:var(--accent)}
+#group {font-weight:500;font-size:14px;text-align:center}

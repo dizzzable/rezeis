@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { PlatformSettings } from './platform50-settings'
 import { GamePanels } from './game-panels'
 import { PolicySummary } from './game-economy'
 import { useBusiness } from './use-business'
@@ -46,7 +47,8 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
   const fix = pkg.ui.hotfix
   const game = pkg.ui.business
   const economy = useBusiness(row, onError)
-  const canActivate = !game || economy.approved
+  const needsPlatform = !!game?.platform && !economy.data?.platformReady
+  const canActivate = !game || (economy.approved && !needsPlatform)
   const csv = fix?.target === 'users.csv'
   const program = pkg.ui.compute
   const activationScope = fix ? fixScope(fix.target) : program ? 'computeScope'
@@ -128,15 +130,23 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
             {game && <>
               <TabsTrigger value="economy" className="gap-2 whitespace-normal"><ShieldCheck className="size-4 shrink-0" />{text('bizEconomy')}</TabsTrigger>
               <TabsTrigger value="play" className="gap-2"><Gamepad2 className="size-4" />{text('bizPlayground')}</TabsTrigger>
+              {game.platform && <TabsTrigger value="platform">{locale === 'ru' ? 'Данные и API' : 'Data & API'}</TabsTrigger>}
               <TabsTrigger value="journal" className="gap-2"><BookOpenCheck className="size-4" />{text('bizJournal')}</TabsTrigger>
             </>}
             <TabsTrigger value="versions" className="gap-2"><History className="size-4" />{text('versions')}</TabsTrigger>
           </TabsList>
+          {game?.platform && <TabsContent value="platform">
+            <PlatformSettings key={row.id + row.generation} app={game.platform} id={row.id} enabled={enabled}
+              generation={row.generation} approved={economy.approved} locked={busy || saving || pendingPolicy || dirty} />
+          </TabsContent>}
           {game && <GamePanels id={row.id} enabled={enabled} game={game} economy={economy} busy={busy} dirty={dirty}
             onError={onError} reload={reload} />}
           <TabsContent value="settings" className="mt-5 space-y-4">
             {game && !enabled && economy.data && !economy.data.paused && <p className="rounded-lg bg-muted p-3 text-sm">
-              {text(pendingPolicy ? 'bizUnsaved' : economy.data.policy ? 'bizReady' : 'bizHint')}
+              {needsPlatform && economy.approved ? (locale === 'ru'
+                ? 'Подтвердите методы и лимиты во вкладке «Данные и API».'
+                : 'Confirm methods and limits on the Data & API tab.')
+                : text(pendingPolicy ? 'bizUnsaved' : economy.data.policy ? 'bizReady' : 'bizHint')}
             </p>}
             {!fix && <PlacementCheck key={row.generation} row={row} busy={busy} onError={onError} reload={reload} />}
             {pkg.ui.tab?.questions && <TabReport row={row} />}

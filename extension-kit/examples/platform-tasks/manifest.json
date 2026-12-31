@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "5.0",
+  "type": "module",
+  "kind": "game",
+  "id": "org.example.platform-tasks",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "План подключения",
+    "en": "Setup checklist"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "run.module.compute",
+    "game.state",
+    "game.canvas",
+    "game.runtime",
+    "runtime.home",
+    "runtime.admin",
+    "platform.storage",
+    "platform.api",
+    "platform.ui"
+  ]
+}

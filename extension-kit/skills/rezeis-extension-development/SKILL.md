@@ -3,6 +3,12 @@ name: rezeis-extension-development
 description: Create and check bilingual notices, game modules and version-specific fixes for Rezeis Extensions preview. Создание и проверка карточек, игр и временных исправлений Rezeis на двух языках.
 ---
 
+## SDK 5.0
+
+See SDK-5.0.en.md. Use platform-tasks for private rows or platform-diary for shared scores. Compile SQL locally. Declare routes and request exact grants. No raw SQL, secrets, payment actions or host DOM in a guest. Test with the provided scenario before requesting activation.
+
+Смотрите SDK-5.0.md. Выберите platform-tasks для личных данных или platform-diary для общей таблицы. Компилируйте SQL локально. Перечислите маршруты и точные разрешения. Не передавайте гостевому коду SQL, секреты, платёжные команды и DOM хоста. До включения проверьте сценарий из примера.
+
 ## SDK 4.0
 
 See SDK-4.0.en.md. Use runtime-pulse for isolated JS, Canvas and a shared WASM game, runtime-cup for seasonal codes, runtime-referral for a personal reward and runtime-portal for declarative multi-page host actions. Never send secrets to a game. Validate requested permissions, preview, debug, simulate, build and inspect the archive offline. No executable page plugins or trusted host access.

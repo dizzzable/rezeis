@@ -12,6 +12,7 @@ import { RbacGuard } from '../rbac/guards/rbac.guard';
 import { ExtensionPreviewGuard } from './admin-extensions.controller';
 import { validate } from './extension-package';
 import { recovery } from './extension-operations';
+import { cancel50 } from './platform-data50';
 import { lockRegistry } from './extension-storage';
 import { boardBlocked35 } from './business35';
 import { game35, object35 } from './game35-shared';
@@ -64,7 +65,11 @@ export class AdminGame35Controller {
       try { draft = { ...approved35(spec, saved.policy), grants: [] }; }
       catch { /* An incompatible package starts with a new policy. */ }
     }
+    const platformReady = spec.platform && !!await this.db.extensionPlatform.findFirst({
+      where: { installationId: id, generation: row.generation + Number(!row.enabled) }, select: { installationId: true },
+    });
     return { generation: row.generation, plans, journal, draft, paused: pending.length > 0,
+      ...(spec.platform && { platformReady }),
       policy: saved?.generation === row.generation ? approved35(spec, saved.policy) : null };
   }
 
@@ -81,6 +86,7 @@ export class AdminGame35Controller {
         where: { id: { in: policy.planIds }, isArchived: false },
       }) !== policy.planIds.length) conflict();
       const installation = await tx.extensionInstallation.update({ where: { id }, data: { generation: { increment: 1 } } });
+      if (spec.platform) await cancel50(tx, id);
       const data = { generation: installation.generation, policy, activatedAt: null };
       await tx.extensionGame.upsert({ where: { installationId: id }, create: { installationId: id, ...data }, update: data });
       await tx.adminAuditLog.create({ data: { adminUserId: actor.id, action: 'extensions.game.policy',

@@ -1,4 +1,6 @@
-# Rezeis Extension Kit · SDK 4.0 + 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+# Rezeis Extension Kit · SDK 5.0 + 4.0 + 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+
+[SDK 5.0](SDK-5.0.md) · [Личный список задач](examples/platform-tasks/) · [Дневник с общей таблицей](examples/platform-diary/)
 
 [SDK 4.0](SDK-4.0.md) · [Игра с общей комнатой](examples/runtime-pulse/) · [Кубок орбиты](examples/runtime-cup/) · [Личный промокод](examples/runtime-referral/) · [Страницы панели и кабинета](examples/runtime-portal/)
 

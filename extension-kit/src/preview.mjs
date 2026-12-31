@@ -1,4 +1,6 @@
 import { studioEvent, studioFacts, applyEvent } from './studio.ts';
+import { simulate50 } from './fixture50.mjs';
+import { isRead50 } from './platform-spec50.ts';
 import { simulateGame35, debugGame40 } from './game35.mjs';
 import { calculate } from './compute.mjs';
 import { checkSettings, ContractError, inspect, slots } from './contract.mjs';
@@ -200,6 +202,7 @@ export class Preview {
     if (!this.#enabled || !this.#current.ui.business?.runtime) return null;
     this.#check(this.#current, policy);
     // Keep diagnostic runs stateless, even if a fixture fails mid-run.
+    if (this.#current.ui.business.platform) return simulate50(this.#current.ui.business, this.#current.binaries, input, true);
     return debugGame40(this.#current.ui.business, this.#current.binaries, input);
   }
 
@@ -208,6 +211,7 @@ export class Preview {
     const { ui, settings } = effective(this.#current);
     if (ui.hotfix && policy?.panelVersion !== ui.hotfix.panelVersion) return null;
     this.#check(this.#current, policy);
+    if (ui.business?.platform) return simulate50(ui.business, this.#current.binaries, input);
     if (ui.business) {
       const { schema, runtime } = ui.business;
       const key = schema + (!runtime ? 0 : runtime.rooms ? 1_000_000 : 2_000_000);
@@ -293,6 +297,13 @@ export class Preview {
       ...(ui.auth && { auth: ui.auth, skin: ui.skin }),
       ...(ui.placement && { placement: ui.placement }),
       ...(ui.business && { business: {
+        ...(ui.business.platform && { platform: {
+          ui:ui.business.platform.ui, tables:ui.business.platform.storage.tables.map(t => t.name),
+          routes:ui.business.platform.routes.map(r => ({
+            name:r.name, trigger:r.trigger, scope:r.scope, readonly:isRead50(r),
+            operations:r.operations.length, ...(r.webhook && { webhook:r.webhook }),
+          })),
+        } }),
         ...(ui.business.runtime && { runtime: runtimeSummary40(ui.business.runtime) }),
         ...(ui.business.studio && {
           scenes: ui.business.studio.scenes.map(s => ({ id:s.id, title:s.title[locale], seconds:s.seconds, shots:s.shots,

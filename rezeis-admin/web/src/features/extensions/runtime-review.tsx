@@ -2,19 +2,36 @@ import { Boxes, CodeXml, MonitorPlay, Users } from 'lucide-react'
 import type { Business35, Runtime40 } from './business35'
 import { useLabels } from './use-extensions'
 
-export function RuntimeReview({ app, rewards, inspect = false }: { app: Runtime40; rewards?: Business35['rewards']; inspect?: boolean }) {
+export function RuntimeReview({ app, platform, rewards, inspect = false }: { app: Runtime40;
+  platform?: Business35['platform']; rewards?: Business35['rewards']; inspect?: boolean }) {
   const { locale } = useLabels()
   const ru = locale === 'ru'
   const locations = ru
     ? { profile: 'Профиль', home: 'Главная', subscriptions: 'Подписка', bonuses: 'Бонусы', admin: 'Стенд панели' }
     : { profile: 'Profile', home: 'Home', subscriptions: 'Subscription', bonuses: 'Rewards', admin: 'Admin test bench' }
   const metrics = [
-    [MonitorPlay, app.surface === '2d' ? 'Canvas 2D' : 'WebGL 2', app.width + ' × ' + app.height],
+    [MonitorPlay, platform?.ui === 'dom' ? 'DOM' : app.surface === '2d' ? 'Canvas 2D' : 'WebGL 2', app.width + ' × ' + app.height],
     [Boxes, ru ? 'Ячеек инвентаря' : 'Inventory slots', app.inventory],
     [Users, ru ? 'Общие комнаты' : 'Shared rooms', app.rooms || (ru ? 'Нет' : 'Off')],
   ] as const
   return <section className="min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm">
-    <h4 className="flex items-center gap-2 font-semibold"><CodeXml className="size-4" aria-hidden />Plugin SDK 4.0</h4>
+    <h4 className="flex items-center gap-2 font-semibold"><CodeXml className="size-4" aria-hidden />Plugin SDK {platform ? '5.0' : '4.0'}</h4>
+    {platform && <div className="space-y-2 text-muted-foreground">
+      <p>PostgreSQL · {platform.storage.tables.length} {ru ? 'табл.' : 'tables'} · {platform.storage.maxRows.toLocaleString(locale)}
+        {ru ? ' строк' : ' rows'} · {Math.ceil(platform.storage.maxBytes / 1024)} KiB</p>
+      <details>
+        <summary className="cursor-pointer font-medium">{ru ? 'Проверить методы и события' : 'Review methods and events'} · {platform.routes.length}</summary>
+        {platform.routes.map(route => <div key={route.name} className="mt-2 border-t pt-2 [overflow-wrap:anywhere]">
+          <strong>{route.name}</strong> · {route.trigger} · {route.scope === 'shared' ? (ru ? 'Общие' : 'Shared') : (ru ? 'Личные' : 'Private')}
+          {route.webhook && <span> · Webhook ({route.webhook})</span>}
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-2 text-xs">
+            {JSON.stringify(route.operations, null, 2)}
+          </pre>
+        </div>)}
+      </details>
+      <p>{ru ? 'Для включения подтвердите доступ к данным отдельно. Разрешение на метод не даёт прав на начисления.'
+        : 'Approve data access separately before activation. Method access grants no permission to issue rewards.'}</p>
+    </div>}
     <ul className="flex flex-wrap gap-1.5">
       {app.placements.map(key => <li key={key} className="rounded-full bg-muted px-2.5 py-1 text-xs">{locations[key]}</li>)}
     </ul>

@@ -38,7 +38,7 @@ const Upload = FileInterceptor('file', {
 // Bound concurrent in-memory multipart uploads before allocating their buffers.
 let uploading = false;
 @Injectable()
-class UploadBudget implements NestInterceptor {
+export class UploadBudget implements NestInterceptor {
   intercept(_ctx: ExecutionContext, next: CallHandler) {
     if (uploading) throw new ServiceUnavailableException({ code: 'EXTENSION_UPLOAD_BUSY' });
     uploading = true;

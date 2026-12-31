@@ -87,7 +87,7 @@ test('3.5 derives only declared grants and enforces the ceiling of every effect'
     b.rewards = Object.entries(rewardLimits35).map(([kind, amount]) => ({ kind, amount, label: m.name }));
     b.rewards.push(b.rewards[0]);
     assert.deepEqual(new Set(businessGrants35(b)), new Set(businessPermissions35.filter(grant =>
-      !['game.canvas', 'game.studio', 'game.runtime', 'game.rooms', 'game.inventory', 'game.audio',
+      !grant.startsWith('platform.') && !['game.canvas', 'game.studio', 'game.runtime', 'game.rooms', 'game.inventory', 'game.audio',
         'runtime.home', 'runtime.subscriptions', 'runtime.bonuses', 'runtime.admin'].includes(grant))));
     m.permissions = ['ui.cabinet.profile', 'run.module.compute', ...businessGrants35(b)];
   });

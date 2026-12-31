@@ -19,6 +19,8 @@ import { day, intDay, principal35, active35, identity35, input35, locked35, obje
 import { eligible35, needsSub35 } from './policy35';
 import { schemaId35, validMove40, view40 } from './runtime40';
 
+import { apiInput50, call50, client50, policy50 } from './platform-data50';
+
 const request = z.strictObject({ identity: identity35, input: input35 });
 const capabilities = [CABINET_CAPABILITY.extensionBusiness, CABINET_CAPABILITY.extensionPackages,
   CABINET_CAPABILITY.extensionCompute, CABINET_CAPABILITY.extensionCards];
@@ -53,6 +55,8 @@ export class Game35Service {
         if (game.spec.runtime && (game.spec.runtime.placements.every(place => place === 'admin') ||
             !caller.capabilities.includes(CABINET_CAPABILITY.extensionRuntime) ||
             !peers.view.can(CABINET_CAPABILITY.extensionRuntime))) continue;
+        if (game.spec.platform && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionPlatform) ||
+            !peers.view.can(CABINET_CAPABILITY.extensionPlatform))) continue;
         if (game.spec.studio && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionGameStudio) ||
             !peers.view.can(CABINET_CAPABILITY.extensionGameStudio))) continue;
         games.push(game);
@@ -104,6 +108,7 @@ export class Game35Service {
     const studio = await studioView(this.db, game, player, now);
     const league = spec.runtime?.tournament && mayRun && player ? await league40(this.db, game, player, now) : null;
     const runtime = spec.runtime ? {
+      ...(spec.platform && { platform: client50(spec.platform, (await policy50(this.db, game)).disabled) }),
       ...await view40(this.db, spec.runtime, mayRun ? player : null, known), ...(league && { league }),
     } : null;
     const live = await this.db.extensionInstallation.findFirst({
@@ -273,6 +278,29 @@ export class Game35Service {
       move: cmd.move, token: 'move:' + cmd.requestId, event: null,
       ...(game.spec.runtime && { values: cmd.values, roomVersion: cmd.roomVersion }),
     }) };
+  }
+
+  async platform(headers: HeaderBag, body: unknown) {
+    const { identity, input } = validate(z.strictObject({ identity: identity35, input: apiInput50 }), body, 'platform');
+    const game = (await this.games(headers)).find(item => item.row.id === input.id);
+    if (!game?.spec.platform || game.row.generation !== input.revision || !game.row.grants.includes('platform.api')) return null;
+    try {
+      return await this.db.$transaction(async tx => {
+        await locked35(tx, game);
+        if (recovery() || await paused35(tx, input.id)) return null;
+        const settings = await tx.settings.findUnique({ where: { id: 1 }, select: { accessMode: true } });
+        if (settings?.accessMode === 'RESTRICTED' || settings?.accessMode === 'PURCHASE_BLOCKED') return null;
+        const user = await tx.user.findFirst({ where: { isBlocked: false, anonymizedAt: null, ...(
+          'userId' in identity ? { id: identity.userId } : { telegramId: BigInt(identity.telegramId) }) }, select: { id: true } });
+        if (!user) return null;
+        const player = await tx.extensionPlayer.findUnique({ where: playerKey(game, user.id) });
+        if (!player || player.generation !== input.revision) return null;
+        const now = new Date();
+        const f = await facts35(tx, game, user.id, player.subscriptionId, now);
+        if (!f || (needsSub35(game.spec, game.policy) && !f.active) || eligible35(game.spec, game.policy, f, 0)) return null;
+        return call50(tx, { game, player, f, now, score: player.values[0], sequence: player.sequence, move: 0 }, input);
+      });
+    } catch { return null; }
   }
 
   async play(headers: HeaderBag, body: unknown) {

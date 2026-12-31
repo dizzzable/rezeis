@@ -1,0 +1,52 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { api } from '@/lib/api'
+import { renderWithProviders } from '@/test/test-utils'
+import { PlatformSettings } from './platform50-settings'
+import type { Platform50 } from './platform-spec50'
+
+const app: Platform50 = {
+  storage: { version: 1, maxBytes: 4096, maxRows: 100, tables: [
+    { name: 'tasks', columns: [{ name: 'done', type: 'bool' }] },
+  ] }, ui: 'dom', routes: [
+    { name: 'list', trigger: 'api', scope: 'personal', operations: [{ op: 'list', table: 'tasks' }] },
+    { name: 'visit', trigger: 'login', scope: 'personal', operations: [{ op: 'list', table: 'tasks' }], webhook: 'audit' },
+  ],
+}
+const data = { generation: 3, disabled: [], quota: 60, calls: 5, elapsed: 40,
+  storage: { version: 1, rows: 4, bytes: 420, maxRows: 100, maxBytes: 4096 },
+  destinations: [], recent: [], deliveries: {}, wasm: null }
+function mount(enabled: boolean, generation = 3) {
+  vi.spyOn(api, 'get').mockResolvedValue({ data })
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { generation: 4 } })
+  renderWithProviders(<PlatformSettings id="example" app={app} enabled={enabled}
+    generation={generation} approved locked={false} />)
+  return post
+}
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+it('requires confirmation, exact generation and a fresh policy for route restrictions', async () => {
+  const post = mount(false)
+  const route = await screen.findByRole('checkbox', { name: /list/ })
+  expect(route).toBeChecked()
+  fireEvent.click(route)
+  const save = screen.getByRole('button', { name: 'Save access' })
+  expect(save).toBeDisabled()
+  fireEvent.click(screen.getByRole('checkbox', { name: /Confirm changes/ }))
+  fireEvent.click(save)
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/extensions/installations/example/platform', {
+    action: 'configure', generation: 3, quota: 60, disabled: ['list'], confirm: true, endpoints: [],
+  }))
+})
+it('does not edit active routes or offer a restore while running', async () => {
+  mount(true)
+  expect(await screen.findByRole('checkbox', { name: /list/ })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull()
+})
+it('fails closed on a stale status response', async () => {
+  mount(false, 4)
+  expect(await screen.findByRole('alert')).toBeInTheDocument()
+  expect(screen.queryByRole('checkbox')).toBeNull()
+})

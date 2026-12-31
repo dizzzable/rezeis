@@ -5,7 +5,7 @@ import { day, intDay, principal35, type Tx35 } from './game35-shared';
 // Old games were allowed to copy user and subscription facts into private
 // memory. A new game must never expose that memory to another player or to JS.
 export function schemaId35(spec: Business35) {
-  return spec.schema + (!spec.runtime ? 0 : spec.runtime.rooms ? 1_000_000 : 2_000_000);
+  return spec.schema + (spec.platform ? (spec.runtime?.rooms ? 3_000_000 : 4_000_000) : !spec.runtime ? 0 : spec.runtime.rooms ? 1_000_000 : 2_000_000);
 }
 
 type Move = { values?: number[]; roomVersion?: number };

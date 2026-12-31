@@ -1,3 +1,4 @@
+import { cancel50 } from './platform-data50';
 import { createHash } from 'node:crypto';
 import { ServiceUnavailableException } from '@nestjs/common';
 import type { ExtensionInstallation, ExtensionWasmUsage } from '@prisma/client';
@@ -55,6 +56,7 @@ async function record(db: PrismaService, row: ExtensionInstallation, policyRevis
       await tx.extensionInstallation.update({
         where: { id }, data: { enabled: false, grants: [], generation: { increment: 1 } },
       });
+      if (row.grants.includes('platform.storage')) await cancel50(tx, id);
       await tx.adminAuditLog.create({ data: {
         action: 'extensions.wasm.autoDisable',
         metadata: { installationId: id, generation, version: row.currentVersion, reason, violations: violations.length },

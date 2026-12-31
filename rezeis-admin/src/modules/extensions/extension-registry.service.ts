@@ -13,6 +13,7 @@ import { z } from 'zod';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CurrentAdminInterface } from '../auth/interfaces/current-admin.interface';
+import { cancel50 } from './platform-data50';
 import { activateGame35 } from './policy35';
 import { calculateChain, diagnostics34, inspectChain } from './wasm-registry';
 import { accepts, runCompute, verifyProgram } from './extension-compute';
@@ -106,10 +107,11 @@ function checked(pkg: ExtensionPackage | null, key?: string): NoticePackage {
   return parsed;
 }
 
-type ProfileSupport = { runtime?: boolean; gameStudio?: boolean; canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
+type ProfileSupport = { platform?: boolean; runtime?: boolean; gameStudio?: boolean; canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
 
 function supported({ ui, index }: NoticePackage, support: ProfileSupport): boolean {
   if ((ui.business?.arena || ui.business?.board || ui.business?.studio) && !support.canvas) return false;
+  if (ui.business?.platform && !support.platform) return false;
   if (ui.business?.runtime && (!support.runtime || !support.canvas)) return false;
   if (ui.business?.studio && !support.gameStudio) return false;
   if (ui.business && !support.business) return false;
@@ -187,6 +189,7 @@ export class ExtensionRegistryService {
       cards,
       business: cards && status.view.can(CABINET_CAPABILITY.extensionBusiness),
       canvas: cards && status.view.can(CABINET_CAPABILITY.extensionCanvas),
+      platform: cards && status.view.can(CABINET_CAPABILITY.extensionPlatform),
       runtime: cards && status.view.can(CABINET_CAPABILITY.extensionRuntime),
       gameStudio: cards && status.view.can(CABINET_CAPABILITY.extensionGameStudio),
       packages: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionPackages),
@@ -529,6 +532,7 @@ export class ExtensionRegistryService {
         !caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements)) return [];
     const support = await this.profileSupport();
     if (!support.placements) return [];
+    support.platform &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPlatform);
     support.studio &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionStudio);
     support.packages &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPackages);
     if (slot === 'cabinet.auth') return [];
@@ -550,6 +554,7 @@ export class ExtensionRegistryService {
         !caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements)) return null;
     const support = await this.profileSupport();
     if (!support.tabs || !support.placements) return null;
+    support.platform &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPlatform);
     support.studio &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionStudio);
     support.packages &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPackages);
     const { identity, answer } = validate(tabRequest, body, 'tabs');
@@ -779,7 +784,7 @@ export class ExtensionRegistryService {
         const grant = grants.find(key => pkg.ui.slots.some(place => 'ui.' + place === key));
         // Shared placements carry only a launch hint, never a program or personal data.
         // On open, Reiwa rechecks the installation through the per-account game API.
-        const runtime = support?.runtime && pkg.ui.business?.runtime?.placements.find(place =>
+        const runtime = support?.runtime && (!pkg.ui.business?.platform || support.platform) && pkg.ui.business?.runtime?.placements.find(place =>
           (place === 'home' || place === 'subscriptions') && grants.includes('runtime.' + place));
         if (pkg.ui.hotfix || (pkg.ui.business ? !runtime : !grant)) continue;
         const app = grant?.startsWith('ui.admin.') ? pkg.ui.studio?.admin : pkg.ui.studio?.cabinet;
@@ -862,6 +867,7 @@ export class ExtensionRegistryService {
         await tx.extensionPackage.create({ data: { ...archive, installationId: row.id } });
         if (pkg.index) await saveParts(tx, row.id, version, bytes);
       }
+      if (installed.ui.business?.platform) await cancel50(tx, row.id);
       const updated = await tx.extensionInstallation.update({
         where: { id: row.id },
         data: {
@@ -947,6 +953,8 @@ export class ExtensionRegistryService {
           break;
       }
       const updated = await tx.extensionInstallation.update({ where: { id }, data });
+      if (cmd.action !== 'activate' && (row.grants.includes('platform.storage') ||
+          (!row.enabled && await tx.extensionPlatform?.findUnique({ where: { installationId: id } })))) await cancel50(tx, id);
       return { row: updated, action: cmd.action, digest, previousGrants: row.grants };
     });
   }

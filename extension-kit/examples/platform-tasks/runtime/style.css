@@ -1,0 +1,8 @@
+.page {display:flex;flex-direction:column;gap:14px;padding:12px;color:var(--text)}
+#summary {font-size:18px;font-weight:700}
+#feedback {font-size:14px;color:var(--muted)}
+.rows {display:flex;flex-direction:column;gap:8px}
+.pair {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.action {text-align:left;background:var(--surface);color:var(--text);border-width:1px;border-style:solid;border-color:var(--accent);border-radius:16px;padding:12px}
+.done {background:var(--accent);color:var(--accent-text)}
+.remove {background:var(--surface);color:var(--text);padding:6px;font-size:14px}

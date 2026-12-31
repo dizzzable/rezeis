@@ -143,7 +143,7 @@ import { WebhooksModule } from './modules/webhooks/webhooks.module';
             if (path.endsWith('runtime40.html')) {
               res.setHeader('Content-Security-Policy', [
                 "sandbox allow-scripts", "default-src 'none'", "frame-ancestors 'self'",
-                "script-src 'sha256-FpEE+dEYIXUqIEvs+qcl5MzgMOq3hvPhiSfyvEBGYm8='",
+                "script-src 'sha256-b0L1u2hxmepicVCoGZVrNYdLAU4Iu3jxrCwh9GT5Nus='",
                 "style-src 'unsafe-inline'", "worker-src blob:", "base-uri 'none'", "form-action 'none'",
               ].join('; '));
             }

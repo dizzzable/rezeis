@@ -7,6 +7,8 @@ import { readReiwaDeclaration, type HeaderBag } from '../reiwa-peers/reiwa-clien
 import { HotRegistry, isHot } from './hot-registry';
 import { HotController } from './hot.controller';
 
+import { AdminPlatform50Controller } from './admin-platform50.controller';
+import { PlatformJobs50 } from './platform-jobs50.service';
 import { AdminGame35Controller } from './admin-game35.controller';
 import { InternalGame35Controller } from './internal-game35.controller';
 import { Game35Service } from './game35.service';
@@ -71,9 +73,9 @@ export class CompatibleExtensionRegistry extends ExtensionRegistryService {
 
 @Module({
   imports: [AuthModule],
-  controllers: [AdminGame35Controller, InternalGame35Controller, AdminExtensionsController, InternalExtensionsController, HotController],
+  controllers: [AdminPlatform50Controller, AdminGame35Controller, InternalGame35Controller, AdminExtensionsController, InternalExtensionsController, HotController],
   exports: [ExtensionRegistryService],
-  providers: [Game35Service, Events35Service, ExtensionPreviewGuard,
+  providers: [PlatformJobs50, Game35Service, Events35Service, ExtensionPreviewGuard,
     { provide: HotRegistry, inject: [PrismaService], useFactory: (db: PrismaService) => new HotRegistry(db) },
     { provide: ExtensionRegistryService, useClass: CompatibleExtensionRegistry }],
 })

@@ -47,3 +47,25 @@ it('refuses runtimes disguised as old games and rejects an incomplete permission
     await expect(extensionsApi.inspect(file)).rejects.toThrow()
   }
 })
+
+it('shows platform handlers without executing them, and will not downgrade them to 4.0', async () => {
+  const platform: NonNullable<Business35['platform']> = {
+    ui: 'dom', storage: { version: 1, maxBytes: 8192, maxRows: 100,
+      tables: [{ name: 'items', columns: [{ name: 'status', type: 'text' }] }] },
+    routes: [{ trigger: 'api', scope: 'personal', name: 'inventory', operations: [{ op: 'list', table: 'items' }] }],
+  }
+  const game = { ...business, platform }
+  const permissions = ['ui.cabinet.profile', 'run.module.compute', ...businessGrants35(game)]
+  const post = vi.spyOn(api, 'post')
+  const file = new File([], 'test.rzx')
+  const data = { ...response, manifest: { ...manifest, permissions, apiVersion: '5.0' },
+    ui: { ...response.ui, business: game } }
+  post.mockResolvedValueOnce({ data })
+  expect((await extensionsApi.inspect(file)).ui.business?.platform).toEqual(platform)
+  post.mockResolvedValueOnce({ data: { ...data, manifest } })
+  await expect(extensionsApi.inspect(file)).rejects.toThrow()
+  const rendered = renderWithProviders(<RuntimeReview app={app} platform={platform} inspect />)
+  expect(screen.getByText('Plugin SDK 5.0')).toBeTruthy()
+  expect(screen.getByText('inventory')).toBeTruthy()
+  expect(rendered.container.querySelector('iframe,script,canvas')).toBeNull()
+})

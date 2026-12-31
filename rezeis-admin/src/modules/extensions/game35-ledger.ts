@@ -8,6 +8,7 @@ import type { ExtensionPlayer, Prisma } from '@prisma/client';
 import type { PrismaService } from '../../common/prisma/prisma.service';
 import type { Event35 } from './business35';
 import { Economy35Service, type Economy35Result } from './economy35.service';
+import { hooks50 } from './platform-data50';
 import { recovery } from './extension-operations';
 import { runChain } from './wasm-registry';
 import { refundStatus35 } from './refunds35';
@@ -330,6 +331,16 @@ export async function perform35(db: PrismaService, game: Active35, player: Exten
         userId, subscriptionId, operation: prize.kind, amount: prize.amount, referenceKey: id + ':reward',
         message: prize.label, allowedPlanIds: policy.planIds,
       }) : null;
+      if (spec.platform && !reserved) {
+        try {
+          await hooks50(tx, { game, player: current, f, now, score: outcome.state[0], sequence, move },
+            event ?? 'move', id, trigger.values ?? []);
+        } catch {
+          // A package must not force a free reroll by conditionally failing
+          // an FK, data binding, row limit or outbox reservation.
+          throw new ConflictException();
+        }
+      }
     } catch (error) {
       if (!(error instanceof ConflictException)) throw error;
       await tx.$executeRaw`ROLLBACK TO SAVEPOINT game_effects`;

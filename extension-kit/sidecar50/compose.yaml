@@ -1,0 +1,65 @@
+services:
+  db:
+    build:
+      context: .
+      target: db
+    environment:
+      POSTGRES_DB: developer
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [db_admin, db_app]
+    volumes: [database:/var/lib/postgresql]
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "developer"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+    pids_limit: 96
+    mem_limit: 384m
+    cpus: 0.75
+    logging: {driver: local}
+  api:
+    build:
+      context: .
+      target: api
+    depends_on:
+      db: {condition: service_healthy}
+    secrets: [db_app, webhook_key, read_token]
+    networks: [private, ingress]
+    expose: ["8080"]
+    # Compose materialises environment-backed secrets in the container.
+    # No host paths. The node process has read permissions only (Dockerfile).
+    tmpfs: ["/tmp:size=8m,noexec,nosuid,nodev"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    restart: unless-stopped
+    mem_limit: 192m
+    cpus: 0.5
+    pids_limit: 32
+    logging: {driver: local}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+networks:
+  private:
+    internal: true
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  ingress:
+    internal: true
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+volumes:
+  database: {}
+secrets:
+  db_admin: {environment: SIDECAR_DB_ADMIN}
+  db_app: {environment: SIDECAR_DB_APP}
+  webhook_key: {environment: SIDECAR_WEBHOOK_KEY}
+  read_token: {environment: SIDECAR_READ_TOKEN}

@@ -1,4 +1,6 @@
-# Rezeis Extensions · 4.0 + 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 + 2.0 + 1-preview.1
+# Rezeis Extensions · 5.0 + 4.0 + 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 + 2.0 + 1-preview.1
+
+[SDK 5.0 RU](SDK-5.0.md) · [SDK 5.0 EN](SDK-5.0.en.md) · [Types](src/sdk50.d.ts) · [Tasks](examples/platform-tasks/) · [Diary](examples/platform-diary/)
 
 [SDK 4.0 RU](SDK-4.0.md) · [SDK 4.0 EN](SDK-4.0.en.md) · [Worker API](src/sdk40.d.ts) · [WASM game](examples/runtime-pulse/) · [Cup](examples/runtime-cup/) · [Referral](examples/runtime-referral/) · [Portal](examples/runtime-portal/)
 
