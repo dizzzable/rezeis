@@ -1,4 +1,5 @@
 import { business35, businessGrants35, businessPermissions35 } from './business35'
+import { invalidRoute80 } from './platform-spec50'
 import { studio, entrySkin, studioApp, studioState, studioPermissions, type StudioEvent } from './studio'
 import { z } from 'zod'
 import { placementSlots } from './extension-slots'
@@ -138,6 +139,7 @@ function verified<T extends z.infer<typeof artifact>>(pkg: T): T {
   if (portal && (!ui.studio || ui.auth || ui.skin || ui.compute || business)) throw new Error('SDK 4.0')
   const seven = manifest.apiVersion === '7.0' || manifest.apiVersion === '8.0'
   const app = ui.component === 'app'
+  if (manifest.apiVersion === '8.0' && business?.platform && invalidRoute80(business.platform)) throw new Error('SDK 8.0')
   if (business?.platform?.fullstack?.forms && (manifest.apiVersion !== '8.0' || !app)) throw new Error('SDK 8.0')
   if (seven !== !!business?.sdk70 || app !== !!business?.app) throw new Error('SDK 7.0')
   const runtime = seven || (manifest.apiVersion === '4.0' && !portal) || manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0'

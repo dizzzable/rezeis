@@ -94,6 +94,22 @@ function conflict(code = 'EXTENSION_CONFLICT'): never {
   throw new ConflictException({ code, message: code });
 }
 
+// A version remains immutable after rollback. Preview and rehearsal must not
+// approve replacement bytes that the install transaction is going to reject.
+async function incompatibleUpdate(db: Registry, row: ExtensionInstallation, before: NoticePackage, pkg: NoticePackage) {
+  const { version, publisher, type } = pkg.manifest;
+  if (row.publisher !== publisher || before.manifest.type !== type ||
+      before.ui.hotfix?.target !== pkg.ui.hotfix?.target ||
+      !!before.ui.compute !== !!pkg.ui.compute || !!before.ui.business !== !!pkg.ui.business) return true;
+  if (row.removed) return before.sha256 !== pkg.sha256;
+  if (!newer(version, row.currentVersion)) return true;
+  const archived = await db.extensionPackage.findUnique({
+    where: { installationId_version: { installationId: row.id, version } },
+    select: { sha256: true },
+  });
+  return !!archived && archived.sha256 !== pkg.sha256;
+}
+
 function newer(next: string, current: string): boolean {
   const baseline = current.split('.').map(Number);
   for (const [i, part] of next.split('.').entries()) {
@@ -248,7 +264,7 @@ export class ExtensionRegistryService {
       const b=upload || await this.current(tx,row,input.version);
       if (b.sha256!==input.sha256 || b.manifest.version!==input.version || b.manifest.id!==row.extensionId ||
           b.manifest.publisher!==row.publisher || b.manifest.type!==a.manifest.type ||
-          (upload && !newer(input.version,row.currentVersion))) conflict();
+          (upload && await incompatibleUpdate(tx, row, a, b))) conflict();
       if (upload) await checkLimits(tx,b);
       resolveSettings(b,row.settings);
       return rehearse80(tx,id,a,b);
@@ -273,13 +289,7 @@ export class ExtensionRegistryService {
     const prior = previous && resolveSettings(previous, row?.settings);
     const occupants = await activeGrants(this.db, pkg.ui.hotfix ? PANEL_VERSION : undefined, this.registryKey);
     const collisions = conflicts(pkg.manifest.permissions, occupants, row?.id);
-    const invalidUpdate = !!row && !!previous && (
-      row.publisher !== pkg.manifest.publisher ||
-      previous.manifest.type !== pkg.manifest.type ||
-      previous.ui.hotfix?.target !== pkg.ui.hotfix?.target ||
-      !!previous.ui.compute !== !!pkg.ui.compute || !!previous.ui.business !== !!pkg.ui.business ||
-      (row.removed ? previous.sha256 !== pkg.sha256 : !newer(pkg.manifest.version, row.currentVersion))
-    );
+    const invalidUpdate = !!row && !!previous && await incompatibleUpdate(this.db, row, previous, pkg);
     const disableFirst = !!row?.enabled && !!previous && (
       [pkg, previous].some(p => !!(p.ui.skin || p.ui.studio || p.ui.tab || p.ui.home || p.ui.hotfix || p.ui.business || p.ui.compute)) ||
       pkg.manifest.permissions.length !== row.grants.length || pkg.manifest.permissions.some(g => !row.grants.includes(g))
@@ -1035,11 +1045,13 @@ export class ExtensionRegistryService {
           data.removed = cmd.action === 'uninstall';
           break;
       }
+      // Serialize with locked35 before clearing requests. A concurrent submit can
+      // still commit while this command waits for the installation row.
+      const updated = await tx.extensionInstallation.update({ where: { id }, data });
       if (row.grants.includes('fullstack.forms')) {
         await tx.$executeRaw`UPDATE extension_submissions80 SET state='withdrawn',payload=NULL
           WHERE installation_id=${id} AND state='pending'`;
       }
-      const updated = await tx.extensionInstallation.update({ where: { id }, data });
       if (cmd.action !== 'activate' && (row.grants.includes('platform.storage') ||
           (!row.enabled && await tx.extensionPlatform?.findUnique({ where: { installationId: id } })))) await cancel50(tx, id);
       return { row: updated, action: cmd.action, digest, previousGrants: row.grants };

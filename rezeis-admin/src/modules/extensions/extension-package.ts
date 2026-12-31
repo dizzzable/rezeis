@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 import { business35, businessGrants35, businessPermissions35 } from './business35';
 import { validPng } from './extension-png';
+import { invalidRoute80 } from './platform-spec50';
 import { MAX_MODULE34, MAX_MODULES34, MAX_PACKAGE33, Package33Error, parsePackage33 } from './package33';
 
 import { studio, entrySkin, studioPermissions, sdkPermissions } from './studio';
@@ -332,6 +333,9 @@ function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manif
   const fix = manifest.type === 'hotfix';
   const app = ui.component === 'app';
   const seven = manifest.apiVersion === '7.0' || manifest.apiVersion === '8.0';
+  if (manifest.apiVersion === '8.0' && ui.business?.platform && invalidRoute80(ui.business.platform)) {
+    invalid('ui.json/business/platform/routes', 'BINDING');
+  }
   if (ui.business?.platform?.fullstack?.forms && (manifest.apiVersion !== '8.0' || !app)) {
     invalid('ui.json/business/platform/fullstack/forms', 'BINDING');
   }

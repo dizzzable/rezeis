@@ -255,6 +255,42 @@ export function isRead50(route: Route50): boolean {
   return route.operations.every(op => op.op === 'get' || op.op === 'list');
 }
 
+// The generator and the SDK 8 import checks must infer the same types.
+// A single positional value may occur in multiple operations of a route.
+// A move supplies only i32 values, even if a template asks for a string ID.
+type BoundArgument80 = { key: string; type: 'text' | 'bool' | 'int' };
+export function routeBindings80(route: Route50, tables: ReadonlyMap<string, Storage50['tables'][number]>) {
+  const args: BoundArgument80[] = [];
+  let conflict: number | null = null;
+  for (const op of route.operations) {
+    const table = tables.get(op.table);
+    function record(value: Input, key: string) {
+      if (!value || typeof value !== 'object' || !('arg' in value)) return;
+      const type = key === 'id' ? 'text' : table?.columns.find(c => c.name === key)?.type;
+      const i = value.arg;
+      if (!type || (args[i] && args[i].type !== type) || (route.trigger === 'move' && type !== 'int')) {
+        conflict ??= i;
+        return;
+      }
+      args[i] ??= { key, type };
+    }
+    if ('id' in op) record(op.id,'id');
+    const fields = op.op === 'list' ? op.where : 'values' in op ? op.values : undefined;
+    if (fields) for (const [key,value] of Object.entries(fields)) record(value,key);
+  }
+  return { args, conflict };
+}
+
+export function invalidRoute80(spec: Platform50) {
+  const tables = new Map(spec.storage.tables.map(table => [table.name,table]));
+  for (const route of spec.routes) {
+    if (route.trigger !== 'api' && route.trigger !== 'move') continue;
+    const { conflict } = routeBindings80(route,tables);
+    if (conflict !== null) return { route:route.name, index:conflict };
+  }
+  return null;
+}
+
 type Input = z.infer<typeof input>;
 type Atom = z.infer<typeof scalar>;
 function bindRoute(route: Route50, args: (string | number | boolean)[],

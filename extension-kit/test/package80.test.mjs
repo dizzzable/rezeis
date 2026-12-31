@@ -95,6 +95,39 @@ test('8.0 forms require a specific grant, valid app and version and cannot widen
   })));
 });
 
+test('SDK 8 rejects impossible argument bindings without invalidating older installed packages',()=>{
+  const textAndBoolean = (_full,_manifest,spec) => {
+    const field=spec.platform.storage.tables[0].columns[0];
+    field.type='bool';
+    const route=spec.platform.routes.find(r=>r.name==='save');
+    route.operations[0].id={arg:0};
+  };
+  assert.throws(()=>inspect(change(support,textAndBoolean)),e=>
+    e.issue?.code==='TYPES_ARGUMENT' && e.issue.path==='routes/save/args/0');
+  // A 7.0 host can still open the old declaration. Types cannot describe it.
+  const legacy=inspect(change(build(dir('app-guide')),textAndBoolean));
+  assert.equal(legacy.manifest.apiVersion,'7.0');
+  assert.throws(()=>projectRoutes(legacy.ui.business.platform,'70'),e=>e.issue?.code==='TYPES_ARGUMENT');
+  const game=build(dir('game-diary'));
+  const numeric=change(game,(_full,manifest,spec)=>{
+    manifest.apiVersion='8.0';
+    spec.runtime.inputs=[{min:0,max:10}];
+    const checkin=spec.platform.routes.find(r=>r.name==='checkin');
+    checkin.operations[0].values.day={arg:0};
+  });
+  assert.equal(inspect(numeric).manifest.apiVersion,'8.0');
+  const badMove=change(numeric,(_full,_manifest,spec)=>{
+    const checkin=spec.platform.routes.find(r=>r.name==='checkin');
+    delete checkin.operations[0].values.day;
+    checkin.operations[0].id={arg:0};
+  });
+  assert.throws(()=>inspect(badMove),e=>e.issue?.code==='TYPES_ARGUMENT');
+  const sameType=change(support,(_full,_manifest,spec)=>{
+    spec.platform.routes[1].operations.push({op:'patch',table:'tips',id:'recent',values:{expanded:{arg:0}}});
+  });
+  assert.equal(inspect(sameType).manifest.apiVersion,'8.0');
+});
+
 test('common form and API fixtures keep host input out of every guest method and diagnostics',()=>{
   for(const [name,valid,values] of formsCases80) {
     const bytes=name==='support'?support:tournament;
@@ -144,11 +177,27 @@ test('types --check is read-only, deterministic and refuses to overwrite edits',
   assert.equal(readFileSync(target,'utf8'),'// Hand-written declaration\n');
 });
 
+test('app type check refuses a leftover declaration that grants game methods to an app',()=>{
+  using tmp=mkdtempDisposableSync(join(tmpdir(),'types80-game-'));
+  const root=join(tmp.path,'app');
+  cli(true,'create',root,'app-service');
+  const gameFile=join(root,'runtime/sdk70-game.d.ts');
+  const source=readFileSync(join(cwd,'src/sdk70-game.d.ts'));
+  writeFileSync(gameFile,source);
+  const pkg=inspect(build(root));
+  for (const checking of [true,false]) {
+    assert.throws(()=>types80(root,pkg,checking),e=>e.issue?.code==='TYPES_CONFLICT');
+  }
+  assert.deepEqual(readFileSync(gameFile),source);
+});
+
 test('TypeScript infers per-route arguments, projected rows, nullable columns, game grants and read-only watches',()=>{
   using tmp=mkdtempDisposableSync(join(tmpdir(),'types-check-'));
   const cases={
     'app-service':[
       "const value: string = (await sdk.api('lookup',['device'])).rows[0][0].message",
+      "const renderMode: 'none' = sdk.surface",
+      "const canvas: null = sdk.canvas",
       "// @ts-expect-error a lookup requires a single string",
       "sdk.api('lookup',[1])",
       "// @ts-expect-error a required tuple cannot be omitted",
@@ -161,6 +210,13 @@ test('TypeScript infers per-route arguments, projected rows, nullable columns, g
     'app-tournament':[
       "const saved:boolean|null = (await sdk.api('save',[true])).rows[0][0].expanded",
       "sdk.watch('load',[],data=>data?.rows[0][0].expanded)",
+      "const maybeSave = Math.random() > 0.5 ? 'save' : 'load'",
+      "// @ts-expect-error a union route must be narrowed before passing write arguments",
+      "sdk.api(maybeSave,[true])",
+      "// @ts-expect-error the empty read tuple cannot be used for a possible write",
+      "sdk.api(maybeSave,[])",
+      "if (maybeSave === 'load') sdk.api(maybeSave)",
+      "else sdk.api(maybeSave,[true])",
       "// @ts-expect-error the configured form endpoint is host-only",
       "sdk.api('register',['Demo','solo','1','true'])",
       "// @ts-expect-error mutations are not watchable",
@@ -171,6 +227,10 @@ test('TypeScript infers per-route arguments, projected rows, nullable columns, g
     'platform-tasks':[
       "const task:boolean|null = (await sdk.api('save',['task',true])).rows[1][0].done",
       "const key:string = (await sdk.api('remove',['task'])).rows[0][0].id",
+      "const read = Math.random() > 0.5 ? 'list' : 'filter'",
+      "// @ts-expect-error filter needs a boolean while list accepts no parameters",
+      "sdk.watch(read,[],()=>{})",
+      "if (read==='filter') sdk.watch(read,[true],()=>{})",
       "// @ts-expect-error deletes return identifiers only",
       "const missing = (await sdk.api('remove',['task'])).rows[0][0].done",
       "// @ts-expect-error argument order is checked",
@@ -184,6 +244,10 @@ test('TypeScript infers per-route arguments, projected rows, nullable columns, g
     'game-diary':[
       'sdk.move(1,[])',
       "sdk.watch('today',[],data=>data?.rows[0][0].day)",
+      "const canvas: '2d' = sdk.surface",
+      "const sameArgs = Math.random() > 0.5 ? 'today' : 'team'",
+      "sdk.api(sameArgs)",
+      "sdk.watch(sameArgs,[],()=>{})",
       "// @ts-expect-error server event route",
       "sdk.api('checkin')",
     ],

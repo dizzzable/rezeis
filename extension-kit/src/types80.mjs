@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ContractError } from './contract.mjs';
-import { isRead50 } from './platform-spec50.ts';
+import { isRead50, routeBindings80 } from './platform-spec50.ts';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const lf = text => text.replaceAll('\r\n','\n');
@@ -16,27 +16,13 @@ const tab = name => 'SdkTable_' + name;
 const tuple = types => 'readonly [' + types.join(', ') + ']';
 
 function localRoute(route, tables, scalar) {
-  const values = [];
-  const output = [];
-  for (const op of route.operations) {
-    const table = tables.get(op.table);
-    function argument(input, key) {
-      if (!input || typeof input !== 'object' || !('arg' in input)) return;
-      const type = key === 'id' ? 'string' : typeOf[table.columns.find(c => c.name === key).type];
-      const index = input.arg;
-      if (values[index] && values[index].type !== type) {
-        throw new ContractError('TYPES_ARGUMENT','routes/' + route.name + '/args/' + index,
-          'Один аргумент связан с несовместимыми типами полей',
-          'One argument is bound to incompatible column types');
-      }
-      values[index] ??= { key, type };
-    }
-    if ('id' in op) argument(op.id,'id');
-    for (const [key,value] of Object.entries(op.values ?? op.where ?? {})) argument(value,key);
-    output.push(op.op === 'delete' ? '{ id: string }[]' : tab(table.name) + '[]');
-  }
+  const { args:values, conflict } = routeBindings80(route,tables);
+  if (conflict !== null) throw new ContractError('TYPES_ARGUMENT','routes/' + route.name + '/args/' + conflict,
+    'Один аргумент связан с несовместимыми типами полей',
+    'One argument is bound to incompatible column types');
+  const output = route.operations.map(op => op.op === 'delete' ? '{ id: string }[]' : tab(op.table) + '[]');
   const args = Array.from({length:values.length},(_,i) =>
-    'arg' + i + (values[i] ? '_' + values[i].key + ': ' + values[i].type : ': ' + scalar));
+    'arg' + i + (values[i] ? '_' + values[i].key + ': ' + typeOf[values[i].type] : ': ' + scalar));
   return { name:route.name, read:isRead50(route), args:tuple(args), rows:'[' + output.join(', ') + ']' };
 }
 
@@ -73,13 +59,20 @@ function declaration(pkg, base, suffix, routes) {
     lines.push('  ' + quote(route.name) + ': { args: ' + route.args + '; rows: ' + route.rows + ' }');
   }
   lines.push('}', 'type SdkReadRoute = ' + (reads.join(' | ') || 'never'));
+  // If a method name is a union, every possible route must accept the
+  // provided tuple. Indexing the map directly would allow any one tuple.
+  if (routes.length) lines.push(
+    'type SdkArgs<R extends keyof SdkRouteMap> = {',
+    "  [K in R]: (args: SdkRouteMap[K]['args']) => void",
+    '}[R] extends (args: infer A) => void ? A : never',
+  );
   const api = routes.length ? [
     '  api<R extends keyof SdkRouteMap>(route: R,',
-    "    ...params: SdkRouteMap[R]['args'] extends readonly [] ? [args?: readonly []] : [args: SdkRouteMap[R]['args']]",
+    "    ...params: SdkRouteMap[R]['args'] extends readonly [] ? [args?: readonly []] : [args: SdkArgs<R>]",
     "  ): Promise<{rows: SdkRouteMap[R]['rows']}>",
   ] : ['  api(route: never): never'];
   const watch = reads.length ? [
-    "  watch<R extends SdkReadRoute>(route: R, args: SdkRouteMap[R]['args'],",
+    "  watch<R extends SdkReadRoute>(route: R, args: SdkArgs<R>,",
     "    fn: (result: {rows: SdkRouteMap[R]['rows']} | null) => void, intervalMs?: number): () => void",
   ] : ['  watch(route: never): never'];
   // Do not leave a fallback overload which would silently accept misspelled
@@ -87,6 +80,8 @@ function declaration(pkg, base, suffix, routes) {
   const signature = /^  api\(route:string, args\?:[^\n]+\n  watch\(route:string, args:[^\n]+$/m;
   if (!signature.test(base)) throw Error('SDK template mismatch');
   const body = base.replace(signature, [...api,...watch].join('\n'))
+    .replace(/readonly surface: [^\n]+/, 'readonly surface: ' + quote(platform.ui === 'dom' ? 'none' : runtime.surface))
+    .replace(/readonly canvas: ([^\n]+)/, 'readonly canvas: ' + (platform.ui === 'dom' ? 'null' : '$1'))
     .replace('readonly document?: Document' + suffix,
       'readonly document: ' + (platform.ui === 'canvas' ? 'undefined' : 'Document' + suffix));
   if (business.sdk70 && !business.app) {
@@ -129,6 +124,7 @@ export function types80(project, pkg, check = false) {
   const conflict = () => new ContractError('TYPES_CONFLICT','runtime/' + filename,
     'Сохраните ручные изменения или прежние типы отдельно перед генерацией',
     'Move edited or previous SDK declarations aside before regenerating');
+  if (ui.business.app && safeStat(join(folder,'sdk' + suffix + '-game.d.ts'))) throw conflict();
   for (const other of ['40','50','60','70','80']) {
     if (other !== suffix && (safeStat(join(folder,'sdk' + other + '.d.ts')) ||
         safeStat(join(folder,'sdk' + other + '-game.d.ts')))) throw conflict();

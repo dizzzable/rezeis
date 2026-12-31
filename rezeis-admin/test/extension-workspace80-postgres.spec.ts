@@ -51,7 +51,15 @@ const spec: Business35 = {
       version: 1,
       maxBytes: 8192,
       maxRows: 10,
-      tables: [{ name: 'items', columns: [{ name: 'xp', type: 'int' }] }],
+      tables: [
+        {
+          name: 'items',
+          columns: [
+            { name: 'xp', type: 'int' },
+            { name: 'parent', type: 'text', references: 'items' },
+          ],
+        },
+      ],
     },
     routes: [{ name: 'list', trigger: 'api', scope: 'personal', operations: [{ op: 'list', table: 'items' }] }],
     fullstack: {
@@ -154,7 +162,7 @@ function build(version = '1.0.0', model = spec) {
         maxRows: 10,
         maxBytes: 8192,
         tables: 1,
-        columns: 1,
+        columns: 2,
         routes: 2,
         integrations: [lookup],
       },
@@ -263,14 +271,38 @@ function build(version = '1.0.0', model = spec) {
     assert.ok('items' in cleared && cleared.items.every((r) => !r.values));
   });
 
-  it('copies a real row into the trial, exercises both projections, rejects a removed field and rolls back all DDL', async () => {
+  it('revokes an in-flight submission before disable returns', async () => {
     await db.$transaction((tx) =>
       executeStorage50(tx, id, spec.platform!.storage, 'participant', [
-        { op: 'put', table: 'items', id: 'saved', values: { xp: 17 } },
+        { op: 'put', table: 'items', id: 'saved', values: { xp: 17, parent: 'saved' } },
       ]),
     );
-    generation = (await registry.command(actor, id, { action: 'disable', generation, requestId: randomUUID() }))
-      .generation;
+    // Hold the exact row lock used by a submission until disable is waiting on it.
+    // The operator must revoke the request even when its insert was not yet visible.
+    const requestId = randomUUID();
+    let disable!: ReturnType<typeof registry.command>;
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM extension_installations WHERE id=${id} FOR UPDATE`;
+      const player = await tx.extensionPlayer.findFirstOrThrow({ where: { installationId: id, userId: user } });
+      await tx.$executeRaw`INSERT INTO extension_submissions80
+        (request_id,installation_id,generation,player_id,form_id,state,delivery,payload)
+        VALUES (${requestId},${id},${generation},${player.id},'support','pending','local',${Buffer.alloc(64)})`;
+      disable = registry.command(actor, id, { action: 'disable', generation, requestId: randomUUID() });
+      for (let n = 0; n < 100; n++) {
+        const waiting = await tx.$queryRaw<unknown[]>`SELECT 1 FROM pg_stat_activity
+          WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`;
+        if (waiting.length) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.fail('disable did not wait for the in-flight submission');
+    });
+    generation = (await disable).generation;
+    const [closed] = await db.$queryRaw<{ state: string; cleared: boolean }[]>`
+      SELECT state, payload IS NULL AS cleared FROM extension_submissions80 WHERE request_id=${requestId}`;
+    assert.deepEqual(closed, { state: 'withdrawn', cleared: true });
+  });
+
+  it('copies a real row into the trial, exercises both projections, rejects a removed field and rolls back all DDL', async () => {
     const updated = structuredClone(spec);
     const storage = updated.platform!.storage;
     storage.version = 2;
@@ -286,6 +318,27 @@ function build(version = '1.0.0', model = spec) {
     storage.tables[0].columns.shift();
     assert.equal((await trial()).status, 'blocked');
     assert.equal((await db.$transaction((tx) => statsStorage50(tx, id))).version, 1);
+  });
+
+  it('only accepts the archived bytes for a previously installed version after rollback', async () => {
+    const bytes = build('1.0.1');
+    const inspected = await registry.inspect(actor, bytes);
+    generation = (await registry.confirm(actor, bytes, { requestId: randomUUID(), review: inspected.review }))
+      .generation;
+    generation = (await registry.command(actor, id, { action: 'rollback', generation, requestId: randomUUID() }))
+      .generation;
+    const valid = await registry.inspect(actor, bytes);
+    assert.equal(valid.preflight.invalidUpdate, false);
+    const input = { generation, version: '1.0.1', sha256: valid.sha256 };
+    assert.equal((await registry.trial(actor, id, input)).status, 'passed');
+    assert.equal((await registry.trial(actor, id, input, bytes)).status, 'passed');
+    const changed = structuredClone(spec);
+    changed.platform!.fullstack!.forms![0].fields[0].required = false;
+    const otherBytes = build('1.0.1', changed);
+    const altered = await registry.inspect(actor, otherBytes);
+    assert.equal(altered.preflight.invalidUpdate, true);
+    await assert.rejects(registry.trial(actor, id, { ...input, sha256: altered.sha256 }, otherBytes));
+    await assert.rejects(registry.confirm(actor, otherBytes, { requestId: randomUUID(), review: altered.review }));
   });
 
   it('shares encrypted upload state between clients, checks owner and expiry, commits once', async () => {

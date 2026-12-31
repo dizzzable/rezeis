@@ -249,6 +249,83 @@ function build() {
     assert.equal((await db.extensionJob.findUniqueOrThrow({where:{id:recovered.id}})).state,'canceled');
   });
 
+  it('does not send if the customer is blocked during the last eligibility query',async()=>{
+    const order = await db.transaction.create({ data:pay() });
+    const job = await db.extensionJob.findFirstOrThrow({where:{installationId:id,source:order.id}});
+    await db.extensionJob.update({where:{id:job.id},data:{nextAt:new Date(0)}});
+    let armed = false;
+    let blocked = false;
+    let permitted: boolean | undefined;
+    // Force the transition after facts35 read the user, before it returns.
+    const racing = new Proxy(db,{get(target,property){
+      if (property !== 'extensionGameEntry') return Reflect.get(target,property,target);
+      return new Proxy(target.extensionGameEntry,{get(entries,key){
+        if (key !== 'count') return Reflect.get(entries,key,entries);
+        return async (...args:unknown[])=>{
+          const count = await Reflect.apply(Reflect.get(entries,key),entries,args);
+          if (armed && !blocked) {
+            await db.user.update({where:{id:user},data:{isBlocked:true}});
+            blocked = true;
+          }
+          return count;
+        };
+      }});
+    }});
+    try {
+      await deliverJob70(racing,job.id,key,async (_target,_msg,valid)=>{
+        armed = true;
+        permitted = await valid();
+        return permitted;
+      });
+      assert.equal(blocked,true);
+      assert.equal(permitted,false);
+      assert.equal((await db.extensionJob.findUniqueOrThrow({where:{id:job.id}})).state,'canceled');
+    } finally { await db.user.update({where:{id:user},data:{isBlocked:false}}); }
+  });
+
+  it('requires exact reversal evidence and refuses a backdated SDK 8 row without a journal',async()=>{
+    const order = await db.transaction.create({ data:pay() });
+    await db.transaction.update({where:{id:order.id},data:{gatewayData:{refundedAmountTotal:'10'}}});
+    const reverse = await db.extensionJob.findFirstOrThrow({where:{
+      installationId:id,source:order.id,event:'paymentReversed',reversal:'partial',
+    }});
+    await db.extensionJob.update({where:{id:reverse.id},data:{reversal:'full',nextAt:new Date(0)}});
+    const separate=await db.transaction.create({data:pay()});
+    const orphan=await db.extensionJob.findFirstOrThrow({where:{installationId:id,source:separate.id}});
+    await db.$executeRaw`DELETE FROM extension_sources80 WHERE id=${orphan.id}`;
+    await db.extensionJob.update({where:{id:orphan.id},data:{at:new Date(0),nextAt:new Date(0)}});
+    const leaks:string[]=[];
+    for(const job of [reverse,orphan]){
+      await deliverJob70(db,job.id,key,async (_target,msg,valid)=>{
+        if(await valid()) leaks.push(msg.id);
+        return true;
+      });
+    }
+    assert.equal(leaks.length,0);
+  });
+
+  it('allows only existing SDK 7 work between the original consent and the imported baselines',async()=>{
+    await waitForApprovalClock();
+    const order = await db.transaction.create({ data:pay() });
+    const job=await db.extensionJob.findFirstOrThrow({where:{installationId:id,source:order.id}});
+    await db.$executeRaw`DELETE FROM extension_sources80 WHERE id=${job.id}`;
+    const imported = new Date(+job.at + 60000);
+    try {
+      await db.$executeRaw`UPDATE extension_members80 SET opened_at=${imported}
+        WHERE player_id=${job.playerId} AND closed_at IS NULL`;
+      await db.$executeRaw`UPDATE extension_approvals80 SET opened_at=${imported}
+        WHERE revision=${job.revision}`;
+      await db.extensionJob.update({where:{id:job.id},data:{nextAt:new Date(0)}});
+      let accepted=false;
+      await deliverJob70(db,job.id,key,async (_target,_message,valid)=>{ accepted=await valid(); return accepted; });
+      assert.equal(accepted,true);
+    } finally {
+      await db.$executeRaw`UPDATE extension_members80 SET opened_at=joined_at WHERE player_id=${job.playerId}`;
+      await db.$executeRaw`UPDATE extension_approvals80 h SET opened_at=a.activated_at FROM extension_job_policies a
+        WHERE h.revision=a.revision AND h.revision=${job.revision}`;
+    }
+  });
+
   it('preserves revocation access with broken credentials and prevents stale decisions from re-enabling delivery', async () => {
     const where = { installationId:id };
     const previous = await db.extensionJobPolicy.findUniqueOrThrow({where});
@@ -344,16 +421,30 @@ function build() {
     }
   });
 
-  it('claims a calendar slot once, retries with the same ID and revokes before network dispatch',async()=>{
+  it('claims a calendar slot once, retries with the same ID and revokes before network dispatch',async t=>{
     const where = { installationId:id };
-    const cursor = new Date('2027-01-08T09:59:00Z');
+    const cursor = new Date(Date.now()+86400000);
+    cursor.setUTCHours(9,59,0,0);
     const policy = await db.extensionJobPolicy.update({where,data:{cursor}});
     const run = () => scheduleJobs70(db,policy,key,new Date(+cursor+120000));
     await Promise.all([run(),run()]);
     assert.equal(await db.extensionJob.count({where:{...where,event:'calendar'}}),1);
     const scheduled=await db.extensionJob.findFirstOrThrow({where:{...where,event:'calendar'}});
-    const delivery=await db.extensionJob.update({where:{id:scheduled.id},
-      data:{nextAt:new Date(0),expiresAt:new Date(Date.now()+300000)}});
+    t.mock.timers.enable({apis:['Date'],now:+cursor+120000});
+    const delivery=scheduled;
+    // A shifted deadline or a fabricated local date is not a valid slot.
+    for(const patch of [{token:'daily:invalid'}, {expiresAt:new Date(+scheduled.expiresAt+60000)}]) {
+      const bad=await db.extensionJob.update({where:{id:scheduled.id},data:{
+        token:scheduled.token,expiresAt:scheduled.expiresAt,attempts:0,state:'queued',nextAt:scheduled.nextAt,...patch,
+      }});
+      let sent=false;
+      await deliverJob70(db,bad.id,key,async()=>{sent=true;return true;});
+      assert.equal(sent,false);
+      assert.equal((await db.extensionJob.findUniqueOrThrow({where:{id:bad.id}})).state,'canceled');
+    }
+    await db.extensionJob.update({where:{id:scheduled.id},data:{
+      token:scheduled.token,expiresAt:scheduled.expiresAt,attempts:0,state:'queued',nextAt:scheduled.nextAt,
+    }});
     const ids:string[]=[];
     await deliverJob70(db,delivery.id,key,async (_target,msg,valid)=>{
       if(await valid()) ids.push(msg.id);
@@ -365,6 +456,7 @@ function build() {
       await jobs.change(actor,id,{action:'stop',revision:policy.revision,generation,confirm:true});
       return valid();
     });
+    t.mock.timers.reset();
     assert.deepEqual(ids,[delivery.id,delivery.id]);
     assert.equal((await db.extensionJob.findUniqueOrThrow({where:{id:delivery.id}})).state,'canceled');
     const stopped = await jobs.status(actor,id);

@@ -71,3 +71,9 @@ it('excludes host forms and validates mock integration inputs like the real host
   expect(await call('submit','demo')).toBe(false)
   for(const value of [42,'a'.repeat(257),'abc\n'])expect(await call('lookup',value)).toBe(false)
 })
+
+it('keeps test link eligibility aligned with the subscription and account',async()=>{
+  const results=await replay(business,[step('consent'),step('link'),step('expire'),step('link'),step('signout'),step('link'),
+    step('signin'),{type:'plan',value:'active'},step('link')])
+  expect(results.map(x=>x.status)).toEqual(['ok','ok','expired','expired','signedOut','signedOut','ready','ready','ok'])
+})

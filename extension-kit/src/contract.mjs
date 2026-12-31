@@ -5,6 +5,7 @@ import { compile, evaluate, evaluate34 } from './compute.mjs';
 import { checkWorkerSyntax, encode33 } from './build33.mjs';
 import { Package33Error, parsePackage33 } from './package33.ts';
 import { validPng } from './png.mjs';
+import { invalidRoute80 } from './platform-spec50.ts';
 import Ajv from 'ajv';
 import { unzipSync, zipSync } from 'fflate';
 import manifestSchema from '../schemas/manifest.schema.json' with { type: 'json' };
@@ -182,6 +183,11 @@ function checkContent(manifest, ui, binaries = []) {
       const field = rules.error.issues[0].path.join('/');
       throw new ContractError('BUSINESS', 'ui.json/business/' + field,
         'Проверьте правила, награды и ограничения игры', 'Check game rules, rewards and limits');
+    }
+    if (manifest.apiVersion === '8.0' && rules.data.platform) {
+      const bad = invalidRoute80(rules.data.platform);
+      if (bad) throw new ContractError('TYPES_ARGUMENT','routes/' + bad.route + '/args/' + bad.index,
+        'Аргумент несовместим с типом поля или хода', 'Argument conflicts with a field type or move input');
     }
     if (rules.data.runtime) packageStep(() => checkWorkerSyntax(rules.data.runtime.js));
     const move = ui.compute?.inputs[0];

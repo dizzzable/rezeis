@@ -103,6 +103,9 @@ export async function rehearse80(tx: Tx50, id: string, a: NoticePackage, b: Noti
           SELECT ${cols} FROM ${table50(id, t.name)}`);
       }
       if (count !== prior.rows) reject50();
+      // The copied rows can queue deferred FK checks. PostgreSQL will reject
+      // ALTER TABLE until the copy's references have been verified.
+      await checkLinks50(tx, stage, meta.ceiling);
     }
     for (const requested of [next, current]) {
       const after = evolve50(meta, requested);

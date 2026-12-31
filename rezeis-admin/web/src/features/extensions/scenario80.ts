@@ -107,8 +107,12 @@ export async function replay(business:Business35, raw:ScenarioStep[], reference?
         case 'dropAck': drop=true;return {status:'ready'}
         case 'closed': return {status:'closed'}
         case 'stale': return {status:'stale'}
-        case 'link': return {status:!business.sdk70||!business.runtime?.placements.includes('profile')?'closed':
-          !signed?'signedOut':approved.has(user)?'ok':'denied'}
+        case 'link': {
+          if (!business.sdk70 || !business.runtime?.placements.includes('profile')) return {status:'closed'}
+          if (!signed) return {status:'signedOut'}
+          if (business.readSubscription && plans[subscriptions.get(user) ?? 'active'].daysLeft<=0) return {status:'expired'}
+          return {status:approved.has(user)?'ok':'denied'}
+        }
       }
     }
     const plan=subscriptions.get(user) ?? 'active'

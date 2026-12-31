@@ -42,6 +42,10 @@ Use the snippet inside a user action handler for `app-support`. Call `stop()` wh
 
 The types reflect operation order, argument positions, column types and potentially empty results. Deletes return only the ID. The server still enforces numeric ranges, string lengths, consent and current grants. Type assertions confer no access.
 
+If a route variable may refer to a read or a write, narrow its name before supplying arguments. For multiple possible names TypeScript accepts only arguments valid for every one. In `dom` mode the types reflect `sdk.canvas === null` and `sdk.surface === "none"`.
+
+An `arg` index can be reused across operations only for compatible field types. A text identifier and a boolean column cannot share one value. A `move` supplies integers only. SDK 8.0 rejects impossible bindings during package validation. On older packages fix conflicting routes before generating declarations. When adapting game source into an ordinary app move the old `sdk70-game.d.ts` file out of runtime.
+
 Regenerate after changes to the manifest or API. In your own CI use `node src/cli.mjs types help --check`. A missing or stale file produces a nonzero exit code without rewriting it. Run `npm run check:types` for the supplied Kit examples. For compatibility checks with both host repositories, use Node 26, matching sources with SDK 8 forms, and installed dependencies for Kit, Rezeis, Reiwa and its SPA. Run `node rezeis/e2e/sdk80-contracts.mjs` from their common parent directory. This exercises the actual parsers with synthetic inputs without HTTP or a database. Use `--panel-only` for Rezeis alone.
 
 ## 2. Rehearse an upgrade and rollback

@@ -9,7 +9,7 @@ import { AdminGame35Controller } from '../src/modules/extensions/admin-game35.co
 import { businessGrants35, type Business35 } from '../src/modules/extensions/business35';
 import { ExtensionRegistryService } from '../src/modules/extensions/extension-registry.service';
 import { Game35Service } from '../src/modules/extensions/game35.service';
-import { active35 } from '../src/modules/extensions/game35-shared';
+import { active35, type Tx35 } from '../src/modules/extensions/game35-shared';
 import { CabinetView } from '../src/modules/reiwa-peers/cabinet-capabilities';
 import type { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-registry.service';
 import type { CurrentAdminInterface } from '../src/modules/auth/interfaces/current-admin.interface';
@@ -185,6 +185,39 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     });
     assert.equal(allowed, false, 'a draft settled during DNS must not be delivered as pending');
     assert.equal((await db.extensionDelivery.findUniqueOrThrow({ where: { id: invoice.id } })).status, 'canceled');
+
+    const late = await db.transaction.create({ data:{
+      userId:user,amount:50,currency:'RUB',purchaseType:'NEW',gatewayType:'PLATEGA',
+    } });
+    await checkout50(db,game,player,new Date(Date.now()+1000));
+    const racingInvoice=await db.extensionDelivery.findFirstOrThrow({where:{installationId:id,entry:'checkout:'+late.id}});
+    let armed=false, settled=false;
+    const racing=new Proxy(db,{get(target,property){
+      if (property!=='$transaction') return Reflect.get(target,property,target);
+      return (fn:(tx:Tx35)=>Promise<unknown>)=>db.$transaction(tx=>fn(new Proxy(tx,{get(store,key){
+        if (key!=='extensionGameEntry') return Reflect.get(store,key,store);
+        return new Proxy(store.extensionGameEntry,{get(entries,op){
+          if (op!=='count') return Reflect.get(entries,op,entries);
+          return async (...args:unknown[])=>{
+            const count=await Reflect.apply(Reflect.get(entries,op),entries,args);
+            if (armed && !settled) {
+              await db.transaction.update({where:{id:late.id},data:{status:'COMPLETED',fulfilledAt:new Date()}});
+              settled=true;
+            }
+            return count;
+          };
+        }});
+      }})));
+    }});
+    allowed=undefined;
+    await dispatch50(racing,racingInvoice.id,key,async (_target,_message,approved)=>{
+      armed=true;
+      allowed=await approved();
+      return allowed;
+    });
+    assert.ok(settled);
+    assert.equal(allowed,false,'a settlement during eligibility checks must not leave the draft authorized');
+    assert.equal((await db.extensionDelivery.findUniqueOrThrow({where:{id:racingInvoice.id}})).status,'canceled');
     assert.equal((await db.user.findUniqueOrThrow({ where: { id: user } })).points, 100);
     assert.equal((await play({ action: 'move', sequence: 1, move: 1, values: [5] }))?.reason, null);
     const job = await db.extensionDelivery.findFirstOrThrow({ where: { installationId: id, route: 'turn' } });

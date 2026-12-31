@@ -1,4 +1,4 @@
-// RZX-generated route types, body SHA-256 304db00ca6fcb7cc1814ecf7b007af085bad367184db1f2ddee772300e8cef3c
+// RZX-generated route types, body SHA-256 2c2a3e7d62ecf25488a90a51ac61d1465ec27f2a5e8eb6d0bca72b7a301726ed
 // Contract SHA-256 be561b6d193f9ae74a1eeb273cb365faedfa760ac300d75f1491279546ecc4b0
 // Regenerate from the project directory with rzx types <project>.
 interface SdkTable_topics {
@@ -11,6 +11,9 @@ interface SdkRouteMap {
   "lookup": { args: readonly [arg0_topic: string]; rows: [[{ "status": string; "message": string }]] }
 }
 type SdkReadRoute = "load"
+type SdkArgs<R extends keyof SdkRouteMap> = {
+  [K in R]: (args: SdkRouteMap[K]['args']) => void
+}[R] extends (args: infer A) => void ? A : never
 // Authoring only. The runtime injects sdk into the isolated worker.
 // The app receives only this projection, never internal API DTOs.
 interface Player70 {
@@ -120,9 +123,9 @@ interface ExtensionSDK70 {
   /** Supplied only in dom and hybrid modes. */
   readonly document: Document70
   api<R extends keyof SdkRouteMap>(route: R,
-    ...params: SdkRouteMap[R]['args'] extends readonly [] ? [args?: readonly []] : [args: SdkRouteMap[R]['args']]
+    ...params: SdkRouteMap[R]['args'] extends readonly [] ? [args?: readonly []] : [args: SdkArgs<R>]
   ): Promise<{rows: SdkRouteMap[R]['rows']}>
-  watch<R extends SdkReadRoute>(route: R, args: SdkRouteMap[R]['args'],
+  watch<R extends SdkReadRoute>(route: R, args: SdkArgs<R>,
     fn: (result: {rows: SdkRouteMap[R]['rows']} | null) => void, intervalMs?: number): () => void
   readonly router: {
     readonly path: string
@@ -134,8 +137,8 @@ interface ExtensionSDK70 {
   media(id: string, kind: 'image/png'|'image/jpeg'|'image/webp'|'video/mp4'|'video/webm'|
     'audio/mpeg'|'audio/ogg'|'font/woff2'|'path', base64OrSvgPath: string, caption?: string): void
   /** On older WebKit only the portable 2D command subset is available. */
-  readonly canvas: OffscreenCanvas | null
-  readonly surface: "2d" | "webgl2" | "none"
+  readonly canvas: null
+  readonly surface: "none"
   on<K extends keyof Events70>(event: K, handler: (value: Events70[K]) => void): void
   frame(handler: (elapsedMs: number) => void): void
   text(id: string, value: string): void

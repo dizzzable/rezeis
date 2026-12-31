@@ -1,4 +1,4 @@
-// RZX-generated route types, body SHA-256 38cdc598f58bb28d368c195b09fb7a03cda3632f368db16f2d6fa169649efdaf
+// RZX-generated route types, body SHA-256 4bc89d9dfd5b832b5025eaacbe45fc51eb2ceeacc515589ba3c6696184add545
 // Contract SHA-256 21815c6e17e5cf92321f3708f74507720cc7c5b1a57d503e51694531fa75b247
 // Regenerate from the project directory with rzx types <project>.
 interface SdkTable_tips {
@@ -10,6 +10,9 @@ interface SdkRouteMap {
   "save": { args: readonly [arg0_expanded: boolean]; rows: [SdkTable_tips[]] }
 }
 type SdkReadRoute = "load"
+type SdkArgs<R extends keyof SdkRouteMap> = {
+  [K in R]: (args: SdkRouteMap[K]['args']) => void
+}[R] extends (args: infer A) => void ? A : never
 // Authoring only. The runtime injects sdk into the isolated worker.
 // The app receives only this projection, never internal API DTOs.
 interface Player80 {
@@ -119,9 +122,9 @@ interface ExtensionSDK80 {
   /** Supplied only in dom and hybrid modes. */
   readonly document: Document80
   api<R extends keyof SdkRouteMap>(route: R,
-    ...params: SdkRouteMap[R]['args'] extends readonly [] ? [args?: readonly []] : [args: SdkRouteMap[R]['args']]
+    ...params: SdkRouteMap[R]['args'] extends readonly [] ? [args?: readonly []] : [args: SdkArgs<R>]
   ): Promise<{rows: SdkRouteMap[R]['rows']}>
-  watch<R extends SdkReadRoute>(route: R, args: SdkRouteMap[R]['args'],
+  watch<R extends SdkReadRoute>(route: R, args: SdkArgs<R>,
     fn: (result: {rows: SdkRouteMap[R]['rows']} | null) => void, intervalMs?: number): () => void
   readonly router: {
     readonly path: string
@@ -133,8 +136,8 @@ interface ExtensionSDK80 {
   media(id: string, kind: 'image/png'|'image/jpeg'|'image/webp'|'video/mp4'|'video/webm'|
     'audio/mpeg'|'audio/ogg'|'font/woff2'|'path', base64OrSvgPath: string, caption?: string): void
   /** On older WebKit only the portable 2D command subset is available. */
-  readonly canvas: OffscreenCanvas | null
-  readonly surface: "2d" | "webgl2" | "none"
+  readonly canvas: null
+  readonly surface: "none"
   on<K extends keyof Events80>(event: K, handler: (value: Events80[K]) => void): void
   frame(handler: (elapsedMs: number) => void): void
   text(id: string, value: string): void

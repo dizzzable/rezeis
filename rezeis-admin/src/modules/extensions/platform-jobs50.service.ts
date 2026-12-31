@@ -31,21 +31,39 @@ async function prepare(tx: Tx35, job: ExtensionDelivery, key: string, now: Date)
   const player = await tx.extensionPlayer.findFirst({ where: { id: job.playerId, installationId, generation,
     schemaId: schemaId35(game.spec), joinedAt: { lte: job.createdAt } } });
   if (!player) return;
-  if (job.event === 'beforePurchase' || job.event === 'beforeRenewal') {
-    if (player.subscriptionId && job.event === 'beforePurchase') return;
-    if (!job.entry.startsWith('checkout:') || !await tx.transaction.findFirst({ where: {
-      id: job.entry.slice(9), userId: player.userId, status: 'PENDING', fulfilledAt: null, amount: { gt: 0 },
-      purchaseType: job.event === 'beforePurchase' ? 'NEW' : 'RENEW',
-      createdAt: { gte: player.joinedAt },
-      ...(player.subscriptionId && { OR: [
-        { subscriptionId: player.subscriptionId, items: { none: {} } },
-        { items: { some: { subscriptionId: player.subscriptionId } } },
-      ] }),
-    }, select: { id: true } })) return;
-  } else if (!await tx.extensionGameEntry.findFirst({ where: { id: job.entry, playerId: player.id,
-    generation, installationId, status: 'applied', event: job.event } })) return;
   const f = await facts35(tx, game, player.userId, player.subscriptionId, now);
   if (!f || eligible35(game.spec, game.policy, f, 0) || (needsSub35(game.spec, game.policy) && !f.active)) return;
+  // The invoice, account and receipt may have changed while eligibility
+  // was being calculated. Read them together at the point of dispatch.
+  const [proof] = await tx.$queryRaw<{ valid: boolean }[]>`
+    SELECT EXISTS(
+      SELECT 1 FROM extension_deliveries d
+      JOIN extension_players p ON p.id=d.player_id AND p.installation_id=d.installation_id AND p.generation=d.generation
+      JOIN users u ON u.id=p.user_id AND NOT u.is_blocked AND u.anonymized_at IS NULL
+      JOIN extension_platforms f ON f.installation_id=d.installation_id AND f.generation=d.generation
+      WHERE d.id=${job.id} AND d.status='queued' AND d.attempts=${job.attempts} AND d.next_at=${job.nextAt}
+        AND d.installation_id=${installationId} AND d.generation=${generation} AND d.player_id=${player.id}
+        AND d.entry=${job.entry} AND d.event=${job.event} AND d.route=${job.route}
+        AND f.destinations=${policy.destinations} AND NOT d.route=ANY(f.disabled)
+        AND u.id=${player.userId} AND p.joined_at=${player.joinedAt}
+        AND p.subscription_id IS NOT DISTINCT FROM ${player.subscriptionId}::text
+        AND NOT EXISTS(SELECT 1 FROM settings WHERE id=1 AND access_mode IN ('RESTRICTED','PURCHASE_BLOCKED'))
+        AND NOT EXISTS(SELECT 1 FROM extension_game_entries g WHERE g.installation_id=d.installation_id AND g.status='manual')
+        AND CASE WHEN d.event IN ('beforePurchase','beforeRenewal') THEN
+          left(d.entry,9)='checkout:' AND EXISTS(
+            SELECT 1 FROM transactions t WHERE t.id=substr(d.entry,10) AND t.user_id=u.id
+              AND t.status='PENDING' AND t.fulfilled_at IS NULL AND t.amount>0 AND t.created_at>=p.joined_at
+              AND ((d.event='beforePurchase' AND t.purchase_type='NEW' AND p.subscription_id IS NULL)
+                OR (d.event='beforeRenewal' AND t.purchase_type='RENEW' AND (
+                  p.subscription_id IS NULL OR (t.subscription_id=p.subscription_id
+                    AND NOT EXISTS(SELECT 1 FROM transaction_items li WHERE li.transaction_id=t.id))
+                  OR EXISTS(SELECT 1 FROM transaction_items li WHERE li.transaction_id=t.id AND li.subscription_id=p.subscription_id)))))
+        ELSE EXISTS(
+          SELECT 1 FROM extension_game_entries g WHERE g.id=d.entry AND g.player_id=p.id
+            AND g.generation=d.generation AND g.installation_id=d.installation_id AND g.status='applied' AND g.event=d.event)
+        END
+    ) AS valid`;
+  if (!proof?.valid) return;
   return open50(policy.destinations, key, installationId, generation).find(t => t.alias === route.webhook);
 }
 
@@ -62,6 +80,7 @@ export async function dispatch50(db: PrismaService, id: string, key: string, tra
   });
   if (!lease) return;
   const { target, job } = lease;
+  const deadline = +now + 60_000;
   // No DB transaction spans outbound I/O. Revocation cancels future sends,
   // but cannot recall a message that already left this process.
   const live = async () => !recovery() && !!await db.extensionDelivery.findFirst({ where: { id,
@@ -70,7 +89,7 @@ export async function dispatch50(db: PrismaService, id: string, key: string, tra
       players: { some: { id: job.playerId, generation: job.generation, joinedAt: { lte: job.createdAt },
         user: { isBlocked: false, anonymizedAt: null } } } },
   }, select: { id: true } });
-  if (!await live()) return;
+  if (!await live() || Date.now() >= deadline) return;
   let revoked = false;
   const authorized = async () => {
     if (revoked) return false;
@@ -83,16 +102,16 @@ export async function dispatch50(db: PrismaService, id: string, key: string, tra
         id, status: 'queued', attempts: job.attempts + 1, generation: job.generation,
         nextAt: { gt: now }, createdAt: { gt: new Date(+now - day) },
       } });
-      if (!claim) return false;
+      if (!claim || +claim.nextAt !== deadline) return false;
       const fresh = await prepare(tx, claim, key, now);
       return fresh?.alias === target.alias && fresh.url === target.url && fresh.secret === target.secret;
     });
-    revoked = !current || recovery();
+    revoked = !current || recovery() || Date.now() >= Math.min(deadline, +job.createdAt + day);
     return !revoked;
   };
   const ok = await budgetedDelivery80(db, transport, target, { id, event: job.event, route: job.route, at: job.createdAt.toISOString() },
     authorized).catch(() => false);
-  const fence = { id, status: 'queued', attempts: job.attempts + 1, nextAt: new Date(+now + 60_000) };
+  const fence = { id, status: 'queued', attempts: job.attempts + 1, nextAt: new Date(deadline) };
   if (ok === 'throttled') {
     await db.extensionDelivery.updateMany({ where: fence, data: {
       attempts: { decrement: 1 }, nextAt: new Date(Date.now() + 30_000),

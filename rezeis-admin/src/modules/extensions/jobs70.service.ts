@@ -27,7 +27,7 @@ export async function scheduleJobs70(db: PrismaService, policy: ExtensionJobPoli
   const { full } = await activeJobs70(db, installationId, generation, key);
   aliases70(full, policy.kinds, policy.schedules);
   const rows = full.calendar?.schedules.filter(s => policy.schedules.includes(s.id))
-    .flatMap(rule => calendarSlots70(rule, cursor, now).map(slot => ({
+    .flatMap(rule => calendarSlots70(rule, cursor > policy.activatedAt ? cursor : policy.activatedAt, now).map(slot => ({
       ...slot, installationId, generation, revision, nextAt: now, event: 'calendar', source: rule.id,
     }))) ?? [];
   await db.$transaction(async tx => {
@@ -40,9 +40,78 @@ export async function scheduleJobs70(db: PrismaService, policy: ExtensionJobPoli
   });
 }
 
+type Member = { userId: string; subscriptionId: string | null; schemaId: number };
+
+// Authorization, membership, source and the *exact lease* must still agree
+// in the same PostgreSQL snapshot after the slower eligibility checks. No
+// transaction spans DNS or the network request. This is the last DB read.
+async function currentDelivery(db: PrismaService, job: ExtensionJob, policy: ExtensionJobPolicy,
+  grants: string[], member: Member | null) {
+  const [record] = await db.$queryRaw<Parameters<typeof paid35>[0][]>`
+    SELECT t.status::text AS status,t.fulfilled_at AS "fulfilledAt",t.amount,t.gateway_data AS "gatewayData"
+    FROM extension_jobs j
+    JOIN extension_installations i ON i.id=j.installation_id AND i.generation=j.generation
+    JOIN extension_platforms f ON f.installation_id=i.id AND f.generation=i.generation
+    JOIN extension_job_policies a ON a.installation_id=i.id AND a.generation=i.generation AND a.revision=j.revision
+    JOIN extension_approvals80 h ON h.revision=a.revision AND h.installation_id=i.id AND h.generation=i.generation
+      AND h.closed_at IS NULL AND h.kinds=a.kinds AND h.schedules=a.schedules
+      AND h.destination_hash=sha256(convert_to(a.destinations,'UTF8'))
+    LEFT JOIN extension_players p ON p.id=j.player_id AND p.installation_id=i.id AND p.generation=i.generation
+      AND p.joined_at=j.joined_at
+    LEFT JOIN users u ON u.id=p.user_id AND NOT u.is_blocked AND u.anonymized_at IS NULL
+    LEFT JOIN extension_members80 m ON m.player_id=p.id AND m.generation=i.generation AND m.installation_id=i.id
+      AND m.joined_at=p.joined_at AND m.closed_at IS NULL
+    LEFT JOIN extension_sources80 s ON s.id=j.id
+    LEFT JOIN transactions t ON j.event='purchaseConfirmed' AND t.id=j.source AND t.user_id=u.id
+    WHERE j.id=${job.id} AND j.installation_id=${job.installationId} AND j.generation=${job.generation}
+      AND j.revision=${job.revision} AND j.at=${job.at} AND j.expires_at=${job.expiresAt}
+      AND j.event=${job.event} AND j.source=${job.source} AND j.token=${job.token}
+      AND j.reverses IS NOT DISTINCT FROM ${job.reverses}::text
+      AND j.reversal IS NOT DISTINCT FROM ${job.reversal}::text
+      AND j.state='queued' AND j.attempts=${job.attempts} AND j.next_at=${job.nextAt}
+      AND i.enabled AND NOT i.removed AND i.grants=${grants}::text[] AND a.destinations=${policy.destinations}
+      AND NOT EXISTS(SELECT 1 FROM settings WHERE id=1 AND access_mode IN ('RESTRICTED','PURCHASE_BLOCKED'))
+      AND NOT EXISTS(SELECT 1 FROM extension_game_entries g WHERE g.installation_id=i.id AND g.status='manual')
+      AND (
+        (j.event='calendar' AND j.source=ANY(a.schedules) AND j.player_id IS NULL AND j.at>a.activated_at)
+        OR (
+          j.event=ANY(a.kinds) AND m.epoch IS NOT NULL AND p.id=${job.playerId} AND u.id=${member?.userId ?? null}
+          AND p.schema_id=${member?.schemaId ?? null} AND p.subscription_id IS NOT DISTINCT FROM ${member?.subscriptionId ?? null}::text
+          AND (
+            (s.epoch=m.epoch AND s.installation_id=i.id AND s.generation=i.generation AND s.revision=a.revision
+              AND s.event=j.event AND s.source=j.source AND s.token=j.token AND s.at=j.at AND s.expires_at=j.expires_at
+              AND s.reverses IS NOT DISTINCT FROM j.reverses AND s.reversal IS NOT DISTINCT FROM j.reversal
+              AND s.state IN ('captured','missing','recovered'))
+            -- Only imported SDK 7 consent has a separate, later history
+            -- baseline. The queued job must still postdate both real grants.
+            OR (s.id IS NULL AND m.joined_at<=j.at AND a.activated_at<=j.at
+              AND m.opened_at>j.at AND h.opened_at>j.at)
+          )
+          AND (
+            (j.event='purchaseConfirmed' AND t.id IS NOT NULL AND (
+              p.subscription_id IS NULL OR
+              (p.subscription_id=t.subscription_id AND NOT EXISTS(SELECT 1 FROM transaction_items li WHERE li.transaction_id=t.id))
+              OR EXISTS(SELECT 1 FROM transaction_items li WHERE li.transaction_id=t.id
+                AND li.subscription_id=p.subscription_id AND li.amount>0 AND li.applied_at IS NOT NULL)))
+            OR (j.event='paymentReversed' AND EXISTS(
+              SELECT 1 FROM extension_jobs original WHERE original.id=j.reverses AND original.event='purchaseConfirmed'
+                AND original.source=j.source AND original.player_id=p.id AND original.joined_at=p.joined_at
+                AND original.installation_id=i.id AND original.generation=i.generation AND original.revision=a.revision))
+            OR (j.event='planChanged' AND EXISTS(
+              SELECT 1 FROM subscriptions sub WHERE sub.id=j.source AND sub.user_id=u.id
+                AND (p.subscription_id IS NULL OR p.subscription_id=sub.id)))
+            OR (j.event='supportReply' AND EXISTS(
+              SELECT 1 FROM support_ticket_messages msg JOIN support_tickets ticket ON ticket.id=msg.ticket_id
+              WHERE msg.id=j.source AND msg.author_type='ADMIN' AND ticket.user_id=u.id AND ticket.channel='CABINET'))
+          )
+        )
+      )`;
+  return !!record && (job.event !== 'purchaseConfirmed' || paid35(record));
+}
+
 async function prepare(db: PrismaService, job: ExtensionJob, key: string, now: Date) {
   const { installationId, generation, revision, event, source } = job;
-  if (!source || recovery() || job.expiresAt <= now) return;
+  if (!source || recovery() || job.expiresAt <= now || job.nextAt <= now) return;
   const policy = await db.extensionJobPolicy.findFirst({ where: { installationId, generation, revision } });
   if (!policy || !await gate(db, installationId)) return;
   const { game, full } = await activeJobs70(db, installationId, generation, key);
@@ -51,68 +120,33 @@ async function prepare(db: PrismaService, job: ExtensionJob, key: string, now: D
   const alias = calendar ? full.calendar?.alias : full.events?.alias;
   if (!alias) return;
   const message: JobMessage70 = { id: job.id, event, at: job.at.toISOString(), route: calendar ? source : alias };
+  let member: Member | null = null;
   if (calendar) {
-    if (!policy.schedules.includes(source) || job.playerId || job.token.split(':')[0] !== source) return;
+    const rule = full.calendar?.schedules.find(r => r.id === source);
+    if (!rule || !policy.schedules.includes(source) || job.playerId || job.at > now) return;
+    const [slot] = calendarSlots70(rule, new Date(+job.at - 1), job.at);
+    if (!slot || slot.token !== job.token || +slot.expiresAt !== +job.expiresAt) return;
   } else {
     if (!policy.kinds.includes(event) || !job.playerId || !job.joinedAt) return;
-    const player = await db.extensionPlayer.findFirst({ where: {
+    member = await db.extensionPlayer.findFirst({ where: {
       id: job.playerId, installationId, generation, joinedAt: job.joinedAt, schemaId: schemaId35(game.spec),
       user: { isBlocked: false, anonymizedAt: null },
-    } });
-    if (!player) return;
-    // A replay of a journalled fact cannot cross a leave/rejoin boundary,
-    // even if both joins happened during the same clock millisecond.
-    const [proof] = await db.$queryRaw<{valid:boolean}[]>`
-      SELECT EXISTS (
-        SELECT 1 FROM extension_members80 m JOIN extension_approvals80 a
-          ON a.installation_id=m.installation_id AND a.generation=m.generation
-        LEFT JOIN extension_sources80 s ON s.id=${job.id}
-        WHERE m.installation_id=${installationId} AND m.generation=${generation}
-          AND m.player_id=${player.id} AND m.joined_at=${player.joinedAt} AND m.closed_at IS NULL
-          AND a.revision=${revision} AND a.closed_at IS NULL AND ${event}=ANY(a.kinds)
-          AND a.destination_hash=sha256(convert_to(${policy.destinations}::text,'UTF8'))
-          AND ((s.epoch=m.epoch AND s.revision=a.revision AND s.event=${event}
-              AND s.source=${source} AND s.token=${job.token} AND s.state NOT IN ('expired','denied'))
-            -- A live SDK 7 job queued before both history baselines may
-            -- finish. Never synthesize or backfill those pre-migration jobs.
-            OR (s.id IS NULL AND m.opened_at>${job.at} AND a.opened_at>${job.at}))
-      ) AS valid`;
-    if (!proof?.valid) return;
-    const { userId, subscriptionId } = player;
+    }, select: { userId:true, subscriptionId:true, schemaId:true } });
+    if (!member) return;
     // A refund can itself invalidate paidOnly or expire a subscription. Still
     // deliver the compensating record for this exact, still-consenting member.
     if (event === 'paymentReversed') {
       const kind = job.reversal;
       if (!job.reverses || (kind !== 'full' && kind !== 'partial' && kind !== 'chargeback')) return;
-      const original = await db.extensionJob.findFirst({ where: { id: job.reverses, revision, source,
-        playerId: player.id, joinedAt: player.joinedAt, event: 'purchaseConfirmed' }, select: { id: true } });
-      if (!original) return;
-      message.reverses = original.id;
+      message.reverses = job.reverses;
       message.reversal = kind;
     } else {
-      const facts = await facts35(db, game, userId, subscriptionId, now);
+      const facts = await facts35(db, game, member.userId, member.subscriptionId, now);
       if (!facts || eligible35(game.spec, game.policy, facts, 0) || needsSub35(game.spec, game.policy) && !facts.active) return;
-      if (event === 'purchaseConfirmed') {
-        const payment = await db.transaction.findFirst({ where: { id: source, userId,
-          ...(subscriptionId && { OR: [
-            { subscriptionId, items: { none: {} } },
-            { items: { some: { subscriptionId, amount: { gt: 0 }, appliedAt: { not: null } } } },
-          ] }),
-        }, select: { status: true, fulfilledAt: true, amount: true, gatewayData: true } });
-        if (!payment || !paid35(payment)) return;
-      } else if (event === 'planChanged') {
-        if ((subscriptionId && source !== subscriptionId) ||
-            !await db.subscription.findFirst({ where: { id: source, userId }, select: { id: true } })) return;
-      } else if (event === 'supportReply') {
-        if (!await db.supportTicketMessage.findFirst({ where: { id: source, authorType: 'ADMIN',
-          ticket: { userId, channel: 'CABINET' } }, select: { id: true } })) return;
-      } else return;
     }
   }
   const target = targets70(policy, key).find(t => t.alias === alias);
-  if (!target || !await db.extensionJob.findFirst({ where: {
-    id: job.id, state: 'queued', attempts: job.attempts, nextAt: { gt: now }, expiresAt: { gt: now },
-  }, select: { id: true } })) return;
+  if (!target || !await currentDelivery(db, job, policy, game.row.grants, member)) return;
   return { target, message };
 }
 
