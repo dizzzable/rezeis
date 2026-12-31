@@ -1,0 +1,58 @@
+import { Boxes, CodeXml, MonitorPlay, Users } from 'lucide-react'
+import type { Business35, Runtime40 } from './business35'
+import { useLabels } from './use-extensions'
+
+export function RuntimeReview({ app, rewards, inspect = false }: { app: Runtime40; rewards?: Business35['rewards']; inspect?: boolean }) {
+  const { locale } = useLabels()
+  const ru = locale === 'ru'
+  const locations = ru
+    ? { profile: 'Профиль', home: 'Главная', subscriptions: 'Подписка', bonuses: 'Бонусы', admin: 'Стенд панели' }
+    : { profile: 'Profile', home: 'Home', subscriptions: 'Subscription', bonuses: 'Rewards', admin: 'Admin test bench' }
+  const metrics = [
+    [MonitorPlay, app.surface === '2d' ? 'Canvas 2D' : 'WebGL 2', app.width + ' × ' + app.height],
+    [Boxes, ru ? 'Ячеек инвентаря' : 'Inventory slots', app.inventory],
+    [Users, ru ? 'Общие комнаты' : 'Shared rooms', app.rooms || (ru ? 'Нет' : 'Off')],
+  ] as const
+  return <section className="min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm">
+    <h4 className="flex items-center gap-2 font-semibold"><CodeXml className="size-4" aria-hidden />Plugin SDK 4.0</h4>
+    <ul className="flex flex-wrap gap-1.5">
+      {app.placements.map(key => <li key={key} className="rounded-full bg-muted px-2.5 py-1 text-xs">{locations[key]}</li>)}
+    </ul>
+    <dl className="grid gap-2 sm:grid-cols-3">
+      {metrics.map(([Icon, name, value]) => <div key={name} className="space-y-1 rounded-lg border p-3">
+        <dt className="flex items-center gap-2 text-xs text-muted-foreground"><Icon className="size-4 shrink-0" aria-hidden />{name}</dt>
+        <dd className="font-medium tabular-nums">{value}</dd>
+      </div>)}
+    </dl>
+    <p>{ru ? 'Авторский JavaScript работает в изолированном окне. На сервере модуль WASM проверяет ход и запрашивает награду в пределах утверждённого бюджета.'
+      : 'Custom JavaScript runs in a sandbox. The server runs the WASM move logic and enforces your reward budget.'}</p>
+    <p className="text-muted-foreground">{ru
+      ? 'Проверьте правила расчёта перед выдачей прав. Игрок может отправить любые значения из допустимого диапазона без прохождения игры.'
+      : 'Review the scoring logic before granting access. A player can submit any allowed input without playing.'}</p>
+    {app.rooms > 0 && <p>{ru ? 'Игроки одной комнаты видят общий результат. После смены поколения комнаты начинаются заново.'
+      : 'Players in a room can see its shared results. Rooms reset with each generation.'}</p>}
+    {app.tournament && <section className="space-y-2 border-t pt-3">
+      <h5 className="font-medium">{ru ? 'Турнир' : 'Tournament'} · {app.tournament.days} {ru ? 'дн.' : 'days'} · UTC</h5>
+      <p>{app.tournament.scoring === 'sum'
+        ? ru ? 'Сумма прибавок к первому счётчику' : 'Sum of first counter increases'
+        : ru ? 'Лучшая прибавка к первому счётчику' : 'Best first counter increase'}</p>
+      <p className="text-muted-foreground">{ru ? 'Отсчёт сезонов' : 'Season anchor'} · {app.tournament.startsOn ?? '1970-01-01'}</p>
+      <ol className="grid gap-1">
+        {app.tournament.prizes.map((item, i) => {
+          const reward = rewards?.[item - 1]
+          return reward && <li key={i}>#{i + 1} · <bdi>{reward.label[locale]}</bdi> · {reward.amount} {ru ? 'дн.' : 'days'}</li>
+        })}
+      </ol>
+      <p className="text-xs text-muted-foreground">{ru
+        ? 'Личный код можно забрать в течение следующего сезона. Проверьте лимиты на крупнейший приз и на все места вместе.'
+        : 'Winners can claim their personal code during the next season. Allow for the largest prize and the total prize budget.'}</p>
+    </section>}
+    {inspect && <details>
+      <summary className="cursor-pointer font-medium">{ru ? 'Посмотреть код интерфейса' : 'Inspect interface code'}</summary>
+      {(['js','html','css'] as const).map(key => app[key] && <div key={key} className="mt-3 min-w-0">
+        <p className="mb-1 font-mono text-xs">{key.toUpperCase()} · {new TextEncoder().encode(app[key]).length.toLocaleString(locale)} B</p>
+        <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 text-xs [overflow-wrap:anywhere]">{app[key]}</pre>
+      </div>)}
+    </details>}
+  </section>
+}

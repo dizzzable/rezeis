@@ -46,6 +46,13 @@ export async function activeGrants(db: PrismaService, panel?: string, key?: stri
   return forPanel(rows, new Map(files.map((f) => [f.installationId, f])), panel, key);
 }
 
+// A runtime shortcut and a declarative card share the same four places.
+// Keep both directions symmetric when installing the second package.
+export const runtimeSlots = {
+  'cabinet.dashboard': 'runtime.home',
+  'cabinet.subscription': 'runtime.subscriptions',
+} as const;
+
 // Report only the count for a private sandbox owned by somebody else.
 export function conflicts(permissions: readonly string[], active: Occupant[], ownId?: string) {
   const others = active.filter((row) => row.id !== ownId);
@@ -53,13 +60,15 @@ export function conflicts(permissions: readonly string[], active: Occupant[], ow
   for (const grant of permissions) {
     let keys = [grant],
       limit = 1;
-    const slot = grant.replace(/^(ui|sandbox)\./, '');
+    const slot = Object.entries(runtimeSlots).find(([, value]) => value === grant)?.[0]
+      ?? grant.replace(/^(ui|sandbox)\./, '');
     if (authSlots.some((s) => s === slot)) {
       keys = authSlots
         .filter((s) => s === 'cabinet.auth' || slot === 'cabinet.auth' || slot === s)
         .map((s) => 'ui.' + s);
-    } else if (grant.startsWith('ui.') || (grant.startsWith('sandbox.') && grant !== 'sandbox.execute')) {
+    } else if (slot in runtimeSlots || grant.startsWith('ui.') || (grant.startsWith('sandbox.') && grant !== 'sandbox.execute')) {
       keys = ['ui.' + slot, 'sandbox.' + slot];
+      if (Object.prototype.hasOwnProperty.call(runtimeSlots, slot)) keys.push(runtimeSlots[slot as keyof typeof runtimeSlots]);
       limit = 4;
     } else if (!grant.startsWith('fix.') && !grant.startsWith('layout.')) continue;
     const used = others.filter((row) => keys.some((key) => row.grants.includes(key)));

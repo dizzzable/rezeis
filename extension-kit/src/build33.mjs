@@ -1,4 +1,5 @@
 import { lstatSync, opendirSync, readFileSync } from 'node:fs';
+import { Script } from 'node:vm';
 import { join } from 'node:path';
 import { zipSync } from 'fflate';
 import { compile, compileBinary } from './compute.mjs';
@@ -25,14 +26,41 @@ function compileModule(root, ui) {
   }
 }
 
+// No relative file references in guest JSON. Only these three files may
+// enter a 4.0 package. Check source syntax without running guest code.
+function embedRuntime(root, runtime) {
+  const folder = lstatSync(join(root, 'runtime'), { throwIfNoEntry: false });
+  if (!folder?.isDirectory() || !runtime || typeof runtime !== 'object' || Array.isArray(runtime) ||
+      Object.hasOwn(runtime, '$ref')) throw new Package33Error('runtime', 'RUNTIME');
+  for (const [field, filename, limit] of [
+    ['js', 'main.js', 262144], ['html', 'view.html', 16384], ['css', 'style.css', 16384],
+  ]) {
+    const path = 'runtime/' + filename;
+    if (Object.hasOwn(runtime, field)) throw new Package33Error(path, 'RUNTIME');
+    const raw = regular(root, path, limit);
+    try {
+      runtime[field] = new TextDecoder('utf-8', { fatal: true }).decode(raw).replaceAll('\r\n', '\n');
+    } catch { throw new Package33Error(path, 'RUNTIME'); }
+  }
+  try {
+    new Script('(function(sdk){"use strict";\n' + runtime.js + '\n})', { filename: 'runtime/main.js' });
+  } catch { throw new Package33Error('runtime/main.js', 'SYNTAX'); }
+}
+
 // Only visit package directories. Never resolve a reference as a
 // filesystem path. Authoring notes, dist/ and unrelated root files stay local.
 export function encode33(root, uiOverride) {
   const entries = {};
   const manifest = json33(regular(root, 'manifest.json', 8192), 'manifest.json', true);
   let remaining = limits33[packageKind33(manifest)];
-  const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7';
+  const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' ||
+    (manifest.apiVersion === '4.0' && manifest.type !== 'declarative');
   const compute34 = game || manifest.apiVersion === '3.4';
+  if (!game && manifest.apiVersion === '4.0' &&
+      (manifest.kind !== 'page' || ['runtime','modules','logic.wat'].some(name =>
+        lstatSync(join(root, name), { throwIfNoEntry: false })))) {
+    throw new Package33Error('manifest.json/kind', 'KIND');
+  }
   if (compute34 && (manifest.type !== 'module' || manifest.kind !== (game ? 'game' : 'module'))) {
     throw new Package33Error('manifest.json/kind', 'KIND');
   }
@@ -86,6 +114,7 @@ export function encode33(root, uiOverride) {
       if (path === 'ui.json') {
         if (typeof value?.component !== 'string') throw new Package33Error(path, 'KIND');
         if (!compute34) compileModule(root, value);
+        if (game && manifest.apiVersion === '4.0') embedRuntime(root, value.business?.runtime);
       }
       entries[path] = Buffer.from(JSON.stringify(value));
       json -= raw.length;

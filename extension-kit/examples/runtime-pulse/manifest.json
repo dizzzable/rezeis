@@ -1,0 +1,29 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "4.0",
+  "type": "module",
+  "kind": "game",
+  "id": "org.example.runtime-pulse",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Пульс орбиты",
+    "en": "Orbit Pulse"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "run.module.compute",
+    "game.state",
+    "game.canvas",
+    "game.runtime",
+    "game.inventory",
+    "game.rooms",
+    "game.audio",
+    "runtime.home",
+    "runtime.subscriptions",
+    "runtime.bonuses",
+    "runtime.admin",
+    "game.leaderboard",
+    "points.credit"
+  ]
+}

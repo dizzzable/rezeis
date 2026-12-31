@@ -1,5 +1,6 @@
 import type { Business35 } from './business35'
 import { eventLabels, grantLabels } from './business-data'
+import { RuntimeReview } from './runtime-review'
 import { StudioReview } from './game-studio/review'
 import { useLabels } from './use-extensions'
 
@@ -32,6 +33,7 @@ export function GameOverview({ game, title, message }: { game: Business35; title
         </>}
       </details>
     ))}
+    {game.runtime && <RuntimeReview app={game.runtime} rewards={game.rewards} inspect />}
     {game.studio && <StudioReview game={game} allowDownload />}
     {!!game.events.length && <div>
       <h4 className="mb-1 font-semibold">{text('bizEvents')}</h4>

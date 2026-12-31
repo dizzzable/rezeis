@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "4.0",
+  "type": "module",
+  "kind": "game",
+  "id": "org.example.runtime-referral",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Созвездие друзей",
+    "en": "Friend constellation"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "run.module.compute",
+    "game.state",
+    "game.canvas",
+    "game.runtime",
+    "game.inventory",
+    "runtime.bonuses",
+    "runtime.admin",
+    "events.subscribe",
+    "promocode.issue"
+  ]
+}

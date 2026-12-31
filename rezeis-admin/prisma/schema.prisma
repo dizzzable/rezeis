@@ -923,7 +923,22 @@ model ExtensionGameEntry {
   @@map("extension_game_entries")
 }
 
+/// At most one bounded set of registers per numbered room. Generations
+/// never share state, and inactive rooms consume no additional rows.
+model ExtensionGameRoom {
+  installationId String @map("installation_id")
+  room Int
+  generation Int
+  version Int
+  values Int[]
+  installation ExtensionInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@id([installationId, room])
+  @@map("extension_game_rooms")
+}
+
 model ExtensionInstallation {
+  gameRooms ExtensionGameRoom[]
   game ExtensionGame?
   players ExtensionPlayer[]
   gameEntries ExtensionGameEntry[]

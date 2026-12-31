@@ -3,6 +3,12 @@ name: rezeis-extension-development
 description: Create and check bilingual notices, game modules and version-specific fixes for Rezeis Extensions preview. Создание и проверка карточек, игр и временных исправлений Rezeis на двух языках.
 ---
 
+## SDK 4.0
+
+See SDK-4.0.en.md. Use runtime-pulse for isolated JS, Canvas and a shared WASM game, runtime-cup for seasonal codes, runtime-referral for a personal reward and runtime-portal for declarative multi-page host actions. Never send secrets to a game. Validate requested permissions, preview, debug, simulate, build and inspect the archive offline. No executable page plugins or trusted host access.
+
+Смотрите SDK-4.0.md. Выберите runtime-pulse для Canvas и общей комнаты, runtime-cup для сезонного турнира, runtime-referral для личной награды и runtime-portal для страниц и действий панели и кабинета. Не передавайте игре секреты. Проверьте права, сценарий и готовый архив локально. Пакеты страниц остаются декларативными, гостевой код не получает полномочий хоста.
+
 ## SDK 3.5
 
 Read SDK-3.5.en.md. Start with treasure-island. Include the exact slot, compute and business grants. Simulate paid turns, refunds and rejected rewards offline. Only the trusted host may select the recipient, account facts, roll and final budget.

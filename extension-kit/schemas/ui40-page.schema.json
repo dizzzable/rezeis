@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "SDK 4.0 portal / Страницы SDK 4.0",
+  "allOf": [
+    { "$ref": "ui.schema.json" },
+    {
+      "type": "object",
+      "required": ["studio"],
+      "properties": {
+        "component": { "const": "notice" },
+        "studio": { "type": "object" }
+      }
+    }
+  ]
+}

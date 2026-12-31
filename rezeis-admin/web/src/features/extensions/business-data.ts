@@ -5,6 +5,14 @@ import { businessGrants35, businessPermissions35, events35, rewardKinds35, type 
 import type { Label } from './use-extensions'
 
 export const grantLabels = {
+  'game.runtime': 'bizRuntime',
+  'game.rooms': 'bizRooms',
+  'game.audio': 'bizAudio',
+  'game.inventory': 'bizInventory',
+  'runtime.home': 'bizHome',
+  'runtime.subscriptions': 'bizSubView',
+  'runtime.bonuses': 'bizBonusView',
+  'runtime.admin': 'bizAdminView',
   'game.studio': 'bizStudio',
   'game.canvas': 'bizCanvas',
   'game.state': 'bizState',
@@ -47,7 +55,7 @@ const budget = z.object({
 }).refine(row => row.perAction <= row.perUserDay && row.perUserDay <= row.perUserMonth && row.perUserMonth <= row.totalMonth)
 
 const policy = z.object({
-  grants: z.array(z.enum(businessPermissions35)).min(1).max(16),
+  grants: z.array(z.enum(businessPermissions35)).min(1).max(24),
   attemptsPerDay: z.int().min(1).max(1500), minAgeDays: z.int().min(0).max(3650),
   paidOnly: z.boolean(), planIds: z.array(z.string().min(1).max(96)).max(500), scheduleHours: z.int().min(1).max(720),
   budgets: z.array(budget).max(8),
@@ -105,6 +113,11 @@ export function validPolicy(business: Business35, value: Policy35, plans: Busine
 
 const counter = z.int().min(0).max(1_000_000)
 export const trial = z.object({
+  values: z.array(z.int32()).max(8).optional(),
+  roomStorage: z.array(z.int32()).length(8).optional(),
+  roomId: z.int().min(1).max(64).optional(),
+  roomVersion: z.int().min(0).max(2147483647).optional(),
+  elapsedMs: z.int().min(-1).max(2147483647).optional(),
   hits: z.int().min(0).max(240).optional(),
   sceneId: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional(),
   samples: z.array(sample37).min(1).max(200).optional(),

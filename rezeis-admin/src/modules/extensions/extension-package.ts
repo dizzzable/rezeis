@@ -44,7 +44,7 @@ const grant = z.enum([
   'run.module.compute', 'fix.partners.search', 'fix.withdrawals.search', 'fix.transactions.search',
   'open.quests', 'open.plans', 'open.exchange', 'fix.users.search', 'fix.users.csv', 'layout.admin.home', 'layout.cabinet.home', 'run.cabinet.flow', 'store.self.answers',
 ]);
-export const grantsSchema = z.array(grant).max(20).refine(values => new Set(values).size === values.length);
+export const grantsSchema = z.array(grant).max(24).refine(values => new Set(values).size === values.length);
 
 function localized(limit: number) {
   // JSON Schema counts Unicode code points. Postgres text cannot store NUL or lone surrogates.
@@ -147,7 +147,7 @@ const manifestSchema = z.strictObject({
   permissions: grantsSchema,
 });
 const kind33 = z.enum(['fix', 'theme', 'page', 'game', 'module']);
-const manifest33 = manifestSchema.extend({ apiVersion: z.enum(['3.3','3.4','3.5','3.7']), kind: kind33 });
+const manifest33 = manifestSchema.extend({ apiVersion: z.enum(['3.3','3.4','3.5','3.7','4.0']), kind: kind33 });
 const modulePath = z.string().regex(/^modules\/[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.wasm$/);
 const index33 = z.strictObject({
   declaredPages: z.int().min(0).max(2048).optional(),
@@ -369,8 +369,13 @@ function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manif
   }
   const chain = ui.compute && 'modules' in ui.compute ? ui.compute.modules : undefined;
   const game = ui.business;
-  const gameVersion = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7';
-  if (gameVersion !== !!game || (manifest.apiVersion === '3.7') !== !!game?.studio) invalid('ui.json/business', 'BINDING');
+  // A 4.0 portal is a host-rendered page. It cannot carry a worker or a WASM module.
+  const portal = manifest.apiVersion === '4.0' && notice;
+  if (portal && (manifest.kind !== 'page' || !ui.studio || ui.skin || ui.auth)) invalid('ui.json/studio', 'BINDING');
+  const runtime = manifest.apiVersion === '4.0' && !portal;
+  const gameVersion = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || runtime;
+  if (gameVersion !== !!game || (manifest.apiVersion === '3.7') !== !!game?.studio ||
+      runtime !== !!game?.runtime) invalid('ui.json/business', 'BINDING');
   if (game) {
     const spec = ui.compute;
     if (!spec || ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile' ||
@@ -386,7 +391,7 @@ function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manif
         chain.some((path, i) => index.modules?.[i].path !== path)) invalid('ui.json/compute/modules', 'BINDING');
   } else if (chain || index?.modules) invalid('ui.json/compute/modules', 'BINDING');
   // Compute-only bundles cannot opt into Studio, entry skins or host permissions.
-  const additions = game ? businessGrants35(game) : sdkPermissions(manifest.apiVersion === '3.4' ? '1-preview.1' : manifest.apiVersion, ui);
+  const additions = game ? businessGrants35(game) : sdkPermissions(portal ? '3.3' : manifest.apiVersion === '3.4' ? '1-preview.1' : manifest.apiVersion, ui);
   if (!additions || (!game && !ui.studio && manifest.permissions.length > 5)) invalid('ui.json/studio', 'BINDING');
   const required = new Set([...ui.slots.map(place => 'ui.' + place), ...additions]);
   if (ui.home?.admin) required.add('layout.admin.home');

@@ -1,0 +1,49 @@
+import { cleanup, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { api } from '@/lib/api'
+import { businessGrants35, type Business35 } from './business35'
+import { extensionsApi } from './extensions-api'
+import { RuntimeReview } from './runtime-review'
+import { renderWithProviders } from '@/test/test-utils'
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+const label = { ru: 'Ритм', en: 'Rhythm' }
+const app = {
+  js: '/* <script> */', html: '<p>Hello</p>', css: '', placements: ['admin', 'profile', 'home'],
+  width: 480, height: 320, rooms: 1, inventory: 2, inputs: [], audio: true, surface: '2d',
+} satisfies NonNullable<Business35['runtime']>
+const business: Business35 = {
+  runtime: app, schema: 1, moves: [{ label, cost: 0 }], rewards: [], events: [],
+  readUser: false, readSubscription: false, leaderboard: false,
+}
+const manifest = {
+  id: 'org.test.pulse', publisher: 'test', apiVersion: '4.0', name: label, version: '1.0.0',
+  permissions: ['ui.cabinet.profile', 'run.module.compute', ...businessGrants35(business)],
+}
+const response = {
+  manifest, ui: { business, slots: ['cabinet.profile'], component: 'compute',
+    compute: { modules: ['modules/main.wasm'], action: label, parameters: [],
+      inputs: [{ label, initial: 1, min: 1, max: 1 }], outputs: Array.from({ length: 4 }, () => ({ label })) } },
+  sha256: 'a'.repeat(64), unsupported: [], review: 'local', operation: 'install', installationId: null,
+  currentVersion: null, effectiveSettings: { tone: 'info', message: label },
+}
+it('displays the program as inert text during inspection', () => {
+  const result = renderWithProviders(<RuntimeReview app={app} inspect />)
+  expect(screen.getByText('Plugin SDK 4.0')).toBeTruthy()
+  expect(screen.getByText(app.html)).toBeTruthy()
+  expect(result.container.querySelector('iframe,script,canvas')).toBeNull()
+})
+it('refuses runtimes disguised as old games and rejects an incomplete permission list', async () => {
+  const post = vi.spyOn(api, 'post')
+  const file = new File([], 'pulse.rzx')
+  post.mockResolvedValueOnce({ data: response })
+  expect((await extensionsApi.inspect(file)).ui.business?.runtime).toEqual(app)
+  for (const bad of [{ ...manifest, apiVersion: '3.5' }, ...manifest.permissions.map(p =>
+    ({ ...manifest, permissions: manifest.permissions.filter(g => g !== p) }))]) {
+    post.mockResolvedValueOnce({ data: { ...response, manifest: bad } })
+    await expect(extensionsApi.inspect(file)).rejects.toThrow()
+  }
+})

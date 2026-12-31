@@ -10,6 +10,7 @@ import { perform35, schedule35, type Trigger35 } from './game35-ledger';
 import { activeRound37 } from './studio-round37';
 import { reverse35 } from './refunds35';
 import type { Event35 } from './business35';
+import { schemaId35 } from './runtime40';
 
 type Candidate = { event: Event35; ref: string; related?: string };
 type Member = ExtensionPlayer & { user: { createdAt: Date } };
@@ -131,7 +132,7 @@ export class Events35Service {
     if (!game.spec.events.length) return;
     const now = new Date();
     const members = await this.db.extensionPlayer.findMany({
-      where: { installationId: id, generation: game.row.generation, schemaId: game.spec.schema, nextCheck: { lte: now },
+      where: { installationId: id, generation: game.row.generation, schemaId: schemaId35(game.spec), nextCheck: { lte: now },
         user: { isBlocked: false, anonymizedAt: null } },
       include: { user: { select: { createdAt: true } } }, take: 50, orderBy: [{ nextCheck: 'asc' }, { id: 'asc' }],
     });

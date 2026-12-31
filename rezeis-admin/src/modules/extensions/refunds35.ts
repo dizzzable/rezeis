@@ -14,6 +14,10 @@ const state = z.array(z.int32()).refine(values =>
 const receipt = z.object({ operation: z.string(), amount: z.int().positive() }).passthrough();
 const snapshot = z.object({
   before: state, after: state, rewardReceipt: receipt.optional(), debitReceipt: receipt.optional(),
+  room: z.strictObject({
+    id: z.int().min(1).max(64), version: z.int32().positive(),
+    before: z.array(z.int32()).length(8), after: z.array(z.int32()).length(8),
+  }).optional(),
 });
 const economy = new Economy35Service();
 const fullProvider = ['CHARGEBACK', 'CHARGEBACKED', 'REVERSED', 'REFUNDED', 'REFUNDED_PAYMENT', 'REFUND_PAID'];
@@ -108,7 +112,7 @@ async function compensate(
 
   const parsed = snapshot.safeParse(entry.snapshot);
   if (!parsed.success) return false;
-  const { before, after, rewardReceipt, debitReceipt } = parsed.data;
+  const { before, after, rewardReceipt, debitReceipt, room } = parsed.data;
   if ((rewardReceipt?.operation ?? null) !== kind || (rewardReceipt?.amount ?? 0) !== amount ||
       (debitReceipt?.amount ?? 0) !== cost || (debitReceipt && debitReceipt.operation !== 'points.debit')) return false;
   const changed = before.length !== after.length || before.some((v, i) => after[i] !== v);
@@ -117,6 +121,17 @@ async function compensate(
   if ((changed || cost > 0) && (player.sequence !== sequence || player.generation !== entry.generation ||
       player.score !== after[0] || player.values.length !== after.length ||
       player.values.some((v, i) => after[i] !== v))) return false;
+  // A later participant may already have consumed the shared state. Never
+  // rewind somebody else's move or revive a previously accepted command.
+  if (room && room.before.some((v, i) => room.after[i] !== v)) {
+    if (room.version === 2_147_483_647) return false;
+    const restored = await tx.extensionGameRoom.updateMany({
+      where: { installationId, room: room.id, generation: entry.generation, version: room.version,
+        values: { equals: room.after } },
+      data: { values: room.before, version: { increment: 1 } },
+    });
+    if (!restored.count) return false;
+  }
 
   let sync: string | null = null;
   if (rewardReceipt) {
@@ -171,7 +186,8 @@ async function processOne(tx: Tx35, candidate: Candidate) {
   // disable or upgrade. Follow at most one authenticated result-to-prize
   // link, under the same installation lock. Never re-run a manual decision.
   const prizeId = object35(entry.snapshot).studioPrizeId;
-  if (entry.token.startsWith('studio:result:') && typeof prizeId === 'string') {
+  if (typeof prizeId === 'string' && (entry.token.startsWith('studio:result:') ||
+      (entry.token.startsWith('move:') && object35(object35(entry.snapshot).studio).sceneId === 'runtime'))) {
     const prize = await tx.extensionGameEntry.findFirst({
       where: { id: prizeId, installationId: entry.installationId, generation: entry.generation,
         playerId: entry.playerId, principal: entry.principal, status: 'applied', token: { startsWith: 'studio:prize:' },

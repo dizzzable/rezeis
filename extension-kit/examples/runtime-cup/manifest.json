@@ -1,0 +1,28 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "4.0",
+  "type": "module",
+  "kind": "game",
+  "id": "org.example.runtime-cup",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Кубок орбиты",
+    "en": "Orbit Cup"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "run.module.compute",
+    "game.state",
+    "game.canvas",
+    "game.runtime",
+    "game.inventory",
+    "game.audio",
+    "runtime.home",
+    "runtime.subscriptions",
+    "runtime.bonuses",
+    "runtime.admin",
+    "game.leaderboard",
+    "promocode.issue"
+  ]
+}

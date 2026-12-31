@@ -1,5 +1,6 @@
 // Canonical business ABI for the Kit and Rezeis. Sync using scripts/sync-package33.mjs.
 import { z } from 'zod/v4';
+import { parseMarkup } from './markup';
 import { studio37 } from './studio37';
 
 // Numeric event IDs in WASM are 1-based. Keep the order stable.
@@ -19,7 +20,9 @@ export const rewardLimits35: Readonly<Record<RewardKind35, number>> = {
   'subscription.devices.add': 100, 'discount.grant': 90, 'promocode.issue': 365, 'notification.send.self': 1,
 };
 export const businessPermissions35 = [
-  'game.state', 'game.leaderboard', 'game.canvas', 'game.studio', 'user.read.self', 'subscription.read.self',
+  'game.state', 'game.leaderboard', 'game.canvas', 'game.studio',
+  'game.runtime', 'game.rooms', 'game.audio', 'game.inventory',
+  'runtime.home', 'runtime.subscriptions', 'runtime.bonuses', 'runtime.admin', 'user.read.self', 'subscription.read.self',
   'points.debit', 'events.subscribe', 'scheduler.run', ...rewardKinds35,
 ] as const;
 
@@ -54,7 +57,32 @@ export const arena35 = z.strictObject({
   a.threshold <= a.shots && a.intervalMs * a.shots <= a.seconds * 1000);
 export type Arena35 = z.infer<typeof arena35>;
 
+const boundedText = (limit: number) => z.string().max(limit).refine(value =>
+  !value.includes('\0') && !/[\uD800-\uDFFF]/u.test(value) && new TextEncoder().encode(value).length <= limit);
+export const runtime40 = z.strictObject({
+  js: boundedText(262144).refine(source => source.trim().length > 0),
+  html: boundedText(16384), css: boundedText(16384),
+  width: z.int().min(240).max(1280), height: z.int().min(160).max(960),
+  surface: z.enum(['2d', 'webgl2']), audio: z.boolean(),
+  inputs: z.array(z.strictObject({ min: z.int32(), max: z.int32() }).refine(range => range.min <= range.max)).max(8),
+  inventory: z.int().min(0).max(16), rooms: z.int().min(0).max(64),
+  tournament: z.strictObject({
+    days: z.int().min(1).max(90), scoring: z.enum(['best', 'sum']),
+    prizes: z.array(z.int().min(1).max(16)).min(1).max(10),
+    startsOn: z.iso.date().refine(value => value >= '1970-01-01').optional(),
+  }).optional(),
+  placements: z.array(z.enum(['profile', 'home', 'subscriptions', 'bonuses', 'admin'])).min(1).max(5)
+    .refine(values => new Set(values).size === values.length),
+}).superRefine((runtime, ctx) => {
+  try { parseMarkup(runtime.html, runtime.css); }
+  catch (error) {
+    ctx.addIssue({ code: 'custom', path: [error instanceof RangeError && error.message === 'css' ? 'css' : 'html'] });
+  }
+});
+export type Runtime40 = z.infer<typeof runtime40>;
+
 export const business35 = z.strictObject({
+  runtime: runtime40.optional(),
   studio: studio37.optional(),
   board: z.strictObject({
     columns: z.int().min(1).max(5),
@@ -80,12 +108,24 @@ export const business35 = z.strictObject({
 ), { path: ['arena'] }).refine(game => !game.studio || (
   !game.board && !game.arena && game.moves.length === 2 && game.moves.every(move => move.cost === 0) &&
   (!game.studio.tournament || (game.leaderboard && game.studio.tournament.prizes.every(i => !!game.rewards[i - 1])))
-), { path: ['studio'] });
+), { path: ['studio'] }).refine(game => !game.runtime || (!game.studio && !game.arena && !game.board),
+  { path: ['runtime'] }).refine(game => !game.runtime?.rooms || (!game.readUser && !game.readSubscription && !game.events.length),
+  { path: ['runtime', 'rooms'] }).refine(game => !game.runtime?.tournament || (
+  game.runtime.rooms === 0 && game.leaderboard && !game.events.length && game.moves.every(move => move.cost === 0) &&
+  game.runtime.tournament.prizes.every(i => game.rewards[i - 1]?.kind === 'promocode.issue')
+), { path: ['runtime', 'tournament'] });
 export type Business35 = z.infer<typeof business35>;
 
 export function businessGrants35(b: Business35): string[] {
   const grants = new Set<string>(['game.state']);
-  if (b.arena || b.board || b.studio) grants.add('game.canvas');
+  if (b.arena || b.board || b.studio || b.runtime) grants.add('game.canvas');
+  if (b.runtime) {
+    grants.add('game.runtime');
+    if (b.runtime.rooms) grants.add('game.rooms');
+    if (b.runtime.audio) grants.add('game.audio');
+    if (b.runtime.inventory) grants.add('game.inventory');
+    for (const slot of b.runtime.placements) if (slot !== 'profile') grants.add('runtime.' + slot);
+  }
   if (b.studio) grants.add('game.studio');
   if (b.leaderboard) grants.add('game.leaderboard');
   if (b.readUser) grants.add('user.read.self');

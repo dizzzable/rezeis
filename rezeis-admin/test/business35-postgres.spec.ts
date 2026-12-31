@@ -28,18 +28,42 @@ const base: Business35 = {
   moves: [{ label, cost: 0 }], schema: 1, rewards: [{ kind: 'subscription.extend', amount: 3, label }],
   leaderboard: true, events: [], readSubscription: true, readUser: false,
 };
+const runtime: NonNullable<Business35['runtime']> = {
+  js: '/* example */', html: '', css: '', placements: ['profile'], width: 320, height: 240,
+  surface: '2d', audio: false, inputs: [{ min: -2, max: 10 }], inventory: 5, rooms: 1,
+};
+const custom: Business35 = {
+  ...base, runtime, readSubscription: false, rewards: [{ label, kind: 'points.credit', amount: 1 }],
+};
+// Adds input[0] to inventory[0] and room[0]. Copies elapsed, referral,
+// event and attempts into inventory[1..4]. Writes a private value to slot
+// 20 and tries to forge the elapsed time. Returns score + 1 and reward 1.
+const guest = '0061736d01000000010e0160097f7f7f7f7f7f7f7f7f017f030201000504010101010606017f0041100b072103066d656d6f72790200' +
+  '0a67616d655f7374617465030007636f6d7075746500000a7301710020004504404110411028020041d0012802006a360200411441f8012802' +
+  '003602004118418c02280200360200411c2006360200412041fc0128020036020041e00041b70436020041b00141b00128020041d001280200' +
+  '6a36020041f80141857f360200200241016a0f0b20004103460b';
+// Inputs 1/2 score three/five. Input 3 tries to lower the lifetime score,
+// 4 tries to bypass the podium, and 0 is an ordinary non-scoring move.
+const cupGuest = '0061736d01000000010e0160097f7f7f7f7f7f7f7f7f017f030201000504010101010606017f0041100b072103066d656d6f72790200' +
+  '0a67616d655f7374617465030007636f6d7075746500000a64016201017f41d001280200210920004504404110411028020041016a36020041' +
+  '1441f80128020036020020094101460440200241036a0f0b20094102460440200241056a0f0b20094103460440200241016b0f0b20020f0b' +
+  '20004103462009410446710b';
+const cup = (scoring: 'sum' | 'best'): Business35 => ({
+  ...custom, runtime: { ...runtime, rooms: 0, tournament: { days: 7, scoring, prizes: [1] } },
+  rewards: [{ kind: 'promocode.issue', amount: 3, label }],
+});
 
 function build(spec: Business35, id: string, version = '1.0.0') {
   const json = (v: unknown) => Buffer.from(JSON.stringify(v));
   // No state changes. Select reward 1 except for refund and chargeback, which must yield zero.
   const binary = '0061736d01000000010e0160097f7f7f7f7f7f7f7f7f017f03020100070b0107636f6d7075746500000a1b0119002000410346047f2006410846200641094672450541000b0b';
   return Buffer.from(zipSync({
-    'manifest.json': json({ manifestVersion: 1, apiVersion: spec.studio ? '3.7' : '3.5', type: 'module', kind: 'game',
+    'manifest.json': json({ manifestVersion: 1, apiVersion: spec.runtime ? '4.0' : spec.studio ? '3.7' : '3.5', type: 'module', kind: 'game',
       id, version, publisher: 'test', name: label, permissions: ['ui.cabinet.profile', 'run.module.compute', ...businessGrants35(spec)] }),
     'ui.json': json({ component: 'compute', slots: ['cabinet.profile'], business: spec, defaults: { tone: 'info', message: label },
       compute: { modules: ['modules/main.wasm'], action: label, inputs: [{ label, min: 1, max: spec.moves.length, initial: 1 }],
         outputs: Array.from({ length: 4 }, () => ({ label })), parameters: [] } }),
-    'modules/main.wasm': Buffer.from(binary, 'hex'),
+    'modules/main.wasm': Buffer.from(spec.runtime?.tournament ? cupGuest : spec.runtime ? guest : binary, 'hex'),
   }, { level: 0, mtime: new Date(2000, 0, 1) }));
 }
 
@@ -92,8 +116,9 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     await assert.rejects(admin.save(actor, id, { generation: 1, policy: { ...policy, grants: [] } }));
     assert.equal((await admin.save(actor, id, { generation: 1, policy })).generation, 2);
     await command(2, 'activate');
-    const caller = spec.studio
-      ? { ...headers, 'x-reiwa-capabilities': headers['x-reiwa-capabilities'] + ',web.extension-game-studio-v37' }
+    const caller = spec.runtime || spec.studio
+      ? { ...headers, 'x-reiwa-capabilities': headers['x-reiwa-capabilities'] +
+          (spec.runtime ? ',web.extension-runtime-v40' : ',web.extension-game-studio-v37') }
       : headers;
     const play = (input: object, userId: string = user) => games.play(caller, { identity: { userId }, input });
     const join = (sub: string | null, owner = user) => play({ action: 'join', id, revision: 3, sequence: 0,
@@ -522,5 +547,368 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     await db.transaction.updateMany({ where: { id: { in: [second.id, latest.id] } }, data: { status: 'REFUNDED' } });
     await reverse35(db, id);
     assert.deepEqual(await prize(), reversed);
+  });
+
+  it('isolates runtime state and rooms, commits only one simultaneous turn, and gates scripts on membership', async () => {
+    const { id, play, join, move, command, policy } = await setup(custom, '-runtime');
+    const card = async (owner = user) => (await play({ action: 'list' }, owner))?.games.find(g => g.id === id);
+    const knownRuntimes = [{ id, revision: 3 }];
+    const cached = async (owner = user) =>
+      (await play({ action: 'list', knownRuntimes }, owner))?.games.find(g => g.id === id)?.runtime;
+    await assert.rejects(play({ action: 'list', knownRuntimes: [] }));
+    await assert.rejects(play({ action: 'list', knownRuntimes: [...knownRuntimes, { id, revision: 2 }] }));
+    const closed = await cached();
+    assert.ok(closed && !('unchanged' in closed));
+    const legacy = await games.play(headers, { identity: { userId: user }, input: { action: 'list' } });
+    assert.ok(!legacy?.games.some(g => g.id === id));
+    const before = (await card())?.runtime;
+    assert.equal(before?.js, '');
+    assert.equal(before?.room, null);
+    assert.deepEqual(before?.inventoryValues, []);
+    assert.equal((await play({ ...move(null), values: [1], roomVersion: 0 }))?.reason, 'stale');
+    const preview = { generation: 3, policy, event: null, move: 1, roll: 77, ageDays: 5, daysLeft: 20,
+      state: [0, 0, 0], points: 100, paid: true, planId: 'target', attempts: 2, values: [4],
+      roomVersion: 3, elapsedMs: 125, roomStorage: [9,0,0,0,0,0,0,0] };
+    const simulated = await admin.preview(id, preview);
+    assert.ok('storage' in simulated);
+    assert.equal(simulated.storage[40], 13);
+    assert.deepEqual(simulated.storage.slice(0, 5), [4,125,0,0,2]);
+    assert.equal((await admin.preview(id, { ...preview, values: [11] })).reason, 'invalid');
+    assert.equal(await db.extensionGameRoom.count({ where: { installationId: id } }), 0);
+    for (const owner of [user, other]) {
+      assert.equal((await join(null, owner))?.reason, null);
+      const active = (await card(owner))?.runtime;
+      assert.equal(active?.js, runtime.js);
+      assert.equal(active?.lastMoveAt, null);
+      assert.deepEqual(active?.room, { id: 1, version: 0, values: [0,0,0,0,0,0,0,0] });
+    }
+    const delta = await cached();
+    assert.ok(delta && 'unchanged' in delta && delta.unchanged);
+    assert.equal(delta.js, '');
+    assert.deepEqual(delta.inventoryValues, [0,0,0,0,0]);
+    assert.equal((await play({ action: 'list', knownRuntimes: [{ id, revision: 2 }] }))
+      ?.games.find(g => g.id === id)?.runtime?.js, runtime.js);
+    assert.equal((await card())?.runtime?.js, runtime.js);
+    const first = { ...move(null), values: [3], roomVersion: 0 };
+    await assert.rejects(play({ ...first, score: 9 }));
+    await assert.rejects(play({ ...first, roomId: 2 }));
+    await assert.rejects(play({ ...first, elapsedMs: 500 }));
+    for (const invalid of [{ values: [] }, { values: [-3] }, { values: [3,0] }, { roomVersion: undefined }]) {
+      assert.equal((await play({ ...first, ...invalid }))?.reason, 'invalid');
+    }
+    const saved = await registry.limits();
+    const attempts = await (async () => {
+      try {
+        await registry.setLimits(actor, { revision: saved.revision, limits: saved.limits, wasm: { ...saved.wasm, concurrency: 2 } });
+        return await Promise.all([play(first), play({ ...first, requestId: randomUUID() }, other)]);
+      } finally {
+        const current = await registry.limits();
+        await registry.setLimits(actor, { revision: current.revision, limits: saved.limits, wasm: saved.wasm });
+      }
+    })();
+    const [winner, loser] = attempts[0]?.reason === null ? [user, other] : [other, user];
+    assert.deepEqual(attempts.map(result => result?.reason).sort(), [null, 'stale']);
+    const seen = (await card(winner))?.runtime;
+    assert.deepEqual(seen?.inventoryValues, [3,-1,0,0,0]);
+    assert.ok(seen?.lastMoveAt && seen.lastMoveAt <= seen.serverNow);
+    assert.deepEqual(seen?.room, { id: 1, version: 1, values: [3,0,0,0,0,0,0,0] });
+    const waiting = (await card(loser))?.runtime;
+    assert.deepEqual(waiting?.inventoryValues, [0,0,0,0,0]);
+    assert.deepEqual(waiting?.room, seen.room);
+    assert.equal((await play({ ...move(null), values: [-2], roomVersion: 0 }, loser))?.reason, 'stale');
+    const updated = await play({ ...move(null), values: [-2], roomVersion: 1, knownRuntimes }, loser);
+    assert.equal(updated?.reason, null);
+    const fresh = updated?.games.find(g => g.id === id)?.runtime;
+    assert.ok(fresh && 'unchanged' in fresh && fresh.unchanged && !fresh.js);
+    assert.equal(fresh.room?.values[0], 1);
+    assert.equal(fresh.inventoryValues[0], -2);
+    assert.equal((await play({ ...move(null, 2), values: [2], roomVersion: 2 }, winner))?.reason, null);
+    const latest = (await card(winner))?.runtime;
+    assert.equal(latest?.room?.values[0], 3);
+    assert.equal(latest?.inventoryValues[0], 5);
+    assert.ok(latest && latest.inventoryValues[1] >= 0);
+    assert.equal(latest.inventoryValues[4], 1);
+    assert.equal(await db.extensionGameEntry.count({ where: { installationId: id, kind: 'points.credit' } }), 3);
+    const member = await db.extensionPlayer.findFirstOrThrow({ where: { installationId: id, userId: winner } });
+    assert.equal(member.values[23], 567);
+    assert.ok(member.values.slice(43).every(n => n === 0));
+    const otherGame = await setup(custom, '-runtime-isolated');
+    assert.equal((await otherGame.join(null))?.games.find(g => g.id === otherGame.id)?.runtime?.room?.version, 0);
+    await otherGame.command(3, 'disable');
+    assert.equal((await play({ action: 'leave', id, revision: 3, sequence: 3, subscriptionId: null,
+      requestId: randomUUID() }, winner))?.reason, null);
+    assert.equal((await card(winner))?.runtime?.js, '');
+    assert.equal((await card(winner))?.runtime?.room, null);
+    const left = await cached(winner);
+    assert.ok(left && !('unchanged' in left));
+    await command(3, 'disable');
+    assert.equal(await card(), undefined);
+    await admin.save(actor, id, { generation: 4, policy });
+    await command(5, 'activate');
+    assert.equal((await card(winner))?.runtime?.room, null);
+    assert.equal((await play({ ...first, sequence: 4 }, winner))?.reason, 'stale');
+    const again = await play({ action: 'join', id, revision: 6, sequence: 4, subscriptionId: null,
+      requestId: randomUUID() }, winner);
+    assert.equal(again?.reason, null);
+    assert.equal(again?.games.find(g => g.id === id)?.runtime?.room?.version, 0);
+    assert.equal(again?.games.find(g => g.id === id)?.runtime?.inventoryValues[0], 5);
+    assert.equal((await cached(winner))?.js, runtime.js);
+    await command(6, 'disable');
+  });
+
+  it('binds paid runtime quotes to the exact input and room version, and denies revoked games', async () => {
+    const { id, play, join, move, command } = await setup({ ...custom, moves: [{ label, cost: 1 }] }, '-runtime-paid');
+    assert.equal((await join(null))?.reason, null);
+    const first = { ...move(null), values: [4], roomVersion: 0 };
+    const quote = await play(first);
+    assert.ok(quote?.confirmation);
+    const confirmed = { ...first, confirmation: quote.confirmation };
+    assert.equal((await play({ ...confirmed, values: [7] }))?.reason, 'stale');
+    assert.equal((await play({ ...confirmed, roomVersion: 9 }))?.reason, 'stale');
+    assert.equal((await play(confirmed))?.reason, null);
+    assert.equal((await play(confirmed))?.reason, 'stale');
+    assert.equal(await db.extensionGameEntry.count({ where: { installationId: id, cost: 1 } }), 1);
+    const active = await active35(db, id, key);
+    const member = await db.extensionPlayer.findFirstOrThrow({ where: { installationId: id } });
+    await db.extensionInstallation.update({ where: { id }, data: { grants: active.row.grants.filter(g => g !== 'game.rooms') } });
+    assert.ok(!(await play({ action: 'list' }))?.games.some(g => g.id === id));
+    await assert.rejects(active35(db, id, key));
+    await assert.rejects(perform35(db, active, member, {
+      event: null, move: 1, token: 'move:' + randomUUID(), values: [1], roomVersion: 1,
+    }));
+    await command(3, 'disable');
+  });
+
+  it('never promotes a private player or their WASM memory into a room on upgrade or rollback', async () => {
+    const privateSpec = { ...custom, runtime: { ...runtime, rooms: 0 }, readUser: true };
+    const suffix = '-runtime-upgrade';
+    const { id, play, move, command, join, policy } = await setup(privateSpec, suffix);
+    await join(null);
+    assert.equal((await play({ ...move(null), values: [9] }))?.reason, null);
+    await command(3, 'disable');
+    const archive = build(custom, prefix + suffix, '1.0.1');
+    const review = await registry.inspect(actor, archive);
+    await registry.confirm(actor, archive, { review: review.review, requestId: randomUUID() });
+    await admin.save(actor, id, { generation: 5, policy: { ...policy, grants: businessGrants35(custom) } });
+    await registry.command(actor, id, { generation: 6, requestId: randomUUID(), action: 'activate',
+      grants: review.manifest.permissions, sha256: review.sha256 });
+    const card = async () => (await play({ action: 'list' }))?.games.find(g => g.id === id);
+    assert.equal((await card())?.joined, false);
+    assert.equal((await card())?.runtime?.js, '');
+    const rejoin = (revision: number, sequence: number) => play({
+      action: 'join', id, revision, sequence, subscriptionId: null, requestId: randomUUID(),
+    });
+    assert.equal((await rejoin(7, 0))?.reason, null);
+    assert.deepEqual((await card())?.runtime?.inventoryValues, [0,0,0,0,0]);
+    assert.equal((await card())?.remaining, 3);
+    await command(7, 'disable');
+    await command(8, 'rollback');
+    await admin.save(actor, id, { generation: 9, policy });
+    await command(10, 'activate');
+    assert.equal((await card())?.joined, false);
+    assert.equal((await rejoin(11, 2))?.reason, null);
+    assert.equal((await card())?.runtime?.inventoryValues[0], 9);
+    await command(11, 'disable');
+  });
+
+  it('accepts a complete personal runtime grant set but never serves an admin-only module to players', async () => {
+    const isolated = await setup({ ...custom, runtime: { ...runtime, rooms: 0, placements: ['admin'] } }, '-runtime-admin');
+    assert.ok(!(await isolated.play({ action: 'list' }))?.games.some(g => g.id === isolated.id));
+    assert.equal(await isolated.join(null), null);
+    await isolated.command(3, 'disable');
+    const spec: Business35 = {
+      ...custom, runtime: { ...runtime, rooms: 0, audio: true,
+        placements: ['profile', 'home', 'subscriptions', 'bonuses', 'admin'] },
+      events: [...events35], readUser: true, readSubscription: true, moves: [{ label, cost: 1 }],
+      rewards: rewardKinds35.map(kind => ({ label, amount: 1, kind })),
+    };
+    const { id, policy, command } = await setup(spec, '-runtime-wide');
+    assert.ok(policy.grants.length > 16);
+    assert.deepEqual((await active35(db, id, key)).policy.grants, policy.grants);
+    await command(3, 'disable');
+  });
+
+  it('only credits a real host-qualified referral once, then reverses it after a chargeback', async () => {
+    const spec = { ...custom, runtime: { ...runtime, rooms: 0 } };
+    const { id, play, join, move, command } = await setup({ ...spec, events: ['referral'] }, '-runtime-referral');
+    await assert.rejects(registry.inspect(actor, build({ ...custom, events: ['referral'] }, prefix + '-mixed')));
+    await assert.rejects(registry.inspect(actor, build({ ...custom, readUser: true }, prefix + '-leak')));
+    await assert.rejects(registry.inspect(actor, build({ ...custom, readSubscription: true }, prefix + '-leaksub')));
+    assert.equal((await join(null))?.reason, null);
+    await assert.rejects(play({ ...move(null), values: [1], event: 'referral' }));
+    assert.equal((await play({ ...move(null), values: [1], roomVersion: 0 }))?.reason, 'invalid');
+    const invoice = await db.transaction.create({ data: { userId: other, subscriptionId: foreign, amount: 99,
+      currency: 'RUB', purchaseType: 'NEW', gatewayType: 'PLATEGA', fulfilledAt: new Date(), status: 'COMPLETED' } });
+    const event = { move: 0, event: 'referral' as const, token: 'referral:' + invoice.id, sourceId: invoice.id };
+    const member = await db.extensionPlayer.findFirstOrThrow({ where: { installationId: id } });
+    const active = await active35(db, id, key);
+    const worker = new Events35Service(db, config);
+    const tick = async () => {
+      await db.extensionPlayer.update({ where: { id: member.id }, data: { nextCheck: new Date(0) } });
+      await worker.process(id);
+    };
+    const card = async () => (await play({ action: 'list' }))?.games.find(g => g.id === id);
+    const points = async () => (await db.user.findUniqueOrThrow({ where: { id: user } })).points;
+    const original = await points();
+    assert.equal(await perform35(db, active, member, { ...event, relatedId: randomUUID() }), 'stale');
+    const referral = await db.referral.create({ data: { referrerId: user, referredId: other, qualifiedAt: new Date(),
+      qualifiedTransactionId: invoice.id, level: 1 } });
+    await tick();
+    await tick();
+    assert.equal(await points(), original + 1);
+    assert.deepEqual((await card())?.runtime?.inventoryValues, [0,-1,1,5,0]);
+    assert.equal((await card())?.runtime?.lastMoveAt, null);
+    assert.equal((await card())?.remaining, 4);
+    await db.transaction.update({ where: { id: invoice.id }, data: { gatewayData: { providerStatus: 'CHARGEBACKED' } } });
+    await reverse35(db, id);
+    await reverse35(db, id);
+    assert.equal(await points(), original);
+    assert.deepEqual((await card())?.runtime?.inventoryValues, [0,0,0,0,0]);
+    await command(3, 'disable');
+    await db.referral.delete({ where: { id: referral.id } });
+    await db.transaction.delete({ where: { id: invoice.id } });
+  });
+
+  it('reverses an untouched shared turn without reviving an old room version, and pauses on dependencies', async () => {
+    const { id, play, join, move, command } = await setup(custom, '-runtime-refunds', 30, true);
+    const order = async (owner: string, sub: string) => db.transaction.create({ data: {
+      userId: owner, subscriptionId: sub, currency: 'RUB', amount: 200, purchaseType: 'RENEW',
+      gatewayType: 'PLATEGA', fulfilledAt: new Date(), status: 'COMPLETED',
+    } });
+    const first = await order(user, a);
+    const second = await order(other, foreign);
+    const card = async (owner = user) => (await play({ action: 'list' }, owner))?.games.find(g => g.id === id);
+    const refund = async (payment: string) => {
+      await db.transaction.update({ where: { id: payment }, data: { status: 'REFUNDED' } });
+      await reverse35(db, id);
+    };
+    assert.equal((await join(a))?.reason, null);
+    assert.equal((await join(foreign, other))?.reason, null);
+    const run = (sub: string, sequence: number, version: number) =>
+      play({ ...move(sub, sequence), roomVersion: version, values: [1] }, sub === a ? user : other);
+    assert.equal((await run(a, 1, 0))?.reason, null);
+    await refund(first.id);
+    assert.equal((await card())?.runtime?.js, '');
+    assert.equal((await card())?.runtime?.room, null);
+    const missing = (await play({ action: 'list', knownRuntimes: [{ id, revision: 3 }] }))
+      ?.games.find(g => g.id === id)?.runtime;
+    assert.ok(missing && !('unchanged' in missing) && !missing.js);
+    const untouched = (await card(other))?.runtime?.room;
+    assert.equal(untouched?.version, 2);
+    assert.equal(untouched?.values[0], 0);
+    assert.equal((await run(foreign, 1, 0))?.reason, 'stale');
+    await order(user, a);
+    assert.equal((await run(foreign, 1, 2))?.reason, null);
+    assert.equal((await run(a, 3, 3))?.reason, null);
+    await refund(second.id);
+    assert.equal((await admin.detail(id)).journal.find(x => x.status === 'manual')?.status, 'manual');
+    assert.equal((await card())?.runtime?.room, null);
+    assert.equal((await run(a, 4, 4))?.reason, 'paused');
+    assert.equal((await db.extensionGameRoom.findFirstOrThrow({
+      where: { installationId: id },
+    })).values[0], 2);
+    await command(3, 'disable');
+    await db.transaction.delete({ where: { id: second.id } });
+  });
+
+  it('awards only validated positive gains and never runs WASM or advances attempts and clock for a podium claim', async () => {
+    const { id, play, join, move, command } = await setup(cup('sum'), '-runtime-cup');
+    const card = async (owner = user) => (await play({ action: 'list' }, owner))?.games.find(g => g.id === id);
+    const closed = (await card())?.runtime;
+    assert.ok(closed && !('tournament' in closed) && !('league' in closed));
+    assert.equal((await join(null))?.reason, null);
+    assert.equal((await join(null, other))?.reason, null);
+    const turn = (sequence: number, input: number, owner = user) => play({ ...move(null, sequence), values: [input] }, owner);
+    assert.equal((await turn(1, 0))?.reason, null);
+    assert.deepEqual((await card())?.runtime?.league?.standings, []);
+    assert.equal((await turn(2, 1))?.reason, null);
+    assert.equal((await turn(3, 3))?.reason, 'invalid');
+    assert.equal((await turn(3, 4))?.reason, 'invalid');
+    assert.equal((await turn(3, 1))?.reason, null);
+    assert.equal((await turn(1, 2, other))?.reason, null);
+    assert.deepEqual((await card())?.runtime?.league, {
+      rank: null, prizeLabels: [label],
+      standings: [{ rank: 1, self: true, score: 6 }, { rank: 2, self: false, score: 5 }],
+    });
+    const claim = { action: 'podium', id, revision: 3, subscriptionId: null, sequence: 4, requestId: randomUUID() };
+    assert.equal((await play(claim))?.reason, 'stale');
+    const previous = new Date(Date.now() - 7 * day);
+    await db.extensionGame.update({ where: { installationId: id }, data: { activatedAt: previous } });
+    await db.extensionGameEntry.updateMany({ where: { installationId: id }, data: { createdAt: previous } });
+    assert.equal((await card(other))?.runtime?.league?.rank, null);
+    const before = await card();
+    assert.equal(before?.runtime?.league?.rank, 1);
+    assert.deepEqual(before.runtime.league.standings, []);
+    await assert.rejects(play({ ...claim, rank: 1 }));
+    await assert.rejects(play({ ...claim, values: [4] }));
+    const answers = await Promise.all([play(claim), play(claim)]);
+    assert.equal(answers.filter(x => x?.reason === null).length, 1);
+    const after = await card();
+    assert.ok(after?.last?.promoCode);
+    assert.deepEqual(after.state, before.state);
+    assert.equal(after.runtime?.lastMoveAt, previous.getTime());
+    assert.deepEqual(after.runtime.inventoryValues, before.runtime.inventoryValues);
+    assert.equal(after.runtime.league?.rank, null);
+    assert.equal(after.remaining, before.remaining);
+    assert.equal((await play({ ...claim, sequence: 5, requestId: randomUUID() }))?.reason, 'stale');
+    assert.equal(await db.extensionGameEntry.count({ where: { installationId: id, kind: 'promocode.issue' } }), 1);
+    assert.equal((await turn(5, 2))?.reason, null);
+    assert.deepEqual((await card())?.runtime?.league?.standings, [{ rank: 1, self: true, score: 5 }]);
+    await command(3, 'disable');
+  });
+
+  it('does not count old personal points after enabling best-of-season in a new revision', async () => {
+    const suffix = '-runtime-best';
+    const { id, play, join, move, command, policy } = await setup({ ...custom, runtime: { ...runtime, rooms: 0 } }, suffix);
+    await join(null);
+    const old = await play({ ...move(null), values: [9] });
+    assert.equal(old?.games.find(g => g.id === id)?.state[0], 1);
+    await command(3, 'disable');
+    const spec = cup('best');
+    const archive = build(spec, prefix + suffix, '1.0.1');
+    const review = await registry.inspect(actor, archive);
+    await registry.confirm(actor, archive, { review: review.review, requestId: randomUUID() });
+    await admin.save(actor, id, { generation: 5, policy: { ...policy,
+      grants: businessGrants35(spec), budgets: [{ ...policy.budgets[0], kind: 'promocode.issue' }] } });
+    await registry.command(actor, id, { generation: 6, requestId: randomUUID(), action: 'activate',
+      grants: review.manifest.permissions, sha256: review.sha256 });
+    const again = await play({ action: 'join', id, revision: 7, sequence: 2, subscriptionId: null, requestId: randomUUID() });
+    const card = again?.games.find(g => g.id === id);
+    assert.equal(card?.state[0], 1);
+    assert.deepEqual(card?.runtime?.league?.standings, []);
+    assert.equal((await play({ ...move(null, 3), revision: 7, values: [2] }))?.reason, null);
+    const smaller = await play({ ...move(null, 4), revision: 7, values: [1], knownRuntimes: [{ id, revision: 7 }] });
+    assert.deepEqual(smaller?.games.find(g => g.id === id)?.runtime?.league?.standings, [{ rank: 1, self: true, score: 5 }]);
+    await command(7, 'disable');
+  });
+
+  it('rechecks all paid runtime contributions, including a partial refund after renewal and claim', async () => {
+    const { id, play, join, move, command } = await setup(cup('sum'), '-runtime-paid-cup', 90, true);
+    const order = () => db.transaction.create({ data: {
+      userId: user, subscriptionId: a, currency: 'RUB', amount: 200, purchaseType: 'RENEW',
+      gatewayType: 'PLATEGA', fulfilledAt: new Date(), status: 'COMPLETED',
+    } });
+    const earlier = await order();
+    assert.equal((await join(a))?.reason, null);
+    assert.equal((await play({ ...move(a), values: [1] }))?.reason, null);
+    await order();
+    assert.equal((await play({ ...move(a, 2), values: [2] }))?.reason, null);
+    const latest = await order();
+    const previous = new Date(Date.now() - 7 * day);
+    await db.extensionGame.update({ where: { installationId: id }, data: { activatedAt: previous } });
+    await db.extensionGameEntry.updateMany({ where: { installationId: id }, data: { createdAt: previous } });
+    const claim = { action: 'podium', id, revision: 3, subscriptionId: a, sequence: 3, requestId: randomUUID() };
+    assert.equal((await play(claim))?.reason, null);
+    const prize = () => db.extensionGameEntry.findFirstOrThrow({ where: { installationId: id, kind: 'promocode.issue' } });
+    assert.equal((await prize()).sourceId, latest.id);
+    await db.transaction.update({ where: { id: earlier.id }, data: { gatewayData: { refundedAmountTotal: '25.00' } } });
+    await reverse35(db, id);
+    await reverse35(db, id);
+    assert.equal((await prize()).sourceId, earlier.id);
+    assert.equal((await prize()).status, 'manual');
+    const denied = (await play({ action: 'list' }))?.games.find(g => g.id === id)?.runtime;
+    assert.ok(denied && !('league' in denied) && !('tournament' in denied));
+    assert.equal(await db.extensionGameEntry.count({ where: { installationId: id, kind: 'promocode.issue' } }), 1);
+    await command(3, 'disable');
   });
 });

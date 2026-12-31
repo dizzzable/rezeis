@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Rezeis SDK 4.0 archive / Архив Rezeis SDK 4.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manifestVersion", "apiVersion", "kind", "type", "id", "publisher", "version", "name", "permissions"],
+  "properties": {
+    "manifestVersion": { "$ref": "manifest.schema.json#/properties/manifestVersion" },
+    "apiVersion": { "const": "4.0" },
+    "kind": { "const": "page" },
+    "type": { "const": "declarative" },
+    "id": { "$ref": "manifest.schema.json#/properties/id" },
+    "publisher": { "$ref": "manifest.schema.json#/properties/publisher" },
+    "version": { "$ref": "manifest.schema.json#/properties/version" },
+    "name": { "$ref": "manifest.schema.json#/properties/name" },
+    "permissions": { "$ref": "manifest.schema.json#/properties/permissions" }
+  }
+}

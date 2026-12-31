@@ -19,6 +19,7 @@ import { replaySlot37, result37, writeFacts37 } from './studio-round37';
 import { resolveRefund35 } from './refunds35';
 import { approved35, args35, eligible35, policy35, preview35, result35 } from './policy35';
 import { runChain } from './wasm-registry';
+import { preview40, schemaId35 } from './runtime40';
 
 const generation = z.int().positive();
 const studioJournal = z.object({
@@ -99,7 +100,7 @@ export class AdminGame35Controller {
       const { row, spec } = await game35(tx, id, this.key);
       if (row.generation !== input.generation || !spec.events.includes('birthday')) conflict();
       const result = await tx.extensionPlayer.updateMany({ where: {
-        installationId: id, userId: input.userId, schemaId: spec.schema,
+        installationId: id, userId: input.userId, schemaId: schemaId35(spec),
       }, data: { birthday: input.month * 100 + input.day, nextCheck: new Date() } });
       if (!result.count) conflict();
       await tx.adminAuditLog.create({ data: { adminUserId: actor.id, action: 'extensions.game.birthday',
@@ -140,6 +141,10 @@ export class AdminGame35Controller {
     const deny = (reason: string) => ({ state, reason, reward: 0, cost: 0 });
     if (event ? move !== 0 || !spec.events.includes(event) : !spec.moves[move - 1]) return deny('invalid');
     const storage: number[] = input.storage ?? Array(64).fill(0);
+    if (spec.runtime) {
+      if (!preview40(spec.runtime, storage, event, input)) return deny('invalid');
+    } else if (input.values || input.roomStorage || input.roomVersion !== undefined ||
+        input.roomId !== undefined || input.elapsedMs !== undefined) return deny('invalid');
     const studio = spec.studio;
     if (studio && !event) {
       const scene = studio.scenes.find(s => s.id === sceneId);
@@ -163,7 +168,7 @@ export class AdminGame35Controller {
       storage[62] = 0;
       storage[63] = input.attempts + 1;
     } else if (input.hits !== undefined) return deny('invalid');
-    const result = result35(spec, await runChain(this.db, row, pkg, args, true, storage), event);
+    const result = result35(spec, await runChain(this.db, row, pkg, args, true, storage), event, state[0]);
     if (!result) return deny('invalid');
     const prize = spec.rewards[result.reward - 1];
     const cost = spec.moves[move - 1]?.cost ?? 0;

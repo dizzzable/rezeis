@@ -29,7 +29,7 @@ import {
   checkLimits, permitsModules, inspectUpload, lockRegistry, readAsset, readLimits, referencesAsset, saveParts, updateLimits, validationMemory,
 } from './extension-storage';
 
-import { forPanel, activeGrants, archivedVersion, conflicts, measure, recovery, requestedPanel, storage, usageOf, versionPage } from './extension-operations';
+import { runtimeSlots, forPanel, activeGrants, archivedVersion, conflicts, measure, recovery, requestedPanel, storage, usageOf, versionPage } from './extension-operations';
 import { studioEvent, applyEvent, type StudioApp, type Facts, type StudioEvent, type Surface } from './studio';
 
 const subscriber = z.union([
@@ -106,10 +106,11 @@ function checked(pkg: ExtensionPackage | null, key?: string): NoticePackage {
   return parsed;
 }
 
-type ProfileSupport = { gameStudio?: boolean; canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
+type ProfileSupport = { runtime?: boolean; gameStudio?: boolean; canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
 
 function supported({ ui, index }: NoticePackage, support: ProfileSupport): boolean {
   if ((ui.business?.arena || ui.business?.board || ui.business?.studio) && !support.canvas) return false;
+  if (ui.business?.runtime && (!support.runtime || !support.canvas)) return false;
   if (ui.business?.studio && !support.gameStudio) return false;
   if (ui.business && !support.business) return false;
   if (index && !support.packages && ui.slots.some(place => place.startsWith('cabinet.'))) return false;
@@ -186,6 +187,7 @@ export class ExtensionRegistryService {
       cards,
       business: cards && status.view.can(CABINET_CAPABILITY.extensionBusiness),
       canvas: cards && status.view.can(CABINET_CAPABILITY.extensionCanvas),
+      runtime: cards && status.view.can(CABINET_CAPABILITY.extensionRuntime),
       gameStudio: cards && status.view.can(CABINET_CAPABILITY.extensionGameStudio),
       packages: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionPackages),
       studio: status.state === 'live' && status.view.can(CABINET_CAPABILITY.extensionStudio),
@@ -530,6 +532,12 @@ export class ExtensionRegistryService {
     support.studio &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionStudio);
     support.packages &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPackages);
     if (slot === 'cabinet.auth') return [];
+    if (slot === 'cabinet.dashboard' || slot === 'cabinet.subscription') {
+      const current = support.runtime && [CABINET_CAPABILITY.extensionRuntime, CABINET_CAPABILITY.extensionBusiness,
+        CABINET_CAPABILITY.extensionCanvas, CABINET_CAPABILITY.extensionCompute, CABINET_CAPABILITY.extensionCards]
+        .every(feature => caller.capabilities.includes(feature));
+      if (current) return this.cards(['ui.' + slot, runtimeSlots[slot]], support);
+    }
     // Login/register and their mutually exclusive fallback must see the same installation snapshot.
     return this.cards(isEntry(slot) ? ['ui.' + slot, 'ui.cabinet.auth'] : 'ui.' + slot, support);
   }
@@ -769,18 +777,23 @@ export class ExtensionRegistryService {
         if (support && !supported(pkg, support)) continue;
         const { settings, display, title, page, goal } = resolveSettings(pkg, row.settings);
         const grant = grants.find(key => pkg.ui.slots.some(place => 'ui.' + place === key));
-        if (pkg.ui.hotfix || pkg.ui.business || !grant) continue;
-        const app = grant.startsWith('ui.admin.') ? pkg.ui.studio?.admin : pkg.ui.studio?.cabinet;
+        // Shared placements carry only a launch hint, never a program or personal data.
+        // On open, Reiwa rechecks the installation through the per-account game API.
+        const runtime = support?.runtime && pkg.ui.business?.runtime?.placements.find(place =>
+          (place === 'home' || place === 'subscriptions') && grants.includes('runtime.' + place));
+        if (pkg.ui.hotfix || (pkg.ui.business ? !runtime : !grant)) continue;
+        const app = grant?.startsWith('ui.admin.') ? pkg.ui.studio?.admin : pkg.ui.studio?.cabinet;
         if (app?.persist && !actor) continue;
         const state = app?.persist && actor ? await this.studioState(this.db, row, 'admin', actor.id, app, {}) : undefined;
         cards.push({
           ...(app && { app, state, revision: row.generation }),
           ...(pkg.ui.flow && { revision: row.generation }),
-          ...(pkg.ui.compute && {
+          ...(runtime && { runtime, revision: row.generation, placement: { position: 'after' as const, order: 90 } }),
+          ...(!runtime && pkg.ui.compute && {
             revision: row.generation,
             compute: { action: pkg.ui.compute.action, inputs: pkg.ui.compute.inputs, outputs: pkg.ui.compute.outputs },
           }),
-          id: row.id, component: pkg.ui.component, title, ...display,
+          id: row.id, component: runtime ? 'notice' as const : pkg.ui.component, title, ...display,
           ...(pkg.ui.home && { home: grant === 'ui.admin.dashboard'
             ? { admin: (settings.home ?? pkg.ui.home).admin }
             : { cabinet: (settings.home ?? pkg.ui.home).cabinet } }),

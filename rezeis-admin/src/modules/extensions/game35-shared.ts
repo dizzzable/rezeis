@@ -30,8 +30,10 @@ export const identity35 = z.union([
 ]);
 const command = { id: z.uuid(), revision: z.int().positive(), sequence: z.int().nonnegative(),
   subscriptionId: z.string().min(1).max(96).nullable(), requestId: z.uuid() };
+const knownRuntimes = z.array(z.strictObject({ id: command.id, revision: command.revision }))
+  .min(1).max(4).refine(items => new Set(items.map(item => item.id)).size === items.length).optional();
 export const input35 = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('list') }),
+  z.strictObject({ action: z.literal('list'), knownRuntimes }),
   z.strictObject({ action: z.literal('start'), ...command, sceneId: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional() }),
   z.strictObject({ action: z.literal('podium'), ...command }),
   z.strictObject({ action: z.literal('finish'), ...command, roundId: z.uuid(),
@@ -41,7 +43,8 @@ export const input35 = z.discriminatedUnion('action', [
     ]) }),
   z.strictObject({ action: z.literal('leave'), ...command }),
   z.strictObject({ action: z.literal('join'), ...command }),
-  z.strictObject({ action: z.literal('move'), ...command, move: z.int().min(1).max(8),
+  z.strictObject({ action: z.literal('move'), ...command, move: z.int().min(1).max(8), knownRuntimes,
+    values: z.array(z.int32()).max(8).optional(), roomVersion: z.int32().nonnegative().optional(),
     confirmation: z.string().regex(/^\d{13}\.[a-f0-9]{64}$/).optional() }),
 ]);
 export type Command35 = Exclude<z.infer<typeof input35>, { action: 'list' }>;
@@ -54,7 +57,7 @@ export async function game35(db: Tx35, id: string, key: string): Promise<Game35>
   });
   if (!file) throw new NotFoundException();
   const pkg = readRegistered(Buffer.from(file.archive), file.sha256, key);
-  if (!pkg.ui.business || pkg.manifest.apiVersion !== (pkg.ui.business.studio ? '3.7' : '3.5') ||
+  if (!pkg.ui.business || pkg.manifest.apiVersion !== (pkg.ui.business.runtime ? '4.0' : pkg.ui.business.studio ? '3.7' : '3.5') ||
       pkg.manifest.id !== row.extensionId ||
       pkg.manifest.version !== row.currentVersion || pkg.manifest.publisher !== row.publisher || pkg.sha256 !== file.sha256) {
     throw new NotFoundException();
@@ -77,7 +80,7 @@ export async function locked35(tx: Tx35, game: Active35) {
   const { id, generation, currentVersion } = game.row;
   const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM extension_installations
     WHERE id = ${id} AND generation = ${generation} AND enabled AND NOT removed
-    AND current_version = ${currentVersion} FOR UPDATE`;
+    AND current_version = ${currentVersion} AND grants = ${game.row.grants}::text[] FOR UPDATE`;
   if (!rows.length) throw new ConflictException('EXTENSION_CONFLICT');
 }
 export const paused35 = async (tx: Tx35, installationId: string) => !!await tx.extensionGameEntry.findFirst({

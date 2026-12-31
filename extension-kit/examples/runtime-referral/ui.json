@@ -1,0 +1,102 @@
+{
+  "component": "compute",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "После вступления за подтверждённую оплату приглашённого друга можно получить личный код на 3 дня. Проверьте уведомления.",
+      "en": "After joining, a qualifying payment by a direct referral can earn you a personal three-day code. Check your inbox."
+    }
+  },
+  "compute": {
+    "modules": [
+      "modules/referral.wasm"
+    ],
+    "action": {
+      "ru": "Сделать ход",
+      "en": "Take a turn"
+    },
+    "inputs": [
+      {
+        "label": {
+          "ru": "Ход",
+          "en": "Move"
+        },
+        "min": 1,
+        "max": 1,
+        "initial": 1
+      }
+    ],
+    "parameters": [],
+    "outputs": [
+      {
+        "label": {
+          "ru": "Звёзды",
+          "en": "Stars"
+        }
+      },
+      {
+        "label": {
+          "ru": "Вариант",
+          "en": "Style"
+        }
+      },
+      {
+        "label": {
+          "ru": "Смены стиля",
+          "en": "Style changes"
+        }
+      },
+      {
+        "label": {
+          "ru": "Приз",
+          "en": "Prize"
+        }
+      }
+    ]
+  },
+  "business": {
+    "schema": 1,
+    "leaderboard": false,
+    "events": [
+      "referral"
+    ],
+    "readUser": false,
+    "readSubscription": false,
+    "moves": [
+      {
+        "label": {
+          "ru": "Сменить стиль",
+          "en": "Switch style"
+        },
+        "cost": 0
+      }
+    ],
+    "rewards": [
+      {
+        "label": {
+          "ru": "Три дня за приглашение",
+          "en": "Three days for a referral"
+        },
+        "kind": "promocode.issue",
+        "amount": 3
+      }
+    ],
+    "runtime": {
+      "width": 640,
+      "height": 280,
+      "surface": "2d",
+      "audio": false,
+      "inputs": [],
+      "inventory": 1,
+      "rooms": 0,
+      "placements": [
+        "profile",
+        "bonuses",
+        "admin"
+      ]
+    }
+  }
+}

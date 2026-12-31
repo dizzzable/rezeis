@@ -134,14 +134,17 @@ function verified<T extends z.infer<typeof artifact>>(pkg: T): T {
   const { manifest, ui } = pkg
   const { business, compute } = ui
   const gameStudio = manifest.apiVersion === '3.7'
-  if (gameStudio || manifest.apiVersion === '3.5' || business) {
+  const portal = manifest.apiVersion === '4.0' && ui.component === 'notice'
+  if (portal && (!ui.studio || ui.auth || ui.skin || ui.compute || business)) throw new Error('SDK 4.0')
+  const runtime = manifest.apiVersion === '4.0' && !portal
+  if (runtime || gameStudio || manifest.apiVersion === '3.5' || business) {
     const required = ['ui.cabinet.profile', 'run.module.compute', ...(business ? businessGrants35(business) : [])]
-    if ((!gameStudio && manifest.apiVersion !== '3.5') || !business || gameStudio !== !!business.studio || ui.component !== 'compute' || !compute?.modules ||
+    if ((!runtime && !gameStudio && manifest.apiVersion !== '3.5') || !business || runtime !== !!business.runtime || gameStudio !== !!business.studio || ui.component !== 'compute' || !compute?.modules ||
       ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile' || compute.parameters.length ||
       compute.inputs.length !== 1 || compute.inputs[0].min !== 1 || compute.inputs[0].max !== business.moves.length ||
       compute.outputs.length !== 4 || compute.outputs.some(o => o.labels) ||
       required.length !== manifest.permissions.length || manifest.permissions.some(g => !required.includes(g)) ||
-      new Set(manifest.permissions).size !== required.length) throw new Error(gameStudio ? 'SDK 3.7' : 'SDK 3.5')
+      new Set(manifest.permissions).size !== required.length) throw new Error(runtime ? 'SDK 4.0' : gameStudio ? 'SDK 3.7' : 'SDK 3.5')
   } else if (businessPermissions35.some(grant => manifest.permissions.includes(grant))) throw new Error('SDK 3.5')
   return pkg
 }

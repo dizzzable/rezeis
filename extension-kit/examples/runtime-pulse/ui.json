@@ -1,0 +1,114 @@
+{
+  "component": "compute",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Начните раунд и коснитесь светящегося сектора за 30 секунд. Старт и бросок расходуют по одной попытке.",
+      "en": "Start a round and tap the glowing sector within 30 seconds. Starting and throwing each cost one attempt."
+    }
+  },
+  "compute": {
+    "modules": [
+      "modules/pulse.wasm"
+    ],
+    "action": {
+      "ru": "Сделать ход",
+      "en": "Take a turn"
+    },
+    "inputs": [
+      {
+        "label": {
+          "ru": "Ход",
+          "en": "Move"
+        },
+        "min": 1,
+        "max": 2,
+        "initial": 1
+      }
+    ],
+    "parameters": [],
+    "outputs": [
+      {
+        "label": {
+          "ru": "Счёт",
+          "en": "Score"
+        }
+      },
+      {
+        "label": {
+          "ru": "Броски",
+          "en": "Throws"
+        }
+      },
+      {
+        "label": {
+          "ru": "Серия",
+          "en": "Streak"
+        }
+      },
+      {
+        "label": {
+          "ru": "Приз",
+          "en": "Prize"
+        }
+      }
+    ]
+  },
+  "business": {
+    "schema": 1,
+    "leaderboard": true,
+    "events": [],
+    "readUser": false,
+    "readSubscription": false,
+    "moves": [
+      {
+        "label": {
+          "ru": "Старт",
+          "en": "Start"
+        },
+        "cost": 0
+      },
+      {
+        "label": {
+          "ru": "Бросок",
+          "en": "Throw"
+        },
+        "cost": 0
+      }
+    ],
+    "rewards": [
+      {
+        "label": {
+          "ru": "Точное попадание",
+          "en": "On target"
+        },
+        "kind": "points.credit",
+        "amount": 1
+      }
+    ],
+    "runtime": {
+      "width": 720,
+      "height": 380,
+      "surface": "2d",
+      "audio": true,
+      "inputs": [
+        {
+          "min": 0,
+          "max": 999
+        }
+      ],
+      "inventory": 2,
+      "rooms": 1,
+      "placements": [
+        "profile",
+        "home",
+        "subscriptions",
+        "bonuses",
+        "admin"
+      ]
+    }
+  }
+}

@@ -72,7 +72,7 @@ precache(manifest)
 // Navigations: network-first (fresh shell when online, cached shell offline).
 registerRoute(
   new Route(
-    ({ request, url, sameOrigin }) => sameOrigin && request.mode === 'navigate' && !isApi(url),
+    ({ request, url, sameOrigin }) => sameOrigin && request.mode === 'navigate' && url.pathname !== '/runtime40.html' && !isApi(url),
     NAV_CACHE
       ? new NetworkFirst({
           cacheName: NAV_CACHE,

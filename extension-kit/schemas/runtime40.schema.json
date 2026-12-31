@@ -1,0 +1,139 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "js": {
+      "type": "string",
+      "maxLength": 262144
+    },
+    "html": {
+      "type": "string",
+      "maxLength": 16384
+    },
+    "css": {
+      "type": "string",
+      "maxLength": 16384
+    },
+    "width": {
+      "type": "integer",
+      "minimum": 240,
+      "maximum": 1280
+    },
+    "height": {
+      "type": "integer",
+      "minimum": 160,
+      "maximum": 960
+    },
+    "surface": {
+      "type": "string",
+      "enum": [
+        "2d",
+        "webgl2"
+      ]
+    },
+    "audio": {
+      "type": "boolean"
+    },
+    "inputs": {
+      "maxItems": 8,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "min": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+          },
+          "max": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "min",
+          "max"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "inventory": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 16
+    },
+    "rooms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 64
+    },
+    "tournament": {
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90
+        },
+        "scoring": {
+          "type": "string",
+          "enum": [
+            "best",
+            "sum"
+          ]
+        },
+        "prizes": {
+          "minItems": 1,
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          }
+        },
+        "startsOn": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+        }
+      },
+      "required": [
+        "days",
+        "scoring",
+        "prizes"
+      ],
+      "additionalProperties": false
+    },
+    "placements": {
+      "minItems": 1,
+      "maxItems": 5,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "profile",
+          "home",
+          "subscriptions",
+          "bonuses",
+          "admin"
+        ]
+      }
+    }
+  },
+  "required": [
+    "js",
+    "html",
+    "css",
+    "width",
+    "height",
+    "surface",
+    "audio",
+    "inputs",
+    "inventory",
+    "rooms",
+    "placements"
+  ],
+  "additionalProperties": false
+}

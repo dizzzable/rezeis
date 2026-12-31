@@ -1,0 +1,21 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "4.0",
+  "type": "declarative",
+  "id": "org.example.runtime-portal",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Пульт сервиса",
+    "en": "Service desk"
+  },
+  "permissions": [
+    "ui.admin.dashboard",
+    "ui.cabinet.dashboard",
+    "run.studio",
+    "layout.admin.home",
+    "open.host",
+    "layout.cabinet.home"
+  ],
+  "kind": "page"
+}

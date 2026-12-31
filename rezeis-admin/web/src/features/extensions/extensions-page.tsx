@@ -108,6 +108,10 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
   const { text } = useLabels()
   const [template, setTemplate] = useState('station-modes')
   const examples = {
+    'runtime-pulse': 'Canvas · SDK 4.0',
+    'runtime-referral': text('bizReferral') + ' · SDK 4.0',
+    'runtime-cup': text('bizCode') + ' · SDK 4.0',
+    'runtime-portal': 'Interface API · SDK 4.0',
     'studio-arcade': 'Game Studio · SDK 3.7',
     'treasure-island': text('bizTemplate'),
     'compute-chain': text('wasmTemplate'),
@@ -137,6 +141,7 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
     'node src/cli.mjs create my-plugin ' + template,
     'node src/cli.mjs validate my-plugin',
     'node src/cli.mjs preview my-plugin',
+    ...(['runtime-pulse', 'runtime-referral', 'runtime-cup'].includes(template) ? ['node src/cli.mjs simulate my-plugin @my-plugin/scenario.json'] : []),
     ...(template === 'treasure-island' ? ['node src/cli.mjs simulate my-plugin 1 77'] : []),
     ...(template === 'compute-chain' ? ['node src/cli.mjs simulate my-plugin 5'] : []),
     ...(template === 'station-modes' ? ['node src/cli.mjs simulate my-plugin 0,1 ice'] : []),

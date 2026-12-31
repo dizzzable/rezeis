@@ -10,7 +10,7 @@ const budget = z.strictObject({
   perAction: positive, perUserDay: positive, perUserMonth: positive, totalMonth: positive,
 }).refine(b => b.perAction <= b.perUserDay && b.perUserDay <= b.perUserMonth && b.perUserMonth <= b.totalMonth);
 export const policy35 = z.strictObject({
-  grants: z.array(z.enum(businessPermissions35)).min(1).max(16),
+  grants: z.array(z.enum(businessPermissions35)).min(1).max(24),
   attemptsPerDay: z.int().positive().max(1500),
   minAgeDays: z.int().min(0).max(3650),
   paidOnly: z.boolean(),
@@ -49,6 +49,11 @@ export async function activateGame35(tx: Prisma.TransactionClient, row: Extensio
 const value = z.int().min(0).max(1_000_000);
 const state35 = z.tuple([value, value, value]);
 export const preview35 = z.strictObject({
+  values: z.array(z.int32()).max(8).optional(),
+  roomStorage: z.array(z.int32()).length(8).optional(),
+  roomVersion: z.int32().nonnegative().optional(),
+  roomId: z.int().min(1).max(64).optional(),
+  elapsedMs: z.int32().min(-1).optional(),
   hits: z.int().min(0).max(240).optional(),
   sceneId: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional(),
   samples: z.array(sample37).min(1).max(200).optional(),
@@ -80,10 +85,11 @@ export function args35(b: Business35, move: number, state: number[], roll: numbe
   return [move, ...state, roll, event ? events35.indexOf(event) + 1 : 0,
     b.readUser ? f.ageDays : -1, b.readSubscription ? f.daysLeft : -1];
 }
-export function result35(b: Business35, output: number[] | null, event: Event35 | null) {
+export function result35(b: Business35, output: number[] | null, event: Event35 | null, previousScore = 0) {
   if (!output || output.length !== 4 || !state35.safeParse(output.slice(0, 3)).success ||
       !Number.isInteger(output[3]) || output[3] < 0 || output[3] > b.rewards.length || b.arena?.dailyCodes.includes(output[3]) ||
       b.studio?.tournament?.prizes.includes(output[3]) ||
+      (b.runtime?.tournament && (output[0] < previousScore || b.runtime.tournament.prizes.includes(output[3]))) ||
       (output[3] !== 0 && (event === 'refund' || event === 'chargeback'))) return null;
   return { state: output.slice(0, 3), reward: output[3] };
 }

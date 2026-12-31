@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {
+      "move": 1,
+      "values": []
+    },
+    {
+      "event": "referral"
+    },
+    {
+      "move": 1,
+      "values": []
+    }
+  ]
+}

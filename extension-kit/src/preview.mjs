@@ -1,5 +1,5 @@
 import { studioEvent, studioFacts, applyEvent } from './studio.ts';
-import { simulateGame35 } from './game35.mjs';
+import { simulateGame35, debugGame40 } from './game35.mjs';
 import { calculate } from './compute.mjs';
 import { checkSettings, ContractError, inspect, slots } from './contract.mjs';
 
@@ -97,6 +97,14 @@ export class Preview {
   #enabled = false;
   #versions = new Map();
 
+  #resetRooms() {
+    // Rooms are isolated by installation generation, even on rollback.
+    for (const save of this.#state.values()) {
+      delete save.room;
+      delete save.tournament;
+    }
+  }
+
   constructor(bytes) {
     this.#current = inspect(bytes, { includeModules: true });
     this.#versions.set(this.#current.manifest.version, this.#current.sha256);
@@ -124,6 +132,7 @@ export class Preview {
 
   disable() {
     this.#enabled = false;
+    this.#resetRooms();
   }
 
   configure(settings) {
@@ -170,6 +179,7 @@ export class Preview {
     this.#versions.set(candidate.manifest.version, candidate.sha256);
     this.#previous = installed;
     this.#current = candidate;
+    this.#resetRooms();
   }
 
   rollback(policy) {
@@ -182,7 +192,15 @@ export class Preview {
     this.#previous.settings = this.#current.settings;
     effective(this.#previous);
     this.#current = this.#previous;
+    this.#resetRooms();
     this.#previous = undefined;
+  }
+
+  debug(input, policy) {
+    if (!this.#enabled || !this.#current.ui.business?.runtime) return null;
+    this.#check(this.#current, policy);
+    // Keep diagnostic runs stateless, even if a fixture fails mid-run.
+    return debugGame40(this.#current.ui.business, this.#current.binaries, input);
   }
 
   simulate(input, policy) {
@@ -191,10 +209,12 @@ export class Preview {
     if (ui.hotfix && policy?.panelVersion !== ui.hotfix.panelVersion) return null;
     this.#check(this.#current, policy);
     if (ui.business) {
-      const key = ui.business.schema;
+      const { schema, runtime } = ui.business;
+      const key = schema + (!runtime ? 0 : runtime.rooms ? 1_000_000 : 2_000_000);
       const result = simulateGame35(ui.business, this.#current.binaries, input, this.#state.get(key));
       if (result) this.#state.set(key, {
         state: [...result.state], storage: [...result.storage], attempts: result.attempts,
+        ...(runtime && { room: structuredClone(result.room), tournament: structuredClone(result.tournament), lastMoveAt: result.lastMoveAt, serverNow: result.serverNow }),
       });
       return result;
     }
@@ -273,6 +293,7 @@ export class Preview {
       ...(ui.auth && { auth: ui.auth, skin: ui.skin }),
       ...(ui.placement && { placement: ui.placement }),
       ...(ui.business && { business: {
+        ...(ui.business.runtime && { runtime: runtimeSummary40(ui.business.runtime) }),
         ...(ui.business.studio && {
           scenes: ui.business.studio.scenes.map(s => ({ id:s.id, title:s.title[locale], seconds:s.seconds, shots:s.shots,
             gesture:s.gesture, goal:s.goal, objects:s.objects.length })),
@@ -306,6 +327,14 @@ export class Preview {
       ...(ui.blocks && { blocks: ui.blocks.map(block => renderBlock(block, locale)) }),
     }));
   }
+}
+
+// Source belongs in the isolated renderer only. Inspection and developer
+// diagnostics show sizes and metadata without printing executable content.
+export function runtimeSummary40({ html, css, js, ...runtime }) {
+  return { ...runtime, bytes: {
+    js: Buffer.byteLength(js), html: Buffer.byteLength(html), css: Buffer.byteLength(css),
+  } };
 }
 
 export function preview(bytes) {

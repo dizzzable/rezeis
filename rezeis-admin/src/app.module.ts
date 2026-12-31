@@ -140,6 +140,13 @@ import { WebhooksModule } from './modules/webhooks/webhooks.module';
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
             res.setHeader('Pragma', 'no-cache');
             res.setHeader('Expires', '0');
+            if (path.endsWith('runtime40.html')) {
+              res.setHeader('Content-Security-Policy', [
+                "sandbox allow-scripts", "default-src 'none'", "frame-ancestors 'self'",
+                "script-src 'sha256-FpEE+dEYIXUqIEvs+qcl5MzgMOq3hvPhiSfyvEBGYm8='",
+                "style-src 'unsafe-inline'", "worker-src blob:", "base-uri 'none'", "form-action 'none'",
+              ].join('; '));
+            }
           } else if (/\/assets\//.test(path)) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           }

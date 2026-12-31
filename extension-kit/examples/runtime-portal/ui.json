@@ -1,0 +1,262 @@
+{
+  "component": "notice",
+  "slots": [
+    "admin.dashboard",
+    "cabinet.dashboard"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Команды",
+      "en": "Actions"
+    }
+  },
+  "studio": {
+    "admin": {
+      "initial": [
+        0
+      ],
+      "theme": {
+        "surface": "tint",
+        "font": "inherit",
+        "radius": 18,
+        "spacing": 12
+      },
+      "replaceActions": true,
+      "pages": [
+        {
+          "title": {
+            "ru": "Работа с клиентами",
+            "en": "Customer desk"
+          },
+          "columns": 2,
+          "items": [
+            {
+              "type": "link",
+              "to": "users",
+              "label": {
+                "ru": "Клиенты",
+                "en": "Customers"
+              },
+              "icon": "users"
+            },
+            {
+              "type": "link",
+              "to": "analytics",
+              "label": {
+                "ru": "Аналитика",
+                "en": "Analytics"
+              },
+              "icon": "chart"
+            },
+            {
+              "type": "button",
+              "label": {
+                "ru": "Платежи и обращения",
+                "en": "Payments and help"
+              },
+              "icon": "wallet",
+              "wide": true,
+              "page": 1,
+              "motion": {
+                "trigger": "tap",
+                "duration": 170,
+                "frames": [
+                  {
+                    "scale": 97
+                  }
+                ]
+              },
+              "run": [
+                {
+                  "target": 0,
+                  "op": "add",
+                  "value": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": {
+            "ru": "Платежи и обращения",
+            "en": "Payments and help"
+          },
+          "columns": 2,
+          "items": [
+            {
+              "type": "link",
+              "label": {
+                "ru": "Платежи",
+                "en": "Payments"
+              },
+              "to": "transactions",
+              "icon": "wallet"
+            },
+            {
+              "type": "link",
+              "label": {
+                "ru": "Поддержка",
+                "en": "Support"
+              },
+              "to": "support",
+              "icon": "support"
+            },
+            {
+              "type": "button",
+              "label": {
+                "ru": "Назад",
+                "en": "Back"
+              },
+              "page": 0,
+              "wide": true,
+              "motion": {
+                "trigger": "tap",
+                "duration": 150,
+                "frames": [
+                  {
+                    "scale": 98
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "motion": {
+        "trigger": "enter",
+        "duration": 280,
+        "easing": "ease-out",
+        "frames": [
+          {
+            "opacity": 0,
+            "y": 10
+          }
+        ]
+      }
+    },
+    "cabinet": {
+      "initial": [
+        0
+      ],
+      "replaceActions": true,
+      "theme": {
+        "surface": "tint",
+        "font": "inherit",
+        "radius": 18,
+        "spacing": 12
+      },
+      "motion": {
+        "trigger": "enter",
+        "duration": 280,
+        "easing": "ease-out",
+        "frames": [
+          {
+            "opacity": 0,
+            "y": 10
+          }
+        ]
+      },
+      "pages": [
+        {
+          "title": {
+            "ru": "Мои услуги",
+            "en": "My services"
+          },
+          "columns": 2,
+          "items": [
+            {
+              "type": "link",
+              "to": "devices",
+              "label": {
+                "ru": "Устройства",
+                "en": "Devices"
+              },
+              "icon": "device"
+            },
+            {
+              "type": "link",
+              "to": "support",
+              "label": {
+                "ru": "Поддержка",
+                "en": "Support"
+              },
+              "icon": "support"
+            },
+            {
+              "type": "button",
+              "label": {
+                "ru": "Подписки и оплата",
+                "en": "Subscriptions and payment"
+              },
+              "icon": "wallet",
+              "wide": true,
+              "page": 1,
+              "motion": {
+                "trigger": "tap",
+                "duration": 170,
+                "frames": [
+                  {
+                    "scale": 97
+                  }
+                ]
+              },
+              "run": [
+                {
+                  "target": 0,
+                  "op": "add",
+                  "value": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": {
+            "ru": "Подписки и оплата",
+            "en": "Subscriptions and payment"
+          },
+          "columns": 2,
+          "items": [
+            {
+              "type": "link",
+              "label": {
+                "ru": "Платежи",
+                "en": "Payments"
+              },
+              "to": "transactions",
+              "icon": "wallet"
+            },
+            {
+              "type": "link",
+              "label": {
+                "ru": "Подписки",
+                "en": "Subscriptions"
+              },
+              "to": "subscriptions",
+              "icon": "book"
+            },
+            {
+              "type": "button",
+              "label": {
+                "ru": "Назад",
+                "en": "Back"
+              },
+              "page": 0,
+              "wide": true,
+              "motion": {
+                "trigger": "tap",
+                "duration": 150,
+                "frames": [
+                  {
+                    "scale": 98
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

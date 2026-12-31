@@ -1,6 +1,6 @@
 import { boardBlocked35 } from './business35';
 import { activeRound37, replaySlot37, reserve37 } from './studio-round37';
-import { podium37, prizeToken37, studioView } from './tournament37';
+import { league40, podium37, prizeToken37, studioView } from './tournament37';
 import type { Sample37 } from './studio37';
 import type { Shot35 } from './arena35';
 import { activeRound, makeTargets, podium35, podiumToken, scoreRound } from './arena35';
@@ -17,12 +17,13 @@ import { recovery } from './extension-operations';
 import { attempts35, facts35, perform35 } from './game35-ledger';
 import { day, intDay, principal35, active35, identity35, input35, locked35, object35, paused35, subName35, type Active35, type Command35 } from './game35-shared';
 import { eligible35, needsSub35 } from './policy35';
+import { schemaId35, validMove40, view40 } from './runtime40';
 
 const request = z.strictObject({ identity: identity35, input: input35 });
 const capabilities = [CABINET_CAPABILITY.extensionBusiness, CABINET_CAPABILITY.extensionPackages,
   CABINET_CAPABILITY.extensionCompute, CABINET_CAPABILITY.extensionCards];
 const playerKey = (game: Active35, userId: string) => ({
-  installationId_userId_schemaId: { installationId: game.row.id, userId, schemaId: game.spec.schema },
+  installationId_userId_schemaId: { installationId: game.row.id, userId, schemaId: schemaId35(game.spec) },
 });
 
 @Injectable()
@@ -47,8 +48,11 @@ export class Game35Service {
     for (const { id } of records) {
       try {
         const game = await active35(this.db, id, this.key);
-        if ((game.spec.arena || game.spec.board || game.spec.studio) && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionCanvas) ||
+        if ((game.spec.arena || game.spec.board || game.spec.studio || game.spec.runtime) && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionCanvas) ||
             !peers.view.can(CABINET_CAPABILITY.extensionCanvas))) continue;
+        if (game.spec.runtime && (game.spec.runtime.placements.every(place => place === 'admin') ||
+            !caller.capabilities.includes(CABINET_CAPABILITY.extensionRuntime) ||
+            !peers.view.can(CABINET_CAPABILITY.extensionRuntime))) continue;
         if (game.spec.studio && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionGameStudio) ||
             !peers.view.can(CABINET_CAPABILITY.extensionGameStudio))) continue;
         games.push(game);
@@ -58,7 +62,7 @@ export class Game35Service {
     return games;
   }
 
-  private async project(game: Active35, userId: string, points: number) {
+  private async project(game: Active35, userId: string, points: number, known: boolean) {
     const { row, policy, spec, pkg } = game;
     const player = await this.db.extensionPlayer.findUnique({ where: playerKey(game, userId) });
     const joined = player?.generation === row.generation;
@@ -71,12 +75,16 @@ export class Game35Service {
       ] },
       select: { id: true, planSnapshot: true }, orderBy: { createdAt: 'asc' },
     }) : [];
-    const leaders = spec.leaderboard && joined ? await this.db.extensionPlayer.findMany({
-      where: { installationId: row.id, schemaId: spec.schema, generation: row.generation,
+    const facts = spec.runtime && joined && player && !await paused35(this.db, row.id)
+      ? await facts35(this.db, game, userId, player.subscriptionId, now) : null;
+    const mayRun = !!facts && (!requiresSubscription || facts.active) && !eligible35(spec, policy, facts, 0);
+    const leaders = spec.leaderboard && joined && (!spec.runtime || (mayRun && !spec.runtime.tournament))
+      ? await this.db.extensionPlayer.findMany({
+      where: { installationId: row.id, schemaId: schemaId35(spec), generation: row.generation,
         user: { isBlocked: false, anonymizedAt: null } },
       select: { score: true, userId: true }, orderBy: [{ score: 'desc' }, { id: 'asc' }], take: 10,
     }) : [];
-    const entry = joined && player ? await this.db.extensionGameEntry.findFirst({
+    const entry = joined && player && (!spec.runtime || mayRun) ? await this.db.extensionGameEntry.findFirst({
       where: { installationId: row.id, principal: principal35(row.id, userId), playerId: player.id,
         generation: row.generation, sequence: player.sequence, status: 'applied' },
       select: { snapshot: true },
@@ -86,7 +94,7 @@ export class Game35Service {
     const codeId = object35(snapshot.rewardReceipt).id;
     const promo = prize?.kind === 'promocode.issue' && typeof codeId === 'string'
       ? await this.db.promocode.findFirst({ where: { id: codeId, ownerUserId: userId, isActive: true }, select: { code: true } }) : null;
-    const attempts = await attempts35(this.db, row.id, userId, new Date());
+    const attempts = facts?.attempts ?? await attempts35(this.db, row.id, userId, new Date());
     const arena = spec.arena ? {
         ...spec.arena,
         round: joined && player ? await activeRound(this.db, game, player, new Date()) : null,
@@ -94,11 +102,16 @@ export class Game35Service {
         lastHits: typeof snapshot.hits === 'number' ? snapshot.hits : null,
     } : undefined;
     const studio = await studioView(this.db, game, player, now);
+    const league = spec.runtime?.tournament && mayRun && player ? await league40(this.db, game, player, now) : null;
+    const runtime = spec.runtime ? {
+      ...await view40(this.db, spec.runtime, mayRun ? player : null, known), ...(league && { league }),
+    } : null;
     const live = await this.db.extensionInstallation.findFirst({
-      where: { id: row.id, generation: row.generation, removed: false, enabled: true }, select: { id: true },
+      where: { id: row.id, generation: row.generation, removed: false, enabled: true,
+        ...(runtime && { grants: { equals: row.grants } }) }, select: { id: true },
     });
     if (!live || recovery()) return null;
-    if (studio && joined) {
+    if ((studio || runtime) && joined) {
       // Ranking and replay reads can race a leave/revoke or a concurrent
       // settlement. Never expose a stale seed, claim or private receipt.
       const current = await this.db.extensionPlayer.findFirst({
@@ -111,6 +124,7 @@ export class Game35Service {
     }
     return {
       id: row.id, revision: row.generation, title: pkg.manifest.name,
+      ...(runtime && { runtime }),
       ...(studio && { studio }),
       ...(arena && { arena }),
       ...(spec.board && { board: spec.board }),
@@ -118,7 +132,8 @@ export class Game35Service {
       readUser: spec.readUser, readSubscription: spec.readSubscription, joined, sequence: player?.sequence ?? 0,
       subscriptionId: joined ? player.subscriptionId : null, requiresSubscription,
       subscriptions: subscriptions.map((s, i) => ({ id: s.id, name: (subName35(s.planSnapshot) + ' #' + (i + 1)).trim() })),
-      state: player?.values.slice(0, 3) ?? [0, 0, 0], labels: pkg.ui.compute!.outputs.slice(0, 3).map(o => o.label),
+      state: (runtime && !mayRun ? null : player)?.values.slice(0, 3) ?? [0, 0, 0],
+      labels: pkg.ui.compute!.outputs.slice(0, 3).map(o => o.label),
       remaining: Math.max(0, policy.attemptsPerDay - attempts),
       points: spec.moves.some(m => m.cost > 0) ? points : null,
       leaders: leaders.map((l, i) => ({ rank: i + 1, score: l.score, self: l.userId === userId })),
@@ -156,7 +171,8 @@ export class Game35Service {
   private async arenaCommand(game: Active35, userId: string,
     cmd: Extract<Command35, { action: 'start' | 'finish' | 'podium' }>) {
     const { arena, studio } = game.spec;
-    if (!arena && !studio) return 'invalid';
+    const runtimePrize = game.spec.runtime?.tournament && cmd.action === 'podium';
+    if (!arena && !studio && !runtimePrize) return 'invalid';
     if (cmd.action === 'start') {
       if (studio ? !studio.scenes.some(s => s.id === cmd.sceneId) : cmd.sceneId !== undefined) return 'invalid';
       return this.db.$transaction(async tx => {
@@ -193,15 +209,15 @@ export class Game35Service {
     if (!player || player.generation !== cmd.revision || player.sequence !== cmd.sequence ||
         player.subscriptionId !== cmd.subscriptionId) return 'stale';
     const now = new Date();
-    if (studio) {
-      if (cmd.action === 'podium') {
-        if (await activeRound37(this.db, game, player, now)) return 'busy';
-        const prize = await podium37(this.db, game, player, now);
-        if (!prize) return 'stale';
-        return perform35(this.db, game, player, {
-          event: null, move: 1, token: prizeToken37(game, prize.season, prize.rank), studioPrize: prize,
-        });
-      }
+    if (cmd.action === 'podium' && (studio || runtimePrize)) {
+      if (studio && await activeRound37(this.db, game, player, now)) return 'busy';
+      const prize = await podium37(this.db, game, player, now);
+      if (!prize) return 'stale';
+      return perform35(this.db, game, player, {
+        event: null, move: 1, token: prizeToken37(game, prize.season, prize.rank), studioPrize: prize,
+      });
+    }
+    if (studio && cmd.action === 'finish') {
       if (!cmd.samples.every((sample): sample is Sample37 => sample.length === 6)) return 'invalid';
       const samples = cmd.samples;
       return replaySlot37('play:' + player.userId, () => perform35(this.db, game, player, {
@@ -233,6 +249,7 @@ export class Game35Service {
       return { reason: await this.arenaCommand(game, userId, cmd) };
     if (cmd.action !== 'move') return { reason: await this.membership(game, userId, cmd) };
     if (game.spec.arena || game.spec.studio) return { reason: 'invalid' };
+    if (!validMove40(game.spec.runtime, cmd)) return { reason: 'invalid' };
     const player = await this.db.extensionPlayer.findUnique({ where: playerKey(game, userId) });
     const move = game.spec.moves[cmd.move - 1];
     if (!player || player.generation !== cmd.revision || player.sequence !== cmd.sequence ||
@@ -241,7 +258,7 @@ export class Game35Service {
     if (move.cost) {
       const mac = (expires: number) => createHmac('sha256', this.key).update(JSON.stringify([
         'game35/confirm', userId, cmd.id, cmd.revision, cmd.sequence, cmd.subscriptionId, cmd.move, cmd.requestId,
-        move.cost, game.pkg.sha256, expires,
+        move.cost, game.pkg.sha256, expires, ...(game.spec.runtime ? [cmd.values ?? [], cmd.roomVersion ?? null] : []),
       ])).digest('hex');
       if (!cmd.confirmation) {
         const expires = Date.now() + 120_000;
@@ -254,6 +271,7 @@ export class Game35Service {
     }
     return { reason: await perform35(this.db, game, player, {
       move: cmd.move, token: 'move:' + cmd.requestId, event: null,
+      ...(game.spec.runtime && { values: cmd.values, roomVersion: cmd.roomVersion }),
     }) };
   }
 
@@ -288,12 +306,14 @@ export class Game35Service {
       select: { points: true } });
     if (!profile) return null;
     const cards = [];
+    const known = (input.action === 'list' || input.action === 'move') ? input.knownRuntimes : undefined;
     for (const game of games) {
       if (game.spec.events.includes('login')) await this.db.extensionPlayer.updateMany({
         where: { userId: user.id, installationId: game.row.id, generation: game.row.generation,
           lastVisit: { lt: new Date(now.getTime() - 60_000) } }, data: { lastVisit: now },
       });
-      const card = await this.project(game, user.id, profile.points);
+      const card = await this.project(game, user.id, profile.points,
+        !!known?.some(item => item.id === game.row.id && item.revision === game.row.generation));
       if (card) cards.push(card);
     }
     return { ...result, games: cards };

@@ -4,6 +4,7 @@ import { budgetFields, grantLabels, maximums, requested, type BusinessSnapshot, 
 import type { Business35 } from './business35'
 import { Amount } from './game-fields'
 import type { Economy } from './use-business'
+import { RuntimeReview } from './runtime-review'
 import { StudioReview } from './game-studio/review'
 import { useLabels } from './use-extensions'
 
@@ -18,6 +19,7 @@ export function PolicySummary({ policy, plans, game }: {
   return <section className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
     <h3 className="font-semibold">{text('bizEconomy')}</h3>
     {game.arena && <ArenaRules game={game} />}
+    {game.runtime && <RuntimeReview app={game.runtime} rewards={game.rewards} />}
     {game.studio && <StudioReview game={game} />}
     <p>{text('bizAttempts')} · {policy.attemptsPerDay}</p>
     <p>{text('bizAge')} · {policy.minAgeDays}</p>
@@ -55,6 +57,7 @@ export function GameEconomy({ economy, policy, data, game, locked, enabled }: {
     {enabled && <p className="rounded-lg border p-3">{text('bizNeedDisable')}</p>}
     <fieldset disabled={blocked} className="min-w-0 space-y-4">
       {game.arena && <ArenaRules game={game} />}
+      {game.runtime && <RuntimeReview app={game.runtime} rewards={game.rewards} />}
       {game.studio && <StudioReview game={game} />}
       {game.board && <div className="rounded-lg border p-3 text-sm text-muted-foreground">
         {locale === 'ru'

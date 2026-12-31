@@ -8,12 +8,12 @@ import { dirname, join, resolve } from 'node:path';
 import { build, ContractError, inspect, slots } from './contract.mjs';
 import { MAX_PACKAGE33 } from './package33.ts';
 import { validPng } from './png.mjs';
-import { Preview, preview } from './preview.mjs';
+import { Preview, preview, runtimeSummary40 } from './preview.mjs';
 
 const formulas = ['data-planner', 'capacity-planner', 'compute-example'];
 const gallery = ['pages/home.json', 'pages/info.json', 'components/hero.json', 'assets/art/hills.png'];
 const templates = [
-  'compute-chain', 'studio-arcade', 'treasure-island', 'snow-delivery', 'tap-star',
+  'compute-chain', 'runtime-cup', 'runtime-portal', 'runtime-referral', 'runtime-pulse', 'studio-arcade', 'treasure-island', 'snow-delivery', 'tap-star',
   ...formulas, 'entry-theme', 'trail-game', 'studio-gallery', 'studio-entry', 'studio-club', 'studio-home', 'studio-calculator', 'home-layout', 'club-tab', 'adaptive-entry', 'split-entry', 'transaction-links', 'entry-layout', 'renewal-guide', 'partner-links', 'withdrawal-links',
   'service-status', 'operator-notes', 'support-hours', 'loyalty-demo', 'summit-club',
   'personal-goal', 'club-actions', 'search-fix', 'csv-header', 'signal-station', 'station-modes', 'club-settings',
@@ -60,7 +60,10 @@ function importStudio(root, input) {
 
 function run(command, target, ...extra) {
   if (command === 'slots' && !target) {
-    return { placements: slots.map(slot => ({
+    return { runtime: ['profile', 'home', 'subscriptions', 'bonuses', 'admin'].map(placement => ({
+      placement, grant: placement === 'profile' ? 'ui.cabinet.profile' : 'runtime.' + placement,
+      previewOnly: placement === 'admin',
+    })), placements: slots.map(slot => ({
       slot, grant: 'ui.' + slot,
       supports: ['cabinet.auth', 'cabinet.login', 'cabinet.register'].includes(slot) ? ['auth']
         : slot.endsWith('.tabs') ? ['tab', 'studio']
@@ -68,10 +71,11 @@ function run(command, target, ...extra) {
           : slot === 'admin.dashboard' ? ['notice', 'compute', 'home', 'studio'] : slot === 'cabinet.dashboard' ? ['notice', 'placement', 'home', 'studio'] : ['notice', 'placement', 'studio'],
     })) };
   }
-  const invalidArgs = command === 'studio' ? extra.length !== 1 : command === 'simulate' ? extra.length < 1 || extra.length > 2
+  const invalidArgs = command === 'studio' || command === 'debug' ? extra.length !== 1
+    : command === 'simulate' ? extra.length < 1 || extra.length > 2
     : command === 'create' ? extra.length > 1 : extra.length !== 0;
   if (!target || invalidArgs ||
-      !['studio', 'simulate', 'create', 'validate', 'inspect', 'build', 'preview', 'image'].includes(command)) {
+      !['studio', 'simulate', 'debug', 'create', 'validate', 'inspect', 'build', 'preview', 'image'].includes(command)) {
     throw new ContractError('USAGE', 'args',
       'Укажите команду и путь, для simulate добавьте ввод', 'Specify a command and path, plus input for simulate');
   }
@@ -85,6 +89,9 @@ function run(command, target, ...extra) {
     if (existsSync(path)) throw new ContractError('EXISTS', 'path', 'Выберите новую папку', 'Choose a new directory');
     mkdirSync(path);
     const extras = formulas.includes(template) ? ['logic.wat'] : template === 'studio-gallery' ? gallery :
+      template === 'runtime-cup' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/cup.wat', 'scenario.json'] :
+      template === 'runtime-referral' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/referral.wat', 'scenario.json'] :
+      template === 'runtime-pulse' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/pulse.wat', 'scenario.json'] :
       template === 'studio-arcade' ? ['modules/arcade.wat'] :
       template === 'tap-star' ? ['modules/star.wat'] :
       template === 'snow-delivery' ? ['modules/roofs.wat'] :
@@ -97,6 +104,9 @@ function run(command, target, ...extra) {
     for (const file of ['manifest.json', 'ui.json', ...extras]) {
       mkdirSync(dirname(join(path, file)), { recursive: true });
       copyFileSync(new URL(`../examples/${template}/${file}`, import.meta.url), join(path, file));
+    }
+    if (['runtime-cup', 'runtime-pulse', 'runtime-referral'].includes(template)) {
+      copyFileSync(new URL('./sdk40.d.ts', import.meta.url), join(path, 'runtime/sdk40.d.ts'));
     }
     return { directory: path, template };
   }
@@ -120,11 +130,15 @@ function run(command, target, ...extra) {
   const { manifest, ui, sha256, packageStats } = inspect(bytes);
   const result = { id: manifest.id, version: manifest.version, permissions: manifest.permissions, sha256 };
   if (command === 'inspect') {
-    return { ...result, manifest, slots: ui.slots, ...(ui.business && { business: ui.business }), publisherVerified: false,
+    const business = ui.business?.runtime ? { ...ui.business, runtime: runtimeSummary40(ui.business.runtime) } : ui.business;
+    return { ...result, manifest, slots: ui.slots, ...(business && { business }), publisherVerified: false,
       packageStats: packageStats ?? { bytes: bytes.length, files: 2, assets: 0 } };
   }
   if (packageStats) Object.assign(result, { kind: manifest.kind, bytes: bytes.length, files: packageStats.files });
-  if (command === 'simulate') {
+  if (command === 'debug' && !ui.business?.runtime) {
+    throw new ContractError('RUNTIME', 'debug', 'Нужна игра SDK 4.0', 'Expected an SDK 4.0 game');
+  }
+  if (command === 'simulate' || command === 'debug') {
     const policy = { grants: manifest.permissions, supported: ui.slots, panelVersion: ui.hotfix?.panelVersion };
     const demo = new Preview(bytes);
     if (ui.business) {
@@ -132,8 +146,18 @@ function run(command, target, ...extra) {
       let fixture;
       if (/^[1-8]$/.test(extra[0]) && (extra.length === 1 || /^\d{1,4}$/.test(extra[1]))) {
         fixture = { steps: [{ move: Number(extra[0]), roll: Number(extra[1] ?? 5000) }] };
-      } else if (extra.length === 1 && extra[0].length <= (ui.business.studio ? 65536 : 4096)) {
+      } else if (extra.length === 1 && ui.business.runtime && extra[0].startsWith('@')) {
+        const input = resolve(extra[0].slice(1));
+        const stat = lstatSync(input, { throwIfNoEntry: false });
+        if (stat?.isFile() && stat.nlink === 1 && stat.size <= 65536) {
+          try { fixture = JSON.parse(readFileSync(input, 'utf8')); } catch { /* Report a safe bilingual validation error. */ }
+        }
+      } else if (extra.length === 1 && extra[0].length <= (ui.business.studio || ui.business.runtime ? 65536 : 4096)) {
         try { fixture = JSON.parse(extra[0]); } catch { /* Report a safe bilingual validation error. */ }
+      }
+      if (command === 'debug') {
+        result.debug = demo.debug(fixture, policy);
+        return result;
       }
       result.simulation = demo.simulate(fixture, policy);
       if (!result.simulation) throw new ContractError('GAME', 'simulate',

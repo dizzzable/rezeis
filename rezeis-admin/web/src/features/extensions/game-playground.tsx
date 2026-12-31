@@ -10,6 +10,7 @@ import { businessApi, eventLabels, grantLabels, reasonLabels, requested, trial, 
 import type { Business35 } from './business35'
 import { errorLabel, useLabels } from './use-extensions'
 
+const RuntimePractice = lazy(() => import('./runtime-practice'))
 const Practice = lazy(() => import('./game-studio/practice').then(m => ({ default: m.Practice })))
 
 export function GamePlayground({ id, data, policy, game, locked, onError }: {
@@ -20,6 +21,8 @@ export function GamePlayground({ id, data, policy, game, locked, onError }: {
   const sandbox = { ...policy, grants: requested(game) }
   const planId = policy.planIds[0] ?? data.plans[0]?.id ?? null
   const initial: Trial = {
+    ...(game.runtime && { values: game.runtime.inputs.map(r => Math.min(r.max, Math.max(r.min, 0))), elapsedMs: -1,
+      ...(game.runtime.rooms && { roomId: 1, roomVersion: 0, roomStorage: Array<number>(8).fill(0) }) }),
     ...(game.arena && { hits: 0 }), move: 1, event: null, roll: 77, state: [0, 0, 0], ageDays: 30, attempts: 0,
     daysLeft: planId ? 30 : -1, points: 100, paid: !!planId, planId,
   }
@@ -47,6 +50,10 @@ export function GamePlayground({ id, data, policy, game, locked, onError }: {
       <h3 className="font-semibold">{text('bizSimulation')}</h3>
       <p className="text-muted-foreground">{text('bizTrialPermissions')} {text('bizPreviewHint')}</p>
     </div>
+    {game.runtime?.placements.includes('admin') && <Suspense fallback={<p role="status">{text('checking')}</p>}>
+      <RuntimePractice id={id} generation={data.generation} app={game.runtime} policy={sandbox}
+        game={game} initial={initial} disabled={!valid || busy} onError={onError} />
+    </Suspense>}
     {game.studio && scene && <div className="space-y-3">
       <label className="grid gap-1">{locale === 'ru' ? 'Проверить сцену или событие' : 'Test a scene or event'}
         <ExtensionSelect disabled={busy} value={input.event ?? sceneIndex} onChange={event => {
@@ -69,6 +76,23 @@ export function GamePlayground({ id, data, policy, game, locked, onError }: {
       if (eligible && !busy) preview.mutate()
     }}>
       <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {game.runtime && <>
+          <Amount label={locale === 'ru' ? 'Мс с прошлого хода (−1 для старта)' : 'Ms since previous move (−1 to start)'}
+            min={-1} max={2147483647} value={input.elapsedMs ?? -1} set={elapsedMs => update({ elapsedMs })} />
+          {!input.event && game.runtime.inputs.map(({ min, max }, index) => <Amount key={'v' + index}
+            label={(locale === 'ru' ? 'Вход ' : 'Input ') + (index + 1)} min={min} max={max}
+            value={input.values?.[index] ?? 0}
+            set={n => { const values = [...(input.values ?? [])]; values[index] = n; update({ values }) }} />)}
+          {game.runtime.rooms > 0 && <>
+            <Amount label={locale === 'ru' ? 'Комната' : 'Room'} min={1} max={game.runtime.rooms}
+              value={input.roomId ?? 1} set={roomId => update({ roomId })} />
+            <Amount label={locale === 'ru' ? 'Версия комнаты' : 'Room version'} max={2147483646}
+              value={input.roomVersion ?? 0} set={roomVersion => update({ roomVersion })} />
+            {input.roomStorage?.map((value, i) => <Amount key={'r' + i} min={-2147483648} max={2147483647}
+              label={(locale === 'ru' ? 'Ячейка комнаты ' : 'Room slot ') + (i + 1)} value={value}
+              set={n => { const roomStorage = [...input.roomStorage!]; roomStorage[i] = n; update({ roomStorage }) }} />)}
+          </>}
+        </>}
         {game.studio ? null : game.arena ? <Amount label={locale === 'ru' ? 'Попадания в серии' : 'Hits in round'} min={0} max={game.arena.shots}
           value={input.hits ?? 0} set={hits => update({ hits, move: hits >= game.arena!.threshold ? 2 : 1 })} />
           : <label className="grid min-w-0 content-start gap-1">{text('bizChoose')}
@@ -76,7 +100,8 @@ export function GamePlayground({ id, data, policy, game, locked, onError }: {
             <select className={select} value={input.event ?? input.move} onChange={event => {
               const raw = event.target.value
               const choice = game.events.find(value => value === raw)
-              update(choice ? { event: choice, move: 0 } : { move: Number(raw), event: null })
+              update(choice ? { event: choice, move: 0, values: undefined }
+                : { move: Number(raw), event: null, values: input.values ?? initial.values })
             }}>
               <optgroup label={text('bizMoves')}>
                 {game.moves.map((move, i) => <option key={i} value={i + 1}>{move.label[locale]}</option>)}
@@ -131,11 +156,19 @@ export function GamePlayground({ id, data, policy, game, locked, onError }: {
           <p>{text('bizTrialState')} · {result.state.join(' / ')}</p>
           <p>{text('bizFee')} · {result.cost.toLocaleString(locale)}</p>
           <p>{reward ? <><bdi>{reward.label[locale]}</bdi> · {text(grantLabels[reward.kind])} · {reward.amount.toLocaleString(locale)}</> : text('bizNoReward')}</p>
+          {game.runtime && result.storage && <div className="space-y-1 text-xs tabular-nums">
+            {game.runtime.inventory > 0 && <p>{locale === 'ru' ? 'Инвентарь' : 'Inventory'} · {result.storage.slice(0, game.runtime.inventory).join(' / ')}</p>}
+            {game.runtime.rooms > 0 && <p>{locale === 'ru' ? 'Общие значения' : 'Shared values'} · {result.storage.slice(40, 48).join(' / ')}</p>}
+          </div>}
           {game.studio && result.storage && !input.event && <p className="text-muted-foreground">{locale === 'ru' ? 'Очки' : 'Score'} · {result.storage[57]} · {locale === 'ru' ? 'Попадания' : 'Hits'} · {result.storage[58]}</p>}
           <Button type="button" className="h-auto min-h-10 whitespace-normal" disabled={busy} onClick={() => {
             if (game.studio) setRun(n => n + 1)
             update({
               samples: undefined, seed: undefined, sceneId: undefined,
+              ...(game.runtime && result.storage && {
+                elapsedMs: input.event ? input.elapsedMs : 0,
+                ...(game.runtime.rooms && { roomStorage: result.storage.slice(40,48), roomVersion: (input.roomVersion ?? 0) + 1 }),
+              }),
               state: result.state, storage: result.storage,
               attempts: input.attempts + Number(input.move > 0),
               points: input.points - result.cost + (reward?.kind === 'points.credit' ? reward.amount : 0),

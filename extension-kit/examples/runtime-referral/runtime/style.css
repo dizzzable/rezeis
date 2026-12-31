@@ -1,0 +1,4 @@
+.summary {display:flex;flex-direction:column;gap:8px;padding:12px;text-align:center;color:var(--text)}
+#stars {font-size:20px;font-weight:700}
+#hint {color:var(--muted);font-size:14px}
+#theme {border-radius:16px;padding:12px;background:var(--accent);color:var(--accent-text)}

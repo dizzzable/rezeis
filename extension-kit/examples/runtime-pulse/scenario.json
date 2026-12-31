@@ -1,0 +1,21 @@
+{
+  "steps": [
+    {
+      "move": 1,
+      "values": [
+        0
+      ],
+      "roll": 2,
+      "roomVersion": 0,
+      "now": 1000
+    },
+    {
+      "move": 2,
+      "values": [
+        500
+      ],
+      "roomVersion": 1,
+      "now": 4000
+    }
+  ]
+}
