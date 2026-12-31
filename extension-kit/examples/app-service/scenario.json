@@ -1,0 +1,66 @@
+{
+  "steps": [
+    {
+      "route": "load",
+      "readonly": true
+    },
+    {
+      "route": "save",
+      "args": [
+        "device"
+      ]
+    },
+    {
+      "route": "load",
+      "readonly": true
+    },
+    {
+      "route": "lookup",
+      "args": [
+        "device"
+      ],
+      "mockResult": {
+        "status": "ok",
+        "message": "Совет / Tip",
+        "ignored": "extra"
+      }
+    },
+    {
+      "route": "lookup",
+      "args": [
+        "billing"
+      ],
+      "unavailable": true
+    },
+    {
+      "serviceEvent": "purchaseConfirmed",
+      "id": "01234567-89ab-4cde-8123-456789abcdef"
+    },
+    {
+      "serviceEvent": "purchaseConfirmed",
+      "id": "01234567-89ab-4cde-8123-456789abcdef"
+    },
+    {
+      "serviceEvent": "planChanged",
+      "id": "01234567-89ab-4cde-8123-456789abcde0"
+    },
+    {
+      "serviceEvent": "supportReply",
+      "id": "01234567-89ab-4cde-8123-456789abcde1"
+    },
+    {
+      "serviceEvent": "paymentReversed",
+      "id": "01234567-89ab-4cde-8123-456789abcde2",
+      "reverses": "01234567-89ab-4cde-8123-456789abcdef",
+      "reversal": "partial"
+    },
+    {
+      "calendar": "weekdays",
+      "now": 370800000
+    },
+    {
+      "calendar": "weekdays",
+      "now": 370802000
+    }
+  ]
+}

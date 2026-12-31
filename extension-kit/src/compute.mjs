@@ -1,8 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import init from 'wabt';
-
-const wabt = await init();
+// The app-only installation deliberately omits the WAT compiler. A missing
+// optional package must not prevent inspection of a ready-made archive.
+const compiler = await import('wabt').catch(error => {
+  if (error?.code === 'ERR_MODULE_NOT_FOUND' && error.message.includes("'wabt'")) return null;
+  throw error;
+});
+const wabt = compiler ? await compiler.default() : null;
+export const compilerAvailable = !!wabt;
 const worker = fileURLToPath(new URL('./compute-worker.cjs', import.meta.url));
 const worker34 = fileURLToPath(new URL('./compute34-worker.cjs', import.meta.url));
 
@@ -11,6 +16,7 @@ export function compile(source) {
 }
 
 export function compileBinary(source, path) {
+  if (!wabt) throw new Error('Для WAT выполните npm ci. Run npm ci to compile WAT.');
   const module = wabt.parseWat(path, source);
   try {
     module.validate();

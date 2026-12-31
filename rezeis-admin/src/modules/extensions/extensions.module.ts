@@ -8,6 +8,8 @@ import { HotRegistry, isHot } from './hot-registry';
 import { HotController } from './hot.controller';
 
 import { AdminPlatform50Controller } from './admin-platform50.controller';
+import { AdminJobs70Controller } from './admin-jobs70.controller';
+import { Jobs70Service } from './jobs70.service';
 import { PlatformJobs50 } from './platform-jobs50.service';
 import { AdminGame35Controller } from './admin-game35.controller';
 import { InternalGame35Controller } from './internal-game35.controller';
@@ -73,9 +75,9 @@ export class CompatibleExtensionRegistry extends ExtensionRegistryService {
 
 @Module({
   imports: [AuthModule],
-  controllers: [AdminPlatform50Controller, AdminGame35Controller, InternalGame35Controller, AdminExtensionsController, InternalExtensionsController, HotController],
+  controllers: [AdminJobs70Controller, AdminPlatform50Controller, AdminGame35Controller, InternalGame35Controller, AdminExtensionsController, InternalExtensionsController, HotController],
   exports: [ExtensionRegistryService],
-  providers: [PlatformJobs50, Game35Service, Events35Service, ExtensionPreviewGuard,
+  providers: [Jobs70Service, PlatformJobs50, Game35Service, Events35Service, ExtensionPreviewGuard,
     { provide: HotRegistry, inject: [PrismaService], useFactory: (db: PrismaService) => new HotRegistry(db) },
     { provide: ExtensionRegistryService, useClass: CompatibleExtensionRegistry }],
 })

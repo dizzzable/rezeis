@@ -1,4 +1,4 @@
-// Canonical SDK 5.0 / 6.0 declarations. Keep the validator pure for the CLI and host copies.
+// Canonical SDK 5.0 / 6.0 / 7.0 declarations. Keep the validator pure for the CLI and host copies.
 import { z } from 'zod/v4';
 
 const name = z.string().regex(/^[a-z][a-z0-9_]{0,30}$/)
@@ -90,6 +90,10 @@ export const platformPermissions60 = [
   'fullstack.ui', 'fullstack.hooks', 'fullstack.service', 'fullstack.replace', ...placements60.map(slot => `runtime.${slot}` as const),
 ] as const;
 
+export const platformPermissions70 = [
+  'catalog.launch', 'app.runtime', 'app.audio', 'fullstack.integrations', 'fullstack.events', 'fullstack.calendar',
+] as const;
+
 const alias = z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/)
   .refine(key => key !== 'constructor' && key !== 'prototype');
 export const checkoutHook60 = z.strictObject({
@@ -137,6 +141,47 @@ export function selectCheckout60(hooks: readonly CheckoutHook60[], input: {
 
 const routeName = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/)
   .refine(key => key !== 'constructor' && key !== 'prototype');
+const keys70 = z.array(name).max(8).refine(keys => keys.length === new Set(keys).size);
+export const integration70 = z.strictObject({
+  route: routeName, fields: keys70, result: keys70.min(1),
+});
+export type Integration70 = z.infer<typeof integration70>;
+export const integrations70 = z.array(integration70).min(1).max(8)
+  .refine(rows => rows.length === new Set(rows.map(item => item.route)).size);
+
+export const serviceEventKinds70 = ['purchaseConfirmed','planChanged','supportReply','paymentReversed'] as const;
+export type ServiceEvent70 = typeof serviceEventKinds70[number];
+export const serviceEvents70 = z.strictObject({
+  alias: routeName,
+  kinds: z.array(z.enum(serviceEventKinds70)).min(1).max(serviceEventKinds70.length),
+}).refine(({ kinds }) => {
+  const purchase = kinds.includes('purchaseConfirmed');
+  return new Set(kinds).size === kinds.length && purchase === kinds.includes('paymentReversed') &&
+    (!kinds.includes('planChanged') || purchase);
+});
+function supportedZone70(value: string) {
+  // Do not allow implementation-defined abbreviations, fixed offsets or the
+  // operator's implicit local zone. A schedule must be portable and explicit.
+  if (!/^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){1,2})$/.test(value)) return false;
+  try { new Intl.DateTimeFormat('en', { timeZone: value }); return true; } catch { return false; }
+}
+export const schedule70 = z.strictObject({
+  id: routeName, time: z.string().regex(/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/),
+  timeZone: z.string().min(1).max(64).refine(supportedZone70),
+  days: z.array(z.int().min(1).max(7)).min(1).max(7).refine(ids => ids.length === new Set(ids).size),
+  ttlMinutes: z.int().min(5).max(1440),
+});
+export type Schedule70 = z.infer<typeof schedule70>;
+export const calendar70 = z.strictObject({
+  alias: routeName,
+  schedules: z.array(schedule70).min(1).max(8).refine(rows => rows.length === new Set(rows.map(r => r.id)).size),
+});
+export const fullstack70 = fullstack60.safeExtend({
+  integrations: integrations70.optional(), events: serviceEvents70.optional(), calendar: calendar70.optional(),
+}).refine(spec => (!spec.integrations || spec.trust !== 'standard') &&
+  (!(spec.events || spec.calendar) || !!spec.service));
+export type Fullstack70 = z.infer<typeof fullstack70>;
+
 const fact = z.enum(['principal', 'day', 'score', 'sequence', 'move', 'ageDays', 'daysLeft', 'planId', 'points']);
 const placeholder = z.union([
   z.strictObject({ arg: z.int().min(0).max(7) }),
@@ -259,7 +304,16 @@ export const platform60 = platform50.safeExtend({
   storage: storage60, routes: z.array(route60).min(1).max(96).refine(distinct).refine(boundedFanout),
   fullstack: fullstack60,
 });
-export type Platform50 = z.infer<typeof platform50> & { fullstack?: Fullstack60 };
+export const platform70 = platform60.safeExtend({
+  fullstack: fullstack70, routes: z.array(route60).max(96).refine(distinct).refine(boundedFanout),
+}).refine(({ routes, fullstack }) => {
+  const integrations = fullstack.integrations ?? [];
+  const count = routes.length + integrations.length;
+  return !!(count || fullstack.events || fullstack.calendar) && count <= 96 &&
+    integrations.every(item => !routes.some(route => route.name === item.route));
+});
+export type Platform70 = z.infer<typeof platform70>;
+export type Platform50 = z.infer<typeof platform50> & { fullstack?: Fullstack70 };
 
 export function platformGrants50(spec: Platform50): string[] {
   return [
@@ -268,11 +322,14 @@ export function platformGrants50(spec: Platform50): string[] {
     ...(spec.fullstack?.replace ? ['fullstack.replace'] : []),
     ...(spec.fullstack?.service ? ['fullstack.service'] : []),
     ...(spec.fullstack?.hooks ? ['fullstack.hooks'] : []),
+    ...(spec.fullstack?.events ? ['fullstack.events'] : []),
+    ...(spec.fullstack?.calendar ? ['fullstack.calendar'] : []),
+    ...(spec.fullstack?.integrations ? ['fullstack.integrations'] : []),
     ...(spec.ui !== 'canvas' ? ['platform.ui'] : []),
-    ...(spec.routes.some(r => r.trigger === 'api') ? ['platform.api'] : []),
+    ...(spec.fullstack?.integrations || spec.routes.some(r => r.trigger === 'api') ? ['platform.api'] : []),
     ...(spec.routes.some(r => r.scope === 'shared') ? ['platform.shared'] : []),
     ...(spec.routes.some(r => checkout50.some(trigger => r.trigger === trigger)) ? ['platform.checkout'] : []),
-    ...(spec.routes.some(r => r.webhook) ? ['platform.webhook'] : []),
+    ...(spec.fullstack?.events || spec.fullstack?.calendar || spec.routes.some(r => r.webhook) ? ['platform.webhook'] : []),
   ];
 }
 

@@ -2,7 +2,7 @@ import type { ExtensionPlayer } from '@prisma/client';
 import { ConflictException } from '@nestjs/common';
 import { z } from 'zod';
 import { bind50, bind60, checkout50, isRead50, type Platform50, type Route50 } from './platform-spec50';
-import { readApproval60 } from './fullstack60';
+import { readApproval60, type Approval60 } from './fullstack60';
 import { executeStorage50 } from './storage50';
 import { type Active35, type Tx35, connectedAliases35, intDay, principal35 } from './game35-shared';
 import type { Facts35 } from './policy35';
@@ -14,12 +14,14 @@ export const apiInput50 = z.strictObject({
   readonly: z.literal(true).optional(),
 });
 
-export function client50(app: Platform50, disabled: string[]) {
+export function client50(app: Platform50, disabled: string[], grant?: Approval60) {
   const routes = app.routes.filter(r => r.trigger === 'api' && !disabled.includes(r.name));
   return { ui: app.ui, ...(app.fullstack && { fullstack: true as const }), ...(app.fullstack?.replace && { replace: true as const }),
     ...(app.routes.some(r => checkout50.some(trigger => r.trigger === trigger)) && { checkout: true as const }),
-    routes: routes.map(r => r.name), readonly: routes.filter(isRead50).map(r => r.name),
-    shared: app.routes.some(r => r.scope === 'shared'), webhook: app.routes.some(r => !!r.webhook) };
+    ...(app.fullstack?.events && { webhookEvents: app.fullstack.events.kinds }),
+    ...(grant?.origins?.length && { integrations: [...new Set(grant.origins.map(t => t.host))] }),
+    routes: [...routes.map(r => r.name), ...grant?.origins?.map(t => t.alias) ?? []], readonly: routes.filter(isRead50).map(r => r.name),
+    shared: app.routes.some(r => r.scope === 'shared'), webhook: !!(app.fullstack?.events || app.fullstack?.calendar) || app.routes.some(r => !!r.webhook) };
 }
 
 export async function policy50(tx: Tx35, game: Active35) {

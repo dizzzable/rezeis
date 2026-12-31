@@ -34,7 +34,8 @@ export function HubEditor({ actions, onActions, value = DEFAULT_HUB, onChange }:
   const available = allowed && !access.denied && !tabs.isError
     ? tabs.data?.filter(row => row.enabled && !row.removed && !row.incompatible &&
       ((row.slots.includes('cabinet.tabs') && row.grants.includes('ui.cabinet.tabs')) ||
-        (row.slots.includes('cabinet.profile') && row.grants.includes('game.state')))) ?? [] : []
+        (row.slots.includes('cabinet.profile') && (row.grants.includes('catalog.launch')
+          ? row.grants.includes('runtime.bonuses') : row.grants.includes('game.state'))))) ?? [] : []
   const labels = {
     promo: t('brandingPage.sections.nav.dest.promo', { defaultValue: 'Промокоды' }),
     quests: t('brandingPage.sections.nav.quests', { defaultValue: 'Задания' }),
@@ -69,7 +70,7 @@ export function HubEditor({ actions, onActions, value = DEFAULT_HUB, onChange }:
   const enabled = orderedActions(actions, value)
   const all = [...enabled, ...HEADER_ACTIONS.filter(key => !actions.includes(key)),
     ...available.filter(row => !value.plugins.some(plugin => plugin.id === row.id))
-      .map(row => ({ id: row.id, ...(row.grants.includes('game.state') && { game: true as const }) }))]
+      .map(row => ({ id: row.id, ...((row.grants.includes('game.state') || row.grants.includes('app.runtime')) && { game: true as const }) }))]
   function save(next: HubItem[]) {
     const plugins = next.flatMap((item, position) => typeof item === 'string' ? [] : [{ id: item.id, position, ...(item.game && { game: true as const }) }])
     const keys = next.filter((item): item is HeaderAction => typeof item === 'string')

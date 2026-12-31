@@ -53,13 +53,15 @@ export function open50(blob: string, key: string, id: string, generation: number
 }
 
 export type Message50 = { id: string; event: string; route: string; at: string };
-export async function send50(target: Targets[number], message: Message50, authorized: () => Promise<boolean>) {
+export type JobMessage70 = Message50 & { reverses?: string; reversal?: 'partial' | 'full' | 'chargeback' };
+export async function send50(target: Targets[number], message: JobMessage70, authorized: () => Promise<boolean>) {
   if (!endpoint50(target.url)) return false;
   const url = new URL(target.url);
   const resolver = new Resolver({ timeout: 1000, tries: 1 });
   const addresses = await resolver.resolve4(url.hostname);
   if (!addresses.length || !addresses.every(publicAddress50) || !await authorized()) return false;
-  const body = JSON.stringify({ id: message.id, event: message.event, route: message.route, at: message.at });
+  const body = JSON.stringify({ id: message.id, event: message.event, route: message.route, at: message.at,
+    ...(message.event === 'paymentReversed' && { reverses: message.reverses, reversal: message.reversal }) });
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = createHmac('sha256', target.secret).update(timestamp + '.' + body).digest('hex');
   return new Promise<boolean>(resolve => {

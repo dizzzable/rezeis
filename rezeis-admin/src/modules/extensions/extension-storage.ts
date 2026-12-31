@@ -74,11 +74,12 @@ export async function checkLimits(db: Tx, pkg: NoticePackage) {
   if (!stats) return;
   const policy = await readLimits(db);
   const { limits } = policy;
+  const kind = stats.kind === 'app' ? 'module' : stats.kind;
   if (pkg.index?.modules && !permitsModules(policy.wasm, pkg)) invalid('ui.json/compute/modules', 'LIMIT');
-  if (Math.max(stats.bytes, stats.unpackedBytes) > limits[stats.kind]) {
+  if (Math.max(stats.bytes, stats.unpackedBytes) > limits[kind]) {
     throw new PayloadTooLargeException({
       code: 'EXTENSION_PACKAGE_LIMIT', message: 'EXTENSION_PACKAGE_LIMIT',
-      kind: stats.kind, limit: limits[stats.kind],
+      kind, limit: limits[kind],
     });
   }
   return policy;

@@ -147,8 +147,8 @@ const manifestSchema = z.strictObject({
   name: localized(64),
   permissions: grantsSchema,
 });
-const kind33 = z.enum(['fix', 'theme', 'page', 'game', 'module']);
-const manifest33 = manifestSchema.extend({ apiVersion: z.enum(['3.3','3.4','3.5','3.7','4.0','5.0','6.0']), kind: kind33 });
+const kind33 = z.enum(['fix', 'theme', 'page', 'game', 'module', 'app']);
+const manifest33 = manifestSchema.extend({ apiVersion: z.enum(['3.3','3.4','3.5','3.7','4.0','5.0','6.0','7.0']), kind: kind33 });
 const modulePath = z.string().regex(/^modules\/[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.wasm$/);
 const index33 = z.strictObject({
   declaredPages: z.int().min(0).max(2048).optional(),
@@ -268,7 +268,7 @@ const uiSchema = z.strictObject({
   }).optional(),
   page,
   blocks,
-  component: z.enum(['notice', 'hotfix', 'flow', 'compute']),
+  component: z.enum(['notice', 'hotfix', 'flow', 'compute', 'app']),
   slots: z.array(slot).max(5).refine(values => new Set(values).size === values.length),
   defaults: noticeSettings,
 });
@@ -330,6 +330,10 @@ function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manif
   const notice = manifest.type === 'declarative';
   const module = manifest.type === 'module';
   const fix = manifest.type === 'hotfix';
+  const app = ui.component === 'app';
+  const seven = manifest.apiVersion === '7.0';
+  if (seven !== !!ui.business?.sdk70 || app !== !!ui.business?.app ||
+      app !== ('kind' in manifest && manifest.kind === 'app') || (app && !module)) invalid('ui.json/component', 'BINDING');
   const program = ui.component === 'compute';
   if (ui.hotfix?.target === 'transactions.search' && ui.hotfix.rules.some(rule => rule.field !== 'id')) {
     invalid('ui.json/hotfix/rules', 'FIELD');
@@ -337,11 +341,11 @@ function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manif
   if (ui.hotfix && (ui.hotfix.target === 'partners.search' || ui.hotfix.target === 'withdrawals.search') &&
       ui.hotfix.rules.some(rule => rule.field !== 'username')) invalid('ui.json/hotfix/rules', 'FIELD');
   if ((notice && (ui.component !== 'notice' || !ui.slots.length)) ||
-      (module && (program ? !ui.slots.length :
+      (module && ((program || app) ? !ui.slots.length :
         ui.component !== 'flow' || ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) ||
       (fix && (ui.component !== 'hotfix' || ui.slots.length !== 0)) ||
       (!notice && (ui.pointsGoal || ui.actions || ui.page || ui.blocks)) ||
-      Boolean(ui.hotfix) !== fix || Boolean(ui.flow) !== (module && !program) ||
+      Boolean(ui.hotfix) !== fix || Boolean(ui.flow) !== (module && !program && !app) ||
       Boolean(ui.compute) !== program || ui.defaults.home || ui.defaults.tabStyle || ui.defaults.audience || ui.defaults.auth || ui.defaults.placement || ui.defaults.parameters !== undefined ||
       (ui.defaults.passPercent !== undefined) !== !!ui.flow) invalid('ui.json/component', 'SCHEMA');
   if ((ui.pointsGoal || ui.actions) && (ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) {
@@ -373,14 +377,17 @@ function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manif
   // A 4.0 portal is a host-rendered page. It cannot carry a worker or a WASM module.
   const portal = manifest.apiVersion === '4.0' && notice;
   if (portal && (manifest.kind !== 'page' || !ui.studio || ui.skin || ui.auth)) invalid('ui.json/studio', 'BINDING');
-  const runtime = (manifest.apiVersion === '4.0' && !portal) || manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0';
-  if ((manifest.apiVersion === '6.0') !== !!game?.platform?.fullstack ||
-      (manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0') !== !!game?.platform ||
-      (manifest.apiVersion !== '6.0' && manifest.permissions.length > 30)) invalid('ui.json/business/platform', 'BINDING');
+  const runtime = seven || (manifest.apiVersion === '4.0' && !portal) || manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0';
+  if ((seven || manifest.apiVersion === '6.0') !== !!game?.platform?.fullstack ||
+      (seven || manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0') !== !!game?.platform ||
+      (!seven && manifest.apiVersion !== '6.0' && manifest.permissions.length > 30)) invalid('ui.json/business/platform', 'BINDING');
   const gameVersion = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || runtime;
   if (gameVersion !== !!game || (manifest.apiVersion === '3.7') !== !!game?.studio ||
       runtime !== !!game?.runtime) invalid('ui.json/business', 'BINDING');
-  if (game) {
+  if (app) {
+    if (ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile' ||
+        Object.keys(ui).some(k => !['defaults', 'slots', 'component', 'business'].includes(k))) invalid('ui.json/business', 'BINDING');
+  } else if (game) {
     const spec = ui.compute;
     if (!spec || ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile' ||
         Object.keys(ui).some(k => !['defaults', 'slots', 'component', 'compute', 'business'].includes(k)) ||
@@ -389,7 +396,7 @@ function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manif
       invalid('ui.json/business', 'BINDING');
     }
   } else if (manifest.permissions.length > 12) invalid('manifest.json/permissions', 'GRANTS');
-  if (manifest.apiVersion === '3.4' || gameVersion) {
+  if (manifest.apiVersion === '3.4' || (gameVersion && !app)) {
     if (!module || manifest.kind !== (game ? 'game' : 'module') || !program || !chain || !index?.modules ||
         chain.length !== index.modules.length || new Set(chain).size !== chain.length ||
         chain.some((path, i) => index.modules?.[i].path !== path)) invalid('ui.json/compute/modules', 'BINDING');

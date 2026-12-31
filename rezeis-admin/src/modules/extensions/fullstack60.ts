@@ -19,10 +19,12 @@ const policy = z.strictObject({
   maxRows: z.int().positive().max(1_000_000),
   maxBytes: z.int().min(1024).max(268435456),
   tables: z.int().positive().max(64), columns: z.int().positive().max(64),
-  routes: z.int().positive().max(96),
+  routes: z.int().nonnegative().max(96),
 });
-export const approve60 = policy.extend({ control: endpoints50.optional() });
-const saved = policy.extend({ sealed: z.string().nullable() });
+export const approve60 = policy.extend({ control: endpoints50.optional(), integrations: endpoints50.optional() });
+const saved = policy.extend({
+  apiKey: z.string().optional(), origins: z.array(z.strictObject({ alias: z.string(), host: z.string().max(253) })).max(8).optional(),
+  sealed: z.string().nullable() });
 export type Approval60 = z.infer<typeof saved>;
 export function reject60(): never { throw new ConflictException('EXTENSION_GRANTS_REQUIRED'); }
 
@@ -31,7 +33,9 @@ export function readApproval60(app: Platform50, value: unknown): Approval60 {
   const full = app.fullstack;
   if (!grant || !full || grant.trust !== full.trust || grant.tables < app.storage.tables.length ||
       app.storage.tables.some(table => table.columns.length > grant.columns) ||
-      grant.routes < app.routes.length || grant.maxBytes > app.storage.maxBytes || grant.maxRows > app.storage.maxRows ||
+      grant.routes < app.routes.length + (full.integrations?.length ?? 0) ||
+      !!grant.apiKey !== !!grant.origins?.length ||
+      grant.origins?.some(origin => !full.integrations?.some(i => i.route === origin.alias)) || grant.maxBytes > app.storage.maxBytes || grant.maxRows > app.storage.maxRows ||
       new Set(grant.hooks).size !== grant.hooks.length ||
       grant.hooks.some(id => !full.hooks?.some(rule => rule.id === id)) ||
       (!!grant.sealed && !full.service)) reject60();
@@ -57,9 +61,14 @@ export function sectionLayout60(app: Platform50, grant: Approval60, places: read
 }
 
 export function storeApproval60(app: Platform50, raw: unknown, key: string, id: string, generation: number) {
-  const { control = [], ...options } = approve60.parse(raw);
+  const { control = [], integrations = [], ...options } = approve60.parse(raw);
   if (control.length > 1 || control.some(t => t.alias !== 'control' || new URL(t.url).pathname !== '/v1/control')) reject60();
-  return readApproval60(app, { ...options, sealed: seal50(control, key, 'control:' + id, generation) });
+  if (new Set(integrations.map(t => t.secret)).size !== integrations.length || integrations.some(t => !app.fullstack?.integrations?.some(i => i.route === t.alias) ||
+      t.url.endsWith('/v1/control') || control.some(c => c.url === t.url || c.secret === t.secret))) reject60();
+  const apiKey = seal50(integrations, key, 'integration:' + id, generation);
+  return readApproval60(app, { ...options,
+    ...(apiKey && { apiKey, origins: integrations.map(t => ({ alias: t.alias, host: new URL(t.url).hostname })) }),
+    sealed: seal50(control, key, 'control:' + id, generation) });
 }
 
 export const manager60 = z.strictObject({

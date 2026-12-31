@@ -63,7 +63,13 @@ export const runtimeSlots = {
 
 // Report only the count for a private sandbox owned by somebody else.
 export function conflicts(permissions: readonly string[], active: Occupant[], ownId?: string) {
-  const others = active.filter((row) => row.id !== ownId);
+  const catalog = permissions.includes('catalog.launch');
+  const others = active.filter((row) => row.id !== ownId && row.grants.includes('catalog.launch') === catalog);
+  // SDK 7 occupies a separate, paginated catalog. Its shortcuts are never
+  // counted against the four legacy notices, games or sandbox widgets.
+  if (catalog) return others.length < 24 ? [] : [{
+    slot: 'catalog.launch', limit: 24, used: others.length, occupants: others.map(row => row.extensionId),
+  }];
   const issues: { slot: string; limit: number; used: number; occupants: string[] }[] = [];
   for (const grant of permissions) {
     let keys = [grant],

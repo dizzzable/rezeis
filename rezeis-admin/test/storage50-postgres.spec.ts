@@ -4,6 +4,10 @@ import { randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import type { Storage50 } from '../src/modules/extensions/platform-spec50';
+import { Prisma } from '@prisma/client';
+import { table50, lockedCatalog50, saveCatalog50 } from '../src/modules/extensions/storage50-schema';
+import { rowBytes50 } from '../src/modules/extensions/storage50-query';
+import { export70, restore70, upload70, download70, chunk70 } from '../src/modules/extensions/backup70';
 import { schema50, type Tx50 } from '../src/modules/extensions/storage50-schema';
 import {
   dropStorage50, ensureStorage50, executeStorage50, exportStorage50, restoreStorage50, statsStorage50,
@@ -68,6 +72,51 @@ const alice = 'personal:a';
     await run(tx => restoreStorage50(tx, id, spec, bytes, key));
     await enable(id, true);
     assert.deepEqual(await execute(id, [get('a')], alice, spec), [[{ id: 'a', ...values }]]);
+  });
+
+  it('streams >16 MiB, rejects stale, reordered or truncated data, and swaps the schema atomically', async () => {
+    const spec = { ...initial, maxRows: 30_000, maxBytes: 32 * 1024 * 1024 };
+    const id = await setup(spec);
+    await run(async tx => {
+      const current = await lockedCatalog50(tx, id, 'online');
+      assert.ok(current);
+      const [stats] = await tx.$queryRaw<{ rows: number; bytes: number }[]>(Prisma.sql`
+        WITH added AS (INSERT INTO ${table50(id, 'heroes')} AS t (principal, id, c_name)
+          SELECT repeat('a',64), i::text, repeat('x',1024) FROM generate_series(1,16000) AS i RETURNING ${rowBytes50} AS bytes)
+        SELECT count(*)::int AS rows, sum(bytes)::int AS bytes FROM added`);
+      await saveCatalog50(tx, id, { ...current, ...stats });
+    });
+    await enable(id, false);
+    await assert.rejects(run(tx => exportStorage50(tx, id, key)));
+    const copy = await download70(id, file => run(tx => export70(tx, id, key, file)));
+    const chunks: Buffer[] = [];
+    for await (const part of copy.stream) chunks.push(part);
+    const archive = Buffer.concat(chunks);
+    assert.equal(archive.length, copy.length);
+    assert.ok(archive.length > 16 * 1024 * 1024);
+    assert.ok(!archive.includes(Buffer.from('x'.repeat(64))));
+    await run(tx => dropStorage50(tx, id));
+    await run(tx => ensureStorage50(tx, id, spec));
+    const load = async (data: Buffer, secret: string) => {
+      let token: string | undefined;
+      const restore = async (file: Parameters<typeof restore70>[4]) => run(tx => restore70(tx, id, spec, secret, file));
+      for (let offset = 0; offset < data.length; offset += chunk70) {
+        const input = { token, offset, total: data.length };
+        const chunk = data.subarray(offset, offset + chunk70);
+        if (offset === chunk70) {
+          await assert.rejects(upload70('other', input, chunk, restore));
+          await assert.rejects(upload70(id, { ...input, offset: offset + chunk70 }, chunk, restore));
+        }
+        ({ token } = await upload70(id, input, chunk, restore));
+      }
+    };
+    await assert.rejects(load(archive, randomUUID()));
+    await assert.rejects(load(archive.subarray(0, -1), key));
+    assert.equal((await run(tx => statsStorage50(tx, id))).rows, 0);
+    await load(archive, key);
+    assert.equal((await run(tx => statsStorage50(tx, id))).rows, 16000);
+    await enable(id, true);
+    assert.deepEqual(await execute(id, [get('1')], alice, spec), [[]]);
   });
 
   it('creates real tables and indexes and scopes both rows and links by installation and principal', async () => {

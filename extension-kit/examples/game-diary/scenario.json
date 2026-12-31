@@ -1,0 +1,27 @@
+{
+  "steps": [
+    {
+      "event": "login"
+    },
+    {
+      "route": "pin",
+      "args": [
+        true
+      ]
+    },
+    {
+      "move": 1,
+      "values": []
+    },
+    {
+      "move": 1,
+      "values": []
+    },
+    {
+      "route": "today"
+    },
+    {
+      "route": "team"
+    }
+  ]
+}

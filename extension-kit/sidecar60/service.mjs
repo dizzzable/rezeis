@@ -4,14 +4,16 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { accept, counts, migrate, prune, processNext, schedule, jobs } from './database.mjs';
 
 const events = new Set(['move', 'registration', 'firstPurchase', 'renewal', 'addon', 'referral', 'login',
-  'birthday', 'refund', 'chargeback', 'expiry', 'schedule', 'beforePurchase', 'beforeRenewal']);
+  'birthday', 'refund', 'chargeback', 'expiry', 'schedule', 'beforePurchase', 'beforeRenewal',
+  'purchaseConfirmed', 'paymentReversed', 'supportReply', 'planChanged', 'calendar']);
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const one = (headers, key) => headers[key]?.length === 1 ? headers[key][0] : '';
 const equal = (a, b) => Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const MAX_BYTES = 2048;
 const MAX_SKEW = 120;
 const MAX_AGE = 7 * 86400;
 
-export function verify(headers, body, secret, now = Date.now()) {
+function signed(headers, body, secret, now) {
   const timestamp = one(headers, 'x-rezeis-timestamp');
   const signature = one(headers, 'x-rezeis-signature');
   if (!/^\d{10}$/.test(timestamp) || Math.abs(Math.floor(now / 1000) - Number(timestamp)) > MAX_SKEW ||
@@ -21,11 +23,20 @@ export function verify(headers, body, secret, now = Date.now()) {
   let message;
   try { message = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)); }
   catch { return null; }
-  if (!message || typeof message !== 'object' ||
-      Object.keys(message).sort().join(',') !== 'at,event,id,route' ||
+  if (!message || typeof message !== 'object' || typeof message.id !== 'string' ||
+      one(headers, 'idempotency-key') !== message.id) return null;
+  return message;
+}
+
+export function verify(headers, body, secret, now = Date.now()) {
+  const message = signed(headers, body, secret, now);
+  if (!message) return null;
+  const reverse = message.event === 'paymentReversed';
+  if (Object.keys(message).sort().join(',') !== (reverse ? 'at,event,id,reversal,reverses,route' : 'at,event,id,route') ||
       !Object.values(message).every(value => typeof value === 'string') ||
-      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(message.id) ||
-      one(headers, 'idempotency-key') !== message.id || !events.has(message.event) ||
+      (reverse && (!uuid.test(message.reverses) || message.reverses === message.id ||
+        !['full','partial','chargeback'].includes(message.reversal))) ||
+      !uuid.test(message.id) || !events.has(message.event) ||
       !/^[a-z][a-z0-9_-]{0,31}$/.test(message.route)) return null;
   const at = Date.parse(message.at);
   if (!Number.isFinite(at) || new Date(at).toISOString() !== message.at ||
@@ -33,7 +44,22 @@ export function verify(headers, body, secret, now = Date.now()) {
   return message;
 }
 
-export async function createService({ pool, webhookKey, readToken }) {
+// Read-only demonstration endpoint. Calls with a retry ID are pure and
+// repeatable. Never use an event or control credential to authorize a lookup.
+function lookup(headers, body, secret) {
+  const msg = signed(headers, body, secret, Date.now());
+  if (!msg || Object.keys(msg).sort().join(',') !== 'fields,id,route' || !/^[0-9a-f]{64}$/.test(msg.id) ||
+      msg.route !== 'lookup' || !msg.fields || Object.keys(msg.fields).join(',') !== 'topic') return null;
+  if (msg.fields.topic === 'billing') return { status:'ok',
+    message:'Откройте историю платежей в кабинете. / Open payment history in your account.' };
+  if (msg.fields.topic === 'device') return { status:'ok',
+    message:'Выберите подписку и откройте устройства. / Select your subscription and open Devices.' };
+  return null;
+}
+
+export async function createService({ pool, webhookKey, readToken, lookupKey }) {
+  if (lookupKey !== undefined && (typeof lookupKey !== 'string' || !/^[a-zA-Z0-9_=-]{32,128}$/.test(lookupKey) ||
+      [webhookKey,readToken].includes(lookupKey))) throw new Error('Distinct lookup credential required');
   if (![webhookKey, readToken].every(k => typeof k === 'string' && /^[a-zA-Z0-9_=-]{32,128}$/.test(k)) ||
       webhookKey === readToken) throw new Error('Two distinct secrets required');
   await migrate(pool);
@@ -75,7 +101,8 @@ export async function createService({ pool, webhookKey, readToken }) {
         if (!authorized(req)) return finish(401);
         return finish(200, { records: await counts(pool) });
       }
-      if (req.method !== 'POST' || req.url !== '/v1/hooks/rezeis') return finish(404);
+      const integration = req.url === '/v1/lookup' && !!lookupKey;
+      if (req.method !== 'POST' || (!integration && req.url !== '/v1/hooks/rezeis')) return finish(404);
       if (req.headers.origin || req.headers.cookie || req.headers['content-encoding'] ||
           one(req.headersDistinct, 'content-type') !== 'application/json') return finish(415);
       const length = Number(one(req.headersDistinct, 'content-length'));
@@ -83,6 +110,10 @@ export async function createService({ pool, webhookKey, readToken }) {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const body = Buffer.concat(chunks);
+      if (integration) {
+        const response = lookup(req.headersDistinct, body, lookupKey);
+        return response ? finish(200, response) : finish(403);
+      }
       const message = verify(req.headersDistinct, body, webhookKey);
       if (!message) return finish(401);
       const outcome = await accept(pool, message, body);

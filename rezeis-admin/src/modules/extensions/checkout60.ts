@@ -68,12 +68,15 @@ export async function price60(db: Tx35, config: ConfigService | undefined, price
   const amountMinor = base.times(100).toNumber();
   if (price.currency === 'RUB' && !base.isInteger()) return price;
   // Only current memberships occupy a candidate slot. The registry admits
-  // at most four profile apps at once. No user or price crosses the boundary.
+  // four legacy apps and a separate catalog. Do not truncate before finding
+  // the best eligible rule. No user or price crosses the boundary.
   const candidates = await db.$queryRaw<{ id: string }[]>`
     SELECT DISTINCT i.id FROM extension_installations i
     JOIN extension_players p ON p.installation_id = i.id AND p.generation = i.generation
+    JOIN extension_platforms s ON s.installation_id = i.id AND s.generation = i.generation
     WHERE p.user_id = ${userId} AND i.enabled AND NOT i.removed AND 'fullstack.hooks' = ANY(i.grants)
-    ORDER BY i.id LIMIT 4`;
+      AND jsonb_typeof(s.approval->'hooks') = 'array' AND s.approval->'hooks' <> '[]'::jsonb
+    ORDER BY i.id`;
   if (!candidates.length) return price;
   const access = await db.settings.findUnique({ where: { id: 1 }, select: { accessMode: true } });
   if (access?.accessMode === 'RESTRICTED' || access?.accessMode === 'PURCHASE_BLOCKED') return price;

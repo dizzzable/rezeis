@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod/v4';
 import { isDeepStrictEqual } from 'node:util';
 import { encode33 } from './build33.mjs';
 import { parseSql50 } from './sql50.ts';
@@ -16,7 +17,7 @@ import { Preview, preview, runtimeSummary40 } from './preview.mjs';
 const formulas = ['data-planner', 'capacity-planner', 'compute-example'];
 const gallery = ['pages/home.json', 'pages/info.json', 'components/hero.json', 'assets/art/hills.png'];
 const templates = [
-  'fullstack-guide', 'fullstack-offers', 'compute-chain', 'platform-diary', 'platform-tasks', 'runtime-cup', 'runtime-portal', 'runtime-referral', 'runtime-pulse', 'studio-arcade', 'treasure-island', 'snow-delivery', 'tap-star',
+  'app-guide', 'app-service', 'game-diary', 'fullstack-guide', 'fullstack-offers', 'compute-chain', 'platform-diary', 'platform-tasks', 'runtime-cup', 'runtime-portal', 'runtime-referral', 'runtime-pulse', 'studio-arcade', 'treasure-island', 'snow-delivery', 'tap-star',
   ...formulas, 'entry-theme', 'trail-game', 'studio-gallery', 'studio-entry', 'studio-club', 'studio-home', 'studio-calculator', 'home-layout', 'club-tab', 'adaptive-entry', 'split-entry', 'transaction-links', 'entry-layout', 'renewal-guide', 'partner-links', 'withdrawal-links',
   'service-status', 'operator-notes', 'support-hours', 'loyalty-demo', 'summit-club',
   'personal-goal', 'club-actions', 'search-fix', 'csv-header', 'signal-station', 'station-modes', 'club-settings',
@@ -62,6 +63,17 @@ function importStudio(root, input) {
 }
 
 function run(command, target, ...extra) {
+  if (command === 'link') {
+    const [generation, route] = extra;
+    if (!z.uuid().safeParse(target).success || extra.length !== 2 ||
+        !/^[1-9][0-9]{0,9}$/.test(generation) || Number(generation) > 2147483647 ||
+        !/^\/[A-Za-z0-9_/-]{0,95}$/.test(route) || route.includes('//')) {
+      throw new ContractError('LINK','args',
+        'Нужны UUID установки, её поколение и локальный путь приложения',
+        'Use the installation UUID, generation and local app path');
+    }
+    return { path:'/settings?app=' + target.toLowerCase() + '.' + generation + '&route=' + route };
+  }
   if (command === 'compare' && target && extra.length === 1) {
     return compare60(resolve(target), resolve(extra[0]));
   }
@@ -76,8 +88,8 @@ function run(command, target, ...extra) {
   if (command === 'templates' && target === undefined) {
     return { templates:templates.map(template => {
       const root = new URL('../examples/' + template + '/',import.meta.url);
-      const { apiVersion, name, permissions } = JSON.parse(readFileSync(new URL('manifest.json',root),'utf8'));
-      return { template,apiVersion,name,permissions,scenario:existsSync(new URL('scenario.json',root)) };
+      const { apiVersion, kind, name, permissions } = JSON.parse(readFileSync(new URL('manifest.json',root),'utf8'));
+      return { template,apiVersion,kind,name,permissions,scenario:existsSync(new URL('scenario.json',root)) };
     }) };
   }
   if (command === 'slots' && !target) {
@@ -89,7 +101,7 @@ function run(command, target, ...extra) {
       slot, grant: 'ui.' + slot,
       supports: ['cabinet.auth', 'cabinet.login', 'cabinet.register'].includes(slot) ? ['auth']
         : slot.endsWith('.tabs') ? ['tab', 'studio']
-        : slot === 'cabinet.profile' ? ['notice', 'flow', 'compute']
+        : slot === 'cabinet.profile' ? ['notice', 'flow', 'compute', 'app']
           : slot === 'admin.dashboard' ? ['notice', 'compute', 'home', 'studio'] : slot === 'cabinet.dashboard' ? ['notice', 'placement', 'home', 'studio'] : ['notice', 'placement', 'studio'],
     })) };
   }
@@ -111,6 +123,10 @@ function run(command, target, ...extra) {
     if (existsSync(path)) throw new ContractError('EXISTS', 'path', 'Выберите новую папку', 'Choose a new directory');
     mkdirSync(path);
     const extras = formulas.includes(template) ? ['logic.wat'] : template === 'studio-gallery' ? gallery :
+      template === 'app-guide' || template === 'app-service'
+        ? ['runtime/main.js','runtime/view.html','runtime/style.css','scenario.json'] :
+      template === 'game-diary'
+        ? ['runtime/main.js','runtime/view.html','runtime/style.css','scenario.json','modules/diary.wat'] :
       template === 'fullstack-guide' || template === 'fullstack-offers'
         ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/' + template.slice(10) + '.wat', 'scenario.json'] :
       template === 'platform-tasks' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/tasks.wat', 'scenario.json'] :
@@ -133,6 +149,12 @@ function run(command, target, ...extra) {
     }
     if (['runtime-cup', 'runtime-pulse', 'runtime-referral'].includes(template)) {
       copyFileSync(new URL('./sdk40.d.ts', import.meta.url), join(path, 'runtime/sdk40.d.ts'));
+    }
+    if (template.startsWith('app-') || template === 'game-diary') {
+      copyFileSync(new URL('./sdk70.d.ts', import.meta.url), join(path, 'runtime/sdk70.d.ts'));
+      if (template === 'game-diary') {
+        copyFileSync(new URL('./sdk70-game.d.ts', import.meta.url), join(path, 'runtime/sdk70-game.d.ts'));
+      }
     }
     if (template.startsWith('fullstack-')) {
       copyFileSync(new URL('./sdk60.d.ts', import.meta.url), join(path, 'runtime/sdk60.d.ts'));
@@ -170,7 +192,7 @@ function run(command, target, ...extra) {
   }
   if (packageStats) Object.assign(result, { kind: manifest.kind, bytes: bytes.length, files: packageStats.files });
   if (command === 'debug' && !ui.business?.runtime) {
-    throw new ContractError('RUNTIME', 'debug', 'Нужен модуль SDK 4.0, 5.0 или 6.0', 'Expected an SDK 4.0, 5.0 or 6.0 module');
+    throw new ContractError('RUNTIME', 'debug', 'Нужен модуль SDK 4.0–7.0', 'Expected a runtime module for SDK 4.0–7.0');
   }
   if (command === 'simulate' || command === 'debug') {
     const policy = { grants: manifest.permissions, supported: ui.slots, panelVersion: ui.hotfix?.panelVersion };

@@ -107,7 +107,7 @@ const artifact = z.object({
   ui: z.object({
     skin: entrySkin.optional(), studio: studio.optional(), home: home.optional(), tab: tab.optional(),
     auth: auth.optional(), placement: placement.optional(),
-    slots, blocks, page, component: z.enum(['notice', 'flow', 'compute', 'hotfix']),
+    slots, blocks, page, component: z.enum(['notice', 'flow', 'compute', 'hotfix', 'app']),
     business: business35.optional(),
     fields: fields.optional(),
     compute: compute.extend({
@@ -136,15 +136,18 @@ function verified<T extends z.infer<typeof artifact>>(pkg: T): T {
   const gameStudio = manifest.apiVersion === '3.7'
   const portal = manifest.apiVersion === '4.0' && ui.component === 'notice'
   if (portal && (!ui.studio || ui.auth || ui.skin || ui.compute || business)) throw new Error('SDK 4.0')
-  const runtime = (manifest.apiVersion === '4.0' && !portal) || manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0'
-  if ((manifest.apiVersion === '6.0') !== !!business?.platform?.fullstack ||
-    (manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0') !== !!business?.platform) throw new Error('SDK 5.0')
+  const seven = manifest.apiVersion === '7.0'
+  const app = ui.component === 'app'
+  if (seven !== !!business?.sdk70 || app !== !!business?.app) throw new Error('SDK 7.0')
+  const runtime = seven || (manifest.apiVersion === '4.0' && !portal) || manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0'
+  if ((seven || manifest.apiVersion === '6.0') !== !!business?.platform?.fullstack ||
+    (seven || manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0') !== !!business?.platform) throw new Error('SDK 5.0')
   if (runtime || gameStudio || manifest.apiVersion === '3.5' || business) {
-    const required = ['ui.cabinet.profile', 'run.module.compute', ...(business ? businessGrants35(business) : [])]
-    if ((!runtime && !gameStudio && manifest.apiVersion !== '3.5') || !business || runtime !== !!business.runtime || gameStudio !== !!business.studio || ui.component !== 'compute' || !compute?.modules ||
-      ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile' || compute.parameters.length ||
+    const required = ['ui.cabinet.profile', ...(app ? [] : ['run.module.compute']), ...(business ? businessGrants35(business) : [])]
+    if ((!runtime && !gameStudio && manifest.apiVersion !== '3.5') || !business || runtime !== !!business.runtime || gameStudio !== !!business.studio || ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile' ||
+      (app ? !!compute : ui.component !== 'compute' || !compute?.modules || compute.parameters.length ||
       compute.inputs.length !== 1 || compute.inputs[0].min !== 1 || compute.inputs[0].max !== business.moves.length ||
-      compute.outputs.length !== 4 || compute.outputs.some(o => o.labels) ||
+      compute.outputs.length !== 4 || compute.outputs.some(o => o.labels)) ||
       required.length !== manifest.permissions.length || manifest.permissions.some(g => !required.includes(g)) ||
       new Set(manifest.permissions).size !== required.length) throw new Error(runtime ? 'SDK 4.0' : gameStudio ? 'SDK 3.7' : 'SDK 3.5')
   } else if (businessPermissions35.some(grant => manifest.permissions.includes(grant))) throw new Error('SDK 3.5')

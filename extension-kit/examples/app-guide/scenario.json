@@ -1,0 +1,18 @@
+{
+  "steps": [
+    {
+      "route": "load",
+      "readonly": true
+    },
+    {
+      "route": "save",
+      "args": [
+        "ios"
+      ]
+    },
+    {
+      "route": "load",
+      "readonly": true
+    }
+  ]
+}

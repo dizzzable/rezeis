@@ -13,6 +13,10 @@ import manifest34Schema from '../schemas/manifest34.schema.json' with { type: 'j
 import manifest35Schema from '../schemas/manifest35.schema.json' with { type: 'json' };
 import pageManifest40Schema from '../schemas/manifest40-page.schema.json' with { type: 'json' };
 import pageUi40Schema from '../schemas/ui40-page.schema.json' with { type: 'json' };
+import platform70Schema from '../schemas/platform70.schema.json' with { type: 'json' };
+import manifest70Schema from '../schemas/manifest70.schema.json' with { type: 'json' };
+import ui70Schema from '../schemas/ui70.schema.json' with { type: 'json' };
+import app70Schema from '../schemas/ui70-app.schema.json' with { type: 'json' };
 import platform60Schema from '../schemas/platform60.schema.json' with { type: 'json' };
 import manifest60Schema from '../schemas/manifest60.schema.json' with { type: 'json' };
 import runtime60Schema from '../schemas/runtime60.schema.json' with { type: 'json' };
@@ -63,6 +67,10 @@ const manifest60 = ajv.compile(manifest60Schema);
 ajv.addSchema(platform60Schema, 'platform60.schema.json');
 ajv.addSchema(runtime60Schema, 'runtime60.schema.json');
 const ui60 = ajv.compile(ui60Schema);
+const manifest70 = ajv.compile(manifest70Schema);
+ajv.addSchema(platform70Schema, 'platform70.schema.json');
+const ui70 = ajv.compile(ui70Schema);
+const app70 = ajv.compile(app70Schema);
 const manifest37 = ajv.compile(manifest37Schema);
 ajv.addSchema(studio37Schema, 'studio37.schema.json');
 const ui37 = ajv.compile(ui37Schema);
@@ -94,6 +102,7 @@ export class ContractError extends Error {
 }
 
 const messages33 = {
+  COMPILER: ['Для сборки WAT выполните npm ci', 'Run npm ci to install the WAT compiler'],
   SQL: ['Проверьте параметры и синтаксис SQL', 'Check SQL syntax and parameters'],
   RUNTIME: ['Проверьте папку runtime и файлы JS, HTML и CSS', 'Check the runtime directory and JS, HTML and CSS files'],
   SYNTAX: ['Проверьте синтаксис скрипта', 'Check the worker script syntax'],
@@ -155,7 +164,8 @@ function checkContent(manifest, ui, binaries = []) {
   if (ui.page?.image && !validPng(ui.page.image.png)) {
     throw new ContractError('PNG', 'ui.json/page/image/png', 'Проверьте размер и формат PNG', 'Check PNG dimensions and format');
   }
-  const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0' ||
+  const app = manifest.apiVersion === '7.0' && manifest.kind === 'app';
+  const game = manifest.apiVersion === '7.0' || manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0' ||
     (manifest.apiVersion === '4.0' && manifest.type !== 'declarative');
   if (game) {
     const rules = business35.safeParse(ui.business);
@@ -165,8 +175,8 @@ function checkContent(manifest, ui, binaries = []) {
         'Проверьте правила, награды и ограничения игры', 'Check game rules, rewards and limits');
     }
     if (rules.data.runtime) packageStep(() => checkWorkerSyntax(rules.data.runtime.js));
-    const [move] = ui.compute.inputs;
-    if (move.min !== 1 || move.max !== rules.data.moves.length) {
+    const move = ui.compute?.inputs[0];
+    if (!app && (!move || move.min !== 1 || move.max !== rules.data.moves.length)) {
       throw new ContractError('MOVES', 'ui.json/compute/inputs',
         'Номера ходов должны начинаться с 1 и соответствовать кнопкам', 'Number moves from 1 through the button count');
     }
@@ -176,10 +186,10 @@ function checkContent(manifest, ui, binaries = []) {
   const fix = manifest.type === 'hotfix';
   const program = ui.component === 'compute';
   if ((notice && (ui.component !== 'notice' || !ui.slots.length)) ||
-      (module && (program ? !ui.slots.length : ui.component !== 'flow' || ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) ||
+      (module && !app && (program ? !ui.slots.length : ui.component !== 'flow' || ui.slots.length !== 1 || ui.slots[0] !== 'cabinet.profile')) ||
       (fix && (ui.component !== 'hotfix' || ui.slots.length !== 0)) ||
       (!notice && (ui.pointsGoal || ui.actions || ui.page || ui.blocks)) ||
-      Boolean(ui.hotfix) !== fix || Boolean(ui.flow) !== (module && !program) ||
+      Boolean(ui.hotfix) !== fix || Boolean(ui.flow) !== (module && !program && !app) ||
       Boolean(ui.compute) !== program || ui.defaults.parameters !== undefined ||
       (ui.defaults.passPercent !== undefined) !== !!ui.flow) {
     throw new ContractError('KIND', 'ui.json/component', 'Проверьте тип пакета и поля', 'Check package type and fields');
@@ -298,7 +308,7 @@ export function build(dir) {
     if (!stat?.isFile()) throw new ContractError('MISSING', file, 'Нужен обычный файл', 'Expected a regular file');
     if (stat.size > maxFile) throw new ContractError('SIZE', file, 'Допустимо до 8 КиБ', 'Maximum size is 8 KiB');
     input[file] = readFileSync(path);
-    if (file === 'manifest.json' && ['3.3', '3.4', '3.5', '3.7', '4.0', '5.0', '6.0'].includes(parse(input[file], file)?.apiVersion)) {
+    if (file === 'manifest.json' && ['3.3', '3.4', '3.5', '3.7', '4.0', '5.0', '6.0', '7.0'].includes(parse(input[file], file)?.apiVersion)) {
       const bytes = packageStep(() => encode33(dir));
       inspect(bytes);
       return bytes;
@@ -337,6 +347,7 @@ export function inspect(bytes, { includeModules = false } = {}) {
       '4.0': manifest.type === 'declarative' ? [pageManifest40, pageUi40] : [manifest40, ui40],
       '5.0': [manifest50, ui50],
       '6.0': [manifest60, ui60],
+      '7.0': [manifest70, manifest.kind === 'app' ? app70 : ui70],
     }[manifest.apiVersion];
     check(schemas[0], manifest, 'manifest.json');
     check(schemas[1], ui, 'ui.json');

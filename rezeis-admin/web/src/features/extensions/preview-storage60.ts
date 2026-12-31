@@ -8,7 +8,8 @@ const size = (object: unknown) => encoder.encode(JSON.stringify(object)).byteLen
 
 // Deliberately independent of the admin client and storage. One disposable
 // dataset per preview, including for a guest that names a shared table.
-export function previewStorage60(app: Platform50, records: Record<string, PlatformRows['rows']>): PlatformProvider {
+export type PreviewFacts = { principal:string; ageDays:number; points:number; daysLeft:number; planId:string }
+export function previewStorage60(app: Platform50, records: Record<string, PlatformRows['rows']>, facts?:PreviewFacts): PlatformProvider {
   let state: Tables = new Map()
   const day = Math.floor(Date.now() / 86_400_000)
   return async (call, signal, deliver) => {
@@ -18,7 +19,7 @@ export function previewStorage60(app: Platform50, records: Record<string, Platfo
     function evaluate() {
       if (!route || signal.aborted) return
       try {
-        const ops = bind60(route, call.args, { principal: 'demo', day, score: 0, sequence: 0, move: 0 })
+        const ops = bind60(route, call.args, { principal: 'demo', ...facts, day, score: 0, sequence: 0, move: 0 })
         if (!validOperations50(app.storage, ops)) return deliver(null)
         if (call.readonly && Object.hasOwn(records, route.name)) return deliver({ rows: records[route.name] })
         const draft: Tables = new Map(Array.from(state, ([name, rows]) => [name, new Map(rows)]))

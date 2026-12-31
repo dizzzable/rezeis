@@ -202,6 +202,7 @@ export class HotRegistry {
         for (const slot of display.slots) {
           const used = await tx.extensionInstallation.count({ where: {
             enabled: true, removed: false, grants: { hasSome: ['ui.' + slot, 'sandbox.' + slot] },
+            NOT: { grants: { has: 'catalog.launch' } },
           } });
           if (used >= 4) fail();
         }

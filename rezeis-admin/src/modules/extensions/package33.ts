@@ -1,4 +1,4 @@
-// Canonical SDK 3.3/3.4/3.5/3.7/4.0/5.0/6.0 archive reader. Run scripts/sync-package33.mjs after editing.
+// Canonical SDK 3.3/3.4/3.5/3.7/4.0/5.0/6.0/7.0 archive reader. Run scripts/sync-package33.mjs after editing.
 // Shared by the offline CLI and Nest. No extraction, path resolution or package code.
 import { brotliDecompressSync, crc32, inflateSync } from 'node:zlib';
 
@@ -11,7 +11,10 @@ export const MAX_JSON60 = 2 * MiB;
 export const MAX_MODULE34 = 10 * MiB;
 export const MAX_MODULES34 = 16;
 export type Module34 = { path: string; offset: number; bytes: Buffer };
-export type Kind33 = keyof typeof limits33;
+export type Kind33 = keyof typeof limits33 | 'app';
+// Reuse the operator's module upload ceiling. The smaller SDK JSON budget
+// remains a separate bound, and an app cannot include any WASM binaries.
+export function limitOf33(kind: Kind33) { return limits33[kind === 'app' ? 'module' : kind]; }
 export type Asset33 = {
   path: string;
   mime: 'image/png' | 'image/jpeg' | 'image/webp' | 'font/woff2';
@@ -47,6 +50,7 @@ function object(v: unknown): v is JsonObject {
 }
 export function packageKind33(manifest: JsonObject): Kind33 {
   const kind = manifest.kind;
+  if (kind === 'app' && manifest.apiVersion === '7.0') return 'app';
   if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(limits33, kind)) fail('manifest.json/kind', 'KIND');
   return kind as Kind33;
 }
@@ -188,14 +192,17 @@ export function parsePackage33(archive: Buffer): Package33 | null {
   const length = archive.readUInt32LE(18);
   if (length > 8192 || 43 + length > archive.length) return null;
   const manifest = json33(archive.subarray(43, 43 + length), 'manifest.json');
-  if (!object(manifest) || (manifest.apiVersion !== '3.3' && manifest.apiVersion !== '3.4' && manifest.apiVersion !== '3.5' && manifest.apiVersion !== '3.7' && manifest.apiVersion !== '4.0' && manifest.apiVersion !== '5.0' && manifest.apiVersion !== '6.0')) return null;
-  const fullstack = manifest.apiVersion === '6.0';
+  if (!object(manifest) || (manifest.apiVersion !== '3.3' && manifest.apiVersion !== '3.4' && manifest.apiVersion !== '3.5' && manifest.apiVersion !== '3.7' && manifest.apiVersion !== '4.0' && manifest.apiVersion !== '5.0' && manifest.apiVersion !== '6.0' && manifest.apiVersion !== '7.0')) return null;
+  const sdk70 = manifest.apiVersion === '7.0';
+  const app = sdk70 && manifest.kind === 'app';
+  const fullstack = sdk70 || manifest.apiVersion === '6.0';
   const game = fullstack || manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' ||
     (manifest.apiVersion === '4.0' && manifest.type !== 'declarative');
-  const compute34 = game || manifest.apiVersion === '3.4';
+  const compute34 = !app && (game || manifest.apiVersion === '3.4');
   const kind = packageKind33(manifest);
   if (compute34 && (kind !== (game ? 'game' : 'module') || manifest.type !== 'module')) fail('manifest.json/kind', 'KIND');
-  if (archive.length > limits33[kind]) fail('package', 'SIZE');
+  if (app && manifest.type !== 'module') fail('manifest.json/type', 'KIND');
+  if (archive.length > limitOf33(kind)) fail('package', 'SIZE');
 
   const end = archive.length - 22;
   if (!archive.subarray(end, end + 8).equals(endRecord) ||
@@ -256,6 +263,10 @@ export function parsePackage33(archive: Buffer): Package33 | null {
   const ui = expand(parts, assets, fullstack);
   if (game) {
     if (!object(ui.business)) fail('ui.json/business', 'KIND');
+    if (sdk70 !== (ui.business.sdk70 === true) || app !== (ui.business.app === true) ||
+        (app && (ui.component !== 'app' || 'compute' in ui || assets.length || files !== 2))) {
+      fail('ui.json/business/app', 'KIND');
+    }
     if (fullstack !== (object(ui.business.platform) && Object.prototype.hasOwnProperty.call(ui.business.platform, 'fullstack'))) {
       fail('ui.json/business/platform/fullstack', 'KIND');
     }

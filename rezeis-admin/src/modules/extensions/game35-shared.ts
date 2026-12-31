@@ -35,6 +35,8 @@ const knownRuntimes = z.array(z.strictObject({ id: command.id, revision: command
   .min(1).max(4).refine(items => new Set(items.map(item => item.id)).size === items.length).optional();
 export const input35 = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list'), knownRuntimes }),
+  z.strictObject({ action: z.literal('catalog') }),
+  z.strictObject({ action: z.literal('open'), id: command.id, revision: command.revision, knownRuntimes }),
   z.strictObject({ action: z.literal('start'), ...command, sceneId: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional() }),
   z.strictObject({ action: z.literal('podium'), ...command }),
   z.strictObject({ action: z.literal('finish'), ...command, roundId: z.uuid(),
@@ -48,7 +50,7 @@ export const input35 = z.discriminatedUnion('action', [
     values: z.array(z.int32()).max(8).optional(), roomVersion: z.int32().nonnegative().optional(),
     confirmation: z.string().regex(/^\d{13}\.[a-f0-9]{64}$/).optional() }),
 ]);
-export type Command35 = Exclude<z.infer<typeof input35>, { action: 'list' }>;
+export type Command35 = Exclude<z.infer<typeof input35>, { action: 'list' | 'open' | 'catalog' }>;
 
 export async function game35(db: Tx35, id: string, key: string): Promise<Game35> {
   const row = await db.extensionInstallation.findUnique({ where: { id } });
@@ -58,7 +60,7 @@ export async function game35(db: Tx35, id: string, key: string): Promise<Game35>
   });
   if (!file) throw new NotFoundException();
   const pkg = readRegistered(Buffer.from(file.archive), file.sha256, key);
-  if (!pkg.ui.business || pkg.manifest.apiVersion !== (pkg.ui.business.platform?.fullstack ? '6.0' : pkg.ui.business.platform ? '5.0' : pkg.ui.business.runtime ? '4.0' : pkg.ui.business.studio ? '3.7' : '3.5') ||
+  if (!pkg.ui.business || pkg.manifest.apiVersion !== (pkg.ui.business.sdk70 ? '7.0' : pkg.ui.business.platform?.fullstack ? '6.0' : pkg.ui.business.platform ? '5.0' : pkg.ui.business.runtime ? '4.0' : pkg.ui.business.studio ? '3.7' : '3.5') ||
       pkg.manifest.id !== row.extensionId ||
       pkg.manifest.version !== row.currentVersion || pkg.manifest.publisher !== row.publisher || pkg.sha256 !== file.sha256) {
     throw new NotFoundException();

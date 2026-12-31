@@ -85,7 +85,11 @@ export function MiniAppScreenField({
   })
   const screens = [...(botMap?.miniAppScreens ?? []), ...(allowed && !links.isError ? links.data ?? [] : [])]
   const [customChosen, setCustomChosen] = useState(false)
-  const listed = screens.find((screen) => screen.route === value)
+  const [appTarget,route,extra] = value.split('&route=')
+  const linked = allowed && !links.isError && extra === undefined &&
+    (route === undefined || (/^\/[A-Za-z0-9_/-]{0,95}$/.test(route) && !route.includes('//')))
+    ? links.data?.find(screen=>screen.catalog && screen.route === appTarget) : undefined
+  const listed = linked ?? screens.find((screen) => screen.route === value)
   const typing = customChosen || (value.length > 0 && listed === undefined)
   const english = i18n.language.startsWith('en')
 
@@ -145,6 +149,18 @@ export function MiniAppScreenField({
         </SelectContent>
       </Select>
       {typing && pathInput}
+      {!typing && linked && <label className="grid gap-1 text-xs text-muted-foreground">
+        {t('botConfigPage.buttons.fields.actionTarget.catalogRoute',{
+          defaultValue:english?'App path after user approval (optional)':'Путь после согласия пользователя (необязательно)',
+        })}
+        <Input className="font-mono text-xs" placeholder="/help/ios" value={route ?? ''} maxLength={96}
+          onChange={event=>{
+            const next=event.target.value
+            if (next && (!/^\/[A-Za-z0-9_/-]{0,95}$/.test(next) || next.includes('//'))) return
+            onChange(next ? linked.route+'&route='+next : linked.route)
+          }}
+          onBlur={onCommit === undefined ? undefined : () => onCommit(value)} />
+      </label>}
     </div>
   )
 }

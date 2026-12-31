@@ -103,6 +103,7 @@ export async function due35(db: PrismaService, game: Active35, player: Member, n
 @Injectable()
 export class Events35Service {
   private busy = false;
+  private nextGame = 0;
   private readonly log = new Logger(Events35Service.name);
 
   constructor(private readonly db: PrismaService, private readonly config: ConfigService) {}
@@ -117,17 +118,22 @@ export class Events35Service {
       if (this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true || recovery()) return;
       const games = await this.db.extensionInstallation.findMany({
         where: { removed: false, enabled: true, grants: { hasSome: ['scheduler.run', 'events.subscribe', 'platform.checkout'] } },
-        orderBy: { id: 'asc' }, take: 4, select: { id: true },
+        orderBy: { id: 'asc' }, select: { id: true },
       });
-      for (const { id } of games) {
-        try { await this.process(id); }
+      // Rotate the starting point so a slow installation cannot starve the
+      // rest of the catalog. The per-member lease also covers multiple workers.
+      const until = Date.now() + 45_000;
+      for (let i = 0; i < games.length && Date.now() < until; i++) {
+        const { id } = games[this.nextGame % games.length];
+        this.nextGame = (this.nextGame + 1) % games.length;
+        try { await this.process(id, until); }
         catch { this.log.warn('Game reconciliation deferred'); }
       }
     } catch { this.log.warn('Extension sweep deferred'); }
     finally { this.busy = false; }
   }
 
-  async process(id: string) {
+  async process(id: string, until = Infinity) {
     if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true || await paused35(this.db, id)) return;
     const game = await active35(this.db, id, this.config.getOrThrow<string>('REZEIS_CRYPT_KEY'));
     if (!game.spec.events.length && !game.row.grants.includes('platform.checkout')) return;
@@ -138,7 +144,7 @@ export class Events35Service {
       include: { user: { select: { createdAt: true } } }, take: 50, orderBy: [{ nextCheck: 'asc' }, { id: 'asc' }],
     });
     for (const player of members) {
-      if (recovery() || Date.now() - now.getTime() > 25_000) break;
+      if (recovery() || Date.now() >= until || Date.now() - now.getTime() > 25_000) break;
       // Claim a short lease. Unique event keys and the revision-checked
       // transaction remain the final fence across multiple worker processes.
       const lease = await this.db.extensionPlayer.updateMany({ where: {

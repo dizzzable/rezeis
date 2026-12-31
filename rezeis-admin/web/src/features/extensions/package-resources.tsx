@@ -10,7 +10,7 @@ import { operations, packageKinds, wasmBounds, wasmKeys, type PackageStats, type
 import { errorLabel, useLabels, type Label } from './use-extensions'
 
 const key = [...adminQueryKeys.extensions.all, 'limits'] as const
-const kinds = { fix: 'hotfix', page: 'pagePackage', game: 'gamePackage', theme: 'themePackage', module: 'modulePackage' } as const
+const kinds = { app: 'appPackage', fix: 'hotfix', page: 'pagePackage', game: 'gamePackage', theme: 'themePackage', module: 'modulePackage' } as const
 
 function size(value: number, locale: string) {
   const scale = value >= 1024 * 1024 ? 2 : value >= 1024 ? 1 : 0

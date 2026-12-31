@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { platform70, platform60 } from '../src/modules/extensions/platform-spec50';
+import { storeApproval60 } from '../src/modules/extensions/fullstack60';
+import { client50 } from '../src/modules/extensions/platform-data50';
+import { project70 } from '../src/modules/extensions/integrations70';
+import { open50 } from '../src/modules/extensions/platform-webhook50';
+
+const schema = { route: 'lookup', fields: ['topic'], result: ['label'] };
+const spec = { ui: 'dom', fullstack: { trust: 'extended', integrations: [schema] },
+  storage: { version: 1, maxBytes: 2048, maxRows: 10,
+    tables: [{ name: 'history', columns: [{ name: 'value', type: 'int' }] }] }, routes: [] };
+const policy = { trust: 'extended', hooks: [], maxRows: 10, maxBytes: 2048, tables: 1, columns: 1, routes: 1 };
+
+test('only signed host destinations explicitly approved for a 7.0 method become callable', () => {
+  const app = platform70.parse(spec);
+  assert.equal(platform60.safeParse(spec).success, false);
+  assert.equal(platform70.safeParse({ ...spec, fullstack: { ...spec.fullstack, trust: 'standard' } }).success, false);
+  const target = { alias: 'lookup', url: 'https://forms.example.org/search', secret: randomUUID() };
+  const key = randomUUID();
+  assert.deepEqual(client50(app, [], storeApproval60(app, policy, key, 'one', 5)).routes, []);
+  const grant = storeApproval60(app, { ...policy, integrations: [target] }, key, 'one', 5);
+  const view = client50(app, [], grant);
+  assert.deepEqual(view.routes, ['lookup']);
+  assert.deepEqual(view.readonly, []);
+  assert.deepEqual(view.integrations, ['forms.example.org']);
+  assert.ok(grant.apiKey && !JSON.stringify(grant).includes(target.secret));
+  assert.deepEqual(open50(grant.apiKey, key, 'integration:one', 5), [target]);
+  for (const id of ['one', 'integration:two', 'control:one']) assert.throws(() => open50(grant.apiKey!, key, id, 5));
+  assert.throws(() => open50(grant.apiKey!, key, 'integration:one', 6));
+  for (const item of [{ alias: 'unknown' }, { url: 'https://forms.example.org/v1/control' }, { url: 'https://localhost/' }]) {
+    assert.throws(() => storeApproval60(app, { ...policy, integrations: [{ ...target, ...item }] }, key, 'one', 5));
+  }
+});
+
+test('the app can only read declared result strings and cannot get back the signing secret', () => {
+  const secret = randomUUID();
+  assert.deepEqual(project70(schema, { label: 'ready', extra: 'internal' }, secret), { rows: [[{ label: 'ready' }]] });
+  for (const label of [true, null, {}, 2, '\ud800', 'a'.repeat(257), 'line\n', 'prefix' + secret]) {
+    assert.equal(project70(schema, { label }, secret), null);
+  }
+  assert.equal(project70({ ...schema, result: ['id'] }, { id: 'not an identifier' }, secret), null);
+  assert.equal(project70(schema, Object.create({ label: 'inherited' }), secret), null);
+});

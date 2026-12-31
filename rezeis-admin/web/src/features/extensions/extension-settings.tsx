@@ -54,7 +54,7 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
   const activationScope = fix ? fixScope(fix.target) : program ? 'computeScope'
     : pkg.ui.auth ? 'entryHint' : pkg.ui.slots.includes('cabinet.profile') ? 'publishHint'
       : pkg.ui.slots.some(place => place.startsWith('cabinet.')) ? 'sectionPublish' : 'sectionAdmin'
-  const consentLabel = fix ? (csv ? 'allowCsv' : fix.target === 'users.search' ? 'allowFix' : fix.target === 'transactions.search' ? 'transactionScope' : 'allowList')
+  const consentLabel = game?.app ? 'appConsent' : fix ? (csv ? 'allowCsv' : fix.target === 'users.search' ? 'allowFix' : fix.target === 'transactions.search' ? 'transactionScope' : 'allowList')
     : pkg.ui.home ? 'homeScope' : pkg.ui.tab?.questions ? 'allowAnswers' : pkg.ui.auth ? 'entryConsent' : program ? 'allowCompute' : pkg.ui.pointsGoal ? 'allowPoints' : undefined
   const validParameters = draft.parameters?.every(({ key, value }) =>
     program?.parameters.some(field => key === field.key && Number.isInteger(value) && value >= field.min && value <= field.max)) ?? true
@@ -128,15 +128,15 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
           <TabsList className="max-w-full flex-wrap">
             <TabsTrigger value="settings" className="gap-2"><SlidersHorizontal className="size-4" />{text('settings')}</TabsTrigger>
             {game && <>
-              <TabsTrigger value="economy" className="gap-2 whitespace-normal"><ShieldCheck className="size-4 shrink-0" />{text('bizEconomy')}</TabsTrigger>
-              <TabsTrigger value="play" className="gap-2"><Gamepad2 className="size-4" />{text('bizPlayground')}</TabsTrigger>
+              <TabsTrigger value="economy" className="gap-2 whitespace-normal"><ShieldCheck className="size-4 shrink-0" />{text(game.app ? 'appAccess' : 'bizEconomy')}</TabsTrigger>
+              {!game.app && <TabsTrigger value="play" className="gap-2"><Gamepad2 className="size-4" />{text('bizPlayground')}</TabsTrigger>}
               {game.platform && <TabsTrigger value="platform">{locale === 'ru' ? 'Данные и API' : 'Data & API'}</TabsTrigger>}
-              <TabsTrigger value="journal" className="gap-2"><BookOpenCheck className="size-4" />{text('bizJournal')}</TabsTrigger>
+              {!game.app && <TabsTrigger value="journal" className="gap-2"><BookOpenCheck className="size-4" />{text('bizJournal')}</TabsTrigger>}
             </>}
             <TabsTrigger value="versions" className="gap-2"><History className="size-4" />{text('versions')}</TabsTrigger>
           </TabsList>
           {game?.platform && <TabsContent value="platform">
-            <PlatformSettings key={row.id + row.generation} app={game.platform} places={game.runtime?.placements} id={row.id} enabled={enabled}
+            <PlatformSettings key={row.id + row.generation} sdk70={game.sdk70} simple={game.app} app={game.platform} places={game.runtime?.placements} id={row.id} enabled={enabled}
               generation={row.generation} approved={economy.approved} locked={busy || saving || pendingPolicy || dirty} />
           </TabsContent>}
           {game && <GamePanels id={row.id} enabled={enabled} game={game} economy={economy} busy={busy} dirty={dirty}
@@ -146,7 +146,7 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
               {needsPlatform && economy.approved ? (locale === 'ru'
                 ? 'Подтвердите методы и лимиты во вкладке «Данные и API».'
                 : 'Confirm methods and limits on the Data & API tab.')
-                : text(pendingPolicy ? 'bizUnsaved' : economy.data.policy ? 'bizReady' : 'bizHint')}
+                : text(pendingPolicy ? game.app ? 'appUnsaved' : 'bizUnsaved' : game.app ? economy.data.policy ? 'appReady' : 'appHint' : economy.data.policy ? 'bizReady' : 'bizHint')}
             </p>}
             {!fix && <PlacementCheck key={row.generation} row={row} busy={busy} onError={onError} reload={reload} />}
             {pkg.ui.tab?.questions && <TabReport row={row} />}
@@ -247,7 +247,7 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
         <DialogContent className="max-h-[92dvh] w-[95vw] grid-cols-[minmax(0,1fr)] overflow-y-auto rounded-xl">
           <DialogHeader>
             <DialogTitle>{text(action)} · {action === 'rollback' ? row.previousVersion : row.currentVersion}</DialogTitle>
-            <DialogDescription>{text(action === 'activate' ? game ? 'bizActivation' : activationScope : `${action}Hint`)}</DialogDescription>
+            <DialogDescription>{text(action === 'activate' ? game?.app ? 'appActivation' : game ? 'bizActivation' : activationScope : `${action}Hint`)}</DialogDescription>
           </DialogHeader>
           {action === 'activate' && <><Permissions pkg={pkg} /><Messages pkg={pkg} settings={effectiveSettings} /></>}
           {action === 'activate' && game && economy.data?.policy && (
@@ -257,7 +257,7 @@ export function ExtensionSettings({ row: latest, stale, back, upload, reload, on
             <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
               <input type="checkbox" className="mt-1" checked={consent} disabled={busy}
                 onChange={event => setConsent(event.target.checked)} />
-              {text(game ? 'bizConsent' : consentLabel)}
+              {text(game?.app ? 'appConsent' : game ? 'bizConsent' : consentLabel)}
             </label>
           )}
           {failure}

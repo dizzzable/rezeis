@@ -125,7 +125,7 @@ function unpack(installationId: string, key: string, archive: Buffer) {
   return { source, tables };
 }
 
-function destination(previous: Catalog50 | null, source: Catalog50, requested: Storage50) {
+export function destination(previous: Catalog50 | null, source: Catalog50, requested: Storage50) {
   if (!previous) return evolve50(source, requested);
   const [newer, older] = previous.ceiling.version > source.ceiling.version ? [previous, source] : [source, previous];
   if (Object.entries(older.history).some(([v, digest]) => newer.history[v] !== digest)) reject50();

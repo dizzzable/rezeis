@@ -1,0 +1,117 @@
+{
+  "component": "app",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Выберите тему и запросите подсказку. Сервис получит только выбранную категорию.",
+      "en": "Choose a topic and request a tip. The service receives only your topic."
+    }
+  },
+  "business": {
+    "runtime": {
+      "placements": [
+        "profile",
+        "support",
+        "admin"
+      ]
+    },
+    "platform": {
+      "ui": "dom",
+      "fullstack": {
+        "trust": "server",
+        "service": {
+          "id": "offers",
+          "version": "1.0.0"
+        },
+        "integrations": [
+          {
+            "route": "lookup",
+            "fields": [
+              "topic"
+            ],
+            "result": [
+              "status",
+              "message"
+            ]
+          }
+        ],
+        "events": {
+          "alias": "offers",
+          "kinds": [
+            "purchaseConfirmed",
+            "paymentReversed",
+            "planChanged",
+            "supportReply"
+          ]
+        },
+        "calendar": {
+          "alias": "offers",
+          "schedules": [
+            {
+              "id": "weekdays",
+              "time": "10:00",
+              "timeZone": "Europe/Moscow",
+              "days": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "ttlMinutes": 30
+            }
+          ]
+        }
+      },
+      "storage": {
+        "version": 1,
+        "maxRows": 10000,
+        "maxBytes": 2097152,
+        "tables": [
+          {
+            "name": "topics",
+            "columns": [
+              {
+                "name": "topic",
+                "type": "text"
+              }
+            ]
+          }
+        ]
+      },
+      "routes": [
+        {
+          "name": "load",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "op": "get",
+              "table": "topics",
+              "id": "recent"
+            }
+          ]
+        },
+        {
+          "name": "save",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "sql": "UPSERT INTO topics (id,topic) VALUES ($1,$2)",
+              "params": [
+                "recent",
+                {
+                  "arg": 0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

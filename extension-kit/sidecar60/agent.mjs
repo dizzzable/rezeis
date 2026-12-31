@@ -16,6 +16,7 @@ async function main() {
   const allow = configuration(JSON.parse(readFileSync(file, 'utf8')));
   const keys = Object.fromEntries(['admin','app','backup','control','reader','hook'].map(key =>
     [key, process.env['SDK60_' + key.toUpperCase()]]));
+  if (allow.images.some(i => i.access === 'events+lookup')) keys.lookup = process.env.SDK60_LOOKUP;
   const log = journal(allow, folder + '/' + allow.scope + '.sqlite');
   const runtime = await engine(allow, log, keys);
   await recoverStop(log, runtime);

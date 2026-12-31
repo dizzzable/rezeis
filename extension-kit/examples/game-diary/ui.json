@@ -1,0 +1,237 @@
+{
+  "component": "compute",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Отметьте день в дневнике. Одно действие расходует одну попытку. В общей таблице виден ваш игровой счёт.",
+      "en": "Log a day in your journal. A check-in costs one attempt. Your game score is visible in the shared table."
+    }
+  },
+  "compute": {
+    "modules": [
+      "modules/diary.wasm"
+    ],
+    "action": {
+      "ru": "Сделать ход",
+      "en": "Take a turn"
+    },
+    "inputs": [
+      {
+        "label": {
+          "ru": "Ход",
+          "en": "Move"
+        },
+        "min": 1,
+        "max": 1,
+        "initial": 1
+      }
+    ],
+    "parameters": [],
+    "outputs": [
+      {
+        "label": {
+          "ru": "Дни",
+          "en": "Days"
+        }
+      },
+      {
+        "label": {
+          "ru": "Отметки",
+          "en": "Check-ins"
+        }
+      },
+      {
+        "label": {
+          "ru": "Входы",
+          "en": "Visits"
+        }
+      },
+      {
+        "label": {
+          "ru": "Приз",
+          "en": "Prize"
+        }
+      }
+    ]
+  },
+  "business": {
+    "schema": 1,
+    "leaderboard": false,
+    "events": [
+      "login"
+    ],
+    "readUser": false,
+    "readSubscription": false,
+    "moves": [
+      {
+        "label": {
+          "ru": "Отметить день",
+          "en": "Check in"
+        },
+        "cost": 0
+      }
+    ],
+    "rewards": [],
+    "runtime": {
+      "width": 640,
+      "height": 200,
+      "surface": "2d",
+      "audio": false,
+      "inputs": [],
+      "inventory": 0,
+      "rooms": 0,
+      "placements": [
+        "profile",
+        "bonuses",
+        "admin"
+      ]
+    },
+    "platform": {
+      "ui": "hybrid",
+      "storage": {
+        "version": 1,
+        "maxRows": 1024,
+        "maxBytes": 1048576,
+        "tables": [
+          {
+            "name": "notes",
+            "columns": [
+              {
+                "name": "pinned",
+                "type": "bool"
+              },
+              {
+                "name": "day",
+                "type": "int"
+              },
+              {
+                "name": "score",
+                "type": "int"
+              }
+            ]
+          },
+          {
+            "name": "scores",
+            "columns": [
+              {
+                "name": "score",
+                "type": "int"
+              }
+            ],
+            "indexes": [
+              "score"
+            ]
+          }
+        ]
+      },
+      "routes": [
+        {
+          "name": "today",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "sql": "SELECT * FROM notes WHERE id = $1",
+              "params": [
+                "journal"
+              ]
+            },
+            {
+              "sql": "SELECT * FROM notes WHERE id = $1",
+              "params": [
+                "visit"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "pin",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "sql": "UPSERT INTO notes (id,pinned) VALUES ($1,$2)",
+              "params": [
+                "journal",
+                {
+                  "arg": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "team",
+          "trigger": "api",
+          "scope": "shared",
+          "operations": [
+            {
+              "sql": "SELECT * FROM scores ORDER BY score DESC LIMIT 10",
+              "params": []
+            }
+          ]
+        },
+        {
+          "name": "checkin",
+          "trigger": "move",
+          "scope": "personal",
+          "operations": [
+            {
+              "sql": "UPSERT INTO notes (id,day,score) VALUES ($1,$2,$3)",
+              "params": [
+                "journal",
+                {
+                  "fact": "day"
+                },
+                {
+                  "fact": "score"
+                }
+              ]
+            }
+          ],
+          "webhook": "progress"
+        },
+        {
+          "name": "scoreboard",
+          "trigger": "move",
+          "scope": "shared",
+          "operations": [
+            {
+              "sql": "UPSERT INTO scores (id,score) VALUES ($1,$2)",
+              "params": [
+                {
+                  "fact": "principal"
+                },
+                {
+                  "fact": "score"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "visit",
+          "trigger": "login",
+          "scope": "personal",
+          "operations": [
+            {
+              "sql": "UPSERT INTO notes (id,day) VALUES ($1,$2)",
+              "params": [
+                "visit",
+                {
+                  "fact": "day"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "fullstack": {
+        "trust": "standard"
+      }
+    }
+  }
+}

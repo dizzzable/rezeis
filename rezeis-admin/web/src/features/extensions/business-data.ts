@@ -5,6 +5,12 @@ import { businessGrants35, businessPermissions35, events35, rewardKinds35, type 
 import type { Label } from './use-extensions'
 
 export const grantLabels = {
+  'catalog.launch': 'appCatalog',
+  'app.runtime': 'appRuntime',
+  'app.audio': 'bizAudio',
+  'fullstack.integrations': 'appIntegrations',
+  'fullstack.calendar': 'appCalendar',
+  'fullstack.events': 'appEvents',
   'platform.checkout': 'bizPlatformCheckout',
   'platform.storage': 'bizPlatformStorage',
   'platform.api': 'bizPlatformApi',

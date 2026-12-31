@@ -19,6 +19,7 @@ import { dropStorage50, exportStorage50, restoreStorage50, statsStorage50 } from
 import { endpoints50, open50, seal50 } from './platform-webhook50';
 import { active35 } from './game35-shared';
 import { sectionLayout60, approve60, control60, manager60, readApproval60, storeApproval60 } from './fullstack60';
+import { chunk70, download70, export70, maximum70, restore70, upload70 } from './backup70';
 import { cancel50 } from './platform-data50';
 
 const generation = z.int().positive();
@@ -62,7 +63,7 @@ export class AdminPlatform50Controller {
         ...(decision && { approval: { trust: decision.trust, hooks: decision.hooks,
           ...(decision.layout && { layout: decision.layout }), control: !!decision.sealed,
           maxRows: decision.maxRows, maxBytes: decision.maxBytes, tables: decision.tables, columns: decision.columns, routes: decision.routes } }),
-        storage, destinations, disabled: settings?.disabled ?? [],
+        storage, destinations, integrations: decision?.origins ?? [], disabled: settings?.disabled ?? [],
         quota: settings?.quota ?? 60, calls: calls._count, elapsed: calls._sum.duration ?? 0, wasm, recent,
         deliveries: Object.fromEntries(deliveries.map(item => [item.status, item._count])) };
     });
@@ -123,6 +124,52 @@ export class AdminPlatform50Controller {
     }
   }
 
+  @Post('archive')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  async archive(@CurrentAdmin() actor: CurrentAdminInterface, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const input = z.strictObject({ generation }).safeParse(body).data;
+    if (!input || recovery()) reject();
+    const owner = JSON.stringify([actor.id, actor.tokenVersion, id, input.generation]);
+    const { stream, length } = await download70(owner, file => this.db.$transaction(async tx => {
+      await lockRegistry(tx, actor);
+      const { spec, row } = await game35(tx, id, this.key);
+      if (!spec.platform || row.enabled || row.generation !== input.generation) reject();
+      await tx.adminAuditLog.create({ data: { adminUserId: actor.id, action: 'extensions.platform.archive',
+        metadata: { id, generation: input.generation } } });
+      return export70(tx, id, this.key, file);
+    }, { timeout: 240_000 })).catch(() => reject());
+    return new StreamableFile(stream, { length, type: 'application/octet-stream',
+      disposition: 'attachment; filename="extension.rzx70"' });
+  }
+
+  @Post('archive/restore')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  @UseInterceptors(UploadBudget, FileInterceptor('file', {
+    limits: { files: 1, fields: 5, fieldSize: 64, fileSize: chunk70 + 1, parts: 7 },
+  }))
+  async upload(@CurrentAdmin() actor: CurrentAdminInterface, @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown, @UploadedFile() part?: Express.Multer.File) {
+    const input = z.strictObject({ generation: z.coerce.number().int().positive(), confirm: z.literal('true'),
+      offset: z.coerce.number().int().nonnegative(), total: z.coerce.number().int().positive().max(maximum70),
+      token: z.uuid().optional() }).safeParse(body).data;
+    if (!input || !part?.buffer?.length || recovery()) reject();
+    const owner = JSON.stringify([actor.id, actor.tokenVersion, id, input.generation]);
+    const where = { id, generation: input.generation, enabled: false, removed: false };
+    if (!await this.db.extensionInstallation.findFirst({ where, select: { id: true } })) reject();
+    return upload70(owner, input, part.buffer, file => this.db.$transaction(async tx => {
+      await lockRegistry(tx, actor);
+      const { row, spec } = await game35(tx, id, this.key);
+      if (recovery() || row.enabled || row.generation !== input.generation || !spec.platform) reject();
+      await restore70(tx, id, spec.platform.storage, this.key, file);
+      await tx.extensionInstallation.update({ where, data: { generation: { increment: 1 } } });
+      await cancel50(tx, id);
+      await tx.adminAuditLog.create({ data: { adminUserId: actor.id, action: 'extensions.platform.restore',
+        metadata: { id, generation: input.generation, bytes: input.total } } });
+    }, { timeout: 240_000 })).catch(() => reject());
+  }
+
   @Post('restore')
   @HttpCode(200)
   @UseInterceptors(UploadBudget, FileInterceptor('file', {
@@ -147,6 +194,7 @@ export class AdminPlatform50Controller {
       const metadata = { installationId: id, generation: row.generation, version: row.currentVersion,
         ...(input.action === 'configure' && { disabled: input.disabled, quota: input.quota,
           ...(input.fullstack && { trust: input.fullstack.trust, hooks: input.fullstack.hooks,
+            ...(input.fullstack.integrations?.length && { integrations: input.fullstack.integrations.map(t => ({ alias: t.alias, host: new URL(t.url).hostname })) }),
             ...(input.fullstack.layout && { layout: input.fullstack.layout }),
             control: !!input.fullstack.control?.length, maxRows: input.fullstack.maxRows, maxBytes: input.fullstack.maxBytes }),
           destinations: input.endpoints.map(t => ({ alias: t.alias, origin: new URL(t.url).origin })) }) };
@@ -159,7 +207,7 @@ export class AdminPlatform50Controller {
         if (!!input.fullstack !== !!spec.platform.fullstack) reject();
         const approval = input.fullstack ? storeApproval60(spec.platform, input.fullstack, this.key, id, next + 1) : undefined;
         if (approval) sectionLayout60(spec.platform, approval, spec.runtime!.placements);
-        if (input.fullstack?.control?.some(t => input.endpoints.some(d => d.secret === t.secret || d.url === t.url))) reject();
+        if ([...input.fullstack?.control ?? [], ...input.fullstack?.integrations ?? []].some(t => input.endpoints.some(d => d.secret === t.secret || d.url === t.url))) reject();
         const { disabled, endpoints, quota } = input;
         if (new Set(disabled).size !== disabled.length || disabled.some(d => !routes.some(r => r.name === d)) ||
           endpoints.some(t => !routes.some(r => r.webhook === t.alias && !disabled.includes(r.name)))) reject();

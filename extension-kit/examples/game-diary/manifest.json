@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "7.0",
+  "type": "module",
+  "kind": "game",
+  "id": "org.example.game-diary",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Дневник орбиты",
+    "en": "Orbit journal"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "run.module.compute",
+    "game.state",
+    "game.canvas",
+    "game.runtime",
+    "runtime.bonuses",
+    "runtime.admin",
+    "events.subscribe",
+    "platform.storage",
+    "platform.api",
+    "platform.ui",
+    "platform.shared",
+    "platform.webhook",
+    "catalog.launch",
+    "fullstack.ui"
+  ]
+}

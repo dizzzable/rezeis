@@ -108,10 +108,12 @@ function checked(pkg: ExtensionPackage | null, key?: string): NoticePackage {
   return parsed;
 }
 
-type ProfileSupport = { fullstack?: boolean; platform?: boolean; runtime?: boolean; gameStudio?: boolean; canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
+type ProfileSupport = { catalog?: boolean; fullstack?: boolean; platform?: boolean; runtime?: boolean; gameStudio?: boolean; canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
 
 function supported({ ui, index }: NoticePackage, support: ProfileSupport): boolean {
   if ((ui.business?.arena || ui.business?.board || ui.business?.studio) && !support.canvas) return false;
+  if (ui.business?.sdk70 && (!support.catalog ||
+      (!support.placements && ui.business.runtime?.placements.some(place => !['profile','admin'].includes(place))))) return false;
   if (ui.business?.platform?.fullstack && !support.fullstack) return false;
   if (ui.business?.platform && !support.platform) return false;
   if (ui.business?.runtime && (!support.runtime || !support.canvas)) return false;
@@ -191,6 +193,7 @@ export class ExtensionRegistryService {
       cards,
       business: cards && status.view.can(CABINET_CAPABILITY.extensionBusiness),
       canvas: cards && status.view.can(CABINET_CAPABILITY.extensionCanvas),
+      catalog: cards && status.view.can(CABINET_CAPABILITY.extensionCatalog),
       fullstack: cards && status.view.can(CABINET_CAPABILITY.extensionFullstack),
       platform: cards && status.view.can(CABINET_CAPABILITY.extensionPlatform),
       runtime: cards && status.view.can(CABINET_CAPABILITY.extensionRuntime),
@@ -254,7 +257,7 @@ export class ExtensionRegistryService {
       (row.removed ? previous.sha256 !== pkg.sha256 : !newer(pkg.manifest.version, row.currentVersion))
     );
     const disableFirst = !!row?.enabled && !!previous && (
-      [pkg, previous].some(p => !!(p.ui.skin || p.ui.studio || p.ui.tab || p.ui.home || p.ui.hotfix || p.ui.compute)) ||
+      [pkg, previous].some(p => !!(p.ui.skin || p.ui.studio || p.ui.tab || p.ui.home || p.ui.hotfix || p.ui.business || p.ui.compute)) ||
       pkg.manifest.permissions.length !== row.grants.length || pkg.manifest.permissions.some(g => !row.grants.includes(g))
     );
     const deadline = Date.now() + REVIEW_MS;
@@ -336,7 +339,7 @@ export class ExtensionRegistryService {
     if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return [];
     const rows = await this.db.extensionInstallation.findMany({
       where: { enabled: true, removed: false, grants: { hasEvery: ['ui.cabinet.profile', 'fullstack.ui'] } },
-      orderBy: { id: 'asc' }, take: 4,
+      orderBy: { id: 'asc' }, take: 28,
     });
     const result = [];
     for (const row of rows) {
@@ -344,7 +347,7 @@ export class ExtensionRegistryService {
         const pkg = await this.current(this.db, row);
         checkGrants(pkg, row.grants);
         if (pkg.ui.business?.platform?.fullstack && pkg.ui.business.runtime?.placements.includes('profile')) {
-          result.push({ id: row.id, generation: row.generation, name: pkg.manifest.name });
+          result.push({ id: row.id, generation: row.generation, name: pkg.manifest.name, ...(pkg.ui.business.sdk70 && {catalog:true}) });
         }
       } catch { /* No button for a damaged or replaced package. */ }
     }
@@ -356,7 +359,7 @@ export class ExtensionRegistryService {
     return this.db.extensionInstallation.findMany({
       where: { enabled: true, removed: false, grants: { hasEvery: ['runtime.admin', 'fullstack.ui'] } },
       select: { id: true, generation: true, extensionId: true, currentVersion: true },
-      orderBy: { id: 'asc' }, take: 4,
+      orderBy: { id: 'asc' }, take: 28,
     });
   }
 
@@ -565,6 +568,7 @@ export class ExtensionRegistryService {
         !caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements)) return [];
     const support = await this.profileSupport();
     if (!support.placements) return [];
+    support.catalog &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionCatalog);
     support.fullstack &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionFullstack);
     support.platform &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPlatform);
     support.studio &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionStudio);
@@ -588,6 +592,7 @@ export class ExtensionRegistryService {
         !caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements)) return null;
     const support = await this.profileSupport();
     if (!support.tabs || !support.placements) return null;
+    support.catalog &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionCatalog);
     support.fullstack &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionFullstack);
     support.platform &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPlatform);
     support.studio &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionStudio);
@@ -787,7 +792,7 @@ export class ExtensionRegistryService {
     if (recovery()) return [];
     const grants = typeof request === 'string' ? [request] : request;
     const active = () => this.db.extensionInstallation.findMany({
-      where: { enabled: true, removed: false, grants: { hasSome: grants } },
+      where: { enabled: true, removed: false, grants: { hasSome: grants }, NOT: { grants: { has: 'catalog.launch' } } },
       orderBy: { id: 'asc' }, take: 4,
     });
     // Package and Studio reads can straddle a disable, update or reactivation.
@@ -899,7 +904,7 @@ export class ExtensionRegistryService {
       resolveSettings(pkg, row.settings);
       if (installed.manifest.type !== pkg.manifest.type || installed.ui.hotfix?.target !== pkg.ui.hotfix?.target) conflict('EXTENSION_KIND');
       if (!!installed.ui.compute !== !!pkg.ui.compute || !!installed.ui.business !== !!pkg.ui.business) conflict('EXTENSION_KIND');
-      if ((pkg.ui.skin || installed.ui.skin || pkg.ui.studio || installed.ui.studio || pkg.ui.hotfix || pkg.ui.compute || pkg.ui.tab || installed.ui.tab || pkg.ui.home || installed.ui.home) && row.enabled) conflict('EXTENSION_DISABLE_FIRST');
+      if ((pkg.ui.skin || installed.ui.skin || pkg.ui.studio || installed.ui.studio || pkg.ui.hotfix || pkg.ui.business || pkg.ui.compute || pkg.ui.tab || installed.ui.tab || pkg.ui.home || installed.ui.home) && row.enabled) conflict('EXTENSION_DISABLE_FIRST');
       const existing = await tx.extensionPackage.findUnique({
         where: { installationId_version: { installationId: row.id, version } },
       });
@@ -961,15 +966,19 @@ export class ExtensionRegistryService {
               conflict('EXTENSION_ENTRY_OCCUPIED');
             }
           }
+          const catalog = cmd.grants.includes('catalog.launch');
+          if (catalog && await tx.extensionInstallation.count({
+            where: { enabled: true, removed: false, grants: { has: 'catalog.launch' } },
+          }) >= 24) conflict('EXTENSION_LIMIT');
           for (const grant of cmd.grants) {
             if (grant.startsWith('layout.') &&
                 await tx.extensionInstallation.count({ where: { enabled: true, grants: { has: grant } } })) {
               conflict('EXTENSION_LAYOUT_OCCUPIED');
             }
-            if (!grant.startsWith('ui.')) continue;
+            if (catalog || !grant.startsWith('ui.')) continue;
             // Regular and sandboxed cards share the same four places in the renderer.
             const placements = [grant, 'sandbox.' + grant.slice('ui.'.length)];
-            if (await tx.extensionInstallation.count({ where: { enabled: true, grants: { hasSome: placements } } }) >= 4) {
+            if (await tx.extensionInstallation.count({ where: { enabled: true, grants: { hasSome: placements }, NOT: { grants: { has: 'catalog.launch' } } } }) >= 4) {
               conflict('EXTENSION_LIMIT');
             }
           }

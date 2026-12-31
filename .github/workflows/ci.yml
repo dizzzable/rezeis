@@ -385,6 +385,7 @@ jobs:
           test/business35-postgres.spec.ts
           test/storage50-postgres.spec.ts
           test/platform50-postgres.spec.ts
+          test/extension-jobs70-postgres.spec.ts
           test/economy35-postgres.spec.ts
           test/extensions-registry-postgres.spec.ts
           test/extensions-hot-postgres.spec.ts

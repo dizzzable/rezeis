@@ -1,7 +1,7 @@
 // Offline application simulator. No host identities, network, guest JS or real
 // storage. Restrict each simulation to a disposable, synthetic principal.
 import { z } from 'zod/v4';
-import { bind50, bind60, selectCheckout60, checkout50, isRead50, validOperations50 } from './platform-spec50.ts';
+import { bind50, bind60, serviceEventKinds70, selectCheckout60, checkout50, isRead50, validOperations50 } from './platform-spec50.ts';
 import { simulateGame35 } from './game35.mjs';
 
 const nowField = z.int().min(0).max(8_640_000_000_000_000).optional();
@@ -17,6 +17,50 @@ const call50 = z.strictObject({
   route: z.string().min(1).max(32), args: args50.optional(), now: nowField, readonly: z.literal(true).optional(),
 });
 const checkoutInput50 = z.strictObject({ checkout: z.enum(checkout50), now: nowField });
+const string70 = z.string().max(256).refine(value => !/[\p{Cc}\uD800-\uDFFF]/u.test(value));
+const external70 = z.strictObject({
+  route:z.string().min(1).max(32), args:z.array(string70).max(8).optional(), now:nowField,
+  mockResult:z.record(z.string(),z.unknown()).optional(), unavailable:z.literal(true).optional(),
+}).refine(value => !!value.mockResult !== !!value.unavailable);
+const event70 = z.strictObject({
+  serviceEvent:z.enum(serviceEventKinds70), id:z.uuid(), now:nowField,
+  reverses:z.uuid().optional(), reversal:z.enum(['partial','full','chargeback']).optional(),
+}).refine(row => row.serviceEvent === 'paymentReversed' ?
+  !!row.reverses && !!row.reversal && row.id !== row.reverses : !row.reversal && !row.reverses);
+const tick70 = z.strictObject({ calendar:z.string().min(1).max(32), now:nowField.unwrap() });
+
+function externalCall70(step, schema) {
+  const { args = [], mockResult, unavailable } = external70.parse(step);
+  check(args.length === schema.fields.length, 'ARGUMENTS');
+  const simulated = { route:schema.route, sent:false, readonly:false };
+  if (unavailable) return { ...simulated, unavailable:true };
+  check(Buffer.byteLength(JSON.stringify(mockResult)) <= 16384, 'REPLY');
+  // Return only declared fields. Never expose a raw untrusted mock response.
+  const row = {};
+  for (const key of schema.result) {
+    check(Object.hasOwn(mockResult,key) && string70.safeParse(mockResult[key]).success, 'REPLY');
+    row[key] = mockResult[key];
+  }
+  return { ...simulated, rows:[[row]] };
+}
+
+function calendarTick70(step, schedule, emitted) {
+  const { now } = tick70.parse(step);
+  const local = new Intl.DateTimeFormat('en-GB', {
+    timeZone:schedule.timeZone, year:'numeric', month:'2-digit', day:'2-digit',
+    weekday:'short', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
+  });
+  const slot = Math.floor(now/60000)*60000;
+  const parts = Object.fromEntries(local.formatToParts(slot).map(p => [p.type,p.value]));
+  const weekday = 1 + ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].indexOf(parts.weekday);
+  const due = parts.hour + ':' + parts.minute === schedule.time && schedule.days.includes(weekday);
+  const token = [schedule.id,parts.year,parts.month,parts.day].join(':');
+  const duplicate = due && emitted.has(token);
+  if (due) emitted.add(token);
+  return { trigger:'calendar', schedule:schedule.id, now, due, duplicate, sent:false,
+    ...(due && !duplicate && { at:slot, expiresAt:slot+schedule.ttlMinutes*60000 }) };
+}
+
 const quote60 = z.strictObject({
   quote: z.enum(['purchase','renewal']), now: nowField,
   amountMinor: z.int().positive(), currency: z.enum(['RUB','USD']),
@@ -87,7 +131,8 @@ function execute(route, db, storage, args, facts, fullstack) {
 // in another simulation. The debug output includes completed steps only.
 export function simulate50(game, modules, fixture, debug = false) {
   const trace = [];
-  const { storage, routes } = game.platform;
+  const { storage, routes, fullstack } = game.platform;
+  const events = new Map(), reversed = new Set(), emitted = new Set();
   const db = new Map(scopes.map(scope => [scope, new Map(storage.tables.map(t => [t.name, new Map()]))]));
   const failure = (field, reason) => debug ? { completed:false, trace, failure:{
     field, reason, ru:'Проверьте входные данные и права маршрута', en:'Check inputs and route permissions',
@@ -104,6 +149,31 @@ export function simulate50(game, modules, fixture, debug = false) {
       const at = step.now ?? now + 1000;
       check(Number.isSafeInteger(at) && at >= now && at <= 8_640_000_000_000_000, 'TIME');
       now = at;
+      if ('serviceEvent' in step) {
+        const { id, serviceEvent, reverses, reversal } = event70.parse(step);
+        check(game.sdk70 && fullstack?.events?.kinds.includes(serviceEvent), 'EVENT');
+        const prior = events.get(id);
+        if (prior) check(prior.serviceEvent === serviceEvent && prior.reverses === reverses &&
+          prior.reversal === reversal, 'DUPLICATE');
+        // Delivery order is not guaranteed. A reversal can be the only event.
+        // Never suggest applying a late confirmation after a reversal.
+        if (reversed.has(id)) check(serviceEvent === 'purchaseConfirmed', 'ORIGINAL');
+        if (reverses) {
+          if (events.has(reverses)) check(events.get(reverses).serviceEvent === 'purchaseConfirmed', 'ORIGINAL');
+          reversed.add(reverses);
+        }
+        events.set(id,{serviceEvent,reverses,reversal});
+        trace.push({ trigger:serviceEvent, now, eventId:id, duplicate:!!prior, sent:false,
+          ...(serviceEvent === 'purchaseConfirmed' && { alreadyReversed:reversed.has(id) }),
+          ...(reverses && {reverses,reversal,originalSeen:events.has(reverses)}) });
+        continue;
+      }
+      if ('calendar' in step) {
+        const schedule = fullstack?.calendar?.schedules.find(s => s.id === step.calendar);
+        check(game.sdk70 && schedule, 'CALENDAR');
+        trace.push(calendarTick70(step,schedule,emitted));
+        continue;
+      }
       if ('quote' in step) {
         const input = quote60.parse(step);
         const rules = game.platform.fullstack?.hooks;
@@ -118,6 +188,11 @@ export function simulate50(game, modules, fixture, debug = false) {
       }
       let trigger, args, gameStep;
       if ('route' in step) {
+        const integration = fullstack?.integrations?.find(r => r.route === step.route);
+        if (game.sdk70 && integration) {
+          trace.push({ trigger:'integration', now, calls:[externalCall70(step,integration)] });
+          continue;
+        }
         call50.parse(step);
         trigger = 'api';
         args = step.args ?? [];
@@ -126,6 +201,7 @@ export function simulate50(game, modules, fixture, debug = false) {
         trigger = step.checkout;
         args = [];
       } else {
+        check(!game.app, 'APP');
         trigger = step.event ?? 'move';
         args = step.values ?? [];
         const input = {
@@ -158,6 +234,7 @@ export function simulate50(game, modules, fixture, debug = false) {
     }
   }
   return debug ? { completed:true, trace } :
-    { simulated:true, steps:trace, state:previous?.state ?? [0,0,0], attempts:previous?.attempts ?? 0,
+    { simulated:true, steps:trace,
+      ...(game.app ? { app:true } : { state:previous?.state ?? [0,0,0], attempts:previous?.attempts ?? 0 }),
       usage:checkStore(storage, db), delivered:0 };
 }

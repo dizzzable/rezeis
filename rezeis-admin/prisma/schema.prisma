@@ -6359,3 +6359,44 @@ model BrandingRevision {
 
   @@map("branding_revisions")
 }
+
+/// A separately approved, generation-bound SDK 7 event destination.
+model ExtensionJobPolicy {
+  installationId String   @id @map("installation_id")
+  generation     Int
+  revision       String   @unique
+  kinds          String[]
+  schedules      String[]
+  destinations   String
+  activatedAt    DateTime @map("activated_at") @db.Timestamptz(3)
+  cursor         DateTime @db.Timestamptz(3)
+
+  @@map("extension_job_policies")
+}
+
+/// No webhook body, customer data or credentials. References stay on the host.
+model ExtensionJob {
+  id             String    @id @default(uuid())
+  installationId String    @map("installation_id")
+  generation     Int
+  revision       String
+  playerId       String?   @map("player_id")
+  joinedAt       DateTime? @map("joined_at") @db.Timestamptz(3)
+  event          String
+  token          String
+  source         String?
+  reverses       String?
+  reversal       String?
+  state          String    @default("queued")
+  attempts       Int       @default(0)
+  reason         String?
+  at             DateTime  @db.Timestamptz(3)
+  nextAt         DateTime  @map("next_at") @db.Timestamptz(3)
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(3)
+
+  @@unique([revision, token])
+  @@index([state, nextAt])
+  @@index([installationId, at])
+  @@index([expiresAt])
+  @@map("extension_jobs")
+}

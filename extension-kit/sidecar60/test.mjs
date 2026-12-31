@@ -8,11 +8,11 @@ import { WebSocket } from 'ws';
 import { createService, verify } from './service.mjs';
 import { migrate, prune, processNext, schedule, jobs } from './database.mjs';
 
-const webhookKey = randomUUID(), readToken = randomUUID();
+const webhookKey = randomUUID(), readToken = randomUUID(), lookupKey = randomUUID();
 const event = () => ({ id: randomUUID(), event: 'move', route: 'record', at: new Date().toISOString() });
-const signed = (message, timestamp = String(Math.floor(Date.now() / 1000))) => {
+const signed = (message, timestamp = String(Math.floor(Date.now() / 1000)), key = webhookKey) => {
   const body = JSON.stringify(message);
-  const signature = createHmac('sha256', webhookKey).update(timestamp + '.' + body).digest('hex');
+  const signature = createHmac('sha256', key).update(timestamp + '.' + body).digest('hex');
   return { body, headers: { 'content-type': 'application/json', 'x-rezeis-timestamp': timestamp,
     'x-rezeis-signature': 'v1=' + signature, 'idempotency-key': message.id } };
 };
@@ -27,6 +27,22 @@ test('requires a single matching signature, raw body, timestamp and bounded even
   assert.equal(verify({ ...h, 'idempotency-key': [randomUUID()] }, Buffer.from(body), webhookKey), null);
   assert.equal(verify({ ...h, 'x-rezeis-signature': [headers['x-rezeis-signature'], 'second'] },
     Buffer.from(body), webhookKey), null);
+});
+
+test('SDK 7 delivery links a reversal to an opaque event and rejects unrelated fields', () => {
+  const accept = m => {
+    const {headers,body} = signed(m);
+    return verify(Object.fromEntries(Object.entries(headers).map(([k,v])=>[k,[v]])),Buffer.from(body),webhookKey);
+  };
+  for (const kind of ['calendar','purchaseConfirmed','supportReply','planChanged']) {
+    const m = {...event(),event:kind};
+    assert.deepEqual(accept(m),m);
+    assert.equal(accept({...m,reverses:randomUUID()}),null);
+  }
+  const reversal = {...event(),event:'paymentReversed',reversal:'partial',reverses:randomUUID()};
+  assert.deepEqual(accept(reversal),reversal);
+  assert.equal(accept({...reversal,reverses:reversal.id}),null);
+  assert.equal(accept({...reversal,reversal:'pending'}),null);
 });
 
 test('a fresh private PostgreSQL serves only authorised consumers and counts a delivery once', { timeout: 90000 }, async t => {
@@ -67,13 +83,25 @@ test('a fresh private PostgreSQL serves only authorised consumers and counts a d
   await denied.end();
   await assert.rejects(pool.query('CREATE TABLE public.denied (id int)'));
   await assert.rejects(pool.query('CREATE SCHEMA denied'));
-  service = await createService({ pool, webhookKey, readToken });
+  service = await createService({ pool, webhookKey, readToken, lookupKey });
   await migrate(pool);
   await prune(pool);
   service.server.listen(0, '127.0.0.1');
   await once(service.server, 'listening');
   const base = 'http://127.0.0.1:' + service.server.address().port;
   const token = { Authorization: 'Bearer ' + readToken };
+  const lookup = (fields, key=lookupKey) => fetch(base + '/v1/lookup', {
+    ...signed({ id:'1'.repeat(64),route:'lookup',fields },undefined,key),method:'POST',
+  });
+  assert.equal((await lookup({topic:'device'},webhookKey)).status,403);
+  assert.equal((await lookup({topic:'admin'})).status,403);
+  assert.equal((await lookup({topic:'device',extra:'redacted'})).status,403);
+  for (const topic of ['device','billing']) {
+    const result = await (await lookup({topic})).json();
+    assert.equal(result.status,'ok');
+    assert.deepEqual(Object.keys(result),['status','message']);
+    assert.ok(!result.message.includes(lookupKey));
+  }
   const api = headers => fetch(base + '/v1/counts', { headers });
   const post = data => fetch(base + '/v1/hooks/rezeis', { ...data, method: 'POST' });
   const live = headers => new WebSocket(base.replace('http:', 'ws:') + '/v1/live', { headers, handshakeTimeout: 2000 });

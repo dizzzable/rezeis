@@ -1,3 +1,4 @@
+import { Catalog70, CATALOG_GRANT } from './catalog70';
 import { boardBlocked35 } from './business35';
 import { activeRound37, replaySlot37, reserve37 } from './studio-round37';
 import { league40, podium37, prizeToken37, studioView } from './tournament37';
@@ -20,11 +21,12 @@ import { eligible35, needsSub35 } from './policy35';
 import { schemaId35, validMove40, view40 } from './runtime40';
 
 import { sectionLayout60 } from './fullstack60';
+import { request70, reserve70 } from './integrations70';
 import { apiInput50, call50, client50, policy50 } from './platform-data50';
 
 const request = z.strictObject({ identity: identity35, input: input35 });
 const capabilities = [CABINET_CAPABILITY.extensionBusiness, CABINET_CAPABILITY.extensionPackages,
-  CABINET_CAPABILITY.extensionCompute, CABINET_CAPABILITY.extensionCards];
+  CABINET_CAPABILITY.extensionCards];
 const playerKey = (game: Active35, userId: string) => ({
   installationId_userId_schemaId: { installationId: game.row.id, userId, schemaId: schemaId35(game.spec) },
 });
@@ -36,7 +38,25 @@ export class Game35Service {
 
   private get key() { return this.config.getOrThrow<string>('REZEIS_CRYPT_KEY'); }
 
-  private async games(headers: HeaderBag) {
+  private readonly catalog = new Catalog70();
+
+  private async directory(headers: HeaderBag) {
+    const caller = readReiwaDeclaration(headers);
+    const required = [...capabilities, CABINET_CAPABILITY.extensionCatalog, CABINET_CAPABILITY.extensionFullstack,
+      CABINET_CAPABILITY.extensionRuntime, CABINET_CAPABILITY.extensionPlatform, CABINET_CAPABILITY.extensionCanvas];
+    if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true ||
+        caller?.surface !== 'api' || !required.every(k => caller.capabilities.includes(k))) return [];
+    const peers = await this.peers.surfaceStatus('api');
+    if (peers.state !== 'live' || !required.every(k => peers.view.can(k))) return [];
+    const settings = await this.db.settings.findUnique({ where: { id: 1 }, select: { accessMode: true } });
+    if (settings?.accessMode === 'RESTRICTED' || settings?.accessMode === 'PURCHASE_BLOCKED') return [];
+    const items = await this.catalog.list(this.db, this.key);
+    const compute = caller.capabilities.includes(CABINET_CAPABILITY.extensionCompute) &&
+      peers.view.can(CABINET_CAPABILITY.extensionCompute);
+    return compute ? items : items.filter(item => item.kind === 'app');
+  }
+
+  private async games(headers: HeaderBag, target?: string, onlyCatalog = false) {
     const caller = readReiwaDeclaration(headers);
     if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true ||
         caller?.surface !== 'api' || capabilities.some(k => !caller.capabilities.includes(k))) return [];
@@ -44,13 +64,22 @@ export class Game35Service {
     if (peers.state !== 'live' || !capabilities.every(k => peers.view.can(k))) return [];
     const platform = await this.db.settings.findUnique({ where: { id: 1 }, select: { accessMode: true } });
     if (platform?.accessMode === 'RESTRICTED' || platform?.accessMode === 'PURCHASE_BLOCKED') return [];
-    const records = await this.db.extensionInstallation.findMany({
-      where: { enabled: true, removed: false, grants: { has: 'game.state' } }, take: 4, orderBy: { id: 'asc' }, select: { id: true },
+    const canOpen = target && caller.capabilities.includes(CABINET_CAPABILITY.extensionCatalog) &&
+      peers.view.can(CABINET_CAPABILITY.extensionCatalog);
+    const selected = canOpen ? await this.db.extensionInstallation.findFirst({
+      where: { id: target, enabled: true, removed: false, grants: { has: CATALOG_GRANT } }, select: { id: true },
+    }) : null;
+    if (onlyCatalog && !selected) return [];
+    const records = selected ? [selected] : await this.db.extensionInstallation.findMany({
+      where: { enabled: true, removed: false, grants: { has: 'game.state' }, NOT: { grants: { has: CATALOG_GRANT } } }, take: 4, orderBy: { id: 'asc' }, select: { id: true },
     });
     const games = [];
     for (const { id } of records) {
       try {
         const game = await active35(this.db, id, this.key);
+        if (!!game.spec.sdk70 !== !!selected) continue;
+        if (!game.spec.app && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionCompute) ||
+            !peers.view.can(CABINET_CAPABILITY.extensionCompute))) continue;
         if ((game.spec.arena || game.spec.board || game.spec.studio || game.spec.runtime) && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionCanvas) ||
             !peers.view.can(CABINET_CAPABILITY.extensionCanvas))) continue;
         if (game.spec.runtime && (game.spec.runtime.placements.every(place => place === 'admin') ||
@@ -117,7 +146,7 @@ export class Game35Service {
       placements: spec.runtime.placements.filter(place => !sections.some(item => item.place === place && item.position === 'hidden')),
     } : spec.runtime;
     const runtime = display ? {
-      ...(spec.platform && access && { platform: client50(spec.platform, access.disabled) }),
+      ...(spec.platform && access && { platform: client50(spec.platform, access.disabled, access.caps) }),
       ...await view40(this.db, display, mayRun ? player : null, known), ...(league && { league }),
     } : null;
     const live = await this.db.extensionInstallation.findFirst({
@@ -138,6 +167,7 @@ export class Game35Service {
     }
     return {
       id: row.id, revision: row.generation, title: pkg.manifest.name,
+      ...(spec.sdk70 && { sdk70:true as const }), ...(spec.app && { app:true as const }),
       ...(runtime && { runtime }),
       ...(studio && { studio }),
       ...(arena && { arena }),
@@ -147,7 +177,7 @@ export class Game35Service {
       subscriptionId: joined ? player.subscriptionId : null, requiresSubscription,
       subscriptions: subscriptions.map((s, i) => ({ id: s.id, name: (subName35(s.planSnapshot) + ' #' + (i + 1)).trim() })),
       state: (runtime && !mayRun ? null : player)?.values.slice(0, 3) ?? [0, 0, 0],
-      labels: pkg.ui.compute!.outputs.slice(0, 3).map(o => o.label),
+      labels: spec.app ? [] : pkg.ui.compute!.outputs.slice(0, 3).map(o => o.label),
       remaining: Math.max(0, policy.attemptsPerDay - attempts),
       points: spec.moves.some(m => m.cost > 0) ? points : null,
       leaders: leaders.map((l, i) => ({ rank: i + 1, score: l.score, self: l.userId === userId })),
@@ -259,6 +289,7 @@ export class Game35Service {
 
   private async command(game: Active35, userId: string, cmd: Command35) {
     if (cmd.revision !== game.row.generation) return { reason: 'stale' };
+    if (game.spec.app && cmd.action !== 'join' && cmd.action !== 'leave') return { reason: 'invalid' };
     if (cmd.action === 'start' || cmd.action === 'finish' || cmd.action === 'podium')
       return { reason: await this.arenaCommand(game, userId, cmd) };
     if (cmd.action !== 'move') return { reason: await this.membership(game, userId, cmd) };
@@ -291,10 +322,11 @@ export class Game35Service {
 
   async platform(headers: HeaderBag, body: unknown) {
     const { identity, input } = validate(z.strictObject({ identity: identity35, input: apiInput50 }), body, 'platform');
-    const game = (await this.games(headers)).find(item => item.row.id === input.id);
+    const game = (await this.games(headers,input.id)).find(item => item.row.id === input.id);
     if (!game?.spec.platform || game.row.generation !== input.revision || !game.row.grants.includes('platform.api')) return null;
     try {
-      return await this.db.$transaction(async tx => {
+      const external = game.spec.platform.fullstack?.integrations?.find(r => r.route === input.route);
+      const verify = (reserve: boolean) => this.db.$transaction(async tx => {
         await locked35(tx, game);
         if (recovery() || await paused35(tx, input.id)) return null;
         const settings = await tx.settings.findUnique({ where: { id: 1 }, select: { accessMode: true } });
@@ -307,28 +339,56 @@ export class Game35Service {
         const now = new Date();
         const f = await facts35(tx, game, user.id, player.subscriptionId, now);
         if (!f || (needsSub35(game.spec, game.policy) && !f.active) || eligible35(game.spec, game.policy, f, 0)) return null;
+        if (external) {
+          if (input.readonly || !game.row.grants.includes('fullstack.integrations')) return null;
+          const policy = await policy50(tx, game);
+          const sealed = policy.caps?.apiKey;
+          if (!sealed || !policy.caps?.origins?.some(t => t.alias === input.route)) return null;
+          const grant = { installationId: input.id, generation: input.revision,
+            principal: principal35(input.id, user.id), token: input.requestId.toLowerCase() };
+          if (reserve && !await reserve70(tx, grant, input.route, policy.quota)) return null;
+          return { grant, sealed, joined: player.joinedAt.getTime(), sequence: player.sequence };
+        }
         return call50(tx, { game, player, f, now, score: player.values[0], sequence: player.sequence, move: 0 }, input);
+      });
+      const prepared = await verify(true);
+      if (!prepared || 'rows' in prepared) return prepared;
+      if (!external) return null;
+      // Do not hold database locks during DNS resolution or third-party I/O.
+      return await request70(external, input.args, this.key, prepared.sealed, prepared.grant, async () => {
+        const check = await verify(false);
+        return !!check && 'grant' in check && check.grant.principal === prepared.grant.principal &&
+          check.sealed === prepared.sealed && check.joined === prepared.joined && check.sequence === prepared.sequence;
       });
     } catch { return null; }
   }
 
   async play(headers: HeaderBag, body: unknown) {
     const { identity, input } = validate(request, body, 'game');
-    const games = await this.games(headers);
+    const empty: {reason:null; games:NonNullable<Awaited<ReturnType<Game35Service['project']>>>[]; confirmation?:never} =
+      {reason:null, games:[]};
+    if (input.action === 'catalog') {
+      const items = await this.directory(headers);
+      const account = items.length && await this.db.user.findFirst({ where: { isBlocked: false, anonymizedAt: null,
+        ...('userId' in identity ? { id:identity.userId } : { telegramId:BigInt(identity.telegramId) }) }, select: { id:true } });
+      return { ...empty, catalog:{ version:1 as const, items:account ? items : [] } };
+    }
+    const games = await this.games(headers,input.action === 'list' ? undefined : input.id, input.action === 'open');
+    if (input.action === 'open' && games[0]?.row.generation !== input.revision) return empty;
     if (!games.length) {
       // Only a new client can distinguish an empty catalog from a transport
       // failure. Keep the legacy null sentinel for older peers and commands.
       const caller = readReiwaDeclaration(headers);
       return input.action === 'list' && caller?.surface === 'api' &&
         caller.capabilities.includes(CABINET_CAPABILITY.extensionGameStudio)
-        ? { reason: null, games: [] } : null;
+        ? empty : null;
     }
     const user = await this.db.user.findFirst({ where: { isBlocked: false, anonymizedAt: null,
       ...('userId' in identity ? { id: identity.userId } : { telegramId: BigInt(identity.telegramId) }) },
       select: { id: true, points: true } });
     if (!user) throw new NotFoundException();
     let result: { reason: string | null; confirmation?: string } = { reason: null };
-    if (input.action !== 'list') {
+    if (input.action !== 'list' && input.action !== 'open') {
       const game = games.find(g => g.row.id === input.id);
       if (!game) return null;
       try { result = await this.command(game, user.id, input); }
@@ -343,7 +403,7 @@ export class Game35Service {
       select: { points: true } });
     if (!profile) return null;
     const cards = [];
-    const known = (input.action === 'list' || input.action === 'move') ? input.knownRuntimes : undefined;
+    const known = (input.action === 'list' || input.action === 'open' || input.action === 'move') ? input.knownRuntimes : undefined;
     for (const game of games) {
       if (game.spec.events.includes('login')) await this.db.extensionPlayer.updateMany({
         where: { userId: user.id, installationId: game.row.id, generation: game.row.generation,

@@ -27,17 +27,17 @@ export function GamePanels({ game, economy, id, enabled, dirty, busy, onError, r
   return <>
     {write.error && <p role="alert" className="text-sm text-destructive">{text(errorLabel(write.error))}</p>}
     {data.paused && <p role="alert" className="rounded-lg border p-3 text-sm">{text('bizPaused')}</p>}
-    {dirty && <p role="status" className="text-sm">{text('bizSettingsDirty')}</p>}
+    {dirty && <p role="status" className="text-sm">{text(game.app ? 'appDirty' : 'bizSettingsDirty')}</p>}
     <TabsContent value="economy">
       <GameEconomy economy={economy} game={game} policy={policy} data={data} locked={locked} enabled={enabled} />
     </TabsContent>
-    <TabsContent value="play">
+    {!game.app && <><TabsContent value="play">
       <GamePlayground key={data.generation} id={id} data={data} policy={policy} game={game}
         locked={locked} onError={onError} />
     </TabsContent>
     <TabsContent value="journal">
       <GameJournal key={data.generation} id={id} data={data} economy={economy} enabled={enabled}
         locked={locked} birthday={game.events.includes('birthday')} onError={onError} />
-    </TabsContent>
+    </TabsContent></>}
   </>
 }

@@ -4,7 +4,8 @@ import { parseMarkup } from './markup.ts';
 import { studio37 } from './studio37.ts';
 
 import {
-  events35, placements60, replacePlacements60, platform50, platform60, platformGrants50, platformPermissions50, platformPermissions60,
+  events35, placements60, replacePlacements60, platform50, platform60, platform70, platformGrants50,
+  platformPermissions50, platformPermissions60, platformPermissions70,
   validRoutes50, type Platform50,
 } from './platform-spec50.ts';
 export { events35 };
@@ -23,7 +24,7 @@ export const businessPermissions35 = [
   'game.state', 'game.leaderboard', 'game.canvas', 'game.studio',
   'game.runtime', 'game.rooms', 'game.audio', 'game.inventory',
   'runtime.home', 'runtime.subscriptions', 'runtime.bonuses', 'runtime.admin', 'user.read.self', 'subscription.read.self',
-  'points.debit', 'events.subscribe', 'scheduler.run', ...rewardKinds35, ...platformPermissions50, ...platformPermissions60,
+  'points.debit', 'events.subscribe', 'scheduler.run', ...rewardKinds35, ...platformPermissions50, ...platformPermissions60, ...platformPermissions70,
 ] as const;
 
 const text = z.string().min(1).max(120).regex(/^(?=.*\S)[^\p{Cc}\u202a-\u202e\u2066-\u2069]+$/u)
@@ -90,8 +91,9 @@ export const runtime60 = runtimeBody60.superRefine((runtime, ctx) => validMarkup
 export type Runtime40 = z.infer<typeof runtime60>;
 
 export const business35 = z.strictObject({
+  sdk70: z.literal(true).optional(), app: z.literal(true).optional(),
   runtime: runtimeBody60.optional(),
-  platform: z.union([platform50, platform60]).transform((value): Platform50 => value).optional(),
+  platform: z.union([platform50, platform60, platform70]).transform((value): Platform50 => value).optional(),
   studio: studio37.optional(),
   board: z.strictObject({
     columns: z.int().min(1).max(5),
@@ -103,13 +105,26 @@ export const business35 = z.strictObject({
   }).optional(),
   arena: arena35.optional(),
   schema: z.int().min(1).max(1_000_000),
-  moves: z.array(z.strictObject({ label, cost: z.int().min(0).max(1_000_000) })).min(1).max(8),
+  moves: z.array(z.strictObject({ label, cost: z.int().min(0).max(1_000_000) })).max(8),
   rewards: z.array(reward).max(16),
   leaderboard: z.boolean(),
   events: z.array(z.enum(events35)).max(events35.length).refine(values => new Set(values).size === values.length),
   readUser: z.boolean(),
   readSubscription: z.boolean(),
 }).superRefine((game, ctx) => {
+  const full = game.platform?.fullstack;
+  if (game.sdk70 ? !full : !!(game.app || full?.integrations || full?.events || full?.calendar)) {
+    ctx.addIssue({ code: 'custom', path: ['sdk70'] });
+  }
+  if (game.app) {
+    // Apps do not receive a WASM entry point, economic actions or game events.
+    // The host may still grant separately declared price rules and service events.
+    if (!game.runtime || game.moves.length || game.rewards.length || game.leaderboard || game.events.length ||
+        game.readUser || game.readSubscription || game.runtime.tournament || game.runtime.rooms ||
+        game.runtime.inventory || game.runtime.inputs.length || game.platform?.routes.some(r => r.trigger !== 'api')) {
+      ctx.addIssue({ code: 'custom', path: ['app'] });
+    }
+  } else if (!game.moves.length) ctx.addIssue({ code: 'custom', path: ['moves'] });
   if (game.runtime) {
     const fullstack = !!game.platform?.fullstack;
     if (!fullstack && !runtimeBody.safeParse(game.runtime).success) ctx.addIssue({ code: 'custom', path: ['runtime'] });
@@ -137,12 +152,14 @@ export const business35 = z.strictObject({
 export type Business35 = z.infer<typeof business35>;
 
 export function businessGrants35(b: Business35): string[] {
-  const grants = new Set<string>(['game.state']);
-  if (b.arena || b.board || b.studio || b.runtime) grants.add('game.canvas');
+  const grants = new Set<string>();
+  if (b.sdk70) grants.add('catalog.launch');
+  if (!b.app) grants.add('game.state');
+  if (!b.app && (b.arena || b.board || b.studio || b.runtime)) grants.add('game.canvas');
   if (b.runtime) {
-    grants.add('game.runtime');
+    grants.add(b.app ? 'app.runtime' : 'game.runtime');
     if (b.runtime.rooms) grants.add('game.rooms');
-    if (b.runtime.audio) grants.add('game.audio');
+    if (b.runtime.audio) grants.add(b.app ? 'app.audio' : 'game.audio');
     if (b.runtime.inventory) grants.add('game.inventory');
     for (const slot of b.runtime.placements) if (slot !== 'profile') grants.add('runtime.' + slot);
   }

@@ -3,6 +3,12 @@ name: rezeis-extension-development
 description: Create and check bilingual notices, game modules and version-specific fixes for Rezeis Extensions preview. Создание и проверка карточек, игр и временных исправлений Rezeis на двух языках.
 ---
 
+## SDK 7.0
+
+Start with SDK-7.0.en.md. Use app-guide for an app without WASM or game permissions, app-service for optional integrations and events, game-diary for the game ABI. Inspect operator-approved fields and keep keys and URLs outside the archive. Check early reversals, duplicate UUIDs, unavailable integrations and expired grants. Use synthetic data only.
+
+Начните с SDK-7.0.md. Для приложения без WASM и игровых прав выберите app-guide, для интеграций и событий app-service, для игры game-diary. Проверьте согласованные оператором поля. Ключи и URL остаются вне архива. Проверьте опережающие отмены, повторы UUID, недоступность интеграций и отзыв доступа на синтетических данных.
+
 ## SDK 6.0
 
 See SDK-6.0.en.md. Start with fullstack-guide for a virtual DOM app. Use fullstack-offers only for isolated tests of approved pricing and optional service management. Declare the minimum trust level and exact grants. Run `node src/cli.mjs templates` to list starters and `node src/cli.mjs doctor demo "@demo/scenario.json"` for a strict offline gate on your sample. Compare revisions with the CLI. Keep operator secrets and images outside the archive. Watch changes sends previews to the selected panel.

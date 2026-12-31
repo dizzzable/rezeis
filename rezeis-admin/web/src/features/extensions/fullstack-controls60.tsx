@@ -50,8 +50,8 @@ export function Permissions60({ app, places, options, enabled, set }: {
       <Amount label={t('rows60','Лимит записей','Row limit')} min={1} max={app.storage.maxRows} value={options.maxRows} set={maxRows => patch({ maxRows })} />
       <Amount label={t('bytes60','Лимит данных в байтах','Data limit in bytes')} min={1024} max={app.storage.maxBytes} value={options.maxBytes} set={maxBytes => patch({ maxBytes })} />
     </div>
-    {options.maxBytes > 8 * 1024 * 1024 && <p>{t('large60','Для больших объёмов подготовьте резервное копирование PostgreSQL. В панели можно выгрузить до 16 МиБ.',
-      'Set up PostgreSQL backups for large stores. The panel exports up to 16 MiB.')}</p>}
+    {options.maxBytes > 8 * 1024 * 1024 && <p>{t('largeArchive70','Для больших объёмов используйте зашифрованную копию .rzx70. Для восстановления нужен исходный ключ панели.',
+      'Use encrypted .rzx70 archives for large datasets. Restoring requires the original panel key.')}</p>}
     {options.layout && <SectionLayout60 layout={options.layout} allowReplace={!!full.replace}
       otherLaunch={!!places?.some(p => p === 'profile' || p === 'bonuses')} update={layout => patch({ layout })} />}
     {!!hooks.length && <div className="space-y-3 border-t pt-3">

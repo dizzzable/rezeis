@@ -12,19 +12,22 @@ import { useLabels, useOperationsWords } from './use-extensions'
 import { isRead50, type Platform50 } from './platform-spec50'
 import { approval60, decision60, initial60 } from './fullstack-policy60'
 import { Permissions60, Server60 } from './fullstack-controls60'
+import { maxArchive70, uploadArchive70 } from './transfer70'
+import { Jobs70 } from './jobs70'
 import { Amount } from './game-fields'
 
 const count = z.number().nonnegative()
 const status = z.object({
   approval: decision60.optional(), generation: z.int(), disabled: z.array(z.string()), quota: z.int(), calls: count, elapsed: count,
   storage: z.object({ version: count, rows: count, bytes: count, maxRows: count, maxBytes: count }),
+  integrations: z.array(z.object({ alias: z.string(), host: z.string() })).optional(),
   destinations: z.array(z.object({ alias: z.string(), origin: z.string() })),
   deliveries: z.record(z.string(), count),
   recent: z.array(z.object({ event: z.string(), route: z.string(), status: z.string(), attempts: count, createdAt: z.string() })),
   wasm: z.object({ peakPages: count, cpuMs: count, errors: count, calls: count }).nullable(),
 })
 type Target = { alias: string; url: string; secret: string }
-type Props = { id: string; generation: number; app: Platform50; places?: readonly string[]; enabled: boolean; approved: boolean; locked: boolean }
+type Props = { sdk70?: boolean; simple?: boolean; id: string; generation: number; app: Platform50; places?: readonly string[]; enabled: boolean; approved: boolean; locked: boolean }
 const base = (id: string) => '/admin/extensions/installations/' + id + '/platform'
 
 export function PlatformSettings(props: Props) {
@@ -41,7 +44,7 @@ export function PlatformSettings(props: Props) {
   return <Controls key={id + ':' + generation} {...props} data={read.data} refresh={() => void read.refetch()} />
 }
 
-function Controls({ id, generation, app, places, enabled, locked, approved, data, refresh }: Props & {
+function Controls({ sdk70, simple, id, generation, app, places, enabled, locked, approved, data, refresh }: Props & {
   data: z.infer<typeof status>; refresh: () => void
 }) {
   const t = useOperationsWords()
@@ -54,32 +57,39 @@ function Controls({ id, generation, app, places, enabled, locked, approved, data
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [file, setFile] = useState<File>()
+  const [progress, setProgress] = useState<number>()
+  const [connections, setConnections] = useState<Target[]>([])
   const [targets, setTargets] = useState<Target[]>([])
   const aliases = [...new Set(app.routes.flatMap(r => r.webhook && !disabled.includes(r.name) ? [r.webhook] : []))]
   const blocked = enabled || locked || busy
   const storage = data.storage
   const endpoints = targets.filter(d => aliases.includes(d.alias) && (d.url || d.secret))
   const valid = fullstack !== null && quota >= 1 && quota <= 120 && Number.isInteger(quota) &&
-    endpoints.every(d => d.url.startsWith('https://') && /^[a-zA-Z0-9_=-]{32,128}$/.test(d.secret))
+    [...endpoints, ...connections].every(d => d.url.startsWith('https://') && /^[a-zA-Z0-9_=-]{32,128}$/.test(d.secret))
   const states: Record<string, string> = {
     queued: t('queue', 'В очереди', 'Queued'), delivered: t('sent', 'Доставлено', 'Delivered'),
     failed: t('failed', 'Ошибка', 'Failed'), canceled: t('canceled', 'Отменено', 'Canceled'),
   }
-  async function submit(action: 'export' | 'restore' | 'erase' | 'configure') {
-    if (blocked || (action !== 'export' && !confirm)) return
+  async function submit(action: 'archive' | 'export' | 'restore' | 'erase' | 'configure') {
+    if (blocked || (action !== 'export' && action !== 'archive' && !confirm)) return
     setBusy(true)
     try {
-      if (action === 'export') {
-        const { data: bytes } = await api.post<Blob>(base(id), { action, generation }, { responseType: 'blob' })
+      if (action === 'export' || action === 'archive') {
+        const { data: bytes } = action === 'archive'
+          ? await api.post<Blob>(base(id) + '/archive', { generation }, { responseType: 'blob', timeout: 250000,
+            onDownloadProgress: e => { if (e.total) setProgress(Math.floor(100 * e.loaded / e.total)) } })
+          : await api.post<Blob>(base(id), { action, generation }, { responseType: 'blob' })
         const url = URL.createObjectURL(bytes)
         const link = document.createElement('a')
         link.href = url
-        link.download = id + '.rzxdata'
+        link.download = id + (action === 'archive' ? '.rzx70' : '.rzxdata')
         link.click()
         setTimeout(() => URL.revokeObjectURL(url), 10000)
         return
       }
-      if (action === 'restore' && file) {
+      if (action === 'restore' && file && file.name.toLowerCase().endsWith('.rzx70')) {
+        await uploadArchive70(base(id), generation, file, setProgress)
+      } else if (action === 'restore' && file) {
         const form = new FormData()
         form.append('file', file)
         form.append('generation', String(generation))
@@ -87,19 +97,20 @@ function Controls({ id, generation, app, places, enabled, locked, approved, data
         await api.post(base(id) + '/restore', form, { timeout: 95000 })
       } else {
         await api.post(base(id), { action, generation, confirm: true,
-          ...(action === 'configure' && { endpoints, disabled, quota, ...(fullstack && { fullstack }) }) })
+          ...(action === 'configure' && { endpoints, disabled, quota, ...(fullstack && { fullstack: { ...fullstack, ...(connections.length && { integrations: connections }) } }) }) })
       }
       toast.success(text('saved'))
     } catch { toast.error(t('platformError', 'Проверьте версию, параметры и права доступа.', 'Check the revision, settings and permissions.')) }
     finally {
+      setProgress(undefined)
       setBusy(false)
       setConfirm(false)
-      if (action !== 'export') await extensionsChanged(client)
+      if (action !== 'export' && action !== 'archive') await extensionsChanged(client)
     }
   }
   return <section className="min-w-0 space-y-4 text-sm">
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="flex items-center gap-2 font-semibold"><Database className="size-4" aria-hidden />{app.fullstack ? 'FullStack Platform · SDK 6.0' : 'Developer Platform · SDK 5.0'}</h3>
+      <h3 className="flex items-center gap-2 font-semibold"><Database className="size-4" aria-hidden />{sdk70 ? 'Plugin SDK 7.0' : app.fullstack ? 'FullStack Platform · SDK 6.0' : 'Developer Platform · SDK 5.0'}</h3>
       <Button type="button" variant="outline" disabled={busy} onClick={refresh}><RefreshCw className="size-4" />{t('refresh50','Обновить','Refresh')}</Button>
     </header>
     <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -108,7 +119,7 @@ function Controls({ id, generation, app, places, enabled, locked, approved, data
         [t('size50','Данные, КиБ','Data, KiB'), Math.ceil(storage.bytes / 1024) + ' / ' + Math.floor((storage.maxBytes || app.storage.maxBytes) / 1024)],
         [t('api50','Вызовы API за сутки','API calls in 24 h'), data.calls + ' · ' + data.elapsed + ' ms'],
         ['WASM · CPU / RAM', Math.round(data.wasm?.cpuMs ?? 0) + ' ms / ' + (data.wasm?.peakPages ?? 0) * 64 + ' KiB'],
-      ].map(([label, value]) => <div key={label} className="rounded-xl border bg-card p-4">
+      ].slice(0, simple ? 3 : undefined).map(([label, value]) => <div key={label} className="rounded-xl border bg-card p-4">
         <dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-medium tabular-nums">{value}</dd>
       </div>)}
     </dl>
@@ -119,9 +130,9 @@ function Controls({ id, generation, app, places, enabled, locked, approved, data
           (c.references ? ' → ' + c.references : '') + (table.indexes?.includes(c.name) ? ' [index]' : '')).join(', ')}</p>
       </div>)}
     </details>
-    <p className="text-muted-foreground">{enabled ? text('bizNeedDisable') : approved ?
+    <p className="text-muted-foreground">{enabled ? text(simple ? 'appDisable' : 'bizNeedDisable') : approved ?
       t('routeHelp','Снимите отметку, чтобы отключить отдельный метод или обработчик.','Uncheck a method or handler to disable it.') :
-      t('approve50','Сначала сохраните разрешения и лимиты наград во вкладке экономики.','Save permissions and reward limits on the economy tab first.')}</p>
+      simple ? text('appHint') : t('approve50','Сначала сохраните разрешения и лимиты наград во вкладке экономики.','Save permissions and reward limits on the economy tab first.')}</p>
     {enabled && app.fullstack?.service && data.approval?.control &&
       <Server60 url={base(id)} generation={generation} locked={locked || busy} />}
     <fieldset disabled={blocked || !approved} className="space-y-3">
@@ -150,6 +161,29 @@ function Controls({ id, generation, app, places, enabled, locked, approved, data
           </span>
         </label>)}
       </div>
+      {app.fullstack?.integrations?.map(method => {
+        const target = connections.find(t => t.alias === method.route)
+        const update = (patch: Partial<Target>) => setConnections(list => list.map(t =>
+          t.alias === method.route ? { ...t, ...patch } : t))
+        return <section className="space-y-3 rounded-xl border p-4 [overflow-wrap:anywhere]" key={method.route}>
+          <label className="flex items-center gap-2 font-semibold">
+            <input type="checkbox" checked={!!target} onChange={event => setConnections(event.target.checked
+              ? [...connections, { alias: method.route, url: '', secret: '' }]
+              : connections.filter(t => t.alias !== method.route))} />
+            {t('external70','Подключить внешний API','Connect external API')} · {method.route}
+          </label>
+          <p>POST ({method.fields.join(', ')}) → {method.result.join(', ')}</p>
+          <p className="text-muted-foreground">{t('externalHelp70',
+            'Участник сможет передавать эти поля внешнему сервису. Используйте отдельный секрет подписи. Без адреса метод недоступен.',
+            'Members can send these fields to the external service. Use a separate signing secret. No endpoint means no access.')}</p>
+          {target && <div className="grid gap-3 lg:grid-cols-2">
+            <label>HTTPS URL<Input type="url" maxLength={512} value={target.url} autoComplete="off"
+              onChange={e => update({ url: e.target.value })} /></label>
+            <label>{t('sign50','Секрет подписи','Signing secret')}<Input type="password" autoComplete="new-password" maxLength={128}
+              value={target.secret} onChange={e => update({ secret: e.target.value })} /></label>
+          </div>}
+        </section>
+      })}
       {!!aliases.length && <div className="space-y-3 rounded-xl border p-4">
         <h4 className="font-medium">Webhooks · HTTPS</h4>
         <p>{t('safeHook','Только адрес HTTPS без параметров и отдельный секрет из 32–128 символов. Пустые поля отключают доставку. Повторное сохранение заменит все адреса.',
@@ -166,6 +200,8 @@ function Controls({ id, generation, app, places, enabled, locked, approved, data
         })}
       </div>}
     </fieldset>
+    {data.integrations?.map(item => <p className="break-all" key={item.alias}>{item.alias} → {item.host}</p>)}
+    {enabled && (app.fullstack?.events || app.fullstack?.calendar) && <Jobs70 locked={locked || busy} id={id} generation={generation} enabled={enabled} />}
     {data.destinations.map(d => <p key={d.alias} className="break-all">{d.alias} → {d.origin}</p>)}
     <details className="rounded-xl border p-4">
       <summary className="cursor-pointer">{t('deliver50','Доставка за неделю','Deliveries in 7 days')} · {Object.values(data.deliveries).reduce((a,b) => a+b, 0)}</summary>
@@ -179,11 +215,17 @@ function Controls({ id, generation, app, places, enabled, locked, approved, data
       <h4 className="border-t pt-3 font-semibold">{t('backup50','Данные расширения','Extension data')}</h4>
       <p className="text-muted-foreground">{t('copy50','Копия содержит данные участников. Храните её в защищённом месте. Восстановление заменит таблицы этой установки. Журнал начислений не изменится.',
         'The backup contains member data. Keep it private. Restoring replaces the tables of this installation. The reward ledger is preserved.')}</p>
-      <Button variant="outline" type="button" disabled={!storage.version} onClick={() => void submit('export')}><Download className="size-4" />
-        {t('export50','Скачать копию','Download backup')}</Button>
-      <Input type="file" accept=".rzxdata" aria-label={t('backupFile50','Файл копии','Backup file')} onChange={event => setFile(event.target.files?.[0])} />
+      <Button variant="outline" type="button" disabled={!storage.version} onClick={() => void submit('archive')}><Download className="size-4" />
+        {t('archive70','Скачать зашифрованную копию','Download encrypted backup')} · .rzx70</Button>
+      <p className="text-muted-foreground">{t('restoreKey70',
+        'До 300 МиБ. Для восстановления нужны эта установка и исходный ключ панели. Старый формат .rzxdata без шифрования ограничен 16 МиБ.',
+        'Up to 300 MiB. Restoring requires this installation and the original panel key. Legacy unencrypted .rzxdata files are limited to 16 MiB.')}</p>
+      {progress !== undefined && <progress className="w-full" max={100} value={progress} />}
+      <Button variant="outline" type="button" disabled={!storage.version || storage.bytes >= 16 * 1024 * 1024} onClick={() => void submit('export')}><Download className="size-4" />
+        {t('export50','Скачать копию','Download backup')} · .rzxdata</Button>
+      <Input type="file" accept=".rzxdata,.rzx70" aria-label={t('backupFile50','Файл копии','Backup file')} onChange={event => setFile(event.target.files?.[0])} />
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" disabled={!confirm || !file || file.size > 16 * 1024 * 1024}
+        <Button type="button" variant="outline" disabled={!confirm || !file || file.size > (file.name.toLowerCase().endsWith('.rzx70') ? maxArchive70 : 16 * 1024 * 1024)}
           onClick={() => { if (window.confirm(t('restoreConfirm50','Заменить данные расширения из копии?','Replace extension data from this backup?'))) void submit('restore') }}>
           {t('restore50','Восстановить','Restore')}</Button>
         <Button type="button" variant="destructive" disabled={!confirm || !storage.version}

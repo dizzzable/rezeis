@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { unzipSync, zipSync } from 'fflate';
 import { build, inspect } from '../src/contract.mjs';
 import { compileBinary } from '../src/compute.mjs';
-import { platformPermissions60 } from '../src/platform-spec50.ts';
+import { platformPermissions60, platformPermissions70 } from '../src/platform-spec50.ts';
 import { business35, businessGrants35, businessPermissions35, events35, rewardLimits35 } from '../src/business35.ts';
 import { Preview } from '../src/preview.mjs';
 
@@ -88,7 +88,7 @@ test('3.5 derives only declared grants and enforces the ceiling of every effect'
     b.rewards = Object.entries(rewardLimits35).map(([kind, amount]) => ({ kind, amount, label: m.name }));
     b.rewards.push(b.rewards[0]);
     assert.deepEqual(new Set(businessGrants35(b)), new Set(businessPermissions35.filter(grant =>
-      !platformPermissions60.includes(grant) && !grant.startsWith('platform.') && !['game.canvas', 'game.studio', 'game.runtime', 'game.rooms', 'game.inventory', 'game.audio',
+      !platformPermissions70.includes(grant) && !platformPermissions60.includes(grant) && !grant.startsWith('platform.') && !['game.canvas', 'game.studio', 'game.runtime', 'game.rooms', 'game.inventory', 'game.audio',
         'runtime.home', 'runtime.subscriptions', 'runtime.bonuses', 'runtime.admin'].includes(grant))));
     m.permissions = ['ui.cabinet.profile', 'run.module.compute', ...businessGrants35(b)];
   });

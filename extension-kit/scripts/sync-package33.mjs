@@ -1,6 +1,6 @@
 // The CLI runs directly on Node. Nest builds a local copy with tsc.
 import { z } from 'zod/v4';
-import { platform50, platform60, platformPermissions60 } from '../src/platform-spec50.ts';
+import { platform50, platform60, platform70, platformPermissions60, platformPermissions70 } from '../src/platform-spec50.ts';
 import { runtime40, runtime60 } from '../src/business35.ts';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
@@ -33,7 +33,7 @@ sync('web/src/features/extensions/runtime40/markup.ts', markup);
 if (process.argv.includes('--reiwa')) sync('../../reiwa/web/src/features/extensions/runtime40/markup.ts', markup);
 sync('../extension-kit/schemas/runtime40.schema.json', JSON.stringify(z.toJSONSchema(runtime40, { target: 'draft-7' }), null, 2) + '\n');
 sync('../extension-kit/schemas/platform50.schema.json', JSON.stringify(z.toJSONSchema(platform50, { target: 'draft-7' }), null, 2) + '\n');
-for (const [file, contract] of [['runtime60', runtime60], ['platform60', platform60]]) {
+for (const [file, contract] of [['runtime60', runtime60], ['platform60', platform60], ['platform70', platform70]]) {
   sync('../extension-kit/schemas/' + file + '.schema.json', JSON.stringify(z.toJSONSchema(contract, { target: 'draft-7' }), null, 2) + '\n');
 }
 function schema50(name) {
@@ -50,6 +50,41 @@ ui.properties.business.properties.runtime.$ref = 'runtime60.schema.json';
 ui.properties.business.properties.platform.$ref = 'platform60.schema.json';
 sync('../extension-kit/schemas/manifest60.schema.json', JSON.stringify(manifest, null, 2) + '\n');
 sync('../extension-kit/schemas/ui60.schema.json', JSON.stringify(ui, null, 2) + '\n');
+const manifest70 = structuredClone(manifest);
+manifest70.title = 'Rezeis FullStack 7.0';
+manifest70.properties.apiVersion.const = '7.0';
+manifest70.properties.kind = { enum:['app','game'] };
+manifest70.properties.permissions.items.enum.push(...platformPermissions70);
+const appRights = manifest70.properties.permissions.items.enum.filter(value =>
+  value === 'ui.cabinet.profile' || /^(app|runtime|catalog|fullstack|platform)\./.test(value));
+manifest70.if = { type:'object', properties:{ kind:{ const:'app' } } };
+manifest70.then = { type:'object', properties:{ permissions:{ type:'array', items:{enum:appRights} } } };
+manifest70.else = { type:'object', properties:{ permissions:{ type:'array',
+  items:{ not:{enum:['app.runtime','app.audio']} } } } };
+const game70 = structuredClone(ui);
+game70.title = 'FullStack game / Игра SDK 7.0';
+game70.properties.business.required.push('sdk70');
+game70.properties.business.properties.sdk70 = { const:true };
+game70.properties.business.properties.platform.$ref = 'platform70.schema.json';
+const app70 = structuredClone(game70);
+app70.title = 'FullStack application / Приложение SDK 7.0';
+app70.required = app70.required.filter(key => key !== 'compute');
+delete app70.properties.compute;
+app70.properties.component.const = 'app';
+app70.properties.business.required.push('app');
+Object.assign(app70.properties.business.properties, {
+  app: { const:true }, moves:{ const:[] }, rewards:{ const:[] }, events:{ const:[] },
+  runtime:{ allOf:[{ $ref:'runtime60.schema.json' }, { type:'object', properties:{
+    inputs:{const:[]}, inventory:{const:0}, rooms:{const:0}, tournament:false,
+  } }] },
+  platform:{ allOf:[{ $ref:'platform70.schema.json' }, { type:'object', properties:{
+    routes:{type:'array',items:{type:'object',properties:{trigger:{const:'api'}}}},
+  } }] },
+  leaderboard:{ const:false }, readUser:{ const:false }, readSubscription:{ const:false },
+});
+for (const [file, schema] of [['manifest70',manifest70],['ui70',game70],['ui70-app',app70]]) {
+  sync('../extension-kit/schemas/' + file + '.schema.json', JSON.stringify(schema, null, 2) + '\n');
+}
 const common = business.replace("from './platform-spec50.ts'", "from './platform-spec50'").replace("from './markup.ts'", "from './markup'").replace("from './studio37.ts'", "from './studio37'");
 sync('src/modules/extensions/business35.ts', common);
 sync('web/src/features/extensions/business35.ts', common);

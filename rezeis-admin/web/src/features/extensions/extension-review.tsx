@@ -206,7 +206,7 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
         {!pkg.ui.business && <p className="mt-2 text-xs text-muted-foreground">{text('wasmChainHint')}</p>}
       </div>}
       {pkg.manifest.permissions.map(grant => {
-        const Icon = grant in grantLabels ? Gamepad2 : grant.startsWith('open.') ? ArrowRight : grant === 'display.self.points' ? Coins
+        const Icon = grant in grantLabels ? pkg.ui.business?.app ? LayoutDashboard : Gamepad2 : grant.startsWith('open.') ? ArrowRight : grant === 'display.self.points' ? Coins
           : grant === 'fix.users.csv' ? FileSpreadsheet
           : grant === 'run.module.compute' ? Calculator : grant.endsWith('.search') ? Search : grant === 'run.cabinet.flow' ? Gamepad2
           : grant.startsWith('ui.admin.') ? LayoutDashboard : Smartphone
@@ -220,7 +220,7 @@ export function Permissions({ pkg }: { pkg: Detail['current'] }) {
         )
       })}
       {pkg.ui.actions && <p className="text-xs text-muted-foreground">{text('actionScope')}</p>}
-      <p className="text-xs text-muted-foreground">{text(pkg.ui.business ? 'bizScope' : scope)}</p>
+      <p className="text-xs text-muted-foreground">{text(pkg.ui.business?.app ? 'appActivation' : pkg.ui.business ? 'bizScope' : scope)}</p>
     </section>
   )
 }

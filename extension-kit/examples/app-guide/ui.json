@@ -1,0 +1,77 @@
+{
+  "component": "app",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Найдите подсказки для своего устройства. Ваш выбор сохранится в профиле.",
+      "en": "Find tips for your device. Your choice is saved in your profile."
+    }
+  },
+  "business": {
+    "runtime": {
+      "placements": [
+        "profile",
+        "home",
+        "plans",
+        "support",
+        "faq",
+        "admin"
+      ]
+    },
+    "platform": {
+      "ui": "dom",
+      "fullstack": {
+        "trust": "standard"
+      },
+      "storage": {
+        "version": 1,
+        "maxRows": 10000,
+        "maxBytes": 2097152,
+        "tables": [
+          {
+            "name": "guide",
+            "columns": [
+              {
+                "name": "device",
+                "type": "text"
+              }
+            ]
+          }
+        ]
+      },
+      "routes": [
+        {
+          "name": "load",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "op": "get",
+              "table": "guide",
+              "id": "current"
+            }
+          ]
+        },
+        {
+          "name": "save",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "sql": "UPSERT INTO guide (id,device) VALUES ($1,$2)",
+              "params": [
+                "current",
+                {
+                  "arg": 0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

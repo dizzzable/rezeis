@@ -3,8 +3,8 @@ import { parseSql50 } from './sql50.ts';
 import { compileFunction } from 'node:vm';
 import { join } from 'node:path';
 import { zipSync } from 'fflate';
-import { compile, compileBinary } from './compute.mjs';
-import { MAX_FILES33, MAX_JSON33, MAX_JSON60, MAX_MODULES34, Package33Error, entryLimit33, json33, limits33, packageKind33 } from './package33.ts';
+import { compile, compileBinary, compilerAvailable } from './compute.mjs';
+import { MAX_FILES33, MAX_JSON33, MAX_JSON60, MAX_MODULES34, Package33Error, entryLimit33, json33, limitOf33, packageKind33 } from './package33.ts';
 
 function regular(root, name, limit) {
   const file = join(root, name);
@@ -19,6 +19,7 @@ function compileModule(root, ui) {
   if (ui?.component !== 'compute' && !source && !Object.hasOwn(ui ?? {}, 'compute')) return;
   if (ui?.component !== 'compute' || !ui.compute || typeof ui.compute !== 'object' ||
       Object.hasOwn(ui.compute, 'wasm') || !source) throw new Package33Error('logic.wat', 'SOURCE');
+  if (!compilerAvailable) throw new Package33Error('logic.wat','COMPILER');
   const bytes = regular(root, 'logic.wat', 32768);
   try {
     ui.compute.wasm = compile(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
@@ -77,11 +78,17 @@ function compileRoutes50(platform, fullstack) {
 export function encode33(root, uiOverride) {
   const entries = {};
   const manifest = json33(regular(root, 'manifest.json', 8192), 'manifest.json', true);
-  let remaining = limits33[packageKind33(manifest)];
-  const fullstack = manifest.apiVersion === '6.0';
+  let remaining = limitOf33(packageKind33(manifest));
+  const sdk70 = manifest.apiVersion === '7.0';
+  const app = sdk70 && manifest.kind === 'app';
+  const fullstack = sdk70 || manifest.apiVersion === '6.0';
   const game = fullstack || manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' ||
     (manifest.apiVersion === '4.0' && manifest.type !== 'declarative');
-  const compute34 = game || manifest.apiVersion === '3.4';
+  const compute34 = !app && (game || manifest.apiVersion === '3.4');
+  if (app && (manifest.type !== 'module' || ['modules','logic.wat'].some(name =>
+      lstatSync(join(root, name), { throwIfNoEntry:false })))) {
+    throw new Package33Error('manifest.json/kind','KIND');
+  }
   if (!game && manifest.apiVersion === '4.0' &&
       (manifest.kind !== 'page' || ['runtime','modules','logic.wat'].some(name =>
         lstatSync(join(root, name), { throwIfNoEntry: false })))) {
@@ -139,7 +146,26 @@ export function encode33(root, uiOverride) {
       const value = json33(raw, path, true, fullstack);
       if (path === 'ui.json') {
         if (typeof value?.component !== 'string') throw new Package33Error(path, 'KIND');
-        if (!compute34) compileModule(root, value);
+        if (sdk70) {
+          const spec = value.business;
+          if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new Package33Error('ui.json/business','KIND');
+          // Preserve supplied values so contradictory declarations fail strict
+          // validation. A normal app author supplies no game ABI or WAT.
+          value.business = {
+            sdk70:true, ...(app && {
+              app:true, schema:1, moves:[], rewards:[], leaderboard:false, events:[], readUser:false, readSubscription:false,
+            }), ...spec,
+          };
+          if (app) {
+            if (!spec.runtime || typeof spec.runtime !== 'object' || Array.isArray(spec.runtime)) {
+              throw new Package33Error('ui.json/business/runtime','KIND');
+            }
+            value.business.runtime = {
+              width:640, height:320, surface:'2d', audio:false, inputs:[], inventory:0, rooms:0, ...spec.runtime,
+            };
+          }
+        }
+        if (!compute34 && !app) compileModule(root, value);
         if (fullstack || manifest.apiVersion === '5.0') compileRoutes50(value.business?.platform, fullstack);
         if (game && (fullstack || manifest.apiVersion === '4.0' || manifest.apiVersion === '5.0')) {
           embedRuntime(root, value.business?.runtime, fullstack);
@@ -148,6 +174,7 @@ export function encode33(root, uiOverride) {
       entries[path] = Buffer.from(JSON.stringify(value));
       json -= raw.length;
     } else if (wat) {
+      if (!compilerAvailable) throw new Package33Error(source,'COMPILER');
       try {
         entries[path] = compileBinary(new TextDecoder('utf-8', { fatal: true }).decode(raw), source);
       } catch {
@@ -159,6 +186,6 @@ export function encode33(root, uiOverride) {
     if (remaining < 0) throw new Package33Error('package', 'SIZE');
   }
   const bytes = Buffer.from(zipSync(entries, { level: 0, mtime: new Date(2000, 0, 1) }));
-  if (bytes.length > limits33[manifest.kind]) throw new Package33Error('package', 'SIZE');
+  if (bytes.length > limitOf33(manifest.kind)) throw new Package33Error('package', 'SIZE');
   return bytes;
 }

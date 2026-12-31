@@ -49,7 +49,8 @@ export function sealed(cfg, pass, bytes, decrypt = false) {
 
 export async function engine(cfg, log, keys, exec = docker) {
   if (!['control','admin','app','backup','hook','reader'].every(k => secret(keys[k])) ||
-      new Set(Object.values(keys)).size !== 6) throw new Error('Distinct agent secrets required');
+      cfg.images.some(i => i.access === 'events+lookup') && !secret(keys.lookup) ||
+      new Set(Object.values(keys)).size !== Object.keys(keys).length) throw new Error('Distinct agent secrets required');
   const text = async (...args) => (await exec(args)).toString().trim();
   const socket = await text('context','inspect','--format','{{.Endpoints.docker.Host}}');
   if (!/^(?:npipe:\/\/\/\/\.\/pipe\/|unix:\/)/.test(socket) ||
@@ -158,7 +159,9 @@ export async function engine(cfg, log, keys, exec = docker) {
   async function launch(version) {
     const id = image(version);
     await checkImage(id, true);
-    const events = cfg.images.find(i => i.version === version).access === 'events';
+    const access = cfg.images.find(i => i.version === version).access;
+    const events = access !== 'none';
+    const lookup = access === 'events+lookup';
     if (events) await ensureDB();
     else await ensureNetwork(ingress);
     const old = await valid(app);
@@ -187,8 +190,10 @@ export async function engine(cfg, log, keys, exec = docker) {
       '--memory-swap',cfg.memoryMiB+'m','--cpus',String(cfg.cpus),'--pids-limit','48',
       '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=8m','--ulimit','nofile=256:256',
       '--log-driver','local','--log-opt','max-size=2m','--log-opt','max-file=2',
-      ...(events ? ['-e','SDK60_DB_APP','-e','SDK60_WEBHOOK','-e','SDK60_READER'] : []),id],
-      { env: events ? { SDK60_DB_APP: keys.app, SDK60_WEBHOOK: keys.hook, SDK60_READER: keys.reader } : {} });
+      ...(events ? ['-e','SDK60_DB_APP','-e','SDK60_WEBHOOK','-e','SDK60_READER'] : []),
+      ...(lookup ? ['-e','SDK60_LOOKUP'] : []),id],
+      { env: events ? { SDK60_DB_APP: keys.app, SDK60_WEBHOOK: keys.hook, SDK60_READER: keys.reader,
+        ...(lookup && { SDK60_LOOKUP: keys.lookup }) } : {} });
     try {
       if (events) await cmd('network','connect','--alias','api',ingress,app);
       until();

@@ -17,11 +17,11 @@ export function PolicySummary({ policy, plans, game }: {
 }) {
   const { text, locale } = useLabels()
   return <section className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
-    <h3 className="font-semibold">{text('bizEconomy')}</h3>
+    <h3 className="font-semibold">{text(game.app ? 'appAccess' : 'bizEconomy')}</h3>
     {game.arena && <ArenaRules game={game} />}
-    {game.runtime && <RuntimeReview app={game.runtime} platform={game.platform} rewards={game.rewards} />}
+    {game.runtime && <RuntimeReview sdk70={game.sdk70} simple={game.app} app={game.runtime} platform={game.platform} rewards={game.rewards} />}
     {game.studio && <StudioReview game={game} />}
-    <p>{text('bizAttempts')} · {policy.attemptsPerDay}</p>
+    {!game.app && <p>{text('bizAttempts')} · {policy.attemptsPerDay}</p>}
     <p>{text('bizAge')} · {policy.minAgeDays}</p>
     {policy.paidOnly && <p>{text('bizPaid')}</p>}
     {game.events.includes('schedule') && <p>{text('bizInterval')} · {policy.scheduleHours}</p>}
@@ -54,10 +54,10 @@ export function GameEconomy({ economy, policy, data, game, locked, enabled }: {
     event.preventDefault()
     if (!blocked && valid && edited) write.mutate({ policy })
   }}>
-    {enabled && <p className="rounded-lg border p-3">{text('bizNeedDisable')}</p>}
+    {enabled && <p className="rounded-lg border p-3">{text(game.app ? 'appDisable' : 'bizNeedDisable')}</p>}
     <fieldset disabled={blocked} className="min-w-0 space-y-4">
       {game.arena && <ArenaRules game={game} />}
-      {game.runtime && <RuntimeReview app={game.runtime} platform={game.platform} rewards={game.rewards} />}
+      {game.runtime && <RuntimeReview sdk70={game.sdk70} simple={game.app} app={game.runtime} platform={game.platform} rewards={game.rewards} />}
       {game.studio && <StudioReview game={game} />}
       {game.board && <div className="rounded-lg border p-3 text-sm text-muted-foreground">
         {locale === 'ru'
@@ -82,7 +82,7 @@ export function GameEconomy({ economy, policy, data, game, locked, enabled }: {
       <section className="space-y-3 rounded-xl border bg-card p-4 sm:p-5">
         <h3 className="font-semibold">{text('bizEligibility')}</h3>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          <Amount label={text('bizAttempts')} min={1} max={game.board ? 1500 : 1000} value={policy.attemptsPerDay} set={attemptsPerDay => patch({ attemptsPerDay })} />
+          {!game.app && <Amount label={text('bizAttempts')} min={1} max={game.board ? 1500 : 1000} value={policy.attemptsPerDay} set={attemptsPerDay => patch({ attemptsPerDay })} />}
           <Amount label={text('bizAge')} max={3650} value={policy.minAgeDays} set={minAgeDays => patch({ minAgeDays })} />
           {game.events.includes('schedule') && <Amount label={text('bizInterval')} min={1} max={720}
             value={policy.scheduleHours} set={scheduleHours => patch({ scheduleHours })} />}
@@ -121,10 +121,10 @@ export function GameEconomy({ economy, policy, data, game, locked, enabled }: {
       </section>}
     </fieldset>
     {!enabled && <div className="space-y-3">
-      <p className="text-muted-foreground">{text('bizNotLive')}</p>
+      {!game.app && <p className="text-muted-foreground">{text('bizNotLive')}</p>}
       {!valid && <p role="status">{text(selected.length !== grants.length ? 'bizCheckAll' : 'bizDraftError')}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button className="h-auto min-h-10 whitespace-normal" disabled={blocked || !valid || !edited}>{text('bizSave')}</Button>
+        <Button className="h-auto min-h-10 whitespace-normal" disabled={blocked || !valid || !edited}>{text(game.app ? 'appSave' : 'bizSave')}</Button>
         <Button type="button" variant="outline" disabled={!edited || write.isPending} onClick={() => change()}>{text('bizClear')}</Button>
       </div>
     </div>}

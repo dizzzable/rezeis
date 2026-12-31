@@ -22,7 +22,7 @@ export function configuration(input) {
       ![0.25, 0.5, 1, 2].includes(input.cpus) || !match(input.database, DIGEST) ||
       !match(input.version, VERSION) || !Array.isArray(input.images) || !input.images.length ||
       input.images.length > 8 || !input.images.some(e => e?.version === input.version) ||
-      !input.images.every(e => strict(e, 'access,image,version') && ['none','events'].includes(e.access) && match(e.version, VERSION) && match(e.image, DIGEST)) ||
+      !input.images.every(e => strict(e, 'access,image,version') && ['none','events','events+lookup'].includes(e.access) && match(e.version, VERSION) && match(e.image, DIGEST)) ||
       new Set(input.images.map(e => e.version)).size !== input.images.length ||
       new Set(input.images.map(e => e.image)).size !== input.images.length)
     throw new Error('Invalid operator allowlist');

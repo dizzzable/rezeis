@@ -5,7 +5,7 @@ import { lstatSync, mkdirSync, opendirSync, readFileSync, renameSync, writeFileS
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { build, ContractError, inspect } from './contract.mjs';
-import { MAX_PACKAGE33, MAX_JSON33, MAX_JSON60, json33, limits33 } from './package33.ts';
+import { MAX_PACKAGE33, MAX_JSON33, MAX_JSON60, json33, limitOf33 } from './package33.ts';
 import { isRead50, replacePlacements60 } from './platform-spec50.ts';
 import { Preview, runtimeSummary40 } from './preview.mjs';
 
@@ -48,6 +48,9 @@ export function compare60(fromPath, toPath) {
     trust:pkg.ui.business?.platform?.fullstack?.trust ?? null,
     replace:pkg.ui.business?.platform?.fullstack?.replace === true,
     service:pkg.ui.business?.platform?.fullstack?.service ?? null,
+    integrations:pkg.ui.business?.platform?.fullstack?.integrations ?? [],
+    events:pkg.ui.business?.platform?.fullstack?.events ?? null,
+    calendar:pkg.ui.business?.platform?.fullstack?.calendar ?? null,
     hooks:pkg.ui.business?.platform?.fullstack?.hooks ?? [],
     storageVersion:pkg.ui.business?.platform?.storage.version ?? null,
   });
@@ -93,20 +96,22 @@ export function doctor60(bytes, pkg, input) {
   const game = ui.business;
   if (!game?.runtime || !stats) {
     throw new ContractError('RUNTIME','doctor',
-      'Выберите приложение с runtime SDK 4.0, 5.0 или 6.0',
-      'Choose a runtime app built with SDK 4.0, 5.0 or 6.0');
+      'Выберите приложение с runtime SDK 4.0–7.0',
+      'Choose a runtime app built with SDK 4.0–7.0');
   }
   const { runtime, platform } = game;
   const full = platform?.fullstack;
   const caps = [
-    'web.extension-packages-v33','web.extension-cards','web.extension-compute',
+    'web.extension-packages-v33','web.extension-cards',...(game.app ? [] : ['web.extension-compute']),
     'web.extension-business-v35','web.extension-canvas-v1','web.extension-runtime-v40',
     ...(platform ? ['web.extension-platform-v50'] : []),
     ...(full ? ['web.extension-fullstack-v60'] : []),
+    ...(game.sdk70 ? ['web.extension-catalog-v70'] : []),
     ...(runtime.placements.some(p => p !== 'profile' && p !== 'admin') ? ['web.extension-placements'] : []),
   ];
+  const integrations = full?.integrations ?? [];
   const reviewed = new Set();
-  const matched = new Set();
+  const matched = new Set(), events = new Set(), schedules = new Set();
   let simulation = null;
   if (input !== undefined) {
     const scenario = readScenario(input);
@@ -122,13 +127,20 @@ export function doctor60(bytes, pkg, input) {
         'Сценарий не прошёл. Подробности доступны в debug', 'Scenario failed. Run debug for details');
     }
     for (const step of debug.trace) {
+      if (step.eventId) events.add(step.trigger);
+      if (step.schedule && step.due) schedules.add(step.schedule);
       if (step.matched) matched.add(step.matched.id);
       for (const call of step.calls ?? []) reviewed.add(call.route);
     }
     simulation = {
       completed:true, steps:debug.trace.length, coveredRoutes:[...reviewed], matchedOffers:[...matched],
-      untestedRoutes:platform?.routes.filter(r => !reviewed.has(r.name)).map(r => r.name) ?? [],
+      untestedRoutes:[...(platform?.routes.map(r => r.name) ?? []),...integrations.map(item => item.route)]
+        .filter(route => !reviewed.has(route)),
       unmatchedOffers:full?.hooks?.filter(rule => !matched.has(rule.id)).map(rule => rule.id) ?? [],
+      ...(game.sdk70 && {
+        untestedEvents:full.events?.kinds.filter(kind => !events.has(kind)) ?? [],
+        untestedSchedules:full.calendar?.schedules.filter(s => !schedules.has(s.id)).map(s => s.id) ?? [],
+      }),
     };
   }
   const meter = (used, limit) => ({ used,limit,remaining:limit-used });
@@ -137,12 +149,12 @@ export function doctor60(bytes, pkg, input) {
   const routes = platform?.routes ?? [];
   const json = stats.entries.reduce((n, file) => n + (file.path.endsWith('.json') ? file.bytes : 0),0);
   return {
-    apiVersion:manifest.apiVersion, publisherVerified:false, guestJsExecuted:false, sent:false, charged:false,
+    apiVersion:manifest.apiVersion, kind:manifest.kind, modules:stats.modules?.length ?? 0, publisherVerified:false, guestJsExecuted:false, sent:false, charged:false,
     requiredCapabilities:caps, placements:runtime.placements,
     layoutCandidates:full ? runtime.placements.filter(p => replacePlacements60.includes(p)) : [],
     replacementCandidates:full?.replace ? runtime.placements.filter(p => replacePlacements60.includes(p)) : [],
     budgets:{
-      archive:meter(bytes.length,limits33[manifest.kind]), json:meter(json,full ? MAX_JSON60 : MAX_JSON33),
+      archive:meter(bytes.length,limitOf33(manifest.kind)), json:meter(json,full ? MAX_JSON60 : MAX_JSON33),
       js:meter(sizes.js,full ? 1048576 : 262144), html:meter(sizes.html,16384), css:meter(sizes.css,16384),
     },
     approval: {
@@ -150,19 +162,22 @@ export function doctor60(bytes, pkg, input) {
       storage: declarations ? {
         version:declarations.version, maxRows:declarations.maxRows, maxBytes:declarations.maxBytes,
         tables:declarations.tables.length, columns:Math.max(...declarations.tables.map(t => t.columns.length)),
-        routes:routes.length,
+        routes:routes.length + integrations.length,
       } : null,
       reads:routes.filter(r => r.trigger === 'api' && isRead50(r)).map(r => r.name),
       writes:routes.filter(r => r.trigger === 'api' && !isRead50(r)).map(r => r.name),
       shared:routes.filter(r => r.scope === 'shared').map(r => r.name),
       webhooks:[...new Set(routes.filter(r => r.webhook).map(r => r.webhook))],
       service:full?.service ?? null,
+      ...(game.sdk70 && { integrations, calendar:full.calendar ?? null, events:full.events ?? null }),
       pricing:full?.hooks?.map(rule => ({
         id:rule.id, on:rule.on, currency:rule.currency, discountBps:rule.discountBps,
         allPlans:!rule.planIds, planCount:rule.planIds?.length ?? null,
       })) ?? [],
-      rewards:game.rewards.map(({kind,amount}) => ({kind,amount})),
-      moveCosts:game.moves.map(move => move.cost),
+      ...(!game.app && {
+        rewards:game.rewards.map(({kind,amount}) => ({kind,amount})),
+        moveCosts:game.moves.map(move => move.cost),
+      }),
     },
     simulation,
   };

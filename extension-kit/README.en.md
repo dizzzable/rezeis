@@ -1,4 +1,6 @@
-# Rezeis Extension Kit · SDK 6.0 + 5.0 + 4.0 + 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+# Rezeis Extension Kit · SDK 7.0 + 6.0 + 5.0 + 4.0 + 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+
+[SDK 7.0](SDK-7.0.en.md) · [App without WASM](examples/app-guide/) · [Events and integrations](examples/app-service/) · [Game](examples/game-diary/)
 
 [SDK 6.0 FullStack](SDK-6.0.en.md) · [My guide](examples/fullstack-guide/) · [Test discounts](examples/fullstack-offers/) · [Operator server](sidecar60/)
 

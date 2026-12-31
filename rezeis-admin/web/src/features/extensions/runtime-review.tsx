@@ -2,7 +2,7 @@ import { Boxes, CodeXml, MonitorPlay, Users } from 'lucide-react'
 import type { Business35, Runtime40 } from './business35'
 import { useLabels } from './use-extensions'
 
-export function RuntimeReview({ app, platform, rewards, inspect = false }: { app: Runtime40;
+export function RuntimeReview({ app, platform, rewards, sdk70, simple, inspect = false }: { sdk70?: boolean; simple?: boolean; app: Runtime40;
   platform?: Business35['platform']; rewards?: Business35['rewards']; inspect?: boolean }) {
   const { locale } = useLabels()
   const ru = locale === 'ru'
@@ -19,7 +19,7 @@ export function RuntimeReview({ app, platform, rewards, inspect = false }: { app
     [Users, ru ? 'Общие комнаты' : 'Shared rooms', app.rooms || (ru ? 'Нет' : 'Off')],
   ] as const
   return <section className="min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm">
-    <h4 className="flex items-center gap-2 font-semibold"><CodeXml className="size-4" aria-hidden />Plugin SDK {platform?.fullstack ? '6.0' : platform ? '5.0' : '4.0'}</h4>
+    <h4 className="flex items-center gap-2 font-semibold"><CodeXml className="size-4" aria-hidden />Plugin SDK {sdk70 ? '7.0' : platform?.fullstack ? '6.0' : platform ? '5.0' : '4.0'}</h4>
     {platform && <div className="space-y-2 text-muted-foreground">
       <p>PostgreSQL · {platform.storage.tables.length} {ru ? 'табл.' : 'tables'} · {platform.storage.maxRows.toLocaleString(locale)}
         {ru ? ' строк' : ' rows'} · {Math.ceil(platform.storage.maxBytes / 1024)} KiB</p>
@@ -40,16 +40,21 @@ export function RuntimeReview({ app, platform, rewards, inspect = false }: { app
       {app.placements.map(key => <li key={key} className="rounded-full bg-muted px-2.5 py-1 text-xs">{locations[key]}</li>)}
     </ul>
     <dl className="grid gap-2 sm:grid-cols-3">
-      {metrics.map(([Icon, name, value]) => <div key={name} className="space-y-1 rounded-lg border p-3">
+      {metrics.slice(0, simple ? 1 : undefined).map(([Icon, name, value]) => <div key={name} className="space-y-1 rounded-lg border p-3">
         <dt className="flex items-center gap-2 text-xs text-muted-foreground"><Icon className="size-4 shrink-0" aria-hidden />{name}</dt>
         <dd className="font-medium tabular-nums">{value}</dd>
       </div>)}
     </dl>
+    {platform?.fullstack?.integrations?.map(i => <p key={i.route} className="break-all">
+      HTTPS · {i.route} ({i.fields.join(', ')}) → {i.result.join(', ')}
+    </p>)}
+    {simple ? <p>{ru ? 'Приложение выполняется в изолированном окне. На сервере доступны только разрешённые методы.'
+      : 'The app runs in a sandbox and can only call approved server methods.'}</p> : <>
     <p>{ru ? 'Авторский JavaScript работает в изолированном окне. На сервере модуль WASM проверяет ход и запрашивает награду в пределах утверждённого бюджета.'
       : 'Custom JavaScript runs in a sandbox. The server runs the WASM move logic and enforces your reward budget.'}</p>
     <p className="text-muted-foreground">{ru
       ? 'Проверьте правила расчёта перед выдачей прав. Игрок может отправить любые значения из допустимого диапазона без прохождения игры.'
-      : 'Review the scoring logic before granting access. A player can submit any allowed input without playing.'}</p>
+      : 'Review the scoring logic before granting access. A player can submit any allowed input without playing.'}</p></>}
     {app.rooms > 0 && <p>{ru ? 'Игроки одной комнаты видят общий результат. После смены поколения комнаты начинаются заново.'
       : 'Players in a room can see its shared results. Rooms reset with each generation.'}</p>}
     {app.tournament && <section className="space-y-2 border-t pt-3">

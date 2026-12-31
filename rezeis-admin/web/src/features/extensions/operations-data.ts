@@ -6,7 +6,7 @@ export const packageKinds = ['fix', 'theme', 'page', 'game', 'module'] as const
 const bytes = z.int().nonnegative()
 const fileInfo = z.object({ path: z.string(), bytes })
 export const packageStats = z.object({
-  kind: z.enum(packageKinds), bytes, files: z.int().positive(), unpackedBytes: bytes,
+  kind: z.enum([...packageKinds, 'app']), bytes, files: z.int().positive(), unpackedBytes: bytes,
   assets: z.int().nonnegative(), metadataBytes: bytes.optional(),
   entries: z.array(fileInfo).max(256).optional(),
   modules: z.array(fileInfo).max(16).optional(),

@@ -17,7 +17,7 @@ export function initial60(app: Platform50, approved?: Decision, places: readonly
   const layout: Section[] = anchors.map(place => ({ place, position: 'after', order: 90, replace: !!approved && !!app.fullstack?.replace }))
   return {
     tables: app.storage.tables.length, columns: Math.max(...app.storage.tables.map(t => t.columns.length)),
-    routes: app.routes.length, maxRows: Math.min(10_000, app.storage.maxRows),
+    routes: app.routes.length + (app.fullstack?.integrations?.length ?? 0), maxRows: Math.min(10_000, app.storage.maxRows),
     maxBytes: Math.min(8 * 1024 * 1024, app.storage.maxBytes),
     hooks: [] as string[], ...(layout.length && { layout }), ...approved, url: '', secret: '', accepted: false,
   }

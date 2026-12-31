@@ -1,0 +1,29 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "7.0",
+  "type": "module",
+  "kind": "app",
+  "id": "org.example.app-service",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Помощник поддержки",
+    "en": "Support assistant"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "catalog.launch",
+    "app.runtime",
+    "runtime.support",
+    "runtime.admin",
+    "platform.storage",
+    "platform.api",
+    "platform.ui",
+    "fullstack.ui",
+    "platform.webhook",
+    "fullstack.service",
+    "fullstack.integrations",
+    "fullstack.events",
+    "fullstack.calendar"
+  ]
+}

@@ -71,7 +71,8 @@ export async function accept(pool, message, body) {
       return { status: existing.rows[0]?.fingerprint === fingerprint ? 200 : 409 };
     }
     await db.query('INSERT INTO sidecar.work(id,source,payload) VALUES ($1,$2,$3)',
-      [message.id, 'event', { day: message.at.slice(0, 10), event: message.event }]);
+      [message.id, 'event', { day: message.at.slice(0, 10), event: message.event, route: message.route,
+        ...(message.reverses && { reverses: message.reverses, reversal: message.reversal }) }]);
     // Both delivery and aggregate commit, or neither does.
     const { rows } = await db.query(`INSERT INTO sidecar.daily (day,event,route,total)
       VALUES ($1,$2,$3,1) ON CONFLICT (day,event,route)

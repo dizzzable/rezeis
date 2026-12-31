@@ -76,11 +76,11 @@ export default function DeveloperCenter60({ inspect }: { inspect: (file: File) =
   ]
   return <section className="mb-5 space-y-4 rounded-xl border bg-card p-4 text-sm">
     <h3 className="flex items-center gap-2 font-semibold"><CodeXml className="size-4" />
-      {t('studio60','Стенд разработчика','Developer workspace')} · SDK 6.0</h3>
+      {t('studio60','Стенд разработчика','Developer workspace')} · SDK {review?.manifest.apiVersion ?? '7.0'}</h3>
     <p className="text-muted-foreground">{t('previewHelp60',
       'Выберите тестовый .rzx. Панель проверит пакет на вашем сервере. Предпросмотр использует вымышленные данные. Установка подтверждается отдельно.',
       'Choose a test .rzx. Your server checks the package. Preview uses synthetic data. Installation requires separate confirmation.')}</p>
-    <code className="block overflow-x-auto rounded-lg bg-muted p-3">node src/cli.mjs dev examples/fullstack-guide</code>
+    <code className="block overflow-x-auto rounded-lg bg-muted p-3">node src/cli.mjs dev examples/app-guide</code>
     {picker.showOpenFilePicker && <p>{t('watchHelp60',
       'Для автопроверки выберите preview.rzx из вывода команды. Каждая изменённая сборка отправляется в панель, пока открыт этот раздел.',
       'To watch changes, choose preview.rzx from the command output. Each changed build is sent to this panel while this section is open.')}</p>}
@@ -96,7 +96,7 @@ export default function DeveloperCenter60({ inspect }: { inspect: (file: File) =
       {picked && <Button variant="outline" type="button" onClick={() => choose(null)}><Square />{t('stop60','Остановить','Stop')}</Button>}
     </div>
     {busy && <p role="status">{t('checking60','Проверяем сборку…','Checking build…')}</p>}
-    {failed && <p role="alert">{t('error60','Выберите доступный пакет SDK 6.0 и проверьте его через validate.','Choose an accessible SDK 6.0 package and run validate.')}</p>}
+    {failed && <p role="alert">{t('error70','Не удалось проверить пакет. Выберите .rzx для SDK 6.0 или 7.0 и запустите validate.','Package check failed. Choose an SDK 6.0 or 7.0 .rzx and run validate.')}</p>}
     {review && result && <div className="space-y-3">
       <p className="break-all font-medium">{review.manifest.id} · {review.currentVersion && !same && review.currentVersion + ' → '}{review.manifest.version}</p>
       {same ? <p className="text-muted-foreground">{t('same60','Версия уже установлена. Для обновления увеличьте номер сборки.','This version is already installed. Increase the version to update.')}</p> :

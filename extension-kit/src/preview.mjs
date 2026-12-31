@@ -311,11 +311,13 @@ export class Preview {
             gesture:s.gesture, goal:s.goal, objects:s.objects.length })),
           tournament: ui.business.studio.tournament,
         }),
-        moves: ui.business.moves.map(m => ({ cost: m.cost, label: m.label[locale] })),
-        rewards: ui.business.rewards.map(r => ({ ...r, label: r.label[locale] })),
-        events: ui.business.events, leaderboard: ui.business.leaderboard,
-        readUser: ui.business.readUser, readSubscription: ui.business.readSubscription,
-        labels: ui.compute.outputs.slice(0, 3).map(o => o.label[locale]),
+        ...(ui.business.app ? { app:true } : {
+          moves: ui.business.moves.map(m => ({ cost: m.cost, label: m.label[locale] })),
+          rewards: ui.business.rewards.map(r => ({ ...r, label: r.label[locale] })),
+          events: ui.business.events, leaderboard: ui.business.leaderboard,
+          readUser: ui.business.readUser, readSubscription: ui.business.readSubscription,
+          labels: ui.compute.outputs.slice(0, 3).map(o => o.label[locale]),
+        }),
       } }),
       ...(ui.compute && !ui.business && { compute: {
         action: ui.compute.action[locale],
