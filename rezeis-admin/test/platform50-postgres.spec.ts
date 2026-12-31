@@ -116,6 +116,17 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     await assert.rejects(platform.change(actor, id, settings));
     const action = { action: 'activate', generation: approved.generation + 1, sha256: detail.current.sha256 };
     await assert.rejects(registry.command(actor, id, { ...action, requestId: randomUUID(), grants: [] }));
+    const installationId = id;
+    const where = { installationId };
+    const prior = await db.extensionPlatform.findUniqueOrThrow({ where });
+    await db.extensionPlatform.update({ where, data: { destinations: 'unreadable' } });
+    const degraded = await platform.status(id);
+    assert.equal(degraded.accessUnavailable, true);
+    assert.deepEqual(degraded.destinations, []);
+    assert.ok(!JSON.stringify(degraded).includes(secret));
+    await assert.rejects(registry.command(actor, id, { ...action, requestId: randomUUID(),
+      grants: detail.current.manifest.permissions }), /EXTENSION_GRANTS_REQUIRED/);
+    await db.extensionPlatform.update({ where, data: { destinations: prior.destinations } });
     revision = (await registry.command(actor, id, { ...action, requestId: randomUUID(), grants: detail.current.manifest.permissions })).generation;
     assert.equal(JSON.stringify(await platform.status(id)).includes(secret), false);
   }
@@ -140,8 +151,9 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     assert.equal(await call('turn'), null);
     assert.equal(await call('write', [3], { readonly: true }), null);
     assert.equal(await call('write', ['invalid']), null);
-    const requestId = randomUUID();
+    const requestId = 'ab' + randomUUID().slice(2);
     const results = await Promise.all([call('write', [7], { requestId }), call('write', [7], { requestId })]);
+    assert.equal(await call('write', [9], { requestId: requestId.toUpperCase() }), null);
     assert.equal(results.filter(Boolean).length, 1);
     assert.deepEqual((await call('read', [], { readonly: true }))?.rows, [[{ id: 'key', xp: 7 }]]);
     assert.deepEqual((await call('read', [], {}, other))?.rows, [[]]);

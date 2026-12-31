@@ -21,7 +21,7 @@ import { eligible35, needsSub35 } from './policy35';
 import { schemaId35, validMove40, view40 } from './runtime40';
 
 import { sectionLayout60 } from './fullstack60';
-import { request70, reserve70 } from './integrations70';
+import { request70, reserve70, validArgs70 } from './integrations70';
 import { apiInput50, call50, client50, policy50 } from './platform-data50';
 
 const request = z.strictObject({ identity: identity35, input: input35 });
@@ -326,6 +326,9 @@ export class Game35Service {
     if (!game?.spec.platform || game.row.generation !== input.revision || !game.row.grants.includes('platform.api')) return null;
     try {
       const external = game.spec.platform.fullstack?.integrations?.find(r => r.route === input.route);
+      // An invalid form cannot be dispatched. Do not spend a participant's
+      // request ID or the installation's external budget on it.
+      if (external && !validArgs70(external, input.args)) return null;
       const verify = (reserve: boolean) => this.db.$transaction(async tx => {
         await locked35(tx, game);
         if (recovery() || await paused35(tx, input.id)) return null;
@@ -343,11 +346,12 @@ export class Game35Service {
           if (input.readonly || !game.row.grants.includes('fullstack.integrations')) return null;
           const policy = await policy50(tx, game);
           const sealed = policy.caps?.apiKey;
-          if (!sealed || !policy.caps?.origins?.some(t => t.alias === input.route)) return null;
+          const origin = policy.caps?.origins?.find(t => t.alias === input.route);
+          if (!sealed || !origin) return null;
           const grant = { installationId: input.id, generation: input.revision,
-            principal: principal35(input.id, user.id), token: input.requestId.toLowerCase() };
+            principal: principal35(input.id, user.id), token: input.requestId };
           if (reserve && !await reserve70(tx, grant, input.route, policy.quota)) return null;
-          return { grant, sealed, joined: player.joinedAt.getTime(), sequence: player.sequence };
+          return { grant, sealed, host: origin.host, joined: player.joinedAt.getTime(), sequence: player.sequence };
         }
         return call50(tx, { game, player, f, now, score: player.values[0], sequence: player.sequence, move: 0 }, input);
       });
@@ -355,10 +359,11 @@ export class Game35Service {
       if (!prepared || 'rows' in prepared) return prepared;
       if (!external) return null;
       // Do not hold database locks during DNS resolution or third-party I/O.
-      return await request70(external, input.args, this.key, prepared.sealed, prepared.grant, async () => {
+      return await request70(external, input.args, this.key, prepared.sealed, prepared.host, prepared.grant, async () => {
         const check = await verify(false);
         return !!check && 'grant' in check && check.grant.principal === prepared.grant.principal &&
-          check.sealed === prepared.sealed && check.joined === prepared.joined && check.sequence === prepared.sequence;
+          check.host === prepared.host && check.sealed === prepared.sealed &&
+          check.joined === prepared.joined && check.sequence === prepared.sequence;
       });
     } catch { return null; }
   }

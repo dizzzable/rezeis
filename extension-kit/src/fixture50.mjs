@@ -39,6 +39,8 @@ function externalCall70(step, schema) {
   const row = {};
   for (const key of schema.result) {
     check(Object.hasOwn(mockResult,key) && string70.safeParse(mockResult[key]).success, 'REPLY');
+    // The host and both cabinet validators reserve id for a short ASCII key.
+    if (key === 'id') check(/^[A-Za-z0-9_-]{1,96}$/.test(mockResult[key]), 'REPLY');
     row[key] = mockResult[key];
   }
   return { ...simulated, rows:[[row]] };

@@ -18,7 +18,7 @@ import { Amount } from './game-fields'
 
 const count = z.number().nonnegative()
 const status = z.object({
-  approval: decision60.optional(), generation: z.int(), disabled: z.array(z.string()), quota: z.int(), calls: count, elapsed: count,
+  accessUnavailable: z.boolean().optional(), approval: decision60.optional(), generation: z.int(), disabled: z.array(z.string()), quota: z.int(), calls: count, elapsed: count,
   storage: z.object({ version: count, rows: count, bytes: count, maxRows: count, maxBytes: count }),
   integrations: z.array(z.object({ alias: z.string(), host: z.string() })).optional(),
   destinations: z.array(z.object({ alias: z.string(), origin: z.string() })),
@@ -113,6 +113,9 @@ function Controls({ sdk70, simple, id, generation, app, places, enabled, locked,
       <h3 className="flex items-center gap-2 font-semibold"><Database className="size-4" aria-hidden />{sdk70 ? 'Plugin SDK 7.0' : app.fullstack ? 'FullStack Platform · SDK 6.0' : 'Developer Platform · SDK 5.0'}</h3>
       <Button type="button" variant="outline" disabled={busy} onClick={refresh}><RefreshCw className="size-4" />{t('refresh50','Обновить','Refresh')}</Button>
     </header>
+    {data.accessUnavailable && <p role="alert" className="rounded-xl border p-3">{t('invalidAccess70',
+      'Не удалось проверить сохранённые подключения. Отключите расширение и заново сохраните доступ и адреса перед включением.',
+      'Saved connections could not be verified. Disable the extension and save its access and destinations again before enabling it.')}</p>}
     <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       {[
         [t('data50','Строки','Rows'), storage.rows + ' / ' + (storage.maxRows || app.storage.maxRows)],

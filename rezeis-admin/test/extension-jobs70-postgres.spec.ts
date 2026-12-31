@@ -15,7 +15,7 @@ import { businessGrants35, type Business35 } from '../src/modules/extensions/bus
 import { ExtensionRegistryService } from '../src/modules/extensions/extension-registry.service';
 import { Game35Service } from '../src/modules/extensions/game35.service';
 import { dropStorage50 } from '../src/modules/extensions/storage50';
-import { deliverJob70, scheduleJobs70 } from '../src/modules/extensions/jobs70.service';
+import { calendarBatch70, deliverJob70, dueJobs70, scheduleJobs70 } from '../src/modules/extensions/jobs70.service';
 import type { JobMessage70 } from '../src/modules/extensions/platform-webhook50';
 
 const database = process.env.TEST_DATABASE_URL;
@@ -185,6 +185,100 @@ function build() {
     assert.ok(!status.includes(ticket.id) && !status.includes('private-body') && !status.includes(sub.id));
   });
 
+  it('preserves revocation access with broken credentials and prevents stale decisions from re-enabling delivery', async () => {
+    const where = { installationId:id };
+    const previous = await db.extensionJobPolicy.findUniqueOrThrow({where});
+    await db.extensionJobPolicy.update({where, data:{destinations:'unreadable'}});
+    const status = await jobs.status(actor,id);
+    assert.equal(status.unavailable,true);
+    assert.equal(status.revision,previous.revision);
+    assert.deepEqual(status.targets,[]);
+    assert.ok(!JSON.stringify(status).includes('unreadable'));
+    const stop = {action:'stop',revision:previous.revision,generation,confirm:true};
+    await assert.rejects(jobs.change({...actor,tokenVersion:100} as CurrentAdminInterface,id,stop));
+    const stopped = await jobs.change(actor,id,stop);
+    assert.equal(stopped.revision,null);
+    await assert.rejects(jobs.change(actor,id,change()));
+    const disabled = await jobs.status(actor,id);
+    assert.ok(disabled.stoppedRevision);
+    await jobs.change(actor,id,{...change(),revision:disabled.stoppedRevision});
+    await assert.rejects(jobs.change(actor,id,stop));
+  });
+
+  it('rejects a revoked member before sending and fences late replies after a new lease',async()=>{
+    const make = async () => {
+      const payment = await db.transaction.create({ data:pay() });
+      const job = await db.extensionJob.findFirstOrThrow({where:{installationId:id,source:payment.id}});
+      await db.extensionJob.update({where:{id:job.id},data:{nextAt:new Date(0)}});
+      return job.id;
+    };
+    const lost = await make();
+    let allowed = true;
+    await deliverJob70(db,lost,key,async (_target,_message,check)=>{
+      await db.user.update({where:{id:user},data:{isBlocked:true}});
+      allowed = await check();
+      return allowed;
+    });
+    await db.user.update({where:{id:user},data:{isBlocked:false}});
+    assert.equal(allowed,false);
+    assert.equal((await db.extensionJob.findUniqueOrThrow({where:{id:lost}})).state,'canceled');
+    const changed = await make();
+    await deliverJob70(db,changed,key,async (_target,_message,check)=>{
+      await db.extensionPlayer.updateMany({where:{installationId:id,userId:user},data:{joinedAt:new Date(0)}});
+      allowed = await check();
+      return allowed;
+    });
+    assert.equal(allowed,false);
+    const leased = await make();
+    let calls = 0;
+    await deliverJob70(db,leased,key,async (_target,_message,first)=>{
+      // Simulate a process pause beyond the lease. A new tick reclaims the
+      // same message and its ACK must not be overwritten by the old worker.
+      await db.extensionJob.update({where:{id:leased},data:{nextAt:new Date(0)}});
+      await Promise.all(Array.from({length:16},()=>deliverJob70(db,leased,key,async (_target,msg,valid)=>{
+        if (!await valid()) return false;
+        assert.equal(msg.id,leased);
+        calls++;
+        return true;
+      })));
+      allowed = await first();
+      return false;
+    });
+    assert.equal(calls,1);
+    assert.equal(allowed,false);
+    const result = await db.extensionJob.findUniqueOrThrow({where:{id:leased}});
+    assert.equal(result.state,'sent');
+    assert.equal(result.attempts,2);
+  });
+
+  it('rotates calendar and delivery batches when a tenant or bad configuration fills every slot', async () => {
+    const now = new Date('2000-01-02T00:00:00Z');
+    const policies = Array.from({length:64},()=>({
+      installationId:randomUUID(),generation:1,revision:randomUUID(),activatedAt:new Date(0),
+      destinations:'synthetic',schedules:['daily'],kinds:[],cursor:new Date(0),
+    }));
+    const ids = policies.map(p=>p.installationId);
+    const messages = policies.flatMap(({installationId,generation,revision})=>
+      Array.from({length:32},(_,i)=>({id:randomUUID(),installationId,generation,revision,token:'unit:'+i,
+        event:'calendar',source:'daily',at:new Date(0),nextAt:new Date(0),expiresAt:new Date(+now+60_000*(32-i))})));
+    try {
+      await db.extensionJobPolicy.createMany({data:policies});
+      await db.extensionJob.createMany({data:messages});
+      const calendars = await calendarBatch70(db,now,'');
+      const more = await calendarBatch70(db,now,calendars[31].installationId);
+      assert.equal(new Set([...calendars,...more].map(r=>r.installationId)).size,64);
+      const visits = await dueJobs70(db,now,'');
+      const next = await dueJobs70(db,now,visits[31].installationId);
+      assert.equal(new Set([...visits,...next].map(r=>r.installationId)).size,64);
+      const urgent = new Set<string>(messages.filter(r=>r.token==='unit:31').map(r=>r.id));
+      assert.ok([...visits,...next].every(r=>urgent.has(r.id)));
+      assert.equal((await dueJobs70(db,new Date(+now+33*60_000),'')).length,0);
+    } finally {
+      await db.extensionJob.deleteMany({where:{installationId:{in:ids}}});
+      await db.extensionJobPolicy.deleteMany({where:{installationId:{in:ids}}});
+    }
+  });
+
   it('claims a calendar slot once, retries with the same ID and revokes before network dispatch',async()=>{
     const where = { installationId:id };
     const cursor = new Date('2027-01-08T09:59:00Z');
@@ -208,8 +302,19 @@ function build() {
     });
     assert.deepEqual(ids,[delivery.id,delivery.id]);
     assert.equal((await db.extensionJob.findUniqueOrThrow({where:{id:delivery.id}})).state,'canceled');
-    assert.equal(await db.extensionJobPolicy.count({where}),0);
-    await jobs.change(actor,id,change());
+    const stopped = await jobs.status(actor,id);
+    assert.equal(stopped.revision,null);
+    assert.ok(stopped.stoppedRevision);
+    const inert = await db.extensionJobPolicy.findUniqueOrThrow({where});
+    assert.equal(inert.destinations,'');
+    assert.deepEqual(inert.kinds,[]);
+    assert.deepEqual(inert.schedules,[]);
+    await assert.rejects(jobs.change(actor,id,change()),'a stale first approval cannot undo stop');
+    await assert.rejects(jobs.change(actor,id,{...change(),revision:policy.revision}));
+    const stoppedOrder = await db.transaction.create({data:pay()});
+    assert.equal(await db.extensionJob.count({where:{...where,source:stoppedOrder.id}}),0);
+    const renewed = await Promise.allSettled([1,2].map(()=>jobs.change(actor,id,{...change(),revision:stopped.stoppedRevision})));
+    assert.equal(renewed.filter(r=>r.status==='fulfilled').length,1);
     await db.transaction.create({data:pay()});
     const policyRow=await db.extensionPlatform.findUniqueOrThrow({where});
     await db.extensionPlatform.update({where,data:{quota:policyRow.quota+1}});

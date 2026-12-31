@@ -8,7 +8,9 @@ import { type Active35, type Tx35, connectedAliases35, intDay, principal35 } fro
 import type { Facts35 } from './policy35';
 
 export const apiInput50 = z.strictObject({
-  id: z.uuid(), revision: z.int().positive(), requestId: z.uuid(),
+  id: z.uuid(), revision: z.int().positive(),
+  // A UUID has a single identity, independent of the client's letter case.
+  requestId: z.uuid().toLowerCase(),
   route: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
   args: z.array(z.union([z.int32(), z.boolean(), z.string().max(256)])).max(8),
   readonly: z.literal(true).optional(),

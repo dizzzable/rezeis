@@ -42,6 +42,27 @@ export function readApproval60(app: Platform50, value: unknown): Approval60 {
   return grant;
 }
 
+// Both the status page and activation must check the actual stored targets.
+// Only the public projection is returned. A damaged seal cannot be treated
+// as an intentionally empty configuration.
+export function checkedTargets60(platform: Platform50, settings: {
+  installationId: string; generation: number; destinations: string | null; approval: unknown;
+}, key: string) {
+  const { installationId: id, generation, destinations } = settings;
+  const grant = platform.fullstack ? readApproval60(platform, settings.approval) : undefined;
+  const hooks = destinations === null ? [] : open50(destinations, key, id, generation);
+  if (grant?.sealed) {
+    const control = open50(grant.sealed, key, 'control:' + id, generation);
+    if (control.length !== 1 || control[0].alias !== 'control' || new URL(control[0].url).pathname !== '/v1/control') reject60();
+  }
+  if (grant?.apiKey) {
+    const entries = open50(grant.apiKey, key, 'integration:' + id, generation);
+    if (entries.length !== grant.origins?.length || entries.some(({ alias, url }) =>
+      !grant.origins?.some(t => t.alias === alias && t.host === new URL(url).hostname))) reject60();
+  }
+  return { grant, destinations: hooks.map(t => ({ alias: t.alias, origin: new URL(t.url).origin })) };
+}
+
 // The manifest remains the upper bound. An override must describe exactly
 // the declared cabinet sections, leaving profile, bonuses and admin intact.
 export function sectionLayout60(app: Platform50, grant: Approval60, places: readonly string[]) {

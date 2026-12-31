@@ -1,7 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import type { ExtensionInstallation, Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { readApproval60 } from './fullstack60';
+import { checkedTargets60 } from './fullstack60';
 import { ensureStorage50 } from './storage50';
 import { sample37 } from './studio37';
 import { businessGrants35, businessPermissions35, events35, rewardKinds35, type Business35, type Event35 } from './business35';
@@ -32,7 +32,7 @@ export function approved35(b: Business35, saved: unknown) {
   return policy;
 }
 
-export async function activateGame35(tx: Prisma.TransactionClient, row: ExtensionInstallation, b: Business35) {
+export async function activateGame35(tx: Prisma.TransactionClient, row: ExtensionInstallation, b: Business35, key?: string) {
   // The refund sweep uses this row lock even when a game is disabled.
   // Serialize before checking pending decisions, not only on the later write.
   const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM extension_installations
@@ -51,7 +51,9 @@ export async function activateGame35(tx: Prisma.TransactionClient, row: Extensio
     const generation = row.generation + 1;
     const saved = await tx.extensionPlatform.findUnique({ where });
     if (saved?.generation !== generation) throw new ConflictException('EXTENSION_GRANTS_REQUIRED');
-    if (b.platform.fullstack) readApproval60(b.platform, saved.approval);
+    if (!key) throw new ConflictException('EXTENSION_GRANTS_REQUIRED');
+    try { checkedTargets60(b.platform, saved, key); }
+    catch { throw new ConflictException('EXTENSION_GRANTS_REQUIRED'); }
   }
   await tx.extensionGame.update({ where, data: { generation: row.generation + 1, activatedAt: new Date() } });
 }

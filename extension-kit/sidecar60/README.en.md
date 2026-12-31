@@ -6,7 +6,7 @@ The local operator agent manages one installation on a dedicated Docker engine. 
 
 ## Synthetic checks
 
-Use Node 26 and local Docker with Linux containers, isolated bridge gateway mode and cached postgres:18-alpine and node:26-alpine. Image builds require npm dependencies.
+Use Node 26 and local Docker with Linux containers, isolated bridge gateway mode and cached postgres:18-alpine and node:26-alpine. Image builds require npm access or cached Docker layers.
 
 ```sh
 npm ci --ignore-scripts
@@ -51,6 +51,12 @@ node agent.mjs /etc/operator/offers.json /srv/operator/state 9860
 
 6. The agent listens on 127.0.0.1. Reverse proxy only POST /v1/control over HTTPS on 443 with a Rezeis IP allowlist and rate limits. Configure SDK60_CONTROL as the management credential in Rezeis. For events connect a separate HTTPS gateway only to the sdk60-<scope>-ingress network (scope is printed at launch). Forward POST /v1/hooks/rezeis to api on 8080 with original bytes and Content-Length. Use SDK60_HOOK as the separate offers webhook credential in Rezeis. Both external endpoints require public IPv4 DNS and valid certificates. Never publish container or DB ports or share server credentials with the guest.
 7. Confirm start, verify running and check /health over ingress. Before upgrades back up, stop the application and agent, add the new image, change the selected version and generation, reapprove and start both. Keep older images approved only for rollback. To rotate DB credentials, separately update existing PostgreSQL roles.
+
+### Rotating credentials and changing limits
+
+Stop the app and the agent before changing limits or credentials. Update the operator secret manager and the corresponding Rezeis settings. Restart the agent, approve a fresh app start and verify `status`. If a crash left a container running with retired keys or stale CPU or memory limits, reconciliation stops it even for an unchanged version and generation. Starting the app again creates a container with current settings. The management key belongs to the agent and is never passed to the app.
+
+Keep service passwords and keys out of Dockerfile ENV declarations. The agent checks reserved `SDK60_*` credential names at launch. Restrict access to the local Docker engine and secret manager. A Docker administrator can inspect container environment variables.
 
 ## Commands and recovery
 

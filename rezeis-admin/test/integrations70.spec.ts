@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { platform70, platform60 } from '../src/modules/extensions/platform-spec50';
-import { storeApproval60 } from '../src/modules/extensions/fullstack60';
+import { checkedTargets60, storeApproval60 } from '../src/modules/extensions/fullstack60';
 import { client50 } from '../src/modules/extensions/platform-data50';
-import { project70 } from '../src/modules/extensions/integrations70';
+import { project70, request70, validArgs70 } from '../src/modules/extensions/integrations70';
 import { open50 } from '../src/modules/extensions/platform-webhook50';
 
 const schema = { route: 'lookup', fields: ['topic'], result: ['label'] };
@@ -42,4 +42,26 @@ test('the app can only read declared result strings and cannot get back the sign
   }
   assert.equal(project70({ ...schema, result: ['id'] }, { id: 'not an identifier' }, secret), null);
   assert.equal(project70(schema, Object.create({ label: 'inherited' }), secret), null);
+});
+
+test('invalid input does not qualify for a reservation or outbound call', () => {
+  for (const args of [[], [123], [true], ['a','b'], ['line\n'], ['x'.repeat(257)]]) {
+    assert.equal(validArgs70(schema, args), false);
+  }
+  assert.equal(validArgs70(schema, ['x'.repeat(256)]), true);
+});
+
+test('connection disclosure and activation must match the exact sealed destination', async () => {
+  const app = platform70.parse(spec);
+  const key = randomUUID();
+  const target = { alias: 'lookup', url: 'https://forms.example.org/search', secret: randomUUID() };
+  const approval = storeApproval60(app, { ...policy, integrations: [target] }, key, 'one', 5);
+  const settings = { installationId: 'one', generation: 5, destinations: null, approval };
+  assert.deepEqual(checkedTargets60(app, settings, key).grant?.origins, [{ alias: target.alias, host: 'forms.example.org' }]);
+  assert.throws(() => checkedTargets60(app, { ...settings, generation: 6 }, key));
+  assert.equal(await request70(schema, ['topic'], key, approval.apiKey!, 'other.example.org',
+    { installationId: 'one', generation: 5, principal: 'member', token: randomUUID() },
+    async () => { assert.fail('an undisclosed destination is not authorized'); }), null);
+  assert.throws(() => checkedTargets60(app, { ...settings,
+    approval: { ...approval, origins: [{alias: 'lookup', host: 'other.example.org'}] } }, key));
 });

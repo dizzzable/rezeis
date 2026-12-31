@@ -132,16 +132,23 @@ export async function restore70(tx: Tx50, id: string, spec: Storage50, key: stri
 
 // One in-flight file per API process. No caller-supplied path. A new
 // transfer from the same owner supersedes their abandoned upload.
-type Transfer = { owner: string; token: string; total: number; written: number; file: FileHandle; path: string; busy: boolean };
+type Transfer = { owner: string; token: string; total: number; written: number; file: FileHandle; path: string; busy: boolean; idle?: NodeJS.Timeout };
 let current: Transfer | undefined;
 let opening = false;
-async function close(job: Transfer) {
-  if (current !== job) return;
+let closing: Promise<void> | undefined;
+function close(job: Transfer) {
+  if (current !== job) return Promise.resolve();
+  if (closing) return closing;
   job.busy = true;
-  try { await job.file.close(); if (job.path) await unlink(job.path); }
-  finally { current = undefined; }
+  clearTimeout(job.idle);
+  closing = job.file.close().then(() => job.path ? unlink(job.path) : undefined)
+    .finally(() => { current = undefined; closing = undefined; });
+  return closing;
 }
 async function create(owner: string, total: number) {
+  // A fully consumed stream may have emitted close while the OS is still
+  // unlinking its file. Wait only for this cleanup, never for a live transfer.
+  if (closing) await closing;
   if (opening || current?.busy || (current && current.owner !== owner)) reject50();
   opening = true;
   try {
@@ -157,7 +164,7 @@ async function create(owner: string, total: number) {
       try { await unlink(path); }
       catch (error) { await file.close(); throw error; }
     }
-    const job = { owner, total, file, path: windows ? path : '', token: randomUUID(), written: 0, busy: true };
+    const job: Transfer = { owner, total, file, path: windows ? path : '', token: randomUUID(), written: 0, busy: true };
     current = job;
     return job;
   } finally { opening = false; }
@@ -186,6 +193,7 @@ export async function upload70(owner: string, input: { token?: string; total: nu
   if (!job || job.owner !== owner || job.total !== total || job.written !== offset ||
       (token && (job.token !== token || job.busy || opening))) reject50();
   job.busy = true;
+  clearTimeout(job.idle);
   try {
     await job.file.writeFile(data);
     job.written += data.length;
@@ -196,7 +204,7 @@ export async function upload70(owner: string, input: { token?: string; total: nu
     }
     const position = job.written;
     job.busy = false;
-    setTimeout(() => {
+    job.idle = setTimeout(() => {
       if (current === job && !job.busy && job.written === position) void close(job).catch(() => undefined);
     }, 120_000).unref();
     return { complete: false, token: job.token, offset: position };

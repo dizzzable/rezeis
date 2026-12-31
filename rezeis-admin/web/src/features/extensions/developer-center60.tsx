@@ -14,6 +14,7 @@ export default function DeveloperCenter60({ inspect }: { inspect: (file: File) =
   const [picked, setPicked] = useState<{getFile: () => Promise<File>} | null>(null)
   const [result, setResult] = useState<{review: Review; file: File}>()
   const [failed, setFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
   const [busy, setBusy] = useState(false)
   const [show, setShow] = useState(false)
   const input = useRef<HTMLInputElement>(null)
@@ -40,7 +41,11 @@ export default function DeveloperCenter60({ inspect }: { inspect: (file: File) =
           setFailed(false)
         }
       } catch {
-        if (!stopped) { setFailed(true); setShow(false); setResult(undefined) }
+        if (!stopped) {
+          // A handle can become temporarily unavailable during replacement.
+          // An unchanged rejected upload must only be retried on request.
+          setFailed(true); setShow(false); setResult(undefined)
+        }
       } finally {
         if (!stopped) {
           setBusy(false)
@@ -51,7 +56,7 @@ export default function DeveloperCenter60({ inspect }: { inspect: (file: File) =
     const fileWatch = 'kind' in picked
     void update()
     return () => { stopped = true; clearTimeout(timer) }
-  }, [picked])
+  }, [picked,retry])
   function choose(file: typeof picked) {
     setFailed(false)
     setShow(false)
@@ -97,6 +102,10 @@ export default function DeveloperCenter60({ inspect }: { inspect: (file: File) =
     </div>
     {busy && <p role="status">{t('checking60','Проверяем сборку…','Checking build…')}</p>}
     {failed && <p role="alert">{t('error70','Не удалось проверить пакет. Выберите .rzx для SDK 6.0 или 7.0 и запустите validate.','Package check failed. Choose an SDK 6.0 or 7.0 .rzx and run validate.')}</p>}
+    {failed && picked && <Button variant="outline" type="button" disabled={busy}
+      onClick={() => {setFailed(false);setBusy(true);setRetry(n => n+1)}}>
+      {t('retry70','Проверить ещё раз','Retry check')}
+    </Button>}
     {review && result && <div className="space-y-3">
       <p className="break-all font-medium">{review.manifest.id} · {review.currentVersion && !same && review.currentVersion + ' → '}{review.manifest.version}</p>
       {same ? <p className="text-muted-foreground">{t('same60','Версия уже установлена. Для обновления увеличьте номер сборки.','This version is already installed. Increase the version to update.')}</p> :

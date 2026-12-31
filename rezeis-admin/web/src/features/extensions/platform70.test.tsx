@@ -57,3 +57,16 @@ it('does not continue a chunk transfer after an incorrect offset or missing toke
   }
   expect(post).toHaveBeenCalledTimes(2)
 })
+
+it('keeps recovery available without claiming a broken connection is active', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({ data: {
+    accessUnavailable: true, generation: 1, quota: 12, disabled: [], calls: 0, elapsed: 0,
+    storage: { version: 1, rows: 1, bytes: 100, maxRows: 10, maxBytes: 2048 },
+    destinations: [], recent: [], deliveries: {}, wasm: null,
+  } })
+  renderWithProviders(<PlatformSettings id={id} sdk70 simple app={app} enabled={false} approved generation={1} locked={false} />)
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Saved connections|сохранённые подключения/)
+  expect(screen.getByRole('checkbox', { name: /lookup/ })).not.toBeChecked()
+  expect(screen.getByRole('button', { name: /rzx70/ })).toBeEnabled()
+  expect(screen.getByRole('button', { name: /Сохранить доступ|Save access/ })).toBeDisabled()
+})

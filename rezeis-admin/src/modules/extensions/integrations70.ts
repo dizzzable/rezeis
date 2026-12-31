@@ -8,6 +8,10 @@ import type { Tx35 } from './game35-shared';
 const valid = (value: unknown): value is string => typeof value === 'string' &&
   value.length <= 256 && !/[\p{Cc}\p{Cs}]/u.test(value);
 
+export function validArgs70(schema: Integration70, args: unknown[]) {
+  return args.length === schema.fields.length && args.every(valid);
+}
+
 export function project70(schema: Integration70, value: unknown, secret: string) {
   if (!value || Array.isArray(value) || typeof value !== 'object') return null;
   const row: Record<string, string> = {};
@@ -34,14 +38,15 @@ export async function reserve70(tx: Tx35, grant: Approval, route: string, quota:
 
 let active = 0;
 export async function request70(schema: Integration70, args: unknown[], key: string, sealed: string,
-  grant: Approval, current: () => Promise<boolean>) {
-  if (active >= 16 || args.length !== schema.fields.length || !args.every(valid)) return null;
+  disclosedHost: string, grant: Approval, current: () => Promise<boolean>) {
+  if (active >= 16 || !validArgs70(schema, args)) return null;
   active++;
   try {
     const target = open50(sealed, key, 'integration:' + grant.installationId, grant.generation)
       .find(t => t.alias === schema.route);
     if (!target) return null;
     const url = new URL(target.url);
+    if (url.hostname !== disclosedHost) return null;
     const ips = await new Resolver({ timeout: 1000, tries: 1 }).resolve4(url.hostname);
     if (!ips.length || !ips.every(publicAddress50) || !await current()) return null;
     const id = createHash('sha256').update(JSON.stringify([grant.installationId, grant.generation,

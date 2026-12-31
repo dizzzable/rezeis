@@ -17,7 +17,7 @@ test('approved local images, SQL isolation, backup, rollback and revocation', { 
     'org.rezeis.sidecar60.integration='+version, context], { timeout: 90000 })).toString().trim();
   const images = [];
   const installationId = randomUUID();
-  const keys = Object.fromEntries(['admin','app','backup','control','reader','hook'].map(k => [k,randomUUID()]));
+  const keys = Object.fromEntries(['admin','app','backup','control','reader','hook','lookup'].map(k => [k,randomUUID()]));
   const params = { appId: 'ledger', installationId, generation: 1, cpus: 0.5,
     leaseSeconds: 180, memoryMiB: 192, database, images, version: '1.0.0' };
   const id = randomUUID();
@@ -25,13 +25,14 @@ test('approved local images, SQL isolation, backup, rollback and revocation', { 
     for (const { image } of images) if (/^sha256:[a-f0-9]{64}$/.test(image))
       await text('image','rm',image).catch(() => {});
   });
-  images.push({version:'1.0.0',access:'events',image:await build(id+'-base')});
+  images.push({version:'1.0.0',access:'events+lookup',image:await build(id+'-base')});
   const go = process.env.SDK60_TEST_GO === '1';
   const context = go ? fileURLToPath(new URL('./go-demo/', import.meta.url)) : root;
   images.push({version:'1.0.1',access:go?'none':'events',image:await build(id+'-next',context)});
   const cfg = configuration(params);
   const log = journal(cfg, ':memory:');
-  const runtime = await engine(cfg, log, keys);
+  const previousKeys = { ...keys, lookup:randomUUID() };
+  let runtime = await engine(cfg, log, previousKeys);
   const prefix = 'sdk60-'+cfg.scope;
   const app = prefix+'-app', db = prefix+'-db';
   t.after(async () => {
@@ -82,6 +83,17 @@ test('approved local images, SQL isolation, backup, rollback and revocation', { 
     assert.equal(net.Internal,true);
     assert.equal(net.Options['com.docker.network.bridge.gateway_mode_ipv4'],'isolated');
   }
+  // A new agent must not inherit an active lease under a retired lookup key.
+  runtime = await engine(cfg, log, keys);
+  assert.equal((await runtime.status()).state,'failed');
+  await runtime.reconcile();
+  assert.equal((await runtime.status()).state,'stopped');
+  await runtime.start();
+  const [rotated] = JSON.parse(await text('inspect',app));
+  assert.notEqual(rotated.Id,info.Id);
+  assert.ok(rotated.Config.Env.includes('SDK60_LOOKUP='+keys.lookup));
+  assert.ok(!rotated.Config.Env.some(line => line.includes(previousKeys.lookup)));
+  assert.equal((await runtime.status()).state,'running');
   const sql = query => text('exec','-u','postgres',db,'psql','-U','sidecar','-d','developer','-Atqc',query);
   assert.equal(await sql('SELECT count(*) FROM sidecar.migrations'),'2');
   await assert.rejects(sql('CREATE TABLE public.denied (id integer)'));

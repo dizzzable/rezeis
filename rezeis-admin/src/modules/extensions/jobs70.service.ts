@@ -131,9 +131,62 @@ export async function deliverJob70(db: PrismaService, id: string, key: string, t
     data: { state, nextAt, reason: revoked ? 'revoked' : sent ? null : 'delivery' } });
 }
 
+const batchSize = 32;
+type Due70 = { id: string; installationId: string };
+
+// A bad package cannot hold the front of the calendar queue forever. Keep
+// its cursor untouched for TTL-bounded catch-up, rotating the scan instead.
+export async function calendarBatch70(db: PrismaService, now: Date, after: string) {
+  const where = { schedules: { isEmpty: false }, cursor: { lt: now } };
+  const page = await db.extensionJobPolicy.findMany({
+    where: { ...where, installationId: { gt: after } }, orderBy: { installationId: 'asc' }, take: batchSize,
+  });
+  if (!after || page.length === batchSize) return page;
+  const wrap = await db.extensionJobPolicy.findMany({
+    where: { ...where, installationId: { lte: after } }, orderBy: { installationId: 'asc' }, take: batchSize - page.length,
+  });
+  return [...page, ...wrap];
+}
+
+// Start with one due job per installation, earliest deadline first inside
+// each lane. Rotate the first lane when there are more tenants than slots.
+// Only opaque ids leave PostgreSQL, never message or credential contents.
+export function dueJobs70(db: PrismaService, now: Date, after: string) {
+  return db.$queryRaw<Due70[]>`
+    SELECT id, installation_id AS "installationId" FROM (
+      SELECT id, installation_id, row_number() OVER (
+        PARTITION BY installation_id ORDER BY expires_at, next_at, at, id
+      ) AS position
+      FROM extension_jobs
+      WHERE state='queued' AND next_at <= ${now} AND expires_at > ${now} AND attempts < ${attempts}
+    ) ranked
+    WHERE position <= ${batchSize}
+    ORDER BY position, CASE WHEN installation_id > ${after} THEN 0 ELSE 1 END, installation_id
+    LIMIT ${batchSize}`;
+}
+
+// Keep one in-flight request per installation in this process. A stalled
+// destination should not consume the entire minute for unrelated operators.
+export async function deliveryLanes70(rows: Due70[], ready: () => boolean, send: (job: Due70) => Promise<void>) {
+  const pending = rows.slice();
+  const busy = new Set<string>();
+  const consume = async () => {
+    while (pending.length && ready()) {
+      const index = pending.findIndex(job => !busy.has(job.installationId));
+      if (index < 0) break;
+      const [job] = pending.splice(index, 1);
+      busy.add(job.installationId);
+      try { await send(job); } finally { busy.delete(job.installationId); }
+    }
+  };
+  await Promise.all([consume(), consume(), consume()]);
+}
+
 @Injectable()
 export class Jobs70Service {
   private busy = false;
+  private calendarAfter = '';
+  private deliveryAfter = '';
   private readonly log = new Logger(Jobs70Service.name);
   constructor(private readonly db: PrismaService, private readonly config: ConfigService) {}
 
@@ -144,11 +197,10 @@ export class Jobs70Service {
     try {
       const key = this.config.getOrThrow<string>('REZEIS_CRYPT_KEY');
       const now = new Date();
-      const scheduled = await this.db.extensionJobPolicy.findMany({
-        where: { schedules: { isEmpty: false }, cursor: { lt: now } },
-        orderBy: [{ cursor: 'asc' }, { installationId: 'asc' }], take: 32,
-      });
+      const scheduled = await calendarBatch70(this.db, now, this.calendarAfter);
       for (const policy of scheduled) {
+        if (recovery() || Date.now() - +now > 10_000) break;
+        this.calendarAfter = policy.installationId;
         try { await scheduleJobs70(this.db, policy, key, now); }
         catch { this.log.warn('Calendar reconciliation deferred'); }
       }
@@ -161,15 +213,14 @@ export class Jobs70Service {
       await this.db.$executeRaw`DELETE FROM extension_jobs j WHERE j.expires_at < ${new Date(+now - 30 * day)}
         AND (j.event NOT IN ('purchaseConfirmed','paymentReversed') OR NOT EXISTS (
           SELECT 1 FROM extension_job_policies p WHERE p.revision=j.revision))`;
-      const due = await this.db.extensionJob.findMany({
-        where: { state: 'queued', nextAt: { lte: now } }, select: { id: true },
-        take: 32, orderBy: [{ nextAt: 'asc' }, { at: 'asc' }, { id: 'asc' }],
-      });
-      for (const job of due) {
-        if (recovery() || Date.now() - +now > 40_000) break;
+      const due = await dueJobs70(this.db, now, this.deliveryAfter);
+      await deliveryLanes70(due, () => !recovery() && Date.now() - +now < 40_000, async job => {
+        this.deliveryAfter = job.installationId;
         try { await deliverJob70(this.db, job.id, key); }
         catch { this.log.warn('Extension job deferred'); }
-      }
+      });
+    } catch {
+      this.log.warn('Extension service sweep deferred');
     } finally { this.busy = false; }
   }
 }

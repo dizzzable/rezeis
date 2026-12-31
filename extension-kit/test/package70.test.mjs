@@ -169,6 +169,12 @@ test('7.0 integration contract is scoped, bounded and only exposes selected exte
   const trace = demo(service,[call]).trace[0];
   assert.deepEqual(trace.calls[0].rows,[[{status:'ok',message:'safe'}]]);
   assert.equal(trace.calls[0].sent,false);
+  const keyed = change(service,f => { f.integrations[0].result=['id']; });
+  const reply = id => demo(keyed,[{...call,mockResult:{id}}]);
+  assert.equal(reply('topic-123').completed,true);
+  for (const id of ['', 'x'.repeat(97), 'unexpected spaces', 'customer@example.test']) {
+    assert.equal(reply(id).failure.reason,'REPLY');
+  }
   for (const patch of [
     {mockResult:undefined},{args:[]},{args:['ok','extra']},{args:[true]},{args:['a\nb']},{args:['a'.repeat(257)]},
     {readonly:true},{url:'http://example.test'},{unavailable:true},{mockResult:{status:'ok'}},

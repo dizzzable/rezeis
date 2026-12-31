@@ -16,9 +16,9 @@ import { recovery } from './extension-operations';
 import { lockRegistry } from './extension-storage';
 import { game35 } from './game35-shared';
 import { dropStorage50, exportStorage50, restoreStorage50, statsStorage50 } from './storage50';
-import { endpoints50, open50, seal50 } from './platform-webhook50';
+import { endpoints50, seal50 } from './platform-webhook50';
 import { active35 } from './game35-shared';
-import { sectionLayout60, approve60, control60, manager60, readApproval60, storeApproval60 } from './fullstack60';
+import { sectionLayout60, approve60, checkedTargets60, control60, manager60, readApproval60, storeApproval60 } from './fullstack60';
 import { chunk70, download70, export70, maximum70, restore70, upload70 } from './backup70';
 import { cancel50 } from './platform-data50';
 
@@ -48,9 +48,13 @@ export class AdminPlatform50Controller {
       const installationId = row.id;
       const revision = row.generation + Number(!row.enabled);
       const settings = await tx.extensionPlatform.findFirst({ where: { installationId, generation: revision } });
-      const destinations = settings?.destinations ? open50(settings.destinations, this.key, id, revision)
-        .map(t => ({ alias: t.alias, origin: new URL(t.url).origin })) : [];
-      const decision = settings && spec.platform.fullstack ? readApproval60(spec.platform, settings.approval) : undefined;
+      let checked: ReturnType<typeof checkedTargets60> | undefined;
+      if (settings) {
+        try { checked = checkedTargets60(spec.platform, settings, this.key); }
+        catch { /* Leave access to diagnostics and explicit replacement, never to stale controls. */ }
+      }
+      const decision = checked?.grant;
+      const destinations = checked?.destinations ?? [];
       const where = { installationId };
       const calls = await tx.extensionCall.aggregate({ where: { ...where,
         createdAt: { gte: new Date(Date.now() - 86_400_000) }, NOT: { token: { startsWith: 'checkout:' } },
@@ -59,7 +63,7 @@ export class AdminPlatform50Controller {
       const deliveries = await tx.extensionDelivery.groupBy({ by: ['status'], where, _count: true });
       const recent = await tx.extensionDelivery.findMany({ where, orderBy: { createdAt: 'desc' }, take: 12,
         select: { event: true, route: true, status: true, attempts: true, createdAt: true } });
-      return { generation: row.generation,
+      return { generation: row.generation, ...(settings && !checked && { accessUnavailable: true }),
         ...(decision && { approval: { trust: decision.trust, hooks: decision.hooks,
           ...(decision.layout && { layout: decision.layout }), control: !!decision.sealed,
           maxRows: decision.maxRows, maxBytes: decision.maxBytes, tables: decision.tables, columns: decision.columns, routes: decision.routes } }),

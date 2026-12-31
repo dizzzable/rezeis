@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { authenticate, configuration, controller, journal, recoverStop } from './control.mjs';
-import { sealed } from './docker.mjs';
+import { engine, sealed } from './docker.mjs';
 
 const key = randomUUID();
 const setup = { appId:'offers', installationId:randomUUID(), generation:2, memoryMiB:192, cpus:0.5,
@@ -169,4 +169,68 @@ test('pending stop survives a crash and blocks lease renewals until the engine c
     assert.equal(log.claim(stop),'ok');
     assert.equal(log.claim(message('start')),'new');
   } finally { log.close(); rmSync(folder,{recursive:true}); }
+});
+
+test('reconciliation fences a healthy installation after key rotation, revoked access or changed CPU and memory', async () => {
+  const keys = Object.fromEntries(['admin','app','backup','control','reader','hook','lookup'].map(k => [k,randomUUID()]));
+  const withLookup = configuration({...setup,images:[{...setup.images[0],access:'events+lookup'}]});
+  const log = journal(withLookup,':memory:');
+  const env = ['SDK60_DB_APP='+keys.app,'SDK60_READER='+keys.reader,'SDK60_WEBHOOK='+keys.hook,'SDK60_LOOKUP='+keys.lookup];
+  let running = true;
+  const exec = async args => {
+    if (args[0]==='context') return Buffer.from('unix:/synthetic.sock');
+    if (args[2]==='container' && args[3]==='ls') return Buffer.from('sdk60-'+cfg.scope+'-app');
+    if (args[2]==='stop') { running=false; return Buffer.alloc(0); }
+    assert.equal(args[2],'container');
+    assert.equal(args[3],'inspect');
+    return Buffer.from(JSON.stringify([{
+      Image:cfg.images[0].image, Id:'synthetic', State:{ Running:running, Health:{Status:'healthy'} },
+      HostConfig:{Memory:192*1024*1024,NanoCpus:500000000},
+      Config:{ Labels:{
+        'org.rezeis.sidecar60.owner':log.get('owner'), 'org.rezeis.sidecar60.generation':'2',
+        'org.rezeis.sidecar60.version':'1.0.0',
+      }, Env:env },
+    }]));
+  };
+  try {
+    for (const [configuration, credentials, reusable] of [
+      [withLookup, keys, true],
+      // A management-only key is never passed to the container.
+      [withLookup, {...keys,control:randomUUID()},true],
+      ...['lookup','hook','reader','app'].map(k => [withLookup,{...keys,[k]:randomUUID()},false]),
+      [cfg,keys,false], [{...withLookup,memoryMiB:96},keys,false], [{...withLookup,cpus:0.25},keys,false],
+    ]) {
+      running = true;
+      log.set('until',Date.now()+60000);
+      const runtime = await engine(configuration,log,credentials,exec);
+      const before = await runtime.status();
+      assert.equal(before.state,reusable?'running':'failed');
+      assert.ok(!Object.values(keys).some(value => JSON.stringify(before).includes(value)));
+      await runtime.reconcile();
+      assert.equal(running,reusable);
+    }
+  } finally { log.close(); }
+});
+
+test('images cannot preconfigure runtime credentials, including services with no granted access', async () => {
+  const keys = Object.fromEntries(['admin','app','backup','control','reader','hook'].map(k => [k,randomUUID()]));
+  const restricted = configuration({...setup,images:[{...setup.images[0],access:'none'}]});
+  const log = journal(restricted,':memory:');
+  let mutation = false;
+  const exec = async args => {
+    if (args[0]==='context') return Buffer.from('unix:/synthetic.sock');
+    if (args[2]==='image' && args[3]==='inspect') {
+      return Buffer.from(JSON.stringify([{Id:setup.images[0].image,Os:'linux',Config:{
+        Env:['SDK60_LOOKUP='+randomUUID()],Healthcheck:{Test:['CMD','/health']},
+      }}]));
+    }
+    mutation = true;
+    throw new Error('Forbidden resource operation');
+  };
+  try {
+    const runtime = await engine(restricted,log,keys,exec);
+    await assert.rejects(runtime.start());
+    assert.equal(mutation,false);
+    assert.equal(log.get('until'),undefined);
+  } finally { log.close(); }
 });

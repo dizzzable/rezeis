@@ -66,6 +66,24 @@ export async function engine(cfg, log, keys, exec = docker) {
   const app = prefix + '-app', db = prefix + '-db', data = prefix + '-data';
   const network = prefix + '-private', ingress = prefix + '-ingress';
   const image = version => cfg.images.find(i => i.version === version)?.image;
+  const credentials = access => access === 'none' ? {} : {
+    SDK60_DB_APP: keys.app, SDK60_WEBHOOK: keys.hook, SDK60_READER: keys.reader,
+    ...(access === 'events+lookup' && { SDK60_LOOKUP: keys.lookup }),
+  };
+  const reserved = entry => /^SDK60_(?:DB_APP|WEBHOOK|READER|LOOKUP|CONTROL|BACKUP|ADMIN|APP|HOOK)=/.test(entry);
+  // A lease describes a specific access profile. A crash can leave a healthy
+  // container on the same version but with obsolete keys or resource limits.
+  // Never reuse it, and never put actual or expected values into diagnostics.
+  function matches(info, version) {
+    const approval = cfg.images.find(i => i.version === version);
+    if (!approval || info.Image !== approval.image ||
+        info.Config.Labels['org.rezeis.sidecar60.version'] !== version ||
+        info.Config.Labels['org.rezeis.sidecar60.generation'] !== String(cfg.generation)) return false;
+    const expected = Object.entries(credentials(approval.access));
+    const present = (info.Config.Env ?? []).filter(reserved);
+    return present.length === expected.length && expected.every(([k,v]) => present.includes(k + '=' + v)) &&
+      info.HostConfig?.Memory === cfg.memoryMiB * 1024 * 1024 && info.HostConfig.NanoCpus === cfg.cpus * 1e9;
+  }
   const valid = async name => {
     const kind = name === data ? 'volume' : [network, ingress].includes(name) ? 'network' : 'container';
     const names = await cmd(kind,'ls',...(kind === 'container' ? ['-a'] : []),'--filter','name=' + name,
@@ -81,7 +99,8 @@ export async function engine(cfg, log, keys, exec = docker) {
   async function checkImage(id, application) {
     if (!id) invalid();
     const [info] = await json('image', 'inspect', id);
-    if (info.Id !== id || info.Os !== 'linux' || application && (Object.keys(info.Config.Volumes ?? {}).length ||
+    if (info.Id !== id || info.Os !== 'linux' || application && ((info.Config.Env ?? []).some(reserved) ||
+        Object.keys(info.Config.Volumes ?? {}).length ||
         !['CMD','CMD-SHELL'].includes(info.Config.Healthcheck?.Test?.[0]))) invalid();
   }
   async function ensureNetwork(name) {
@@ -144,8 +163,7 @@ export async function engine(cfg, log, keys, exec = docker) {
     const info = await valid(app);
     const version = info?.Config.Labels['org.rezeis.sidecar60.version'] ?? null;
     const previous = log.get('previous') || null;
-    const authorised = version && image(version) === info.Image &&
-      String(cfg.generation) === info.Config.Labels['org.rezeis.sidecar60.generation'];
+    const authorised = version && matches(info,version);
     const state = !info ? 'absent' : !info.State.Running ? 'stopped' :
       authorised && info.State.Health?.Status === 'healthy' && Number(log.get('until')) > Date.now()
         ? 'running' : 'failed';
@@ -161,7 +179,7 @@ export async function engine(cfg, log, keys, exec = docker) {
     await checkImage(id, true);
     const access = cfg.images.find(i => i.version === version).access;
     const events = access !== 'none';
-    const lookup = access === 'events+lookup';
+    const env = credentials(access);
     if (events) await ensureDB();
     else await ensureNetwork(ingress);
     const old = await valid(app);
@@ -173,8 +191,7 @@ export async function engine(cfg, log, keys, exec = docker) {
       if (log.get('previous') === version) log.set('previous','');
     };
     const until = () => log.set('until', Date.now() + cfg.leaseSeconds * 1000);
-    if (old?.State.Running && old.State.Health?.Status === 'healthy' && old.Image === id &&
-        old.Config.Labels['org.rezeis.sidecar60.generation'] === String(cfg.generation)) {
+    if (old?.State.Running && old.State.Health?.Status === 'healthy' && matches(old,version)) {
       until();
       return verified();
     }
@@ -190,10 +207,7 @@ export async function engine(cfg, log, keys, exec = docker) {
       '--memory-swap',cfg.memoryMiB+'m','--cpus',String(cfg.cpus),'--pids-limit','48',
       '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=8m','--ulimit','nofile=256:256',
       '--log-driver','local','--log-opt','max-size=2m','--log-opt','max-file=2',
-      ...(events ? ['-e','SDK60_DB_APP','-e','SDK60_WEBHOOK','-e','SDK60_READER'] : []),
-      ...(lookup ? ['-e','SDK60_LOOKUP'] : []),id],
-      { env: events ? { SDK60_DB_APP: keys.app, SDK60_WEBHOOK: keys.hook, SDK60_READER: keys.reader,
-        ...(lookup && { SDK60_LOOKUP: keys.lookup }) } : {} });
+      ...Object.keys(env).flatMap(name => ['-e',name]),id], { env });
     try {
       if (events) await cmd('network','connect','--alias','api',ingress,app);
       until();
@@ -201,7 +215,10 @@ export async function engine(cfg, log, keys, exec = docker) {
       for (let i=0; i<40; i++) {
         const [info] = await json('container','inspect',app);
         if (!info.State.Running || info.State.Health?.Status === 'unhealthy') break;
-        if (info.State.Health?.Status === 'healthy') return verified();
+        if (info.State.Health?.Status === 'healthy') {
+          if (!matches(info,version)) invalid();
+          return verified();
+        }
         await wait(400);
       }
       throw new Error('Startup failed');

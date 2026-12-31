@@ -64,3 +64,27 @@ it('hides controls on stale generation',async()=>{
   expect(await screen.findByRole('alert')).toBeInTheDocument()
   expect(screen.queryByRole('checkbox')).toBeNull()
 })
+
+it('keeps stop available for unreadable credentials, without exposing a broken target',async()=>{
+  const revision='70e8887d-7a17-4cb7-b7e8-17b4847a85ef'
+  const post=setup({...status,revision,unavailable:true,events:null,calendar:null})
+  expect(await screen.findByRole('alert')).toHaveTextContent('Disable delivery')
+  expect(screen.queryByRole('button',{name:'Edit'})).toBeNull()
+  fireEvent.click(screen.getByRole('checkbox',{name:/Disable delivery/}))
+  fireEvent.click(screen.getByRole('button',{name:'Disable'}))
+  await waitFor(()=>expect(post).toHaveBeenCalledWith('/admin/extensions/installations/sample/jobs',{
+    action:'stop',revision,generation:3,confirm:true,
+  }))
+})
+
+it('requires the current stop marker to issue fresh consent after revocation',async()=>{
+  const stoppedRevision='70e8887d-7a17-4cb7-b7e8-17b4847a85ef'
+  const post=setup({...status,stoppedRevision})
+  fireEvent.click(await screen.findByRole('checkbox',{name:/daily/}))
+  fireEvent.change(screen.getByLabelText(/HTTPS/), {target:{value:'https://hooks.example.org/event'}})
+  fireEvent.change(screen.getByLabelText(/Event key/), {target:{value:'a'.repeat(32)}})
+  fireEvent.click(screen.getByRole('checkbox',{name:/Approve delivery/}))
+  fireEvent.click(screen.getByRole('button',{name:'Confirm'}))
+  await waitFor(()=>expect(post).toHaveBeenCalledWith('/admin/extensions/installations/sample/jobs',
+    expect.objectContaining({ action:'configure', revision:stoppedRevision })))
+})

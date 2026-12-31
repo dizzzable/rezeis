@@ -956,7 +956,7 @@ export class ExtensionRegistryService {
           if (pkg.sha256 !== cmd.sha256) conflict();
           resolveSettings(pkg, row.settings);
           await this.authorize(pkg, cmd.grants);
-          if (pkg.ui.business) await activateGame35(tx, row, pkg.ui.business);
+          if (pkg.ui.business) await activateGame35(tx, row, pkg.ui.business, this.registryKey);
           if (pkg.index?.modules && !permitsModules((await readLimits(tx)).wasm, pkg)) conflict('EXTENSION_UNSUPPORTED');
           if (pkg.ui.hotfix && (await this.activeFixes(tx, pkg.ui.hotfix.target)).length) conflict('EXTENSION_FIX_OCCUPIED');
           if (pkg.ui.auth) {

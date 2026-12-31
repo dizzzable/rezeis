@@ -11,7 +11,7 @@ import { calendar70, serviceEventKinds70, serviceEvents70, type ServiceEvent70 }
 import { useLabels, useOperationsWords } from './use-extensions'
 
 const response = z.object({
-  generation: z.int().positive(), revision: z.uuid().nullable(),
+  generation: z.int().positive(), revision: z.uuid().nullable(), stoppedRevision: z.uuid().optional(), unavailable: z.literal(true).optional(),
   events: serviceEvents70.nullable(), calendar: calendar70.nullable(),
   schedules: z.array(z.string()), kinds: z.array(z.enum(serviceEventKinds70)),
   targets: z.array(z.object({ alias:z.string(), origin:z.string() })),
@@ -50,7 +50,7 @@ export function Jobs70({id,generation,enabled,locked=false}:Props) {
         <RefreshCw aria-hidden className="size-4" />{t('jobsRefresh70','Обновить','Refresh')}
       </Button>
     </header>
-    <Editor key={id + ':' + generation + ':' + data.revision} id={id} data={data} refresh={refresh}
+    <Editor key={id + ':' + generation + ':' + (data.revision ?? data.stoppedRevision) + ':' + !!data.unavailable} id={id} data={data} refresh={refresh}
       locked={locked || query.isFetching} />
   </section>
 }
@@ -108,7 +108,7 @@ function Editor({id,data,refresh,locked}:{id:string;data:State;refresh:()=>void;
     if (busy || locked || !confirm || (action === 'configure' && !valid)) return
     setBusy(true)
     try {
-      await api.post(path(id),{ action, confirm:true, generation:data.generation, revision:data.revision,
+      await api.post(path(id),{ action, confirm:true, generation:data.generation, revision:data.revision ?? data.stoppedRevision ?? null,
         ...(action === 'configure' && { kinds,schedules,endpoints:aliases.map(alias=>({alias,...targets[alias]})) }) })
       setTargets({})
       toast.success(text('saved'))
@@ -118,9 +118,13 @@ function Editor({id,data,refresh,locked}:{id:string;data:State;refresh:()=>void;
   const stamp = (value:string) => new Date(value).toLocaleString(locale,{dateStyle:'short',timeStyle:'short'})
   const blocked = locked || busy
   return <>
-    <p className="text-muted-foreground">{data.revision
-      ? t('jobsOn70','Доставка разрешена для этой версии.','Delivery approved for this version.')
-      : t('jobsOff70','Доставка отключена. Выберите, что отправлять своему серверу.','Delivery is off. Choose what to send to your server.')}</p>
+    {data.unavailable
+      ? <p role="alert">{t('jobsUnavailable70',
+        'Не удалось проверить разрешение или ключ. Отключите доставку и настройте её заново.',
+        'Could not verify access or the key. Disable delivery and configure it again.')}</p>
+      : <p className="text-muted-foreground">{data.revision
+        ? t('jobsOn70','Доставка разрешена для этой версии.','Delivery approved for this version.')
+        : t('jobsOff70','Доставка отключена. Выберите, что отправлять своему серверу.','Delivery is off. Choose what to send to your server.')}</p>}
     {data.targets.map(target=><div key={target.alias} className="break-all font-mono text-xs">{target.alias} → {target.origin}</div>)}
     <fieldset disabled={blocked || !editing} className="space-y-3">
       {data.events && <div className="grid gap-3 sm:grid-cols-2">
@@ -162,7 +166,7 @@ function Editor({id,data,refresh,locked}:{id:string;data:State;refresh:()=>void;
       </Button> : <Button type="button" variant="destructive" disabled={blocked || !confirm} onClick={()=>void save('stop')}>
         {t('jobsStop70','Отключить','Disable')}
       </Button>}
-      {data.revision && <Button type="button" variant="outline" disabled={blocked} onClick={()=>{
+      {data.revision && !data.unavailable && <Button type="button" variant="outline" disabled={blocked} onClick={()=>{
         setTargets({}); setSchedules(data.schedules); setKinds(data.kinds); setConfirm(false); setEditing(!editing)
       }}>{editing ? t('jobsBack70','Отмена','Cancel') : t('jobsEdit70','Изменить','Edit')}</Button>}
     </div>
