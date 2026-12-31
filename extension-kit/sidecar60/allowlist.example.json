@@ -1,0 +1,13 @@
+{
+  "appId": "offers",
+  "installationId": "replace_with_installation_id",
+  "generation": 2,
+  "leaseSeconds": 900,
+  "memoryMiB": 192,
+  "cpus": 0.5,
+  "database": "replace_with_postgres_image_id",
+  "version": "1.0.0",
+  "images": [
+    { "version": "1.0.0", "access": "events", "image": "replace_with_service_image_id" }
+  ]
+}

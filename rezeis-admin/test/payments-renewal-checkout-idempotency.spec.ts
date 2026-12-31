@@ -127,7 +127,7 @@ function draftRow(data: Record<string, unknown> = {}): DraftRow {
 function build(options: {
   existing?: Record<string, unknown> | null;
   candidates?: Array<Record<string, unknown>>;
-  priceRenewalItems?: () => Promise<typeof PRICED>;
+  priceRenewalItems?: (input: { suppressExtensionOffers?: boolean }) => Promise<typeof PRICED>;
   assertRenewalPolicy?: (input: {
     readonly subscriptionIds: readonly string[];
     readonly targetPlanIds?: readonly string[];
@@ -414,6 +414,45 @@ describe('PaymentsRenewalCheckoutService idempotency (T-007)', () => {
       () => service.renewalCheckout(baseInput),
       (e: unknown) => e instanceof ConflictException,
     );
+  });
+
+  it('never reuses a combined draft after discounts move between two lines of equal total', async () => {
+    const items = ['sub-1', 'sub-2'].map((subscriptionId, index) => ({
+      ...PRICED.items[0]!, subscriptionId, amount: index === 0 ? '4' : '6',
+    }));
+    const checkoutFingerprint = buildRenewalCheckoutFingerprint({
+      contractVersion: 1, userId: 'user-1', gatewayType: 'YOOKASSA', channel: 'WEB',
+      currency: 'USD', savedPaymentMethodId: null,
+      lines: items.map(({subscriptionId, planId, durationDays}) => ({ subscriptionId, planId, durationDays, termId: null })),
+    });
+    const request = { userId: 'user-1', subscriptionIds: items.map(i => i.subscriptionId), gatewayType: 'YOOKASSA' as const };
+    for (const swapped of [false, true]) {
+      const pending = draftRow({ checkoutFingerprint });
+      const { service, created } = build({
+        candidates: [{ ...pending, items: items.map((item, index) => ({
+          subscriptionId: item.subscriptionId, amount: new Prisma.Decimal(items[swapped ? 1 - index : index]!.amount),
+        })) }],
+        priceRenewalItems: async () => ({ ...PRICED, items }),
+      });
+      await service.renewalCheckout(request);
+      assert.equal(created.length, Number(swapped));
+    }
+  });
+
+  it('only skips one-time plugin discounts on the internal scheduled renewal path', async () => {
+    const seen: (boolean | undefined)[] = [];
+    const { service, created, providerCalls } = build({
+      priceRenewalItems: async command => {
+        seen.push(command.suppressExtensionOffers);
+        throw new Error('test pricing boundary');
+      },
+    });
+    const input = { ...baseInput, savedPaymentMethodId: 'fixture', suppressExtensionOffers: true };
+    await assert.rejects(service.renewalCheckout(input), /test pricing boundary/);
+    await assert.rejects(service.renewalCheckout(input, 'scheduled'), /test pricing boundary/);
+    assert.deepEqual(seen, [undefined, true]);
+    assert.equal(created.length, 0);
+    assert.equal(providerCalls(), 0);
   });
 
   it('rejects a changed live quote before creating a draft or provider checkout', async () => {

@@ -1,0 +1,29 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "6.0",
+  "type": "module",
+  "kind": "game",
+  "id": "org.example.fullstack-guide",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Мой путеводитель",
+    "en": "My guide"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "run.module.compute",
+    "game.state",
+    "game.canvas",
+    "game.runtime",
+    "runtime.home",
+    "runtime.admin",
+    "platform.storage",
+    "platform.api",
+    "platform.ui",
+    "runtime.faq",
+    "runtime.support",
+    "runtime.plans",
+    "fullstack.ui"
+  ]
+}

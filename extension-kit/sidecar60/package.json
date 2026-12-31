@@ -1,0 +1,17 @@
+{
+  "name": "rezeis-operator-sidecar60",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=26" },
+  "scripts": {
+    "start": "node main.mjs",
+    "agent": "node agent.mjs",
+    "test:docker": "node --test docker.test.mjs",
+    "test": "node --test --test-concurrency=1 test.mjs control.test.mjs"
+  },
+  "dependencies": {
+    "pg": "8.20.0",
+    "ws": "8.23.1"
+  }
+}

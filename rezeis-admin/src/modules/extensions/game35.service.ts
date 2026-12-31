@@ -55,6 +55,8 @@ export class Game35Service {
         if (game.spec.runtime && (game.spec.runtime.placements.every(place => place === 'admin') ||
             !caller.capabilities.includes(CABINET_CAPABILITY.extensionRuntime) ||
             !peers.view.can(CABINET_CAPABILITY.extensionRuntime))) continue;
+        if (game.spec.platform?.fullstack && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionFullstack) ||
+            !peers.view.can(CABINET_CAPABILITY.extensionFullstack))) continue;
         if (game.spec.platform && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionPlatform) ||
             !peers.view.can(CABINET_CAPABILITY.extensionPlatform))) continue;
         if (game.spec.studio && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionGameStudio) ||

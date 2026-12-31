@@ -938,6 +938,7 @@ model ExtensionGameRoom {
 }
 
 model ExtensionPlatform {
+  approval Json?
   installationId String @id @map("installation_id")
   generation Int
   disabled String[] @default([])

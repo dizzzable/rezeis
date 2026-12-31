@@ -215,6 +215,7 @@ export class PaymentsCheckoutService {
       },
       {
         ...(limits ? { amountLimits: limits } : {}),
+        ...(!providerSubscription && (input.savedPaymentMethodId || input.savePaymentMethod || input.savePaymentMethodConsent) && { storedMethod: true }),
         providerSubscription,
         autopayMethod: input.autopayMethod,
         ...(delay === null ? {} : { delay }),

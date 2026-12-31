@@ -1,4 +1,4 @@
-// Canonical SDK 3.3/3.4/3.5/3.7/4.0/5.0 archive reader. Run scripts/sync-package33.mjs after editing.
+// Canonical SDK 3.3/3.4/3.5/3.7/4.0/5.0/6.0 archive reader. Run scripts/sync-package33.mjs after editing.
 // Shared by the offline CLI and Nest. No extraction, path resolution or package code.
 import { brotliDecompressSync, crc32, inflateSync } from 'node:zlib';
 
@@ -7,6 +7,7 @@ export const limits33 = { fix: 256 * 1024, theme: 10 * MiB, page: 20 * MiB, game
 export const MAX_PACKAGE33 = limits33.module;
 export const MAX_FILES33 = 256;
 export const MAX_JSON33 = MiB;
+export const MAX_JSON60 = 2 * MiB;
 export const MAX_MODULE34 = 10 * MiB;
 export const MAX_MODULES34 = 16;
 export type Module34 = { path: string; offset: number; bytes: Buffer };
@@ -89,9 +90,9 @@ function checkKind(kind: Kind33, type: unknown, ui: JsonObject) {
 const assetName = /^assets\/(?:[A-Za-z0-9][A-Za-z0-9_-]{0,47}\/){0,3}[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.(png|jpe?g|webp|woff2)$/;
 const partName = /^(pages|components)\/(?:[A-Za-z0-9][A-Za-z0-9_-]{0,47}\/){0,3}[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.json$/;
 const moduleName = /^modules\/[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.wasm$/;
-export function entryLimit33(path: string, compute34 = false) {
+export function entryLimit33(path: string, compute34 = false, fullstack = false) {
   if (path === 'manifest.json') return 8192;
-  if (path === 'ui.json') return MAX_JSON33;
+  if (path === 'ui.json') return fullstack ? MAX_JSON60 : MAX_JSON33;
   if (path.length > 180 || /\/(?:aux|con|prn|nul|com\d|lpt\d)[./]/i.test(path)) fail('package', 'PATH');
   if (compute34 && moduleName.test(path)) return MAX_MODULE34;
   if (partName.test(path)) return MAX_JSON33;
@@ -101,8 +102,8 @@ export function entryLimit33(path: string, compute34 = false) {
 
 // JSON.parse accepts duplicate members. Canonical archives must round-trip exactly.
 // For pretty-printed authoring sources, scan object keys including escaped spellings.
-export function json33(bytes: Buffer, path: string, source = false): unknown {
-  if (bytes.length > entryLimit33(path)) fail(path, 'SIZE');
+export function json33(bytes: Buffer, path: string, source = false, fullstack = false): unknown {
+  if (bytes.length > entryLimit33(path, false, fullstack)) fail(path, 'SIZE');
   try {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     const value: unknown = JSON.parse(text);
@@ -127,7 +128,8 @@ export function json33(bytes: Buffer, path: string, source = false): unknown {
   }
 }
 
-function expand(parts: Map<string, unknown>, assets: Asset33[]): JsonObject {
+function expand(parts: Map<string, unknown>, assets: Asset33[], fullstack: boolean): JsonObject {
+  const budget = fullstack ? MAX_JSON60 : 512 * 1024;
   const active = new Set<string>();
   const used = new Set<string>();
   const images = new Map(assets.map(a => [a.path, a.mime]));
@@ -135,7 +137,7 @@ function expand(parts: Map<string, unknown>, assets: Asset33[]): JsonObject {
   let references = 0;
   let text = 0;
   function visit(value: unknown, path: string, depth: number): unknown {
-    if (++nodes > 65536 || depth > 32 || text > 512 * 1024) fail(path, 'SIZE');
+    if (++nodes > 65536 || depth > 32 || text > budget) fail(path, 'SIZE');
     if (Array.isArray(value)) return value.map(item => visit(item, path, depth + 1));
     if (!object(value)) {
       if (typeof value === 'string') text += Buffer.byteLength(value);
@@ -164,7 +166,7 @@ function expand(parts: Map<string, unknown>, assets: Asset33[]): JsonObject {
   }
   const ui = visit(parts.get('ui.json'), 'ui.json', 0);
   if (!object(ui)) fail('ui.json', 'JSON');
-  if (Buffer.byteLength(JSON.stringify(ui)) > 512 * 1024) fail('ui.json', 'SIZE');
+  if (Buffer.byteLength(JSON.stringify(ui)) > budget) fail('ui.json', 'SIZE');
   for (const path of [...parts.keys(), ...images.keys()]) {
     if (path !== 'ui.json' && !used.has(path)) fail(path, 'REFERENCE');
   }
@@ -186,8 +188,9 @@ export function parsePackage33(archive: Buffer): Package33 | null {
   const length = archive.readUInt32LE(18);
   if (length > 8192 || 43 + length > archive.length) return null;
   const manifest = json33(archive.subarray(43, 43 + length), 'manifest.json');
-  if (!object(manifest) || (manifest.apiVersion !== '3.3' && manifest.apiVersion !== '3.4' && manifest.apiVersion !== '3.5' && manifest.apiVersion !== '3.7' && manifest.apiVersion !== '4.0' && manifest.apiVersion !== '5.0')) return null;
-  const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' ||
+  if (!object(manifest) || (manifest.apiVersion !== '3.3' && manifest.apiVersion !== '3.4' && manifest.apiVersion !== '3.5' && manifest.apiVersion !== '3.7' && manifest.apiVersion !== '4.0' && manifest.apiVersion !== '5.0' && manifest.apiVersion !== '6.0')) return null;
+  const fullstack = manifest.apiVersion === '6.0';
+  const game = fullstack || manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' ||
     (manifest.apiVersion === '4.0' && manifest.type !== 'declarative');
   const compute34 = game || manifest.apiVersion === '3.4';
   const kind = packageKind33(manifest);
@@ -229,7 +232,7 @@ export function parsePackage33(archive: Buffer): Package33 | null {
     if ((i === 0 && path !== 'manifest.json') || (i === 1 && path !== 'ui.json') ||
         (i > 2 && entries[i - 1].path >= path) || paths.has(path.toLowerCase())) fail('package', 'PATH');
     paths.add(path.toLowerCase());
-    if (size > entryLimit33(path, compute34) || !size) fail(path, 'SIZE');
+    if (size > entryLimit33(path, compute34, fullstack) || !size) fail(path, 'SIZE');
     const bytes = archive.subarray(offset, offset + size);
     if (crc32(bytes) !== archive.readUInt32LE(cursor + 14)) fail(path, 'PACKAGE');
     entries.push({ path, bytes: size });
@@ -238,8 +241,8 @@ export function parsePackage33(archive: Buffer): Package33 | null {
       binaries.set(path, { path, offset, bytes });
     } else if (path.endsWith('.json')) {
       jsonSize += size;
-      if (jsonSize > MAX_JSON33) fail(path, 'SIZE');
-      if (i !== 0) parts.set(path, json33(bytes, path));
+      if (jsonSize > (fullstack ? MAX_JSON60 : MAX_JSON33)) fail(path, 'SIZE');
+      if (i !== 0) parts.set(path, json33(bytes, path, false, fullstack));
     } else {
       const mime = path.endsWith('.woff2') ? 'font/woff2' : path.endsWith('.png') ? 'image/png'
         : path.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
@@ -250,13 +253,16 @@ export function parsePackage33(archive: Buffer): Package33 | null {
     unpackedBytes += size;
   }
   if (cursor !== start || central !== end) fail('package', 'PACKAGE');
-  const ui = expand(parts, assets);
+  const ui = expand(parts, assets, fullstack);
   if (game) {
     if (!object(ui.business)) fail('ui.json/business', 'KIND');
-    if ((manifest.apiVersion === '5.0') !== Object.prototype.hasOwnProperty.call(ui.business, 'platform')) {
+    if (fullstack !== (object(ui.business.platform) && Object.prototype.hasOwnProperty.call(ui.business.platform, 'fullstack'))) {
+      fail('ui.json/business/platform/fullstack', 'KIND');
+    }
+    if ((fullstack || manifest.apiVersion === '5.0') !== Object.prototype.hasOwnProperty.call(ui.business, 'platform')) {
       fail('ui.json/business/platform', 'KIND');
     }
-    if ((manifest.apiVersion === '4.0' || manifest.apiVersion === '5.0') !== Object.prototype.hasOwnProperty.call(ui.business, 'runtime')) {
+    if ((fullstack || manifest.apiVersion === '4.0' || manifest.apiVersion === '5.0') !== Object.prototype.hasOwnProperty.call(ui.business, 'runtime')) {
       fail('ui.json/business/runtime', 'KIND');
     }
     if ((manifest.apiVersion === '3.7') !== Object.prototype.hasOwnProperty.call(ui.business, 'studio')) fail('ui.json/business/studio', 'KIND');

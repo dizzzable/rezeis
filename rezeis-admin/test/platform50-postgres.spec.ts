@@ -15,6 +15,7 @@ import type { ReiwaPeerRegistry } from '../src/modules/reiwa-peers/reiwa-peer-re
 import type { CurrentAdminInterface } from '../src/modules/auth/interfaces/current-admin.interface';
 
 import { AdminPlatform50Controller } from '../src/modules/extensions/admin-platform50.controller';
+import { price60, assertOffer60, hasOffer60, carryOffer60 } from '../src/modules/extensions/checkout60';
 import { checkout50 } from '../src/modules/extensions/platform-checkout50';
 import { dispatch50 } from '../src/modules/extensions/platform-jobs50.service';
 import { dropStorage50 } from '../src/modules/extensions/storage50';
@@ -33,7 +34,7 @@ const guest = '0061736d01000000010e0160097f7f7f7f7f7f7f7f7f017f03020100050401010
 function build(spec: Business35, id: string, version = '1.0.0') {
   const json = (v: unknown) => Buffer.from(JSON.stringify(v));
   return Buffer.from(zipSync({
-    'manifest.json': json({ manifestVersion: 1, apiVersion: '5.0', type: 'module', kind: 'game',
+    'manifest.json': json({ manifestVersion: 1, apiVersion: spec.platform?.fullstack ? '6.0' : '5.0', type: 'module', kind: 'game',
       id, version, publisher: 'test', name: label, permissions: ['ui.cabinet.profile', 'run.module.compute', ...businessGrants35(spec)] }),
     'ui.json': json({ component: 'compute', slots: ['cabinet.profile'], business: spec, defaults: { tone: 'info', message: label },
       compute: { modules: ['modules/main.wasm'], action: label, inputs: [{ label, min: 1, max: spec.moves.length, initial: 1 }],
@@ -191,5 +192,85 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     assert.equal(await call('read', [], { revision: generation - 1 }), null);
     assert.equal((await play({ action: 'leave', sequence: 3 }))?.reason, null);
     assert.equal(await call('read'), null);
+  });
+
+  it('requires an independent SDK 6 grant, caps usage, gates quotes and revokes before draft creation', async () => {
+    const fullHeaders = { ...headers, 'x-reiwa-capabilities': headers['x-reiwa-capabilities'] + ',web.extension-fullstack-v60' };
+    const game: Business35 = { ...spec, runtime: { ...spec.runtime!, placements: ['plans', 'admin', 'profile'], js: '/*' + 'x'.repeat(1_048_570) + '*/' },
+      platform: { ...spec.platform!, fullstack: { trust: 'server', service: { id: 'app', version: '1.0.0' },
+        hooks: [{ id: 'a', on: 'purchase', currency: 'RUB', discountBps: 1200 },
+          { id: 'b', on: 'purchase', currency: 'RUB', discountBps: 4000 },
+          { id: 'c', on: 'renewal', currency: 'RUB', discountBps: 250 }] } } };
+    const bytes = build(game, name + 'v6');
+    const review = await registry.inspect(actor, bytes);
+    const fresh = await registry.confirm(actor, bytes, { requestId: randomUUID(), review: review.review });
+    const install = fresh.id;
+    try {
+      const detail = await registry.detail(install);
+      const policy = { grants: businessGrants35(game), planIds: [], paidOnly: false, attemptsPerDay: 4, minAgeDays: 0,
+        scheduleHours: 1, budgets: [{ kind: 'points.credit', perAction: 1, perUserDay: 5, perUserMonth: 10, totalMonth: 20 }] };
+      const approved = await admin.save(actor, install, { generation: detail.generation, policy });
+      const base = { generation: approved.generation, action: 'configure', quota: 10, disabled: [], confirm: true, endpoints: [] };
+      const fullstack = { trust: 'server', hooks: ['a','c'], maxRows: 1, maxBytes: 8192, tables: 1, columns: 1, routes: 5,
+        control: [{ alias: 'control', url: 'https://control.example.org/v1/control', secret }] };
+      await assert.rejects(platform.change(actor, install, base));
+      for (const bad of [{ trust: 'trusted' }, { hooks: ['other'] }, { hooks: ['a', 'a'] }, { routes: 1 }, { maxRows: 5 }]) {
+        await assert.rejects(platform.change(actor, install, { ...base, fullstack: { ...fullstack, ...bad } }));
+      }
+      await platform.change(actor, install, { ...base, fullstack });
+      const cmd = { action: 'activate', generation: approved.generation + 1, requestId: randomUUID(),
+        sha256: detail.current.sha256, grants: detail.current.manifest.permissions };
+      const { generation } = await registry.command(actor, install, cmd);
+      assert.equal((await registry.launches60()).some(r => r.id === install), true);
+      assert.deepEqual(await registry.botLinks60(), [{ id: install, generation, name: label }]);
+      assert.ok((await db.extensionPackage.findFirstOrThrow({ where: { installationId: install } })).archive.length > 1_048_576);
+      assert.equal(JSON.stringify(await platform.status(install)).includes(secret), false);
+      const price = { originalPrice: '101', price: '101', currency: 'RUB', discountPercent: 0,
+        gatewayType: 'PLATEGA', discountSource: 'NONE' } as const;
+      const offer = (purchase = 'NEW') => price60(db, config, price, user, 'demo', purchase);
+      assert.equal(await offer(), price);
+      const input = { id: install, revision: generation, subscriptionId: null, action: 'join', sequence: 0, requestId: randomUUID() };
+      assert.equal(await games.play(headers, { ...member(), input }), null);
+      assert.equal((await games.play(fullHeaders, { ...member(), input }))?.reason, null);
+      const api = (route: string, args: number[]) => games.platform(fullHeaders, { ...member(), input: {
+        id: install, revision: generation, route, args, requestId: randomUUID() } });
+      assert.ok(await api('write', [42]));
+      // A second key would exceed the operator's 1-row cap (package limit 3).
+      const beforePoints = (await db.user.findUniqueOrThrow({ where: { id: user } })).points;
+      const move = await games.play(fullHeaders, { ...member(), input: { ...input, requestId: randomUUID(),
+        action: 'move', move: 1, sequence: 1, values: [5] } });
+      assert.equal(move?.reason, 'invalid');
+      assert.equal((await db.user.findUniqueOrThrow({ where: { id: user } })).points, beforePoints);
+      assert.equal((await platform.status(install)).storage.rows, 1);
+      const discounted = await offer();
+      assert.equal(discounted.price, '89');
+      assert.equal((await offer('RENEW')).price, '99');
+      assert.equal(await offer('UPGRADE'), price);
+      const tiny = { ...price, originalPrice: '1', price: '1' };
+      assert.equal(await price60(db, config, tiny, user, 'demo', 'NEW'), tiny);
+      const wallet = { ...price, gatewayType: 'PARTNER_BALANCE' as const };
+      assert.equal(await price60(db, config, wallet, user, 'demo', 'NEW'), wallet);
+      assert.equal(await price60(db, config, price, other, 'demo', 'NEW'), price);
+      const promo = { ...price, discountSource: 'PURCHASE' as const };
+      assert.equal(await price60(db, config, promo, user, 'demo', 'NEW'), promo);
+      const line = carryOffer60(discounted, {});
+      assert.ok(hasOffer60(line));
+      assert.ok(!hasOffer60(JSON.parse(JSON.stringify(discounted))));
+      await db.$transaction(tx => assertOffer60(tx, user, line));
+      await assert.rejects(db.$transaction(tx => assertOffer60(tx, other, line)));
+      await db.extensionPlayer.updateMany({ where: { installationId: install, userId: user }, data: { joinedAt: new Date(0) } });
+      await assert.rejects(db.$transaction(tx => assertOffer60(tx, user, line)));
+      const priorToDisable = await offer();
+      assert.ok(hasOffer60(priorToDisable));
+      await registry.command(actor, install, { action: 'disable', generation, requestId: randomUUID() });
+      assert.equal(await offer(), price);
+      await assert.rejects(db.$transaction(tx => assertOffer60(tx, user, priorToDisable)));
+      assert.equal((await registry.launches60()).some(r => r.id === install), false);
+      assert.deepEqual(await registry.botLinks60(), []);
+    } finally {
+      await db.extensionInstallation.update({ where: { id: install }, data: { enabled: false } });
+      await db.$transaction(tx => dropStorage50(tx, install));
+      await db.extensionInstallation.delete({ where: { id: install } });
+    }
   });
 });

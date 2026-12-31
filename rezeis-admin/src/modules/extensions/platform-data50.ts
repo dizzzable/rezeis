@@ -1,7 +1,8 @@
 import type { ExtensionPlayer } from '@prisma/client';
 import { ConflictException } from '@nestjs/common';
 import { z } from 'zod';
-import { bind50, checkout50, isRead50, type Platform50, type Route50 } from './platform-spec50';
+import { bind50, bind60, checkout50, isRead50, type Platform50, type Route50 } from './platform-spec50';
+import { readApproval60 } from './fullstack60';
 import { executeStorage50 } from './storage50';
 import { type Active35, type Tx35, intDay, principal35 } from './game35-shared';
 import type { Facts35 } from './policy35';
@@ -15,7 +16,7 @@ export const apiInput50 = z.strictObject({
 
 export function client50(app: Platform50, disabled: string[]) {
   const routes = app.routes.filter(r => r.trigger === 'api' && !disabled.includes(r.name));
-  return { ui: app.ui,
+  return { ui: app.ui, ...(app.fullstack && { fullstack: true as const }), ...(app.fullstack?.replace && { replace: true as const }),
     ...(app.routes.some(r => checkout50.some(trigger => r.trigger === trigger)) && { checkout: true as const }),
     routes: routes.map(r => r.name), readonly: routes.filter(isRead50).map(r => r.name),
     shared: app.routes.some(r => r.scope === 'shared'), webhook: app.routes.some(r => !!r.webhook) };
@@ -24,6 +25,7 @@ export function client50(app: Platform50, disabled: string[]) {
 export async function policy50(tx: Tx35, game: Active35) {
   const policy = await tx.extensionPlatform.findUnique({ where: { installationId: game.row.id } });
   if (!policy || policy.generation !== game.row.generation) throw new ConflictException();
+  if (game.spec.platform?.fullstack) readApproval60(game.spec.platform, policy.approval);
   return policy;
 }
 
@@ -32,13 +34,14 @@ async function run(tx: Tx35, ctx: Context, route: Route50, args: (string | boole
   const { player, f, now, score, sequence, move, game: { row, spec } } = ctx;
   const app = spec.platform;
   if (!app || (route.scope === 'shared' && (spec.readUser || spec.readSubscription))) throw new ConflictException();
-  const values = bind50(route, args, {
+  const values = (app.fullstack ? bind60 : bind50)(route, args, {
     principal: principal35(row.id, player.userId), day: intDay(now), score, sequence, move,
     ...(spec.readUser && { ageDays: f.ageDays, points: f.points }),
     ...(spec.readSubscription && { planId: f.planId ?? '', daysLeft: f.daysLeft }),
   });
   const principal = route.scope === 'shared' ? 'shared:all' : 'personal:' + player.userId;
-  return executeStorage50(tx, row.id, app.storage, principal, values);
+  const caps = app.fullstack ? readApproval60(app, (await policy50(tx, ctx.game)).approval) : undefined;
+  return executeStorage50(tx, row.id, app.storage, principal, values, caps);
 }
 
 // All hooks share the ledger transaction. Neither the browser nor a queue

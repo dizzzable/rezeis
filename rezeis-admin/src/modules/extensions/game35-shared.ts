@@ -57,7 +57,7 @@ export async function game35(db: Tx35, id: string, key: string): Promise<Game35>
   });
   if (!file) throw new NotFoundException();
   const pkg = readRegistered(Buffer.from(file.archive), file.sha256, key);
-  if (!pkg.ui.business || pkg.manifest.apiVersion !== (pkg.ui.business.platform ? '5.0' : pkg.ui.business.runtime ? '4.0' : pkg.ui.business.studio ? '3.7' : '3.5') ||
+  if (!pkg.ui.business || pkg.manifest.apiVersion !== (pkg.ui.business.platform?.fullstack ? '6.0' : pkg.ui.business.platform ? '5.0' : pkg.ui.business.runtime ? '4.0' : pkg.ui.business.studio ? '3.7' : '3.5') ||
       pkg.manifest.id !== row.extensionId ||
       pkg.manifest.version !== row.currentVersion || pkg.manifest.publisher !== row.publisher || pkg.sha256 !== file.sha256) {
     throw new NotFoundException();

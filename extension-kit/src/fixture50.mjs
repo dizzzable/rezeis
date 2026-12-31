@@ -1,7 +1,7 @@
 // Offline application simulator. No host identities, network, guest JS or real
 // storage. Restrict each simulation to a disposable, synthetic principal.
 import { z } from 'zod/v4';
-import { bind50, checkout50, isRead50, validOperations50 } from './platform-spec50.ts';
+import { bind50, bind60, selectCheckout60, checkout50, isRead50, validOperations50 } from './platform-spec50.ts';
 import { simulateGame35 } from './game35.mjs';
 
 const nowField = z.int().min(0).max(8_640_000_000_000_000).optional();
@@ -17,6 +17,13 @@ const call50 = z.strictObject({
   route: z.string().min(1).max(32), args: args50.optional(), now: nowField, readonly: z.literal(true).optional(),
 });
 const checkoutInput50 = z.strictObject({ checkout: z.enum(checkout50), now: nowField });
+const quote60 = z.strictObject({
+  quote: z.enum(['purchase','renewal']), now: nowField,
+  amountMinor: z.int().positive(), currency: z.enum(['RUB','USD']),
+  planId: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/),
+  approved: z.array(z.string().max(48)).max(16).refine(ids => new Set(ids).size === ids.length),
+  autopay: z.boolean().optional(), discounted: z.boolean().optional(),
+});
 const check = (v, msg) => { if (!v) throw new RangeError(msg); };
 const scopes = ['personal','shared'];
 const day = 86400000;
@@ -65,8 +72,8 @@ function checkStore(storage, db) {
   return { rows: total, estimatedBytes: bytes };
 }
 
-function execute(route, db, storage, args, facts) {
-  const operations = bind50(route, args, facts);
+function execute(route, db, storage, args, facts, fullstack) {
+  const operations = (fullstack ? bind60 : bind50)(route, args, facts);
   check(validOperations50(storage, operations), 'FIELD');
   const rows = operations.map(op => query(db.get(route.scope).get(op.table),
     storage.tables.find(t => t.name === op.table), op));
@@ -97,6 +104,20 @@ export function simulate50(game, modules, fixture, debug = false) {
       const at = step.now ?? now + 1000;
       check(Number.isSafeInteger(at) && at >= now && at <= 8_640_000_000_000_000, 'TIME');
       now = at;
+      if ('quote' in step) {
+        const input = quote60.parse(step);
+        const rules = game.platform.fullstack?.hooks;
+        check(rules && input.approved.every(id => rules.some(rule => rule.id === id)), 'APPROVAL');
+        const matches = rules.filter(rule => input.approved.includes(rule.id));
+        const eligible = !input.autopay && !input.discounted &&
+          (input.currency !== 'RUB' || input.amountMinor % 100 === 0);
+        const matched = !eligible ? null : selectCheckout60(matches, {
+          on: input.quote, amountMinor: input.amountMinor, currency: input.currency, planId: input.planId,
+        });
+        trace.push({ trigger: input.quote, now: at, matched, payableMinor: input.amountMinor - (matched?.discountMinor ?? 0),
+          simulated: true, charged: false });
+        continue;
+      }
       let trigger, args, gameStep;
       if ('route' in step) {
         call50.parse(step);
@@ -130,7 +151,7 @@ export function simulate50(game, modules, fixture, debug = false) {
       };
       const calls = selected.map(route => {
         if (step.readonly) check(isRead50(route), 'READONLY');
-        return execute(route, db, storage, args, context);
+        return execute(route, db, storage, args, context, !!game.platform.fullstack);
       });
       trace.push({ trigger, now:at, ...gameStep, calls });
     } catch (error) {

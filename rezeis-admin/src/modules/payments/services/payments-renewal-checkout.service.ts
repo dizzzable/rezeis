@@ -1,3 +1,4 @@
+import { assertOffers60, hasOffer60 } from '../../extensions/checkout60';
 import { assertGatewayAmount, gatewayPolicy } from '../utils/gateway-checkout-policy.util';
 import {
   BadRequestException,
@@ -121,6 +122,7 @@ export class PaymentsRenewalCheckoutService {
 
   public async renewalCheckout(
     input: RenewalCheckoutInput,
+    origin: 'interactive' | 'scheduled' = 'interactive',
   ): Promise<InternalPaymentCheckoutInterface> {
     // BEFORE the keyed replay below, not after it. A replay hands back a
     // checkout URL that already exists, so a check placed further down would
@@ -209,7 +211,11 @@ export class PaymentsRenewalCheckoutService {
       channel,
       durations: input.durations,
       plans: input.plans,
+      ...(origin === 'scheduled' && { suppressExtensionOffers: true }),
     });
+    if (priced.items.some(hasOffer60) && (input.savePaymentMethodConsent || input.savedPaymentMethodId || input.savePaymentMethod)) {
+      throw autopayNotAvailable('ITEMS');
+    }
     // Antilopay SBP: the delay of the first charge, when the payer was shown one
     // and the panel still gives it (`DELAY_CHANGED` otherwise). A delay named on
     // anything but an Antilopay sign-up was shown by nobody the panel knows.
@@ -621,6 +627,7 @@ export class PaymentsRenewalCheckoutService {
   ): Promise<Transaction | { readonly replay: InternalPaymentCheckoutInterface }> {
     try {
       return await this.prismaService.$transaction(async (tx) => {
+        await assertOffers60(tx, priced.userId, priced.items);
         const created = await tx.transaction.create({
           data: {
             userId: priced.userId,
@@ -824,7 +831,7 @@ export class PaymentsRenewalCheckoutService {
     channel: PurchaseChannel,
     checkoutFingerprint: string,
   ): Promise<Transaction | null> {
-    const wanted = new Set(priced.items.map((item) => item.subscriptionId));
+    const wanted = new Map(priced.items.map(item => [item.subscriptionId, item.amount]));
     const candidates = await this.prismaService.transaction.findMany({
       where: {
         userId: priced.userId,
@@ -836,7 +843,7 @@ export class PaymentsRenewalCheckoutService {
         amount: new Prisma.Decimal(priced.total),
         subscriptionId: null,
       },
-      include: { items: { select: { subscriptionId: true } } },
+      include: { items: { select: { subscriptionId: true, amount: true } } },
       orderBy: { createdAt: 'desc' },
       take: 10,
     });
@@ -847,7 +854,11 @@ export class PaymentsRenewalCheckoutService {
       if (candidate.items.length !== wanted.size) {
         continue;
       }
-      if (candidate.items.every((item) => wanted.has(item.subscriptionId))) {
+      // Equal totals do not guarantee the same distribution of discounts
+      // between subscriptions. Refunds and receipts use the individual lines.
+      if (new Set(candidate.items.map(item => item.subscriptionId)).size === wanted.size &&
+        candidate.items.every(item => wanted.has(item.subscriptionId) && (wanted.size === 1 ||
+          (item.amount != null && new Prisma.Decimal(item.amount).eq(wanted.get(item.subscriptionId)!))))) {
         const { items: _items, ...transaction } = candidate;
         return transaction as Transaction;
       }

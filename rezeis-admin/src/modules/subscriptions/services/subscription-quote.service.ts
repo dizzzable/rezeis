@@ -1,4 +1,6 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { price60 } from '../../extensions/checkout60';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import {
   AddOnEntitlementState,
   AddOnType,
@@ -306,6 +308,7 @@ export class SubscriptionQuoteService {
     private readonly prismaService: PrismaService,
     private readonly planCatalogService: PlanCatalogService,
     private readonly pricingService: PricingService,
+    @Optional() private readonly extensionConfig?: ConfigService,
   ) {}
 
   /**
@@ -429,7 +432,7 @@ export class SubscriptionQuoteService {
   }
 
   public async getQuote(
-    input: SubscriptionQuoteDto & { readonly excludeTrialTransactionId?: string },
+    input: SubscriptionQuoteDto & { readonly excludeTrialTransactionId?: string; readonly suppressExtensionOffers?: boolean },
   ): Promise<SubscriptionQuoteInterface> {
     const userId = await this.resolveUserId(input);
     const channel = input.channel ?? PurchaseChannel.WEB;
@@ -479,7 +482,7 @@ export class SubscriptionQuoteService {
         message: 'The selected duration is not available for this plan.',
       });
     }
-    const price =
+    let price =
       selectedPlan === null || selectedDuration === null
         ? null
         : await this.calculateQuotePrice({
@@ -497,6 +500,11 @@ export class SubscriptionQuoteService {
       price === null
     ) {
       quoteWarnings.push(GATEWAY_NOT_AVAILABLE);
+    }
+    if (price && !input.suppressExtensionOffers && channel === PurchaseChannel.WEB && selectedPlan && selectedPlan.availability !== PlanAvailability.TRIAL &&
+        !hasBlockingWarning(quoteWarnings)) {
+      price = await price60(this.prismaService, this.extensionConfig, price, userId, selectedPlan.id, input.purchaseType,
+        context.sourceSubscription?.id);
     }
     const upgradeCarry =
       input.purchaseType === PurchaseType.UPGRADE &&

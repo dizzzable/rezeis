@@ -298,6 +298,7 @@ export class Preview {
       ...(ui.placement && { placement: ui.placement }),
       ...(ui.business && { business: {
         ...(ui.business.platform && { platform: {
+          ...(ui.business.platform.fullstack && { fullstack:ui.business.platform.fullstack }),
           ui:ui.business.platform.ui, tables:ui.business.platform.storage.tables.map(t => t.name),
           routes:ui.business.platform.routes.map(r => ({
             name:r.name, trigger:r.trigger, scope:r.scope, readonly:isRead50(r),

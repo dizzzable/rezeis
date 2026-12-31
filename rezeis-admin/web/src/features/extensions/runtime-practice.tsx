@@ -20,9 +20,9 @@ export default function RuntimePractice({ id, generation, app, policy, game, ini
   const [{ input, lastMoveAt, now, steps }, set] = useState(fresh)
   const [reset, restart] = useState(0)
   const [sample, setSample] = useState('{}')
-  const [applied, setApplied] = useState('{}')
+  const [applied, setApplied] = useState({source:'{}'})
   const platform = game.platform ? previewView(game.platform) : undefined
-  const provider = useMemo(() => game.platform ? mockProvider(game.platform, applied) : null, [game.platform, applied])
+  const provider = useMemo(() => game.platform ? mockProvider(game.platform, applied.source) : null, [game.platform, applied])
   const valid = useMemo(() => !game.platform || !!mockProvider(game.platform, sample), [game.platform, sample])
   const ru = locale === 'ru'
   const simulation = useMutation({
@@ -54,7 +54,7 @@ export default function RuntimePractice({ id, generation, app, policy, game, ini
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h4 className="font-semibold">{ru ? 'Пробный запуск' : 'Interactive test'}</h4>
       <Button type="button" disabled={simulation.isPending} variant="outline" size="sm"
-        onClick={() => { simulation.reset(); set(fresh()); restart(n => n + 1) }}>
+        onClick={() => { simulation.reset(); set(fresh()); setApplied({source:applied.source}); restart(n => n + 1) }}>
         <RotateCcw />{ru ? 'Сначала' : 'Reset'}
       </Button>
     </div>
@@ -63,7 +63,10 @@ export default function RuntimePractice({ id, generation, app, policy, game, ini
       : 'Temporary player and isolated room. Credits and charges are simulated. Test individual inputs below.'}</p>
     {platform && <details className="space-y-2 rounded-lg border p-3 text-sm">
       <summary className="cursor-pointer font-medium">{ru ? 'Тестовые ответы API' : 'Test API responses'}</summary>
-      <p className="text-muted-foreground">{ru
+      <p className="text-muted-foreground">{game.platform?.fullstack
+        ? (ru ? 'Личные записи хранятся до перезапуска стенда. Тестовые ответы на чтение имеют приоритет. Используйте вымышленные значения.'
+          : 'Private writes stay in memory until restart. Read fixtures take priority. Use fictional data.')
+        : ru
         ? 'Плагин получает только введённые здесь примеры. Используйте вымышленные значения. Запись отключена.'
         : 'Only the examples you provide here reach the plugin. Use fictional data. Writes are disabled.'}</p>
       {platform.readonly.length === 0 ? <p>{ru ? 'Нет запросов на чтение.' : 'No read routes.'}</p> : <>
@@ -78,7 +81,7 @@ export default function RuntimePractice({ id, generation, app, policy, game, ini
           ? 'Проверьте JSON, имена запросов и размер до 64 КиБ.'
           : 'Check JSON, route names and the 64 KiB limit.'}</p>}
         <Button type="button" size="sm" variant="outline" disabled={!valid || simulation.isPending}
-          onClick={() => { setApplied(sample); restart(n => n + 1) }}>
+          onClick={() => { setApplied({source:sample}); restart(n => n + 1) }}>
           {ru ? 'Применить и перезапустить' : 'Apply and restart'}
         </Button>
       </>}

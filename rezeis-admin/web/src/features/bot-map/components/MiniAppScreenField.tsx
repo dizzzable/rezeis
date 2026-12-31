@@ -19,6 +19,10 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 
+import { botScreens60 } from './fullstack-links'
+import { api } from '@/lib/api'
+import { usePermissionStore } from '@/features/rbac/use-permission-store'
+import { adminQueryKeys } from '@/lib/admin-query-keys'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -73,7 +77,13 @@ export function MiniAppScreenField({
     queryFn: fetchBotMap,
     staleTime: Number.POSITIVE_INFINITY,
   })
-  const screens = botMap?.miniAppScreens ?? []
+  const allowed = usePermissionStore(s => s.loaded && s.role === 'DEV' && !s.mustChangePassword && s.extensionsPreview)
+  const links = useQuery({
+    enabled: !!(allowed && botMap?.miniAppScreens?.length), retry: false, staleTime: 15000, gcTime: 0,
+    queryKey: [...adminQueryKeys.extensions.all, 'fullstack-bot-links'],
+    queryFn: async ({signal}) => botScreens60((await api.get('/admin/extensions/fullstack-bot-links', { signal })).data),
+  })
+  const screens = [...(botMap?.miniAppScreens ?? []), ...(allowed && !links.isError ? links.data ?? [] : [])]
   const [customChosen, setCustomChosen] = useState(false)
   const listed = screens.find((screen) => screen.route === value)
   const typing = customChosen || (value.length > 0 && listed === undefined)

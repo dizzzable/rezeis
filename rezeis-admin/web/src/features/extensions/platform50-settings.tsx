@@ -10,11 +10,13 @@ import { adminQueryKeys } from '@/lib/admin-query-keys'
 import { extensionsChanged } from './extension-sync'
 import { useLabels, useOperationsWords } from './use-extensions'
 import { isRead50, type Platform50 } from './platform-spec50'
+import { approval60, decision60, initial60 } from './fullstack-policy60'
+import { Permissions60, Server60 } from './fullstack-controls60'
 import { Amount } from './game-fields'
 
 const count = z.number().nonnegative()
 const status = z.object({
-  generation: z.int(), disabled: z.array(z.string()), quota: z.int(), calls: count, elapsed: count,
+  approval: decision60.optional(), generation: z.int(), disabled: z.array(z.string()), quota: z.int(), calls: count, elapsed: count,
   storage: z.object({ version: count, rows: count, bytes: count, maxRows: count, maxBytes: count }),
   destinations: z.array(z.object({ alias: z.string(), origin: z.string() })),
   deliveries: z.record(z.string(), count),
@@ -36,7 +38,7 @@ export function PlatformSettings(props: Props) {
     {text('loadError')} <Button type="button" onClick={() => void read.refetch()}>{text('retry')}</Button>
   </div>
   if (!read.data) return <p role="status">{text('checking')}</p>
-  return <Controls {...props} data={read.data} refresh={() => void read.refetch()} />
+  return <Controls key={id + ':' + generation} {...props} data={read.data} refresh={() => void read.refetch()} />
 }
 
 function Controls({ id, generation, app, enabled, locked, approved, data, refresh }: Props & {
@@ -45,6 +47,8 @@ function Controls({ id, generation, app, enabled, locked, approved, data, refres
   const t = useOperationsWords()
   const { text, locale } = useLabels()
   const client = useQueryClient()
+  const [options, setOptions] = useState(() => initial60(app, data.approval))
+  const fullstack = app.fullstack ? approval60(app, options) : undefined
   const [disabled, setDisabled] = useState(data.disabled)
   const [quota, setQuota] = useState(data.quota)
   const [confirm, setConfirm] = useState(false)
@@ -55,7 +59,7 @@ function Controls({ id, generation, app, enabled, locked, approved, data, refres
   const blocked = enabled || locked || busy
   const storage = data.storage
   const endpoints = targets.filter(d => aliases.includes(d.alias) && (d.url || d.secret))
-  const valid = quota >= 1 && quota <= 120 && Number.isInteger(quota) &&
+  const valid = fullstack !== null && quota >= 1 && quota <= 120 && Number.isInteger(quota) &&
     endpoints.every(d => d.url.startsWith('https://') && /^[a-zA-Z0-9_=-]{32,128}$/.test(d.secret))
   const states: Record<string, string> = {
     queued: t('queue', 'В очереди', 'Queued'), delivered: t('sent', 'Доставлено', 'Delivered'),
@@ -83,7 +87,7 @@ function Controls({ id, generation, app, enabled, locked, approved, data, refres
         await api.post(base(id) + '/restore', form)
       } else {
         await api.post(base(id), { action, generation, confirm: true,
-          ...(action === 'configure' && { endpoints, disabled, quota }) })
+          ...(action === 'configure' && { endpoints, disabled, quota, ...(fullstack && { fullstack }) }) })
       }
       toast.success(text('saved'))
     } catch { toast.error(t('platformError', 'Проверьте версию, параметры и права доступа.', 'Check the revision, settings and permissions.')) }
@@ -95,7 +99,7 @@ function Controls({ id, generation, app, enabled, locked, approved, data, refres
   }
   return <section className="min-w-0 space-y-4 text-sm">
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="flex items-center gap-2 font-semibold"><Database className="size-4" aria-hidden />Developer Platform · SDK 5.0</h3>
+      <h3 className="flex items-center gap-2 font-semibold"><Database className="size-4" aria-hidden />{app.fullstack ? 'FullStack Platform · SDK 6.0' : 'Developer Platform · SDK 5.0'}</h3>
       <Button type="button" variant="outline" disabled={busy} onClick={refresh}><RefreshCw className="size-4" />{t('refresh50','Обновить','Refresh')}</Button>
     </header>
     <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -118,7 +122,10 @@ function Controls({ id, generation, app, enabled, locked, approved, data, refres
     <p className="text-muted-foreground">{enabled ? text('bizNeedDisable') : approved ?
       t('routeHelp','Снимите отметку, чтобы отключить отдельный метод или обработчик.','Uncheck a method or handler to disable it.') :
       t('approve50','Сначала сохраните разрешения и лимиты наград во вкладке экономики.','Save permissions and reward limits on the economy tab first.')}</p>
+    {enabled && app.fullstack?.service && data.approval?.control &&
+      <Server60 url={base(id)} generation={generation} locked={locked || busy} />}
     <fieldset disabled={blocked || !approved} className="space-y-3">
+      {app.fullstack && <Permissions60 app={app} enabled={enabled} options={options} set={setOptions} />}
       <Amount label={t('quota50','Запросов в минуту на участника','Requests per member per minute')} value={quota} min={1} max={120} set={setQuota} />
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="outline"

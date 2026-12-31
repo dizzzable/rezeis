@@ -1,3 +1,5 @@
+import { lazyWithChunkRecovery as lazy } from '@/lib/lazy-chunk'
+import { Suspense } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { adminQueryKeys } from '@/lib/admin-query-keys'
 import { extensionsApi } from './extensions-api'
@@ -6,9 +8,14 @@ import StudioView from './studio-view'
 import { useLabels } from './use-extensions'
 import { NoticeCard } from './notice-card'
 
+const Launches = lazy(() => import('./launches60'))
+
 export default function SectionPlacements({ slot, position }: { slot: string; position: 'before' | 'after' }) {
-  if (slot === 'admin.tabs') return <AdminTabs />
-  return <Placement slot={slot} position={position} />
+  const showPreview = position === 'before' && ['admin.tabs', 'admin.users', 'admin.subscriptions'].includes(slot)
+  return <>
+    {slot === 'admin.tabs' ? <AdminTabs /> : <Placement slot={slot} position={position} />}
+    {showPreview && <Suspense fallback={null}><Launches /></Suspense>}
+  </>
 }
 
 function Placement({slot, position}: {slot: string; position: string}) {

@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { encode33 } from './build33.mjs';
 import { parseSql50 } from './sql50.ts';
-import { template50 } from './platform-spec50.ts';
+import { compare60, develop60 } from './develop60.mjs';
+import { template50, template60, placements60, replacePlacements60 } from './platform-spec50.ts';
 import { studio37 } from './studio37.ts';
 import { copyFileSync, renameSync, unlinkSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -15,7 +16,7 @@ import { Preview, preview, runtimeSummary40 } from './preview.mjs';
 const formulas = ['data-planner', 'capacity-planner', 'compute-example'];
 const gallery = ['pages/home.json', 'pages/info.json', 'components/hero.json', 'assets/art/hills.png'];
 const templates = [
-  'compute-chain', 'platform-diary', 'platform-tasks', 'runtime-cup', 'runtime-portal', 'runtime-referral', 'runtime-pulse', 'studio-arcade', 'treasure-island', 'snow-delivery', 'tap-star',
+  'fullstack-guide', 'fullstack-offers', 'compute-chain', 'platform-diary', 'platform-tasks', 'runtime-cup', 'runtime-portal', 'runtime-referral', 'runtime-pulse', 'studio-arcade', 'treasure-island', 'snow-delivery', 'tap-star',
   ...formulas, 'entry-theme', 'trail-game', 'studio-gallery', 'studio-entry', 'studio-club', 'studio-home', 'studio-calculator', 'home-layout', 'club-tab', 'adaptive-entry', 'split-entry', 'transaction-links', 'entry-layout', 'renewal-guide', 'partner-links', 'withdrawal-links',
   'service-status', 'operator-notes', 'support-hours', 'loyalty-demo', 'summit-club',
   'personal-goal', 'club-actions', 'search-fix', 'csv-header', 'signal-station', 'station-modes', 'club-settings',
@@ -61,18 +62,22 @@ function importStudio(root, input) {
 }
 
 function run(command, target, ...extra) {
-  if (command === 'sql' && target && extra.length <= 1) {
+  if (command === 'compare' && target && extra.length === 1) {
+    return compare60(resolve(target), resolve(extra[0]));
+  }
+  if ((command === 'sql' || command === 'sql60') && target && extra.length <= 1) {
     try {
       const params = extra[0] ? JSON.parse(extra[0]) : [];
-      return { operation: template50.parse(parseSql50(target, params)) };
+      return { operation: (command === 'sql60' ? template60 : template50).parse(parseSql50(target, params, command === 'sql60')) };
     } catch {
       throw new ContractError('SQL', 'sql', 'Проверьте синтаксис SQL и параметры', 'Check SQL syntax and parameters');
     }
   }
   if (command === 'slots' && !target) {
-    return { runtime: ['profile', 'home', 'subscriptions', 'bonuses', 'admin'].map(placement => ({
+    return { runtime: ['profile', 'home', 'subscriptions', 'bonuses', 'admin', ...placements60].map(placement => ({
       placement, grant: placement === 'profile' ? 'ui.cabinet.profile' : 'runtime.' + placement,
-      previewOnly: placement === 'admin',
+      ...(replacePlacements60.includes(placement) && { replaceWith: 'fullstack.replace' }),
+      previewOnly: placement === 'admin', ...(placements60.includes(placement) && { since: '6.0' }),
     })), placements: slots.map(slot => ({
       slot, grant: 'ui.' + slot,
       supports: ['cabinet.auth', 'cabinet.login', 'cabinet.register'].includes(slot) ? ['auth']
@@ -99,6 +104,8 @@ function run(command, target, ...extra) {
     if (existsSync(path)) throw new ContractError('EXISTS', 'path', 'Выберите новую папку', 'Choose a new directory');
     mkdirSync(path);
     const extras = formulas.includes(template) ? ['logic.wat'] : template === 'studio-gallery' ? gallery :
+      template === 'fullstack-guide' || template === 'fullstack-offers'
+        ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/' + template.slice(10) + '.wat', 'scenario.json'] :
       template === 'platform-tasks' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/tasks.wat', 'scenario.json'] :
       template === 'platform-diary' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/diary.wat', 'scenario.json'] :
       template === 'runtime-cup' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/cup.wat', 'scenario.json'] :
@@ -119,6 +126,9 @@ function run(command, target, ...extra) {
     }
     if (['runtime-cup', 'runtime-pulse', 'runtime-referral'].includes(template)) {
       copyFileSync(new URL('./sdk40.d.ts', import.meta.url), join(path, 'runtime/sdk40.d.ts'));
+    }
+    if (template.startsWith('fullstack-')) {
+      copyFileSync(new URL('./sdk60.d.ts', import.meta.url), join(path, 'runtime/sdk60.d.ts'));
     }
     if (template === 'platform-diary' || template === 'platform-tasks') {
       copyFileSync(new URL('./sdk50.d.ts', import.meta.url), join(path, 'runtime/sdk50.d.ts'));
@@ -151,7 +161,7 @@ function run(command, target, ...extra) {
   }
   if (packageStats) Object.assign(result, { kind: manifest.kind, bytes: bytes.length, files: packageStats.files });
   if (command === 'debug' && !ui.business?.runtime) {
-    throw new ContractError('RUNTIME', 'debug', 'Нужна игра SDK 4.0 или 5.0', 'Expected an SDK 4.0 or 5.0 game');
+    throw new ContractError('RUNTIME', 'debug', 'Нужен модуль SDK 4.0, 5.0 или 6.0', 'Expected an SDK 4.0, 5.0 or 6.0 module');
   }
   if (command === 'simulate' || command === 'debug') {
     const policy = { grants: manifest.permissions, supported: ui.slots, panelVersion: ui.hotfix?.panelVersion };
@@ -224,7 +234,11 @@ function run(command, target, ...extra) {
 }
 
 try {
-  console.log(JSON.stringify({ ok: true, ...run(...process.argv.slice(2)) }, null, 2));
+  if (process.argv[2] === 'dev' && process.argv.length === 4) {
+    const stop = develop60(resolve(process.argv[3]), entry => console.log(JSON.stringify(entry)));
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+  } else console.log(JSON.stringify({ ok: true, ...run(...process.argv.slice(2)) }, null, 2));
 } catch (error) {
   const issue = error instanceof ContractError ? error.issue : {
     code: 'IO', path: 'input', ru: 'Проверьте путь, файлы и доступ к ним', en: 'Check path, files and access',

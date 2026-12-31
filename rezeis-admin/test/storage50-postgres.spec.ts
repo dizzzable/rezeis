@@ -55,6 +55,21 @@ const alice = 'personal:a';
     } finally { await db.$disconnect(); }
   });
 
+  it('persists 64-column SDK 6 rows under the operator cap and restores them without sharing scopes', async () => {
+    const columns = Array.from({ length: 64 }, (_, n) => ({ name: 'col_' + n, type: 'int' as const }));
+    const spec = { version: 1, maxRows: 100_000, maxBytes: 64 * 1024 * 1024, tables: [{ name: 'heroes', columns }] };
+    const id = await setup(spec);
+    const values = Object.fromEntries(columns.map(({name}, n) => [name, n]));
+    await run(tx => executeStorage50(tx, id, spec, alice, [put('a', values)], { maxRows: 1, maxBytes: 8192 }));
+    await assert.rejects(run(tx => executeStorage50(tx, id, spec, alice, [put('b', values)], { maxRows: 1, maxBytes: 8192 })));
+    assert.deepEqual(await execute(id, [get('a')], 'personal:b', spec), [[]]);
+    await enable(id, false);
+    const bytes = await run(tx => exportStorage50(tx, id, key));
+    await run(tx => restoreStorage50(tx, id, spec, bytes, key));
+    await enable(id, true);
+    assert.deepEqual(await execute(id, [get('a')], alice, spec), [[{ id: 'a', ...values }]]);
+  });
+
   it('creates real tables and indexes and scopes both rows and links by installation and principal', async () => {
     const id = await setup();
     const second = await setup();

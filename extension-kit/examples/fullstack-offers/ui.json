@@ -1,0 +1,193 @@
+{
+  "component": "compute",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Демонстрация акции на тестовом тарифе. Итоговая цена отображается при оплате.",
+      "en": "Demo offer for a test plan. Your checkout shows the final price."
+    }
+  },
+  "compute": {
+    "modules": [
+      "modules/offers.wasm"
+    ],
+    "action": {
+      "ru": "Отметить визит",
+      "en": "Log visit"
+    },
+    "inputs": [
+      {
+        "label": {
+          "ru": "Действие",
+          "en": "Action"
+        },
+        "min": 1,
+        "max": 1,
+        "initial": 1
+      }
+    ],
+    "parameters": [],
+    "outputs": [
+      {
+        "label": {
+          "ru": "Визиты",
+          "en": "Visits"
+        }
+      },
+      {
+        "label": {
+          "ru": "Серия",
+          "en": "Streak"
+        }
+      },
+      {
+        "label": {
+          "ru": "Рекорд",
+          "en": "Best"
+        }
+      },
+      {
+        "label": {
+          "ru": "Приз",
+          "en": "Prize"
+        }
+      }
+    ]
+  },
+  "business": {
+    "schema": 1,
+    "leaderboard": false,
+    "events": [
+      "renewal"
+    ],
+    "readUser": false,
+    "readSubscription": false,
+    "moves": [
+      {
+        "label": {
+          "ru": "Отметить визит",
+          "en": "Log visit"
+        },
+        "cost": 0
+      }
+    ],
+    "rewards": [],
+    "runtime": {
+      "width": 640,
+      "height": 200,
+      "surface": "2d",
+      "audio": false,
+      "inputs": [],
+      "inventory": 0,
+      "rooms": 0,
+      "placements": [
+        "profile",
+        "subscriptions",
+        "plans",
+        "admin"
+      ]
+    },
+    "platform": {
+      "ui": "dom",
+      "fullstack": {
+        "trust": "server",
+        "service": {
+          "id": "offers",
+          "version": "1.0.0"
+        },
+        "hooks": [
+          {
+            "id": "intro",
+            "on": "purchase",
+            "planIds": [
+              "demo-plan"
+            ],
+            "currency": "RUB",
+            "minAmount": 10000,
+            "discountBps": 500
+          },
+          {
+            "id": "renew",
+            "on": "renewal",
+            "planIds": [
+              "demo-plan"
+            ],
+            "currency": "RUB",
+            "minAmount": 10000,
+            "discountBps": 1000
+          },
+          {
+            "id": "annual",
+            "on": "renewal",
+            "planIds": [
+              "demo-plan"
+            ],
+            "currency": "RUB",
+            "minAmount": 100000,
+            "discountBps": 1250
+          },
+          {
+            "id": "international",
+            "on": "renewal",
+            "planIds": [
+              "demo-plan"
+            ],
+            "currency": "USD",
+            "minAmount": 1000,
+            "discountBps": 500
+          }
+        ]
+      },
+      "storage": {
+        "version": 1,
+        "maxRows": 10000,
+        "maxBytes": 2097152,
+        "tables": [
+          {
+            "name": "terms",
+            "columns": [
+              {
+                "name": "day",
+                "type": "int"
+              }
+            ]
+          }
+        ]
+      },
+      "routes": [
+        {
+          "name": "last",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "op": "get",
+              "table": "terms",
+              "id": "recent"
+            }
+          ]
+        },
+        {
+          "name": "purchase_complete",
+          "trigger": "renewal",
+          "scope": "personal",
+          "operations": [
+            {
+              "sql": "UPSERT INTO terms (id,day) VALUES ($1,$2)",
+              "params": [
+                "recent",
+                {
+                  "fact": "day"
+                }
+              ]
+            }
+          ],
+          "webhook": "offers"
+        }
+      ]
+    }
+  }
+}

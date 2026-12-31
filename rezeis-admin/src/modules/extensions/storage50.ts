@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Prisma } from '@prisma/client';
-import { operations50, storage50, validOperations50, type Storage50 } from './platform-spec50';
+import { operations60, storage60, validOperations50, type Storage50 } from './platform-spec50';
 import { query50, rowBytes50, type Row50 } from './storage50-query';
 import {
   checkLinks50, destroy50, evolve50, fingerprint50, hash50, lockedCatalog50, migrate50,
@@ -30,7 +30,7 @@ async function atomic<T>(tx: Tx50, fn: () => Promise<T>): Promise<T> {
 
 export async function ensureStorage50(tx: Tx50, installationId: string, spec: Storage50): Promise<void> {
   return atomic(tx, async () => {
-    const requested = storage50.parse(spec);
+    const requested = storage60.parse(spec);
     const prior = await lockedCatalog50(tx, installationId, 'ensure');
     const current = evolve50(prior, requested);
     await migrate50(tx, installationId, prior?.ceiling, current.ceiling);
@@ -39,10 +39,10 @@ export async function ensureStorage50(tx: Tx50, installationId: string, spec: St
 }
 
 export async function executeStorage50(tx: Tx50, installationId: string, spec: Storage50,
-  principal: string, operations: unknown): Promise<Row50[][]> {
+  principal: string, operations: unknown, caps?: { maxRows: number; maxBytes: number }): Promise<Row50[][]> {
   return atomic(tx, async () => {
-    const requested = storage50.parse(spec);
-    const ops = operations50.parse(operations);
+    const requested = storage60.parse(spec);
+    const ops = operations60.parse(operations);
     if (typeof principal !== 'string' || !principal.trim() || principal.length > 256 ||
         !validOperations50(requested, ops)) reject50();
     const meta = await lockedCatalog50(tx, installationId, 'online', principal === 'shared:all');
@@ -63,8 +63,8 @@ export async function executeStorage50(tx: Tx50, installationId: string, spec: S
     if (writes) {
       // Old revisions can read and reduce a retained over-quota store, but
       // cannot grow it or bypass a tighter quota on the latest revision.
-      if (rows > Math.max(meta.rows, Math.min(requested.maxRows, meta.ceiling.maxRows)) ||
-          bytes > Math.max(meta.bytes, Math.min(requested.maxBytes, meta.ceiling.maxBytes))) reject50();
+      if (rows > Math.max(meta.rows, Math.min(caps?.maxRows ?? requested.maxRows, requested.maxRows, meta.ceiling.maxRows)) ||
+          bytes > Math.max(meta.bytes, Math.min(caps?.maxBytes ?? requested.maxBytes, requested.maxBytes, meta.ceiling.maxBytes))) reject50();
       await checkLinks50(tx, installationId, meta.ceiling);
       await saveCatalog50(tx, installationId, { ...meta, rows, bytes });
     }
@@ -98,6 +98,8 @@ export async function exportStorage50(tx: Tx50, installationId: string, key: str
   return atomic(tx, async () => {
     const meta = await lockedCatalog50(tx, installationId, 'offline');
     if (!meta) reject50();
+    // Large installations use the operator's streaming PostgreSQL backup.
+    if (meta.bytes > maxBackup) reject50();
     const tables: unknown[][] = [];
     for (const table of meta.ceiling.tables) {
       const rows = await tx.$queryRaw<{ value: unknown }[]>(Prisma.sql`
@@ -135,7 +137,7 @@ export async function restoreStorage50(tx: Tx50, installationId: string, spec: S
   return atomic(tx, async () => {
     const { source, tables } = unpack(installationId, key, archive);
     const prior = await lockedCatalog50(tx, installationId, 'offline');
-    const target = destination(prior, source, storage50.parse(spec));
+    const target = destination(prior, source, storage60.parse(spec));
     if (target.rows > target.ceiling.maxRows || target.bytes > target.ceiling.maxBytes) reject50();
     // Keep all physical columns from the newest known version. The operator
     // has explicitly chosen to replace data, including rows absent in backup.

@@ -1,3 +1,4 @@
+import { carryOffer60 } from '../../extensions/checkout60';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   ArchivedPlanRenewMode,
@@ -229,6 +230,7 @@ export class SubscriptionRenewalService {
    * selection is empty, contains a non-priceable item, or mixes currencies.
    */
   public async priceRenewalItems(input: {
+    readonly suppressExtensionOffers?: boolean;
     readonly identity: RenewalIdentity;
     readonly subscriptionIds: readonly string[];
     readonly gatewayType: PaymentGatewayType;
@@ -262,6 +264,7 @@ export class SubscriptionRenewalService {
         subscriptionId: subscription.id,
         gatewayType: input.gatewayType,
         channel,
+        ...(input.suppressExtensionOffers && { suppressExtensionOffers: true }),
         chosenDurationDays: input.durations?.get(subscription.id) ?? null,
         chosenPlanId: input.plans?.get(subscription.id) ?? null,
       });
@@ -281,7 +284,7 @@ export class SubscriptionRenewalService {
       ) {
         throw renewalItemNotPriceable();
       }
-      items.push({
+      items.push(carryOffer60<PricedRenewalItemInterface>(quote, {
         subscriptionId: quote.subscriptionId,
         planId: quote.planId,
         planName: quote.planName ?? '',
@@ -311,7 +314,7 @@ export class SubscriptionRenewalService {
           purchaseType: 'RENEW',
           snapshotSource: 'RENEWAL_DRAFT',
         },
-      });
+      }));
     }
 
     const currencies = new Set(items.map((item) => item.currency));
@@ -334,6 +337,7 @@ export class SubscriptionRenewalService {
    * one to discover the available renewal plans, one to price the choice.
    */
   private async quoteSubscriptionRenewal(input: {
+    readonly suppressExtensionOffers?: boolean;
     readonly userId: string;
     readonly subscriptionId: string;
     readonly gatewayType?: PaymentGatewayType;
@@ -442,6 +446,7 @@ export class SubscriptionRenewalService {
     }
 
     const priced = await this.subscriptionQuoteService.getQuote({
+      ...(input.suppressExtensionOffers && { suppressExtensionOffers: true }),
       userId: input.userId,
       purchaseType: 'RENEW',
       subscriptionId: input.subscriptionId,
@@ -474,7 +479,7 @@ export class SubscriptionRenewalService {
       };
     }
 
-    return {
+    return carryOffer60<SingleRenewalQuote>(priced.price, {
       subscriptionId: input.subscriptionId,
       planId: targetPlan.id,
       planName: targetPlan.name,
@@ -488,7 +493,7 @@ export class SubscriptionRenewalService {
       requiresPlanSelection: false,
       warnings,
       targetPlan,
-    };
+    });
   }
 
   /**

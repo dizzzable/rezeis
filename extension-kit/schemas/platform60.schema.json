@@ -1,0 +1,783 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "storage": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "tables": {
+          "minItems": 1,
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,30}$"
+              },
+              "columns": {
+                "minItems": 1,
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,30}$"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "int",
+                        "text",
+                        "bool"
+                      ]
+                    },
+                    "references": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,30}$"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "type"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "indexes": {
+                "maxItems": 4,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,30}$"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "columns"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "maxRows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "maxBytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 268435456
+        }
+      },
+      "required": [
+        "version",
+        "tables",
+        "maxRows",
+        "maxBytes"
+      ],
+      "additionalProperties": false
+    },
+    "routes": {
+      "minItems": 1,
+      "maxItems": 96,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+          },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "api",
+              "move",
+              "registration",
+              "firstPurchase",
+              "renewal",
+              "addon",
+              "referral",
+              "login",
+              "birthday",
+              "refund",
+              "chargeback",
+              "expiry",
+              "schedule",
+              "beforePurchase",
+              "beforeRenewal"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "personal",
+              "shared"
+            ]
+          },
+          "operations": {
+            "minItems": 1,
+            "maxItems": 32,
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "get"
+                    },
+                    "table": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,30}$"
+                    },
+                    "id": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z0-9_-]{1,96}$"
+                        },
+                        {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "arg": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 7
+                                }
+                              },
+                              "required": [
+                                "arg"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "fact": {
+                                  "type": "string",
+                                  "enum": [
+                                    "principal",
+                                    "day",
+                                    "score",
+                                    "sequence",
+                                    "move",
+                                    "ageDays",
+                                    "daysLeft",
+                                    "planId",
+                                    "points"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "fact"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "table",
+                    "id"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "delete"
+                    },
+                    "table": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,30}$"
+                    },
+                    "id": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z0-9_-]{1,96}$"
+                        },
+                        {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "arg": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 7
+                                }
+                              },
+                              "required": [
+                                "arg"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "fact": {
+                                  "type": "string",
+                                  "enum": [
+                                    "principal",
+                                    "day",
+                                    "score",
+                                    "sequence",
+                                    "move",
+                                    "ageDays",
+                                    "daysLeft",
+                                    "planId",
+                                    "points"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "fact"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "table",
+                    "id"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "put"
+                    },
+                    "table": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,30}$"
+                    },
+                    "id": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z0-9_-]{1,96}$"
+                        },
+                        {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "arg": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 7
+                                }
+                              },
+                              "required": [
+                                "arg"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "fact": {
+                                  "type": "string",
+                                  "enum": [
+                                    "principal",
+                                    "day",
+                                    "score",
+                                    "sequence",
+                                    "move",
+                                    "ageDays",
+                                    "daysLeft",
+                                    "planId",
+                                    "points"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "fact"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "values": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,30}$"
+                      },
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 1024
+                              },
+                              {
+                                "type": "integer",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                              },
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "arg": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 7
+                                  }
+                                },
+                                "required": [
+                                  "arg"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "fact": {
+                                    "type": "string",
+                                    "enum": [
+                                      "principal",
+                                      "day",
+                                      "score",
+                                      "sequence",
+                                      "move",
+                                      "ageDays",
+                                      "daysLeft",
+                                      "planId",
+                                      "points"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "fact"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "table",
+                    "id",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "patch"
+                    },
+                    "table": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,30}$"
+                    },
+                    "id": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z0-9_-]{1,96}$"
+                        },
+                        {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "arg": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 7
+                                }
+                              },
+                              "required": [
+                                "arg"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "fact": {
+                                  "type": "string",
+                                  "enum": [
+                                    "principal",
+                                    "day",
+                                    "score",
+                                    "sequence",
+                                    "move",
+                                    "ageDays",
+                                    "daysLeft",
+                                    "planId",
+                                    "points"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "fact"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "values": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,30}$"
+                      },
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 1024
+                              },
+                              {
+                                "type": "integer",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                              },
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "arg": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 7
+                                  }
+                                },
+                                "required": [
+                                  "arg"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "fact": {
+                                    "type": "string",
+                                    "enum": [
+                                      "principal",
+                                      "day",
+                                      "score",
+                                      "sequence",
+                                      "move",
+                                      "ageDays",
+                                      "daysLeft",
+                                      "planId",
+                                      "points"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "fact"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "table",
+                    "id",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "list"
+                    },
+                    "table": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,30}$"
+                    },
+                    "where": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,30}$"
+                      },
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 1024
+                              },
+                              {
+                                "type": "integer",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                              },
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "arg": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 7
+                                  }
+                                },
+                                "required": [
+                                  "arg"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "fact": {
+                                    "type": "string",
+                                    "enum": [
+                                      "principal",
+                                      "day",
+                                      "score",
+                                      "sequence",
+                                      "move",
+                                      "ageDays",
+                                      "daysLeft",
+                                      "planId",
+                                      "points"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "fact"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "orderBy": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,30}$"
+                    },
+                    "desc": {
+                      "type": "boolean"
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "table"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "webhook": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+          }
+        },
+        "required": [
+          "name",
+          "trigger",
+          "scope",
+          "operations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "ui": {
+      "type": "string",
+      "enum": [
+        "dom",
+        "canvas",
+        "hybrid"
+      ]
+    },
+    "fullstack": {
+      "type": "object",
+      "properties": {
+        "trust": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "extended",
+            "server",
+            "trusted"
+          ]
+        },
+        "replace": {
+          "type": "boolean",
+          "const": true
+        },
+        "service": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+            },
+            "version": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.(?:0|[1-9][0-9]{0,8})){2}$"
+            }
+          },
+          "required": [
+            "id",
+            "version"
+          ],
+          "additionalProperties": false
+        },
+        "hooks": {
+          "minItems": 1,
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+              },
+              "on": {
+                "type": "string",
+                "enum": [
+                  "purchase",
+                  "renewal"
+                ]
+              },
+              "planIds": {
+                "minItems": 1,
+                "maxItems": 32,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_-]{1,96}$"
+                }
+              },
+              "minAmount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "maxAmount": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "RUB",
+                  "USD"
+                ]
+              },
+              "discountBps": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5000
+              }
+            },
+            "required": [
+              "id",
+              "on",
+              "currency",
+              "discountBps"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "trust"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "storage",
+    "routes",
+    "ui",
+    "fullstack"
+  ],
+  "additionalProperties": false
+}

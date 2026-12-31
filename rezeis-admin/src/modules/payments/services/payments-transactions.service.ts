@@ -50,6 +50,7 @@ import {
   renewsOntoAnotherPlan,
   resolveProviderSubscriptionTerms,
 } from '../utils/provider-subscription-terms.util';
+import { assertOffer60, hasOffer60 } from '../../extensions/checkout60';
 import { SUBSCRIPTION_IS_LIFETIME_CODE, subscriptionIsLifetime } from '../utils/lifetime-renewal.util';
 import { readWithheldConversion, TRIAL_CONVERSION_SNAPSHOT_KEY } from '../utils/trial-conversion.util';
 
@@ -401,6 +402,7 @@ export class PaymentsTransactionsService {
        * field so the admin draft endpoint can never create one.
        */
       readonly amountLimits?: GatewayAmountLimits;
+      readonly storedMethod?: boolean;
       readonly providerSubscription?: boolean;
       /** Antilopay: CARD or SBP, the payer's choice for that subscription. */
       readonly autopayMethod?: unknown;
@@ -420,6 +422,7 @@ export class PaymentsTransactionsService {
       options.autopayMethod,
       options.delay ?? null,
       options.amountLimits,
+      options.storedMethod,
     );
   }
 
@@ -430,6 +433,7 @@ export class PaymentsTransactionsService {
     autopayMethod: unknown = undefined,
     delay: AntilopayDelay | null = null,
     amountLimits?: GatewayAmountLimits,
+    storedMethod = false,
   ): Promise<AdminPaymentTransactionInterface> {
     if ((input.purchaseType as unknown as string) === 'TRIAL') {
       throw new BadRequestException({
@@ -533,6 +537,7 @@ export class PaymentsTransactionsService {
     // to see the proof at the point of use, not only where it was made.
     const selectedPlan = quote.selectedPlan;
     const price = quote.price;
+    if ((providerSubscription || storedMethod) && hasOffer60(price)) throw autopayNotAvailable('PURCHASE_TYPE');
     assertGatewayAmount(amountLimits, price.price, price.currency);
     if (selectedPlan.availability === PlanAvailability.TRIAL && !allowPaidTrialReservation) {
       throw trialDraftRequiresCheckout();
@@ -736,6 +741,7 @@ export class PaymentsTransactionsService {
     // subscription too, so it gets the same fence (the same `users` row lock,
     // which is also what serializes it against a trial in flight).
     const transaction = await this.prismaService.$transaction(async (tx) => {
+      await assertOffer60(tx, input.userId, price);
       await lockPendingDraftUser(tx, input.userId);
       const existingPendingDraft = await this.findExistingPendingDraft(draftMatch, tx);
       if (existingPendingDraft !== null) {

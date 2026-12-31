@@ -25,6 +25,7 @@ import { ExtensionSettings } from './extension-settings'
 import { useLabels, useOperationsWords } from './use-extensions'
 
 const GameStudio = lazy(() => import('./game-studio/editor'))
+const DeveloperCenter60 = lazy(() => import('./developer-center60'))
 const Builder = lazy(() => import('./extension-builder'))
 
 function statuses(row: Summary) {
@@ -106,8 +107,11 @@ function Registry({ rows, open }: { rows: Summary[]; open: (id: string) => void 
 
 function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
   const { text } = useLabels()
+  const words = useOperationsWords()
   const [template, setTemplate] = useState('station-modes')
   const examples = {
+    'fullstack-guide': words('guide60', 'Путеводитель', 'Guide') + ' · SDK 6.0',
+    'fullstack-offers': words('offers60', 'Правила скидок', 'Discount rules') + ' · SDK 6.0',
     'platform-tasks': text('platformTasks') + ' · SDK 5.0',
     'platform-diary': text('platformDiary') + ' · SDK 5.0',
     'runtime-pulse': 'Canvas · SDK 4.0',
@@ -143,7 +147,7 @@ function DeveloperKit({ expanded = false }: { expanded?: boolean }) {
     'node src/cli.mjs create my-plugin ' + template,
     'node src/cli.mjs validate my-plugin',
     'node src/cli.mjs preview my-plugin',
-    ...(['platform-tasks', 'platform-diary', 'runtime-pulse', 'runtime-referral', 'runtime-cup'].includes(template) ? ['node src/cli.mjs simulate my-plugin @my-plugin/scenario.json'] : []),
+    ...(['fullstack-guide', 'fullstack-offers', 'platform-tasks', 'platform-diary', 'runtime-pulse', 'runtime-referral', 'runtime-cup'].includes(template) ? ['node src/cli.mjs simulate my-plugin @my-plugin/scenario.json'] : []),
     ...(template === 'treasure-island' ? ['node src/cli.mjs simulate my-plugin 1 77'] : []),
     ...(template === 'compute-chain' ? ['node src/cli.mjs simulate my-plugin 5'] : []),
     ...(template === 'station-modes' ? ['node src/cli.mjs simulate my-plugin 0,1 ice'] : []),
@@ -276,7 +280,10 @@ function Workspace() {
           {studioOpened && <TabsContent value="game-studio" forceMount hidden={workspaceTab !== 'game-studio'} className="mt-5 data-[state=inactive]:hidden">
             <Suspense fallback={<Skeleton className="h-48" />}><GameStudio active={workspaceTab === 'game-studio'} /></Suspense>
           </TabsContent>}
-          <TabsContent value="developers" className="mt-5"><DeveloperKit expanded /></TabsContent>
+          <TabsContent value="developers" className="mt-5">
+            <Suspense fallback={null}><DeveloperCenter60 inspect={setFile} /></Suspense>
+            <DeveloperKit expanded />
+          </TabsContent>
         </Tabs>
       )}
       {file && !query.isError && <PackageDialog file={file} expectedId={id} onError={access.onError} onCancel={() => setFile(undefined)}

@@ -3,6 +3,12 @@ name: rezeis-extension-development
 description: Create and check bilingual notices, game modules and version-specific fixes for Rezeis Extensions preview. Создание и проверка карточек, игр и временных исправлений Rezeis на двух языках.
 ---
 
+## SDK 6.0
+
+See SDK-6.0.en.md. Start with fullstack-guide for a virtual DOM app. Use fullstack-offers only for isolated tests of approved pricing and optional service management. Declare the minimum trust level and exact grants. Compare revisions with the CLI. Keep operator secrets and images outside the archive. Watch changes sends previews to the selected panel.
+
+Изучите SDK-6.0.md. Начните с fullstack-guide. Используйте fullstack-offers только для изолированных проверок скидок и управления отдельным сервисом. Запрашивайте минимальный профиль доверия и точный набор прав. Сравните версии через CLI. Секреты и образы оператора храните вне архива. При отслеживании изменений сборки передаются выбранной панели.
+
 ## SDK 5.0
 
 See SDK-5.0.en.md. Use platform-tasks for private rows or platform-diary for shared scores. Compile SQL locally. Declare routes and request exact grants. No raw SQL, secrets, payment actions or host DOM in a guest. Test with the provided scenario before requesting activation.

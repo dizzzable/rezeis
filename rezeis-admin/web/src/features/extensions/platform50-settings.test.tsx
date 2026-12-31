@@ -50,3 +50,27 @@ it('fails closed on a stale status response', async () => {
   expect(await screen.findByRole('alert')).toBeInTheDocument()
   expect(screen.queryByRole('checkbox')).toBeNull()
 })
+
+it('does not silently approve service access or a discount, and previews only the selected hook', async () => {
+  const full: Platform50 = { ...app, fullstack: {
+    trust: 'server', service: { id: 'offers', version: '1.0.0' },
+    hooks: [{ id: 'welcome', currency: 'RUB', discountBps: 1200, on: 'purchase' },
+      { id: 'other', currency: 'RUB', discountBps: 5000, on: 'purchase' }],
+  } }
+  vi.spyOn(api, 'get').mockResolvedValue({ data })
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { generation: 4 } })
+  renderWithProviders(<PlatformSettings id="example" app={full} enabled={false} generation={3} approved locked={false} />)
+  const save = await screen.findByRole('button', { name: 'Save access' })
+  fireEvent.click(screen.getByRole('checkbox', { name: /Confirm changes/ }))
+  expect(save).toBeDisabled()
+  fireEvent.click(screen.getByText('Simulate price without payment'))
+  expect(screen.getByText(/100.00 RUB/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('checkbox', { name: /welcome/ }))
+  expect(screen.getByText(/88.00 RUB/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('checkbox', { name: /Approve this access/ }))
+  fireEvent.click(save)
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/extensions/installations/example/platform', {
+    action: 'configure', generation: 3, quota: 60, disabled: [], confirm: true, endpoints: [],
+    fullstack: { trust: 'server', maxRows: 100, maxBytes: 4096, tables: 1, columns: 1, routes: 2, hooks: ['welcome'], control: [] },
+  }))
+})

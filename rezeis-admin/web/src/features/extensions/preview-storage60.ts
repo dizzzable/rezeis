@@ -1,0 +1,76 @@
+import { bind60, isRead50, validOperations50, type Platform50 } from './platform-spec50'
+import type { PlatformProvider, PlatformRows } from './runtime40/bridge'
+
+type Row = PlatformRows['rows'][number][number]
+type Tables = Map<string, Map<string, Row>>
+const encoder = new TextEncoder()
+const size = (object: unknown) => encoder.encode(JSON.stringify(object)).byteLength
+
+// Deliberately independent of the admin client and storage. One disposable
+// dataset per preview, including for a guest that names a shared table.
+export function previewStorage60(app: Platform50, records: Record<string, PlatformRows['rows']>): PlatformProvider {
+  let state: Tables = new Map()
+  const day = Math.floor(Date.now() / 86_400_000)
+  return async (call, signal, deliver) => {
+    const route = app.routes.find(r => r.name === call.route && r.trigger === 'api')
+    if (!app.fullstack || !route || isRead50(route) !== call.readonly ||
+      (!call.readonly && (call.intervalMs || route.scope !== 'personal'))) return deliver(null)
+    function evaluate() {
+      if (!route || signal.aborted) return
+      try {
+        const ops = bind60(route, call.args, { principal: 'demo', day, score: 0, sequence: 0, move: 0 })
+        if (!validOperations50(app.storage, ops)) return deliver(null)
+        if (call.readonly && Object.hasOwn(records, route.name)) return deliver({ rows: records[route.name] })
+        const draft: Tables = new Map(Array.from(state, ([name, rows]) => [name, new Map(rows)]))
+        const rows: PlatformRows['rows'] = []
+        const prefix = route.scope + '/'
+        for (const op of ops) {
+          const key = prefix + op.table
+          const table = draft.get(key) ?? new Map<string, Row>()
+          const fields = app.storage.tables.find(t => t.name === op.table)!.columns
+          draft.set(key, table)
+          if (op.op === 'list') {
+            const by = op.orderBy ?? 'id'
+            const dir = op.desc ? -1 : 1
+            rows.push(Array.from(table.values()).filter(row =>
+              Object.entries(op.where ?? {}).every(([k,v]) => row[k] === v)).sort((a,b) => {
+              const x = a[by], y = b[by]
+              if (x === y) return String(a.id).localeCompare(String(b.id))
+              if (x == null || y == null) return x == null ? 1 : -1
+              return (x < y ? -1 : 1) * dir
+            }).slice(0, op.limit ?? 20))
+            continue
+          }
+          const old = table.get(op.id)
+          if (op.op === 'get') rows.push(old ? [old] : [])
+          else if (op.op === 'delete') rows.push(table.delete(op.id) ? [{ id: op.id }] : [])
+          else if (op.op === 'patch' && !old) rows.push([])
+          else {
+            const row = { id: op.id, ...Object.fromEntries(fields.map(f => [f.name, null])), ...old, ...op.values }
+            table.set(op.id, row)
+            rows.push([row])
+          }
+        }
+        let count = 0, bytes = 0
+        for (const [key, table] of draft) {
+          const fields = app.storage.tables.find(t => key.endsWith('/' + t.name))!.columns
+          for (const row of table.values()) {
+            count++
+            bytes += size(row)
+            for (const f of fields) if (f.references && row[f.name] != null &&
+              !draft.get(key.slice(0, key.indexOf('/') + 1) + f.references)?.has(String(row[f.name]))) return deliver(null)
+          }
+        }
+        if (count > Math.min(256, app.storage.maxRows) || bytes > Math.min(262144, app.storage.maxBytes) ||
+          size({rows}) > 65536) return deliver(null)
+        if (!call.readonly) state = draft
+        deliver({ rows })
+      } catch { deliver(null) }
+    }
+    evaluate()
+    if (!signal.aborted && call.intervalMs) await new Promise<void>(resolve => {
+      const timer = setInterval(evaluate, call.intervalMs)
+      signal.addEventListener('abort', () => { clearInterval(timer); resolve() }, { once: true })
+    })
+  }
+}

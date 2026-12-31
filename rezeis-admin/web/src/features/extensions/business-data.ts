@@ -19,6 +19,18 @@ export const grantLabels = {
   'runtime.subscriptions': 'bizSubView',
   'runtime.bonuses': 'bizBonusView',
   'runtime.admin': 'bizAdminView',
+  'runtime.plans': 'placeCabinetPlans',
+  'runtime.support': 'placeCabinetSupport',
+  'runtime.referrals': 'placeCabinetReferrals',
+  'runtime.transactions': 'placeCabinetSettingsTransactions',
+  'runtime.notifications': 'placeCabinetSettingsNotifications',
+  'runtime.faq': 'placeCabinetSettingsFaq',
+  'runtime.promo': 'placeCabinetPromo',
+  'runtime.events': 'placeCabinetEvents',
+  'fullstack.ui': 'bizFullstackUi',
+  'fullstack.replace': 'bizFullstackReplace',
+  'fullstack.hooks': 'bizFullstackHooks',
+  'fullstack.service': 'bizFullstackService',
   'game.studio': 'bizStudio',
   'game.canvas': 'bizCanvas',
   'game.state': 'bizState',
@@ -61,7 +73,7 @@ const budget = z.object({
 }).refine(row => row.perAction <= row.perUserDay && row.perUserDay <= row.perUserMonth && row.perUserMonth <= row.totalMonth)
 
 const policy = z.object({
-  grants: z.array(z.enum(businessPermissions35)).min(1).max(28),
+  grants: z.array(z.enum(businessPermissions35)).min(1).max(46),
   attemptsPerDay: z.int().min(1).max(1500), minAgeDays: z.int().min(0).max(3650),
   paidOnly: z.boolean(), planIds: z.array(z.string().min(1).max(96)).max(500), scheduleHours: z.int().min(1).max(720),
   budgets: z.array(budget).max(8),

@@ -1,4 +1,6 @@
-# Rezeis Extension Kit · SDK 5.0 + 4.0 + 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+# Rezeis Extension Kit · SDK 6.0 + 5.0 + 4.0 + 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 (local) + 2.0 + 1-preview.1
+
+[SDK 6.0 FullStack](SDK-6.0.md) · [Мой путеводитель](examples/fullstack-guide/) · [Тестовые скидки](examples/fullstack-offers/) · [Сервер оператора](sidecar60/)
 
 [SDK 5.0](SDK-5.0.md) · [Личный список задач](examples/platform-tasks/) · [Дневник с общей таблицей](examples/platform-diary/)
 

@@ -4,7 +4,7 @@ import { Script } from 'node:vm';
 import { join } from 'node:path';
 import { zipSync } from 'fflate';
 import { compile, compileBinary } from './compute.mjs';
-import { MAX_FILES33, MAX_JSON33, MAX_MODULES34, Package33Error, entryLimit33, json33, limits33, packageKind33 } from './package33.ts';
+import { MAX_FILES33, MAX_JSON33, MAX_JSON60, MAX_MODULES34, Package33Error, entryLimit33, json33, limits33, packageKind33 } from './package33.ts';
 
 function regular(root, name, limit) {
   const file = join(root, name);
@@ -28,13 +28,13 @@ function compileModule(root, ui) {
 }
 
 // No relative file references in guest JSON. Only these three files may
-// enter a 4.0 or 5.0 package. Check source syntax without running guest code.
-function embedRuntime(root, runtime) {
+// enter a runtime package. Check source syntax without running guest code.
+function embedRuntime(root, runtime, fullstack) {
   const folder = lstatSync(join(root, 'runtime'), { throwIfNoEntry: false });
   if (!folder?.isDirectory() || !runtime || typeof runtime !== 'object' || Array.isArray(runtime) ||
       Object.hasOwn(runtime, '$ref')) throw new Package33Error('runtime', 'RUNTIME');
   for (const [field, filename, limit] of [
-    ['js', 'main.js', 262144], ['html', 'view.html', 16384], ['css', 'style.css', 16384],
+    ['js', 'main.js', fullstack ? 1048576 : 262144], ['html', 'view.html', 16384], ['css', 'style.css', 16384],
   ]) {
     const path = 'runtime/' + filename;
     if (Object.hasOwn(runtime, field)) throw new Package33Error(path, 'RUNTIME');
@@ -50,7 +50,7 @@ function embedRuntime(root, runtime) {
 
 // SQL is only syntactic sugar in the authoring directory. No source
 // strings, commands or raw expressions are permitted on the host wire.
-function compileRoutes50(platform) {
+function compileRoutes50(platform, fullstack) {
   if (!Array.isArray(platform?.routes)) return;
   for (const [i, route] of platform.routes.entries()) {
     if (!Array.isArray(route?.operations)) continue;
@@ -58,7 +58,7 @@ function compileRoutes50(platform) {
       if (!entry || !Object.hasOwn(entry, 'sql')) return entry;
       try {
         if (Object.keys(entry).some(k => k !== 'sql' && k !== 'params')) throw Error();
-        return parseSql50(entry.sql, entry.params);
+        return parseSql50(entry.sql, entry.params, fullstack);
       } catch {
         throw new Package33Error('ui.json/business/platform/routes/' + i + '/operations/' + j, 'SQL');
       }
@@ -72,7 +72,8 @@ export function encode33(root, uiOverride) {
   const entries = {};
   const manifest = json33(regular(root, 'manifest.json', 8192), 'manifest.json', true);
   let remaining = limits33[packageKind33(manifest)];
-  const game = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' ||
+  const fullstack = manifest.apiVersion === '6.0';
+  const game = fullstack || manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' ||
     (manifest.apiVersion === '4.0' && manifest.type !== 'declarative');
   const compute34 = game || manifest.apiVersion === '3.4';
   if (!game && manifest.apiVersion === '4.0' &&
@@ -87,7 +88,7 @@ export function encode33(root, uiOverride) {
     throw new Package33Error('logic.wat', 'MODULE');
   }
   const sources = new Map();
-  let json = MAX_JSON33;
+  let json = fullstack ? MAX_JSON60 : MAX_JSON33;
   const paths = [];
   let count = 2;
   function scan(dir, depth) {
@@ -103,7 +104,7 @@ export function encode33(root, uiOverride) {
         if (entry.isDirectory() && dir !== 'modules') scan(name, depth + 1);
         else {
           const path = dir === 'modules' ? name.replace(/\.wat$/, '.wasm') : name;
-          entryLimit33(path, compute34);
+          entryLimit33(path, compute34, fullstack);
           if (!entry.isFile()) throw new Package33Error(name, 'PATH');
           if (paths.length >= MAX_FILES33 - 2) throw new Package33Error(name, 'SIZE');
           if (dir === 'modules') {
@@ -123,18 +124,20 @@ export function encode33(root, uiOverride) {
   for (const path of ['manifest.json', 'ui.json', ...paths.sort()]) {
     const isJson = path.endsWith('.json');
     const source = sources.get(path) ?? path;
-    const limit = entryLimit33(path, compute34);
+    const limit = entryLimit33(path, compute34, fullstack);
     const wat = source.endsWith('.wat');
     const raw = path === 'ui.json' && uiOverride ? uiOverride :
       regular(root, source, wat ? limit : Math.min(limit, remaining, isJson ? json : Infinity));
     if (raw.length > limit || (isJson && raw.length > json)) throw new Package33Error(path, 'SIZE');
     if (isJson) {
-      const value = json33(raw, path, true);
+      const value = json33(raw, path, true, fullstack);
       if (path === 'ui.json') {
         if (typeof value?.component !== 'string') throw new Package33Error(path, 'KIND');
         if (!compute34) compileModule(root, value);
-        if (manifest.apiVersion === '5.0') compileRoutes50(value.business?.platform);
-        if (game && (manifest.apiVersion === '4.0' || manifest.apiVersion === '5.0')) embedRuntime(root, value.business?.runtime);
+        if (fullstack || manifest.apiVersion === '5.0') compileRoutes50(value.business?.platform, fullstack);
+        if (game && (fullstack || manifest.apiVersion === '4.0' || manifest.apiVersion === '5.0')) {
+          embedRuntime(root, value.business?.runtime, fullstack);
+        }
       }
       entries[path] = Buffer.from(JSON.stringify(value));
       json -= raw.length;

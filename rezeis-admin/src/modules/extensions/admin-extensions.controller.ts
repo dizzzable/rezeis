@@ -92,6 +92,18 @@ export class AdminExtensionsController {
     return this.registry.versions(id, offset);
   }
 
+  @Get('fullstack-bot-links')
+  @Header('Cache-Control', 'private, no-store')
+  public fullstackBotLinks() {
+    return this.registry.botLinks60();
+  }
+
+  @Get('fullstack-launches')
+  @Header('Cache-Control', 'private, no-store')
+  public fullstackLaunches() {
+    return this.registry.launches60();
+  }
+
   @Get('installations')
   @Header('Cache-Control', 'no-store')
   public list() {

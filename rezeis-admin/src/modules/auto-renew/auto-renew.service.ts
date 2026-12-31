@@ -236,7 +236,7 @@ export class AutoRenewService {
           channel: PurchaseChannel.WEB,
           savedPaymentMethodId: method.id,
           idempotencyKey,
-        });
+        }, 'scheduled');
 
         if (checkout.transactionStatus === TransactionStatus.COMPLETED) {
           succeeded += 1;
@@ -390,7 +390,7 @@ export class AutoRenewService {
           channel: PurchaseChannel.WEB,
           savedPaymentMethodId: method.id,
           idempotencyKey,
-        });
+        }, 'scheduled');
         if (checkout.transactionStatus === TransactionStatus.COMPLETED) {
           this.logger.log(
             `Past-due autopay succeeded for subscription ${sub.id} (payment ${checkout.paymentId})`,

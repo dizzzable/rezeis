@@ -3,8 +3,8 @@
 type SqlParam50 = string | number | boolean | null | { arg: number } | { fact: string };
 const invalid = (): never => { throw new Error('SDK50_SQL_INVALID'); };
 
-export function parseSql50(sql: string, params: readonly SqlParam50[] = []) {
-  if (typeof sql !== 'string' || sql.length > 4096 || !Array.isArray(params) || params.length > 32) invalid();
+export function parseSql50(sql: string, params: readonly SqlParam50[] = [], fullstack = false) {
+  if (typeof sql !== 'string' || sql.length > 4096 || !Array.isArray(params) || params.length > (fullstack ? 65 : 32)) invalid();
   const tokens: string[] = [];
   const lexer = /\s+|[A-Za-z_][A-Za-z_0-9]*|\$[1-9][0-9]*|[1-9][0-9]*|[()=,*]/y;
   while (lexer.lastIndex < sql.length) {
@@ -85,7 +85,7 @@ export function parseSql50(sql: string, params: readonly SqlParam50[] = []) {
       keys.push(key);
     } while (take(','));
     need(')');
-    if (!keys.includes('id') || keys.length < 2 || keys.length > 17) invalid();
+    if (!keys.includes('id') || keys.length < 2 || keys.length > (fullstack ? 65 : 17)) invalid();
     need('VALUES');
     need('(');
     const fields: Record<string, SqlParam50> = {};

@@ -1,0 +1,78 @@
+{
+  "steps": [
+    {
+      "quote": "purchase",
+      "planId": "demo-plan",
+      "amountMinor": 100100,
+      "currency": "RUB",
+      "approved": [
+        "intro"
+      ]
+    },
+    {
+      "quote": "renewal",
+      "planId": "demo-plan",
+      "amountMinor": 100100,
+      "currency": "RUB",
+      "approved": [
+        "annual",
+        "renew"
+      ]
+    },
+    {
+      "quote": "renewal",
+      "planId": "demo-plan",
+      "amountMinor": 100100,
+      "currency": "RUB",
+      "approved": [
+        "renew"
+      ]
+    },
+    {
+      "quote": "renewal",
+      "planId": "demo-plan",
+      "amountMinor": 100100,
+      "currency": "RUB",
+      "approved": []
+    },
+    {
+      "quote": "renewal",
+      "planId": "demo-plan",
+      "amountMinor": 100005,
+      "currency": "USD",
+      "approved": [
+        "international"
+      ]
+    },
+    {
+      "quote": "renewal",
+      "planId": "demo-plan",
+      "amountMinor": 100100,
+      "currency": "RUB",
+      "approved": [
+        "annual",
+        "renew"
+      ],
+      "autopay": true
+    },
+    {
+      "quote": "renewal",
+      "planId": "demo-plan",
+      "amountMinor": 100100,
+      "currency": "RUB",
+      "approved": [
+        "annual",
+        "renew"
+      ],
+      "discounted": true
+    },
+    {
+      "event": "renewal",
+      "now": 172800000
+    },
+    {
+      "route": "last",
+      "readonly": true
+    }
+  ]
+}

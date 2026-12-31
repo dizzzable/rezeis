@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!init-db.sh
+!package.json
+!package-lock.json
+!database.mjs
+!service.mjs
+!main.mjs

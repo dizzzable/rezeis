@@ -107,10 +107,11 @@ function checked(pkg: ExtensionPackage | null, key?: string): NoticePackage {
   return parsed;
 }
 
-type ProfileSupport = { platform?: boolean; runtime?: boolean; gameStudio?: boolean; canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
+type ProfileSupport = { fullstack?: boolean; platform?: boolean; runtime?: boolean; gameStudio?: boolean; canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
 
 function supported({ ui, index }: NoticePackage, support: ProfileSupport): boolean {
   if ((ui.business?.arena || ui.business?.board || ui.business?.studio) && !support.canvas) return false;
+  if (ui.business?.platform?.fullstack && !support.fullstack) return false;
   if (ui.business?.platform && !support.platform) return false;
   if (ui.business?.runtime && (!support.runtime || !support.canvas)) return false;
   if (ui.business?.studio && !support.gameStudio) return false;
@@ -189,6 +190,7 @@ export class ExtensionRegistryService {
       cards,
       business: cards && status.view.can(CABINET_CAPABILITY.extensionBusiness),
       canvas: cards && status.view.can(CABINET_CAPABILITY.extensionCanvas),
+      fullstack: cards && status.view.can(CABINET_CAPABILITY.extensionFullstack),
       platform: cards && status.view.can(CABINET_CAPABILITY.extensionPlatform),
       runtime: cards && status.view.can(CABINET_CAPABILITY.extensionRuntime),
       gameStudio: cards && status.view.can(CABINET_CAPABILITY.extensionGameStudio),
@@ -325,6 +327,36 @@ export class ExtensionRegistryService {
     const current = await this.current(this.db, row);
     if (!['declarative', 'hotfix', 'module'].includes(current.manifest.type)) throw new NotFoundException();
     return { generation: row.generation, ...await versionPage(this.db, id, offset) };
+  }
+
+  // The Bot Map may link to the host's consent screen. No plugin URL,
+  // code, user identity or capability token is copied into a Telegram button.
+  public async botLinks60() {
+    if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return [];
+    const rows = await this.db.extensionInstallation.findMany({
+      where: { enabled: true, removed: false, grants: { hasEvery: ['ui.cabinet.profile', 'fullstack.ui'] } },
+      orderBy: { id: 'asc' }, take: 4,
+    });
+    const result = [];
+    for (const row of rows) {
+      try {
+        const pkg = await this.current(this.db, row);
+        checkGrants(pkg, row.grants);
+        if (pkg.ui.business?.platform?.fullstack && pkg.ui.business.runtime?.placements.includes('profile')) {
+          result.push({ id: row.id, generation: row.generation, name: pkg.manifest.name });
+        }
+      } catch { /* No button for a damaged or replaced package. */ }
+    }
+    return result;
+  }
+
+  public async launches60() {
+    if (recovery() || this.config.get('REZEIS_EXTENSIONS_PREVIEW') !== true) return [];
+    return this.db.extensionInstallation.findMany({
+      where: { enabled: true, removed: false, grants: { hasEvery: ['runtime.admin', 'fullstack.ui'] } },
+      select: { id: true, generation: true, extensionId: true, currentVersion: true },
+      orderBy: { id: 'asc' }, take: 4,
+    });
   }
 
   public async list() {
@@ -532,15 +564,16 @@ export class ExtensionRegistryService {
         !caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements)) return [];
     const support = await this.profileSupport();
     if (!support.placements) return [];
+    support.fullstack &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionFullstack);
     support.platform &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPlatform);
     support.studio &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionStudio);
     support.packages &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPackages);
     if (slot === 'cabinet.auth') return [];
-    if (slot === 'cabinet.dashboard' || slot === 'cabinet.subscription') {
+    if (Object.prototype.hasOwnProperty.call(runtimeSlots, slot)) {
       const current = support.runtime && [CABINET_CAPABILITY.extensionRuntime, CABINET_CAPABILITY.extensionBusiness,
         CABINET_CAPABILITY.extensionCanvas, CABINET_CAPABILITY.extensionCompute, CABINET_CAPABILITY.extensionCards]
         .every(feature => caller.capabilities.includes(feature));
-      if (current) return this.cards(['ui.' + slot, runtimeSlots[slot]], support);
+      if (current) return this.cards(['ui.' + slot, runtimeSlots[slot as keyof typeof runtimeSlots]], support);
     }
     // Login/register and their mutually exclusive fallback must see the same installation snapshot.
     return this.cards(isEntry(slot) ? ['ui.' + slot, 'ui.cabinet.auth'] : 'ui.' + slot, support);
@@ -554,6 +587,7 @@ export class ExtensionRegistryService {
         !caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements)) return null;
     const support = await this.profileSupport();
     if (!support.tabs || !support.placements) return null;
+    support.fullstack &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionFullstack);
     support.platform &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPlatform);
     support.studio &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionStudio);
     support.packages &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionPackages);
@@ -785,7 +819,7 @@ export class ExtensionRegistryService {
         // Shared placements carry only a launch hint, never a program or personal data.
         // On open, Reiwa rechecks the installation through the per-account game API.
         const runtime = support?.runtime && (!pkg.ui.business?.platform || support.platform) && pkg.ui.business?.runtime?.placements.find(place =>
-          (place === 'home' || place === 'subscriptions') && grants.includes('runtime.' + place));
+          grants.includes('runtime.' + place));
         if (pkg.ui.hotfix || (pkg.ui.business ? !runtime : !grant)) continue;
         const app = grant?.startsWith('ui.admin.') ? pkg.ui.studio?.admin : pkg.ui.studio?.cabinet;
         if (app?.persist && !actor) continue;
@@ -793,7 +827,7 @@ export class ExtensionRegistryService {
         cards.push({
           ...(app && { app, state, revision: row.generation }),
           ...(pkg.ui.flow && { revision: row.generation }),
-          ...(runtime && { runtime, revision: row.generation, placement: { position: 'after' as const, order: 90 } }),
+          ...(runtime && { runtime, ...(pkg.ui.business?.platform?.fullstack?.replace && { replace: true as const }), revision: row.generation, placement: { position: 'after' as const, order: 90 } }),
           ...(!runtime && pkg.ui.compute && {
             revision: row.generation,
             compute: { action: pkg.ui.compute.action, inputs: pkg.ui.compute.inputs, outputs: pkg.ui.compute.outputs },

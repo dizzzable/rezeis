@@ -7,15 +7,19 @@ export function RuntimeReview({ app, platform, rewards, inspect = false }: { app
   const { locale } = useLabels()
   const ru = locale === 'ru'
   const locations = ru
-    ? { profile: 'Профиль', home: 'Главная', subscriptions: 'Подписка', bonuses: 'Бонусы', admin: 'Стенд панели' }
-    : { profile: 'Profile', home: 'Home', subscriptions: 'Subscription', bonuses: 'Rewards', admin: 'Admin test bench' }
+    ? { profile: 'Профиль', home: 'Главная', subscriptions: 'Подписка', bonuses: 'Бонусы', admin: 'Стенд панели',
+        plans: 'Тарифы', support: 'Поддержка', referrals: 'Приглашения', transactions: 'Транзакции',
+        notifications: 'Уведомления', faq: 'Вопросы', promo: 'Промокод', events: 'События' }
+    : { profile: 'Profile', home: 'Home', subscriptions: 'Subscription', bonuses: 'Rewards', admin: 'Admin test bench',
+        plans: 'Plans', support: 'Support', referrals: 'Referrals', transactions: 'Transactions',
+        notifications: 'Notifications', faq: 'FAQ', promo: 'Promo', events: 'Events' }
   const metrics = [
     [MonitorPlay, platform?.ui === 'dom' ? 'DOM' : app.surface === '2d' ? 'Canvas 2D' : 'WebGL 2', app.width + ' × ' + app.height],
     [Boxes, ru ? 'Ячеек инвентаря' : 'Inventory slots', app.inventory],
     [Users, ru ? 'Общие комнаты' : 'Shared rooms', app.rooms || (ru ? 'Нет' : 'Off')],
   ] as const
   return <section className="min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm">
-    <h4 className="flex items-center gap-2 font-semibold"><CodeXml className="size-4" aria-hidden />Plugin SDK {platform ? '5.0' : '4.0'}</h4>
+    <h4 className="flex items-center gap-2 font-semibold"><CodeXml className="size-4" aria-hidden />Plugin SDK {platform?.fullstack ? '6.0' : platform ? '5.0' : '4.0'}</h4>
     {platform && <div className="space-y-2 text-muted-foreground">
       <p>PostgreSQL · {platform.storage.tables.length} {ru ? 'табл.' : 'tables'} · {platform.storage.maxRows.toLocaleString(locale)}
         {ru ? ' строк' : ' rows'} · {Math.ceil(platform.storage.maxBytes / 1024)} KiB</p>

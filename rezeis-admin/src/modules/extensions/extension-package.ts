@@ -44,7 +44,7 @@ const grant = z.enum([
   'run.module.compute', 'fix.partners.search', 'fix.withdrawals.search', 'fix.transactions.search',
   'open.quests', 'open.plans', 'open.exchange', 'fix.users.search', 'fix.users.csv', 'layout.admin.home', 'layout.cabinet.home', 'run.cabinet.flow', 'store.self.answers',
 ]);
-export const grantsSchema = z.array(grant).max(30).refine(values => new Set(values).size === values.length);
+export const grantsSchema = z.array(grant).max(48).refine(values => new Set(values).size === values.length);
 
 function localized(limit: number) {
   // JSON Schema counts Unicode code points. Postgres text cannot store NUL or lone surrogates.
@@ -147,7 +147,7 @@ const manifestSchema = z.strictObject({
   permissions: grantsSchema,
 });
 const kind33 = z.enum(['fix', 'theme', 'page', 'game', 'module']);
-const manifest33 = manifestSchema.extend({ apiVersion: z.enum(['3.3','3.4','3.5','3.7','4.0','5.0']), kind: kind33 });
+const manifest33 = manifestSchema.extend({ apiVersion: z.enum(['3.3','3.4','3.5','3.7','4.0','5.0','6.0']), kind: kind33 });
 const modulePath = z.string().regex(/^modules\/[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.wasm$/);
 const index33 = z.strictObject({
   declaredPages: z.int().min(0).max(2048).optional(),
@@ -372,8 +372,10 @@ function checked(manifest: z.infer<typeof manifestSchema> | z.infer<typeof manif
   // A 4.0 portal is a host-rendered page. It cannot carry a worker or a WASM module.
   const portal = manifest.apiVersion === '4.0' && notice;
   if (portal && (manifest.kind !== 'page' || !ui.studio || ui.skin || ui.auth)) invalid('ui.json/studio', 'BINDING');
-  const runtime = (manifest.apiVersion === '4.0' && !portal) || manifest.apiVersion === '5.0';
-  if ((manifest.apiVersion === '5.0') !== !!game?.platform) invalid('ui.json/business/platform', 'BINDING');
+  const runtime = (manifest.apiVersion === '4.0' && !portal) || manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0';
+  if ((manifest.apiVersion === '6.0') !== !!game?.platform?.fullstack ||
+      (manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0') !== !!game?.platform ||
+      (manifest.apiVersion !== '6.0' && manifest.permissions.length > 30)) invalid('ui.json/business/platform', 'BINDING');
   const gameVersion = manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || runtime;
   if (gameVersion !== !!game || (manifest.apiVersion === '3.7') !== !!game?.studio ||
       runtime !== !!game?.runtime) invalid('ui.json/business', 'BINDING');

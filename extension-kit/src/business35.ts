@@ -3,7 +3,10 @@ import { z } from 'zod/v4';
 import { parseMarkup } from './markup.ts';
 import { studio37 } from './studio37.ts';
 
-import { events35, platform50, platformGrants50, platformPermissions50, validRoutes50 } from './platform-spec50.ts';
+import {
+  events35, placements60, replacePlacements60, platform50, platform60, platformGrants50, platformPermissions50, platformPermissions60,
+  validRoutes50, type Platform50,
+} from './platform-spec50.ts';
 export { events35 };
 export type Event35 = typeof events35[number];
 
@@ -20,7 +23,7 @@ export const businessPermissions35 = [
   'game.state', 'game.leaderboard', 'game.canvas', 'game.studio',
   'game.runtime', 'game.rooms', 'game.audio', 'game.inventory',
   'runtime.home', 'runtime.subscriptions', 'runtime.bonuses', 'runtime.admin', 'user.read.self', 'subscription.read.self',
-  'points.debit', 'events.subscribe', 'scheduler.run', ...rewardKinds35, ...platformPermissions50,
+  'points.debit', 'events.subscribe', 'scheduler.run', ...rewardKinds35, ...platformPermissions50, ...platformPermissions60,
 ] as const;
 
 const text = z.string().min(1).max(120).regex(/^(?=.*\S)[^\p{Cc}\u202a-\u202e\u2066-\u2069]+$/u)
@@ -71,18 +74,24 @@ const runtimeBody = z.strictObject({
   placements: z.array(z.enum(['profile', 'home', 'subscriptions', 'bonuses', 'admin'])).min(1).max(5)
     .refine(values => new Set(values).size === values.length),
 });
-function validMarkup(runtime: z.infer<typeof runtimeBody>, ctx: z.RefinementCtx, dynamic: boolean) {
-  try { parseMarkup(runtime.html, runtime.css, dynamic); }
+const runtimeBody60 = runtimeBody.extend({
+  js: boundedText(1048576).refine(source => source.trim().length > 0),
+  placements: z.array(z.enum(['profile', 'home', 'subscriptions', 'bonuses', 'admin', ...placements60]))
+    .min(1).max(5 + placements60.length).refine(values => new Set(values).size === values.length),
+});
+function validMarkup(runtime: z.infer<typeof runtimeBody60>, ctx: z.RefinementCtx, dynamic: boolean, fullstack = false) {
+  try { parseMarkup(runtime.html, runtime.css, dynamic, fullstack); }
   catch (error) {
     ctx.addIssue({ code: 'custom', path: [error instanceof RangeError && error.message === 'css' ? 'css' : 'html'] });
   }
 }
 export const runtime40 = runtimeBody.superRefine((runtime, ctx) => validMarkup(runtime, ctx, false));
-export type Runtime40 = z.infer<typeof runtime40>;
+export const runtime60 = runtimeBody60.superRefine((runtime, ctx) => validMarkup(runtime, ctx, true, true));
+export type Runtime40 = z.infer<typeof runtime60>;
 
 export const business35 = z.strictObject({
-  runtime: runtimeBody.optional(),
-  platform: platform50.optional(),
+  runtime: runtimeBody60.optional(),
+  platform: z.union([platform50, platform60]).transform((value): Platform50 => value).optional(),
   studio: studio37.optional(),
   board: z.strictObject({
     columns: z.int().min(1).max(5),
@@ -101,7 +110,15 @@ export const business35 = z.strictObject({
   readUser: z.boolean(),
   readSubscription: z.boolean(),
 }).superRefine((game, ctx) => {
-  if (game.runtime) validMarkup(game.runtime, ctx, !!game.platform && game.platform.ui !== 'canvas');
+  if (game.runtime) {
+    const fullstack = !!game.platform?.fullstack;
+    if (!fullstack && !runtimeBody.safeParse(game.runtime).success) ctx.addIssue({ code: 'custom', path: ['runtime'] });
+    validMarkup(game.runtime, ctx, !!game.platform && game.platform.ui !== 'canvas', fullstack);
+  }
+  if (game.platform?.fullstack?.replace &&
+      !game.runtime?.placements.some(place => replacePlacements60.includes(place))) {
+    ctx.addIssue({ code: 'custom', path: ['platform', 'fullstack', 'replace'] });
+  }
   if (game.platform && !validRoutes50(game.platform, game)) ctx.addIssue({ code: 'custom', path: ['platform', 'routes'] });
 }).refine(game => !game.board || (!game.arena && game.board.actions.length === game.moves.length),
   { path: ['board'] }).refine(game => !game.arena || (

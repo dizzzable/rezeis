@@ -17,12 +17,14 @@ import { lockRegistry } from './extension-storage';
 import { game35 } from './game35-shared';
 import { dropStorage50, exportStorage50, restoreStorage50, statsStorage50 } from './storage50';
 import { endpoints50, open50, seal50 } from './platform-webhook50';
+import { active35 } from './game35-shared';
+import { approve60, control60, manager60, readApproval60, storeApproval60 } from './fullstack60';
 import { cancel50 } from './platform-data50';
 
 const generation = z.int().positive();
 const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('configure'), generation, confirm: z.literal(true),
-    quota: z.int().min(1).max(120), disabled: z.array(z.string().max(32)).max(24), endpoints: endpoints50 }),
+    quota: z.int().min(1).max(120), disabled: z.array(z.string().max(32)).max(96), endpoints: endpoints50, fullstack: approve60.optional() }),
   z.strictObject({ action: z.literal('export'), generation }),
   z.strictObject({ action: z.literal('erase'), generation, confirm: z.literal(true) }),
 ]);
@@ -47,6 +49,7 @@ export class AdminPlatform50Controller {
       const settings = await tx.extensionPlatform.findFirst({ where: { installationId, generation: revision } });
       const destinations = settings?.destinations ? open50(settings.destinations, this.key, id, revision)
         .map(t => ({ alias: t.alias, origin: new URL(t.url).origin })) : [];
+      const decision = settings && spec.platform.fullstack ? readApproval60(spec.platform, settings.approval) : undefined;
       const where = { installationId };
       const calls = await tx.extensionCall.aggregate({ where: { ...where,
         createdAt: { gte: new Date(Date.now() - 86_400_000) }, NOT: { token: { startsWith: 'checkout:' } },
@@ -55,7 +58,10 @@ export class AdminPlatform50Controller {
       const deliveries = await tx.extensionDelivery.groupBy({ by: ['status'], where, _count: true });
       const recent = await tx.extensionDelivery.findMany({ where, orderBy: { createdAt: 'desc' }, take: 12,
         select: { event: true, route: true, status: true, attempts: true, createdAt: true } });
-      return { generation: row.generation, storage, destinations, disabled: settings?.disabled ?? [],
+      return { generation: row.generation,
+        ...(decision && { approval: { trust: decision.trust, hooks: decision.hooks, control: !!decision.sealed,
+          maxRows: decision.maxRows, maxBytes: decision.maxBytes, tables: decision.tables, columns: decision.columns, routes: decision.routes } }),
+        storage, destinations, disabled: settings?.disabled ?? [],
         quota: settings?.quota ?? 60, calls: calls._count, elapsed: calls._sum.duration ?? 0, wasm, recent,
         deliveries: Object.fromEntries(deliveries.map(item => [item.status, item._count])) };
     });
@@ -70,6 +76,45 @@ export class AdminPlatform50Controller {
     const result = await this.apply(actor, id, input);
     return Buffer.isBuffer(result) ? new StreamableFile(result, { type: 'application/octet-stream',
       disposition: 'attachment; filename="extension.rzxdata"' }) : result;
+  }
+
+  @Post('control')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  async control(@CurrentAdmin() actor: CurrentAdminInterface, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const input = manager60.safeParse(body).data;
+    if (!input || recovery()) reject();
+    const { action, generation } = input;
+    const metadata = { installationId: id, generation, requestId: input.id, operation: action };
+    const grant = await this.db.$transaction(async tx => {
+      await lockRegistry(tx, actor);
+      const { spec, row } = await active35(tx, id, this.key);
+      const app = spec.platform;
+      if (row.generation !== generation || !row.grants.includes('fullstack.service') || !app?.fullstack?.service) reject();
+      const p = await tx.extensionPlatform.findFirst({ where: { installationId: id, generation } });
+      const { sealed } = readApproval60(app, p?.approval);
+      if (!sealed) reject();
+      await tx.adminAuditLog.create({ data: { adminUserId: actor.id, action: 'extensions.control.request', metadata } });
+      return { sealed, appId: app.fullstack.service.id, version: app.fullstack.service.version };
+    });
+    const check = () => this.db.$transaction(async tx => {
+      await lockRegistry(tx, actor);
+      return !recovery() && !!await tx.extensionInstallation.findFirst({ where: {
+        id, enabled: true, removed: false, generation, grants: { has: 'fullstack.service' },
+        platform: { generation },
+      }, select: { id: true } });
+    });
+    try {
+      const result = await control60(this.key, grant.sealed, { id: input.id, installationId: id, generation,
+        action, appId: grant.appId, version: grant.version }, check);
+      if (!await check()) reject();
+      await this.db.adminAuditLog.create({ data: { adminUserId: actor.id, action: 'extensions.control.complete',
+        metadata: { ...metadata, state: result.state, version: result.version } } });
+      return result;
+    } catch {
+      await this.db.adminAuditLog.create({ data: { adminUserId: actor.id, action: 'extensions.control.unknown', metadata } });
+      return reject();
+    }
   }
 
   @Post('restore')
@@ -95,6 +140,8 @@ export class AdminPlatform50Controller {
       const next = row.generation + 1;
       const metadata = { installationId: id, generation: row.generation, version: row.currentVersion,
         ...(input.action === 'configure' && { disabled: input.disabled, quota: input.quota,
+          ...(input.fullstack && { trust: input.fullstack.trust, hooks: input.fullstack.hooks,
+            control: !!input.fullstack.control?.length, maxRows: input.fullstack.maxRows, maxBytes: input.fullstack.maxBytes }),
           destinations: input.endpoints.map(t => ({ alias: t.alias, origin: new URL(t.url).origin })) }) };
       await tx.adminAuditLog.create({ data: { adminUserId: actor.id, action: 'extensions.platform.' + input.action, metadata } });
       if (input.action === 'export') return exportStorage50(tx, id, this.key);
@@ -102,6 +149,9 @@ export class AdminPlatform50Controller {
       await cancel50(tx, id);
       if (input.action === 'configure') {
         const { routes } = spec.platform;
+        if (!!input.fullstack !== !!spec.platform.fullstack) reject();
+        const approval = input.fullstack ? storeApproval60(spec.platform, input.fullstack, this.key, id, next + 1) : undefined;
+        if (input.fullstack?.control?.some(t => input.endpoints.some(d => d.secret === t.secret || d.url === t.url))) reject();
         const { disabled, endpoints, quota } = input;
         if (new Set(disabled).size !== disabled.length || disabled.some(d => !routes.some(r => r.name === d)) ||
           endpoints.some(t => !routes.some(r => r.webhook === t.alias && !disabled.includes(r.name)))) reject();
@@ -109,7 +159,7 @@ export class AdminPlatform50Controller {
         const policy = await tx.extensionGame.updateMany({ where: { ...where, generation: row.generation, activatedAt: null },
           data: { generation: next } });
         if (!policy.count) reject();
-        await tx.extensionPlatform.create({ data: { ...where, generation: next + 1, disabled, quota,
+        await tx.extensionPlatform.create({ data: { ...where, generation: next + 1, disabled, quota, ...(approval && { approval }),
           destinations: seal50(endpoints, this.key, id, next + 1) } });
       } else if (input.action === 'restore') {
         await restoreStorage50(tx, id, spec.platform.storage, input.bytes, this.key);

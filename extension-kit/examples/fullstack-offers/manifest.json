@@ -1,0 +1,31 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "6.0",
+  "type": "module",
+  "kind": "game",
+  "id": "org.example.fullstack-offers",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Условия продления",
+    "en": "Renewal terms"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "run.module.compute",
+    "game.state",
+    "game.canvas",
+    "game.runtime",
+    "runtime.admin",
+    "platform.storage",
+    "platform.api",
+    "platform.ui",
+    "runtime.plans",
+    "fullstack.ui",
+    "runtime.subscriptions",
+    "events.subscribe",
+    "platform.webhook",
+    "fullstack.hooks",
+    "fullstack.service"
+  ]
+}

@@ -1,0 +1,146 @@
+{
+  "component": "compute",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Выберите устройство, чтобы увидеть подсказки. Мы сохраним ваш выбор в профиле.",
+      "en": "Pick a device for helpful tips. Your choice is saved to your profile."
+    }
+  },
+  "compute": {
+    "modules": [
+      "modules/guide.wasm"
+    ],
+    "action": {
+      "ru": "Отметить визит",
+      "en": "Log visit"
+    },
+    "inputs": [
+      {
+        "label": {
+          "ru": "Действие",
+          "en": "Action"
+        },
+        "min": 1,
+        "max": 1,
+        "initial": 1
+      }
+    ],
+    "parameters": [],
+    "outputs": [
+      {
+        "label": {
+          "ru": "Визиты",
+          "en": "Visits"
+        }
+      },
+      {
+        "label": {
+          "ru": "Серия",
+          "en": "Streak"
+        }
+      },
+      {
+        "label": {
+          "ru": "Рекорд",
+          "en": "Best"
+        }
+      },
+      {
+        "label": {
+          "ru": "Приз",
+          "en": "Prize"
+        }
+      }
+    ]
+  },
+  "business": {
+    "schema": 1,
+    "leaderboard": false,
+    "events": [],
+    "readUser": false,
+    "readSubscription": false,
+    "moves": [
+      {
+        "label": {
+          "ru": "Отметить визит",
+          "en": "Log visit"
+        },
+        "cost": 0
+      }
+    ],
+    "rewards": [],
+    "runtime": {
+      "width": 640,
+      "height": 200,
+      "surface": "2d",
+      "audio": false,
+      "inputs": [],
+      "inventory": 0,
+      "rooms": 0,
+      "placements": [
+        "profile",
+        "home",
+        "admin",
+        "faq",
+        "support",
+        "plans"
+      ]
+    },
+    "platform": {
+      "ui": "dom",
+      "fullstack": {
+        "trust": "standard"
+      },
+      "storage": {
+        "version": 1,
+        "maxRows": 10000,
+        "maxBytes": 2097152,
+        "tables": [
+          {
+            "name": "guide",
+            "columns": [
+              {
+                "name": "device",
+                "type": "text"
+              }
+            ]
+          }
+        ]
+      },
+      "routes": [
+        {
+          "name": "load",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "op": "get",
+              "table": "guide",
+              "id": "current"
+            }
+          ]
+        },
+        {
+          "name": "save",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "sql": "UPSERT INTO guide (id,device) VALUES ($1,$2)",
+              "params": [
+                "current",
+                {
+                  "arg": 0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { storage50, type Storage50 } from './platform-spec50';
+import { storage60, type Storage50 } from './platform-spec50';
 
 export type Tx50 = Prisma.TransactionClient;
 export type Table50 = Storage50['tables'][number];
@@ -23,11 +23,11 @@ const tag = (kind: string, table: string, field: string) =>
 const catalog = (id: string) => Prisma.sql`${ident50(schema50(id))}.host_catalog`;
 
 const record = z.strictObject({
-  ceiling: storage50,
+  ceiling: storage60,
   active: z.int().positive(),
   history: z.record(z.string().regex(/^[1-9][0-9]{0,6}$/), z.hash('sha256')),
-  rows: z.int().min(0).max(10_000),
-  bytes: z.int().min(0).max(8 * 1024 * 1024),
+  rows: z.int().min(0).max(1_000_000),
+  bytes: z.int().min(0).max(256 * 1024 * 1024),
 });
 export type Catalog50 = z.infer<typeof record>;
 const byName = (a: {name: string}, b: {name: string}) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1;

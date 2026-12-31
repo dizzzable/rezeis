@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import type { ExtensionInstallation, Prisma } from '@prisma/client';
 import { z } from 'zod';
+import { readApproval60 } from './fullstack60';
 import { ensureStorage50 } from './storage50';
 import { sample37 } from './studio37';
 import { businessGrants35, businessPermissions35, events35, rewardKinds35, type Business35, type Event35 } from './business35';
@@ -11,7 +12,7 @@ const budget = z.strictObject({
   perAction: positive, perUserDay: positive, perUserMonth: positive, totalMonth: positive,
 }).refine(b => b.perAction <= b.perUserDay && b.perUserDay <= b.perUserMonth && b.perUserMonth <= b.totalMonth);
 export const policy35 = z.strictObject({
-  grants: z.array(z.enum(businessPermissions35)).min(1).max(28),
+  grants: z.array(z.enum(businessPermissions35)).min(1).max(46),
   attemptsPerDay: z.int().positive().max(1500),
   minAgeDays: z.int().min(0).max(3650),
   paidOnly: z.boolean(),
@@ -50,6 +51,7 @@ export async function activateGame35(tx: Prisma.TransactionClient, row: Extensio
     const generation = row.generation + 1;
     const saved = await tx.extensionPlatform.findUnique({ where });
     if (saved?.generation !== generation) throw new ConflictException('EXTENSION_GRANTS_REQUIRED');
+    if (b.platform.fullstack) readApproval60(b.platform, saved.approval);
   }
   await tx.extensionGame.update({ where, data: { generation: row.generation + 1, activatedAt: new Date() } });
 }

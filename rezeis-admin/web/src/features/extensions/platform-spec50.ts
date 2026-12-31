@@ -1,4 +1,4 @@
-// Canonical SDK 5.0 declarations. Keep the validator pure for the CLI and host copies.
+// Canonical SDK 5.0 / 6.0 declarations. Keep the validator pure for the CLI and host copies.
 import { z } from 'zod/v4';
 
 const name = z.string().regex(/^[a-z][a-z0-9_]{0,30}$/)
@@ -22,6 +22,12 @@ export const storage50 = z.strictObject({
   maxRows: z.int().min(1).max(10000), maxBytes: z.int().min(1024).max(8 * 1024 * 1024),
 }).refine(spec => spec.tables.every(t => t.columns.every(c =>
   !c.references || spec.tables.some(target => target.name === c.references))));
+// Larger quotas are a separate contract. Never lift limits on existing packages.
+export const storage60 = storage50.safeExtend({
+  tables: z.array(table.safeExtend({ columns: z.array(column).min(1).max(64).refine(distinct) }))
+    .min(1).max(64).refine(distinct),
+  maxRows: z.int().min(1).max(1_000_000), maxBytes: z.int().min(1024).max(256 * 1024 * 1024),
+});
 export type Storage50 = z.infer<typeof storage50>;
 
 const scalar = z.union([
@@ -30,14 +36,19 @@ const scalar = z.union([
 ]);
 const values = z.record(field, scalar).refine(row => Object.keys(row).length >= 1 && Object.keys(row).length <= 16);
 const where = z.record(name, scalar).refine(row => Object.keys(row).length <= 5);
-export const operation50 = z.discriminatedUnion('op', [
-  z.strictObject({ op: z.literal('get'), table: name, id }),
-  z.strictObject({ op: z.literal('delete'), table: name, id }),
-  z.strictObject({ op: z.literal('put'), table: name, id, values }),
-  z.strictObject({ op: z.literal('patch'), table: name, id, values }),
-  z.strictObject({ op: z.literal('list'), table: name, where: where.optional(),
-    orderBy: name.optional(), desc: z.boolean().optional(), limit: z.int().min(1).max(100).optional() }),
-]);
+function operations(values: z.ZodType<Record<string, z.infer<typeof scalar>>>) {
+  return z.discriminatedUnion('op', [
+    z.strictObject({ op: z.literal('get'), table: name, id }),
+    z.strictObject({ op: z.literal('delete'), table: name, id }),
+    z.strictObject({ op: z.literal('put'), table: name, id, values }),
+    z.strictObject({ op: z.literal('patch'), table: name, id, values }),
+    z.strictObject({ op: z.literal('list'), table: name, where: where.optional(),
+      orderBy: name.optional(), desc: z.boolean().optional(), limit: z.int().min(1).max(100).optional() }),
+  ]);
+}
+export const operation50 = operations(values);
+export const operations60 = z.array(operations(z.record(field, scalar).refine(row =>
+  Object.keys(row).length >= 1 && Object.keys(row).length <= 64))).min(1).max(32);
 export type Operation50 = z.infer<typeof operation50>;
 export const operations50 = z.array(operation50).min(1).max(32);
 export type Operations50 = z.infer<typeof operations50>;
@@ -73,6 +84,56 @@ export const platformPermissions50 = [
   'platform.storage', 'platform.api', 'platform.ui', 'platform.shared', 'platform.webhook', 'platform.checkout',
 ] as const;
 
+export const placements60 = ['plans', 'support', 'referrals', 'transactions', 'notifications', 'faq', 'promo', 'events'] as const;
+export const replacePlacements60: readonly string[] = ['home', 'subscriptions', ...placements60];
+export const platformPermissions60 = [
+  'fullstack.ui', 'fullstack.hooks', 'fullstack.service', 'fullstack.replace', ...placements60.map(slot => `runtime.${slot}` as const),
+] as const;
+
+const alias = z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/)
+  .refine(key => key !== 'constructor' && key !== 'prototype');
+export const checkoutHook60 = z.strictObject({
+  id: alias, on: z.enum(['purchase','renewal']),
+  planIds: z.array(id).min(1).max(32).refine(ids => new Set(ids).size === ids.length).optional(),
+  minAmount: z.int().min(0).optional(), maxAmount: z.int().positive().optional(),
+  currency: z.enum(['RUB', 'USD']), discountBps: z.int().min(1).max(5000),
+}).refine(rule => (rule.minAmount ?? 0) <= (rule.maxAmount ?? Number.MAX_SAFE_INTEGER));
+export type CheckoutHook60 = z.infer<typeof checkoutHook60>;
+export const fullstack60 = z.strictObject({
+  trust: z.enum(['standard', 'extended', 'server', 'trusted']),
+  replace: z.literal(true).optional(),
+  service: z.strictObject({
+    id: alias, version: z.string().regex(/^(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}$/),
+  }).optional(),
+  hooks: z.array(checkoutHook60).min(1).max(16).refine(rules =>
+    new Set(rules.map(rule => rule.id)).size === rules.length).optional(),
+}).refine(spec => (!spec.service || spec.trust === 'server' || spec.trust === 'trusted') &&
+  (!spec.hooks || spec.trust !== 'standard') && (!spec.replace || spec.trust === 'trusted'));
+export type Fullstack60 = z.infer<typeof fullstack60>;
+
+// Accept only pre-authorized hooks. Autopay and existing discounts are handled
+// by the caller. Use integer arithmetic even for large minor-unit amounts.
+export function selectCheckout60(hooks: readonly CheckoutHook60[], input: {
+  on: 'purchase'|'renewal'; amountMinor: number; currency: string; planId: string;
+}) {
+  if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0 ||
+      (input.currency !== 'USD' && input.currency !== 'RUB')) return null;
+  // Round the benefit down to the actual billing quantum, never round the
+  // discounted price. A one-ruble purchase must remain payable.
+  const unit = BigInt(input.currency === 'RUB' ? 100 : 1);
+  const denominator = BigInt(10000) * unit;
+  let best: { id: string; discountMinor: number; discountBps: number } | null = null;
+  for (const rule of hooks) {
+    if (rule.on !== input.on || rule.currency !== input.currency ||
+        (rule.planIds && !rule.planIds.includes(input.planId)) ||
+        (rule.minAmount !== undefined && input.amountMinor < rule.minAmount) ||
+        (rule.maxAmount !== undefined && input.amountMinor > rule.maxAmount)) continue;
+    const discountMinor = Number(BigInt(input.amountMinor) * BigInt(rule.discountBps) / denominator * unit);
+    if (discountMinor > (best?.discountMinor ?? 0)) best = { id: rule.id, discountMinor, discountBps: rule.discountBps };
+  }
+  return best;
+}
+
 const routeName = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/)
   .refine(key => key !== 'constructor' && key !== 'prototype');
 const fact = z.enum(['principal', 'day', 'score', 'sequence', 'move', 'ageDays', 'daysLeft', 'planId', 'points']);
@@ -83,21 +144,27 @@ const placeholder = z.union([
 const templateId = z.union([id, placeholder]);
 const input = z.union([scalar, placeholder]);
 const fields = z.record(field, input).refine(row => Object.keys(row).length >= 1 && Object.keys(row).length <= 16);
-export const template50 = z.discriminatedUnion('op', [
-  z.strictObject({ op: z.literal('get'), table: name, id: templateId }),
-  z.strictObject({ op: z.literal('delete'), table: name, id: templateId }),
-  z.strictObject({ op: z.literal('put'), table: name, id: templateId, values: fields }),
-  z.strictObject({ op: z.literal('patch'), table: name, id: templateId, values: fields }),
-  z.strictObject({ op: z.literal('list'), table: name,
-    where: z.record(name, input).refine(row => Object.keys(row).length <= 5).optional(),
-    orderBy: name.optional(), desc: z.boolean().optional(), limit: z.int().min(1).max(100).optional() }),
-]);
+function templates(fields: z.ZodType<Record<string, z.infer<typeof input>>>) {
+  return z.discriminatedUnion('op', [
+    z.strictObject({ op: z.literal('get'), table: name, id: templateId }),
+    z.strictObject({ op: z.literal('delete'), table: name, id: templateId }),
+    z.strictObject({ op: z.literal('put'), table: name, id: templateId, values: fields }),
+    z.strictObject({ op: z.literal('patch'), table: name, id: templateId, values: fields }),
+    z.strictObject({ op: z.literal('list'), table: name,
+      where: z.record(name, input).refine(row => Object.keys(row).length <= 5).optional(),
+      orderBy: name.optional(), desc: z.boolean().optional(), limit: z.int().min(1).max(100).optional() }),
+  ]);
+}
+export const template50 = templates(fields);
+export const template60 = templates(z.record(field, input).refine(row =>
+  Object.keys(row).length >= 1 && Object.keys(row).length <= 64));
 export type Template50 = z.infer<typeof template50>;
 export const checkout50 = ['beforePurchase', 'beforeRenewal'] as const;
 export const route50 = z.strictObject({
   name: routeName, trigger: z.enum(['api', 'move', ...events35, ...checkout50]), scope: z.enum(['personal','shared']),
   operations: z.array(template50).min(1).max(32), webhook: routeName.optional(),
 });
+export const route60 = route50.extend({ operations: z.array(template60).min(1).max(32) });
 export type Route50 = z.infer<typeof route50>;
 export function isRead50(route: Route50): boolean {
   return route.operations.every(op => op.op === 'get' || op.op === 'list');
@@ -105,8 +172,8 @@ export function isRead50(route: Route50): boolean {
 
 type Input = z.infer<typeof input>;
 type Atom = z.infer<typeof scalar>;
-export function bind50(route: Route50, args: (string | number | boolean)[],
-  facts: Record<string, string | number | boolean>): Operations50 {
+function bindRoute(route: Route50, args: (string | number | boolean)[],
+  facts: Record<string, string | number | boolean>, fullstack: boolean): Operations50 {
   if (args.length > 8 || args.some(v => v === null || !scalar.safeParse(v).success ||
       (typeof v === 'string' && v.length > 256))) throw new RangeError('args');
   function bind(v: Input): Atom {
@@ -121,9 +188,18 @@ export function bind50(route: Route50, args: (string | number | boolean)[],
   function fill(row: Record<string, Input>) {
     return Object.fromEntries(Object.entries(row).map(([key,v]) => [key, bind(v)]));
   }
-  return operations50.parse(route.operations.map(op => op.op === 'list'
+  return (fullstack ? operations60 : operations50).parse(route.operations.map(op => op.op === 'list'
     ? { ...op, ...(op.where && { where: fill(op.where) }) }
     : { ...op, id: bind(op.id), ...('values' in op && { values: fill(op.values) }) }));
+}
+
+export function bind50(route: Route50, args: (string | number | boolean)[],
+  facts: Record<string, string | number | boolean>): Operations50 {
+  return bindRoute(route, args, facts, false);
+}
+export function bind60(route: Route50, args: (string | number | boolean)[],
+  facts: Record<string, string | number | boolean>): Operations50 {
+  return bindRoute(route, args, facts, true);
 }
 
 // Static checks include all literal fields, filter indices and possible fact
@@ -178,11 +254,19 @@ export const platform50 = z.strictObject({
   (route.trigger !== 'api' || !route.webhook) && validShared50(route) &&
   route.operations.every(op => validTemplate(spec.storage, op))
 )), { path: ['routes'] });
-export type Platform50 = z.infer<typeof platform50>;
+export const platform60 = platform50.safeExtend({
+  storage: storage60, routes: z.array(route60).min(1).max(96).refine(distinct).refine(boundedFanout),
+  fullstack: fullstack60,
+});
+export type Platform50 = z.infer<typeof platform50> & { fullstack?: Fullstack60 };
 
 export function platformGrants50(spec: Platform50): string[] {
   return [
     'platform.storage',
+    ...(spec.fullstack ? ['fullstack.ui'] : []),
+    ...(spec.fullstack?.replace ? ['fullstack.replace'] : []),
+    ...(spec.fullstack?.service ? ['fullstack.service'] : []),
+    ...(spec.fullstack?.hooks ? ['fullstack.hooks'] : []),
     ...(spec.ui !== 'canvas' ? ['platform.ui'] : []),
     ...(spec.routes.some(r => r.trigger === 'api') ? ['platform.api'] : []),
     ...(spec.routes.some(r => r.scope === 'shared') ? ['platform.shared'] : []),

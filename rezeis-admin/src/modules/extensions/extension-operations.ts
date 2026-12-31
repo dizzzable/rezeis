@@ -51,6 +51,14 @@ export async function activeGrants(db: PrismaService, panel?: string, key?: stri
 export const runtimeSlots = {
   'cabinet.dashboard': 'runtime.home',
   'cabinet.subscription': 'runtime.subscriptions',
+  'cabinet.plans': 'runtime.plans',
+  'cabinet.support': 'runtime.support',
+  'cabinet.referrals': 'runtime.referrals',
+  'cabinet.settings.transactions': 'runtime.transactions',
+  'cabinet.settings.notifications': 'runtime.notifications',
+  'cabinet.settings.faq': 'runtime.faq',
+  'cabinet.promo': 'runtime.promo',
+  'cabinet.events': 'runtime.events',
 } as const;
 
 // Report only the count for a private sandbox owned by somebody else.
