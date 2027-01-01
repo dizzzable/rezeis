@@ -178,7 +178,7 @@ main message and pass mark remain unchanged.
 
 On a test instance set `REZEIS_EXTENSIONS_PREVIEW=true` for the panel API.
 Open **System → Extensions** as DEV with `settings:edit`.
-For Rezeis Admin 0.9.7.94 use version 1.0.8 of `search-fix`, `partner-links`, `withdrawal-links` and `csv-header`. Version 1.0.5 of `transaction-links` enables exact transaction ID search. All five fixes are pinned to this panel version.
+For Rezeis Admin 0.9.7.95 use version 1.0.9 of `search-fix`, `partner-links`, `withdrawal-links` and `csv-header`. Version 1.0.6 of `transaction-links` enables exact transaction ID search. All five fixes are pinned to this panel version.
 Copy both JSON files from the relevant example and set your own ID, publisher and bilingual copy.
 The offline simulator assumes the requested permissions and panel version. It cannot verify a deployment.
 

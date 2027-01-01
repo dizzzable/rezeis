@@ -824,8 +824,8 @@ type Half = 'panel' | 'cabinet';
  * that release delivered into its number.
  */
 const TABLE_RELEASES: Readonly<Record<Half, readonly string[]>> = {
-  panel: ['0.9.7.70', '0.9.7.71', '0.9.7.72', '0.9.7.73', '0.9.7.74', '0.9.7.75', '0.9.7.76', '0.9.7.77', '0.9.7.78', '0.9.7.79', '0.9.7.80', '0.9.7.81', '0.9.7.82', '0.9.7.83', '0.9.7.84', '0.9.7.85', '0.9.7.86', '0.9.7.87', '0.9.7.88', '0.9.7.89', '0.9.7.90', '0.9.7.91', '0.9.7.92', '0.9.7.93', '0.9.7.94'],
-  cabinet: ['0.9.7.52', '0.9.7.53', '0.9.7.54', '0.9.7.55', '0.9.7.56', '0.9.7.57', '0.9.7.58', '0.9.7.59', '0.9.7.60', '0.9.7.61', '0.9.7.62', '0.9.7.63', '0.9.7.64', '0.9.7.65', '0.9.7.66', '0.9.7.67', '0.9.7.68', '0.9.7.69', '0.9.7.70', '0.9.7.71', '0.9.7.72', '0.9.7.73', '0.9.7.74', '0.9.7.75', '0.9.7.76'],
+  panel: ['0.9.7.70', '0.9.7.71', '0.9.7.72', '0.9.7.73', '0.9.7.74', '0.9.7.75', '0.9.7.76', '0.9.7.77', '0.9.7.78', '0.9.7.79', '0.9.7.80', '0.9.7.81', '0.9.7.82', '0.9.7.83', '0.9.7.84', '0.9.7.85', '0.9.7.86', '0.9.7.87', '0.9.7.88', '0.9.7.89', '0.9.7.90', '0.9.7.91', '0.9.7.92', '0.9.7.93', '0.9.7.94', '0.9.7.95'],
+  cabinet: ['0.9.7.52', '0.9.7.53', '0.9.7.54', '0.9.7.55', '0.9.7.56', '0.9.7.57', '0.9.7.58', '0.9.7.59', '0.9.7.60', '0.9.7.61', '0.9.7.62', '0.9.7.63', '0.9.7.64', '0.9.7.65', '0.9.7.66', '0.9.7.67', '0.9.7.68', '0.9.7.69', '0.9.7.70', '0.9.7.71', '0.9.7.72', '0.9.7.73', '0.9.7.74', '0.9.7.75', '0.9.7.76', '0.9.7.77'],
 };
 
 /**
@@ -879,6 +879,11 @@ const STUDIO_CAPABILITY_IDS = [
 // Check independently: a rolling upgrade may stop after package support
 // and before the business-game host is installed.
 const PACKAGE_CAPABILITY_IDS = ['web.extension-packages-v33'] as const;
+const APP_CAPABILITY_IDS = [
+  'web.extension-canvas-v1', 'web.extension-game-studio-v37', 'web.extension-runtime-v40',
+  'web.extension-platform-v50', 'web.extension-fullstack-v60', 'web.extension-catalog-v70',
+  'web.extension-forms-v80', 'web.extension-sdk-v90',
+] as const;
 const BUSINESS_CAPABILITY_IDS = ['web.extension-business-v35'] as const;
 
 /** Each feature: the half that has it and the first release that did. */
@@ -999,6 +1004,8 @@ const PAIR_FEATURES = {
   'cabinet.declares-studio-ids': { half: 'cabinet', since: '0.9.7.72' },
   'panel.knows-package-id': { half: 'panel', since: '0.9.7.94' },
   'cabinet.declares-package-id': { half: 'cabinet', since: '0.9.7.76' },
+  'panel.knows-app-ids': { half: 'panel', since: '0.9.7.95' },
+  'cabinet.declares-app-ids': { half: 'cabinet', since: '0.9.7.77' },
   'panel.knows-business-id': { half: 'panel', since: '0.9.7.94' },
   'cabinet.declares-business-id': { half: 'cabinet', since: '0.9.7.76' },
 } as const satisfies Record<string, { readonly half: Half; readonly since: string }>;
@@ -1139,6 +1146,8 @@ const NEXT_PROBES: Readonly<Partial<Record<PairFeature, (ctx: ScenarioContext) =
   'cabinet.declares-studio-ids': async () => extensionRegistry('cabinet', STUDIO_CAPABILITY_IDS),
   'panel.knows-package-id': async () => extensionRegistry('panel', PACKAGE_CAPABILITY_IDS),
   'cabinet.declares-package-id': async () => extensionRegistry('cabinet', PACKAGE_CAPABILITY_IDS),
+  'panel.knows-app-ids': async () => extensionRegistry('panel', APP_CAPABILITY_IDS),
+  'cabinet.declares-app-ids': async () => extensionRegistry('cabinet', APP_CAPABILITY_IDS),
   'panel.knows-business-id': async () => extensionRegistry('panel', BUSINESS_CAPABILITY_IDS),
   'cabinet.declares-business-id': async () => extensionRegistry('cabinet', BUSINESS_CAPABILITY_IDS),
   // The route exists on a panel that keeps peer records: unauthenticated, it
@@ -2023,6 +2032,7 @@ async function scenarioPanelKnowsItsCabinet(ctx: ScenarioContext): Promise<strin
     unknownIds('cabinet.declares-extension-ids', 'panel.knows-extension-ids', EXTENSION_CAPABILITY_IDS) +
     unknownIds('cabinet.declares-studio-ids', 'panel.knows-studio-ids', STUDIO_CAPABILITY_IDS) +
     unknownIds('cabinet.declares-package-id', 'panel.knows-package-id', PACKAGE_CAPABILITY_IDS) +
+    unknownIds('cabinet.declares-app-ids', 'panel.knows-app-ids', APP_CAPABILITY_IDS) +
     unknownIds('cabinet.declares-business-id', 'panel.knows-business-id', BUSINESS_CAPABILITY_IDS);
   assert(
     api.unknownToPanel === unknown,

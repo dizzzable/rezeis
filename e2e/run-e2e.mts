@@ -806,7 +806,7 @@ function panelWantsTokenStepUp(panelVersion: string | null): boolean {
  * The application talks to no NEIX account. Do not copy tokens or command
  * bodies into diagnostics. Older and source-only images have no catalog.
  */
-async function verifyOfficialCatalog(api: string, auth: Record<string, string>, cabinet?: string): Promise<void> {
+async function verifyOfficialCatalog(api: string, auth: Record<string, string>, cabinet?: string, native = false): Promise<void> {
   const catalog = api + '/admin/extensions/catalog';
   const premium = api + '/admin/neix-premium/installation';
   const check = (ok: boolean, step: string): void => {
@@ -856,8 +856,10 @@ async function verifyOfficialCatalog(api: string, auth: Record<string, string>, 
     const after = await read();
     check(after.state === state && after.generation === before.generation + 1 &&
       after.version === offer.version, 'unexpected state after ' + action);
-    if (cabinet) {
-      const links = [api + '/extensions/native', cabinet + '/api/native'];
+    if (native || cabinet) {
+      // The released .76 cabinet predates native UI delivery. The panel still
+      // enforces both approvals and its complete lifecycle in the mixed pair.
+      const links = [api + '/extensions/native', ...(cabinet ? [cabinet + '/api/native'] : [])];
       const manifests = await Promise.all(links.map(url => http('GET', url + '/current')));
       if (state === 'enabled') {
         let expected = '';
@@ -881,18 +883,24 @@ async function verifyOfficialCatalog(api: string, auth: Record<string, string>, 
   check(initial.state === 'available' && initial.generation === 0, 'not a fresh registry');
   check((await http('GET', catalog)).status === 401, 'anonymous catalog access');
   check((await http('GET', premium, undefined, auth)).status === 403, 'not installed');
-  if (cabinet) {
-    const dir = process.env.E2E_NATIVE_DIR!;
-    const pins = JSON.parse(readFileSync(join(dir, 'trust.json'), 'utf8'));
+  if (native || cabinet) {
+    const dir = process.env.E2E_NATIVE_DIR;
+    // The public fixture is the reviewed, compiled release asset. Private
+    // source, approval keys and local test identities are never CI inputs.
+    const pins = dir ? JSON.parse(readFileSync(join(dir, 'trust.json'), 'utf8')) : null;
     const fingerprint = (pin: string) => createHash('sha256').update(Buffer.from(pin, 'base64url')).digest('hex');
-    check(initial.publisherFingerprint === fingerprint(pins.publisher) &&
-      initial.reviewerFingerprint === fingerprint(pins.reviewer) && pins.publisher !== pins.reviewer,
-      'expected two independent native approvals');
-    const versions = JSON.parse(readFileSync(join(dir, 'releases.json'), 'utf8')) as {version:string;sha256:string}[];
+    const publisher = pins ? fingerprint(pins.publisher) : 'cedb946b842bcf282dfacebb3b0555e3a314bea9e7bc6d2d85fde7770e894965';
+    const reviewer = pins ? fingerprint(pins.reviewer) : '988da73e7b6e046155cdccf76fba53fd12b224b16ae1b0a7312c0bbca72e1478';
+    check(initial.publisherFingerprint === publisher && initial.reviewerFingerprint === reviewer &&
+      publisher !== reviewer, 'expected two independent native approvals');
+    const versions: {version:string;sha256:string}[] = dir
+      ? JSON.parse(readFileSync(join(dir, 'releases.json'), 'utf8'))
+      : [{version:'2.3.1', sha256:'52e1614c9529a6ea7de0921614b467ec2100e83726bacf8725a7f8fbf5f4c9f9'}];
     check(versions.length === 1 || versions.length === 2, 'expected one or two fixture archives');
     const payload = versions.map(row => {
       check(/^\d+\.\d+\.\d+$/.test(row.version), 'bad fixture version');
-      const bytes = readFileSync(join(dir, row.version + '.rzx'));
+      const bytes = readFileSync(dir ? join(dir, row.version + '.rzx')
+        : join(HERE, 'fixtures', 'cc.neix.premium-' + row.version + '.rzx'));
       check(createHash('sha256').update(bytes).digest('hex') === row.sha256, 'fixture digest');
       return bytes;
     });
@@ -916,7 +924,8 @@ async function verifyOfficialCatalog(api: string, auth: Record<string, string>, 
     await change('disable','disabled');
     await change('purge','removed');
     check((await http('GET',premium,undefined,auth)).status === 403,'erased access');
-    say(green('  Official native modules: step-up, install, both signed UIs, ' +
+    say(green('  Official native modules: step-up, install, ' +
+      (cabinet ? 'both signed UIs, ' : 'signed admin UI, ') +
       (versions.length === 2 ? 'update, rollback, ' : '') + 'restore and erasure passed'));
     return;
   }
@@ -990,7 +999,15 @@ async function bootstrapCabinetToken(stack: Stack, panelVersion: string | null):
     if (status.hasAdmins === true) throw new RunFailure('Native fixtures require a fresh stack', 1);
     stack.testModules = () => verifyOfficialCatalog(api, auth, stack.cabinetBase);
   } else if (status.hasAdmins !== true && (await inspectImage(stack.panelImage))?.official) {
-    await verifyOfficialCatalog(api, auth);
+    const supports = (version: string | null, floor: number) => {
+      const match = /^v?0\.9\.7\.(\d+)$/.exec(version ?? '');
+      return !!match && Number(match[1]) >= floor;
+    };
+    if (supports(panelVersion, 95)) {
+      const peer = await inspectImage(stack.cabinetImage);
+      const hasUI = peer?.official && supports(peer.version, 77);
+      stack.testModules = () => verifyOfficialCatalog(api, auth, hasUI ? stack.cabinetBase : undefined, true);
+    } else await verifyOfficialCatalog(api, auth);
   }
   return token;
 }

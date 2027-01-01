@@ -1,5 +1,9 @@
 # Plugin SDK 3.2 · профили возможностей / capability profiles
 
+> Этот формат относится к прежнему профилю NEIX 2.2.0. Для Rezeis 0.9.7.95 и Reiwa 0.9.7.77 используйте [подписанный пакет 2.3.1 и инструкцию по переходу](https://rezeiwa.rest/docs/modules/how-to/neix-connect/).
+>
+> This format describes the previous NEIX 2.2.0 profile. For Rezeis 0.9.7.95 and Reiwa 0.9.7.77 use the [signed 2.3.1 module and migration guide](https://rezeiwa.rest/en/docs/modules/how-to/neix-connect/).
+
 Нативные точки подключения могут быть поставлены один раз вместе с проверяемым адаптером. Обычная установка без соответствующего адаптера отвергает такой .rzx. Код в реестре не загружается. Обновление профиля в пределах возможностей этой версии адаптера не требует пересборки либо перезапуска.
 
 | Формат | Где работает | Что обновляется |
