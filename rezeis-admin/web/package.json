@@ -139,6 +139,7 @@
     "vitest": "^4.1.12"
   },
   "overrides": {
+    "ws": "^8.23.4",
     "brace-expansion": "^5.1.4",
     "fast-uri": "^3.1.9",
     "workbox-build@7.4.1": {
