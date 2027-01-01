@@ -162,13 +162,15 @@ function execute(route, db, storage, args, facts, fullstack, revision) {
   let changed=false;
   const rows = operations.map(op => {
     if (op.op==='expect' || op.op==='revision') {
+      if (op.op==='expect') check(revision[route.scope]>0,'STALE');
+      else revision[route.scope] ||= 1;
       const token='00000000-0000-4000-8000-'+String(revision[route.scope]).padStart(12,'0');
       if (op.op==='expect') check(op.revision===token,'STALE');
       return [{revision:token}];
     }
     if (revision && !changed && ['put','patch','delete'].includes(op.op)) {
       changed=true;
-      revision[route.scope]++;
+      if (revision[route.scope]) revision[route.scope]++;
     }
     return query(db.get(route.scope).get(op.table),storage.tables.find(t => t.name === op.table),op);
   });
@@ -191,7 +193,7 @@ export function simulate50(game, modules, fixture, debug = false) {
   const parsed = input50.safeParse(fixture);
   if (!parsed.success) return failure(parsed.error.issues[0].path.join('/'), 'SCENARIO');
   const facts = parsed.data.facts ?? {};
-  const revision = game.sdk90 ? {personal:1,shared:1} : null;
+  const revision = game.sdk90 ? {personal:0,shared:0} : null;
   let sequence = 0;
   let previous;
   let now = 0;

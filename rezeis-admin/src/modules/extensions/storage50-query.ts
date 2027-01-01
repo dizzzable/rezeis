@@ -38,7 +38,10 @@ export async function query50(tx: Tx50, id: string, principal: string, table: Ta
     const col = op.column ? column50(op.column) : Prisma.empty;
     const metric = {
       count: Prisma.sql`count(*)::int`, min: Prisma.sql`min(${col})`, max: Prisma.sql`max(${col})`,
-      sum: Prisma.sql`sum(${col})::text`, avg: Prisma.sql`round(avg(${col}),6)::text`,
+      sum: Prisma.sql`sum(${col})::text`,
+      // avg(int) may round a large mean to eight places before the final
+      // rounding. Keep 16 fractional places for up to 1M i32 values.
+      avg: Prisma.sql`round(sum(${col})::numeric(32,16) / nullif(count(${col}),0),6)::text`,
     }[op.fn];
     const result = await tx.$queryRaw<Row50[]>(Prisma.sql`
       SELECT ${metric} AS value FROM ${ref} AS t WHERE principal=${principal} ${filters}`);

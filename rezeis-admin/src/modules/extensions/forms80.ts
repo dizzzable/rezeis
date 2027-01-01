@@ -270,13 +270,14 @@ export async function inbox80(
   const rows = await tx.$queryRaw<
     (Item & {
       assignment: 'mine' | 'other' | 'vacant';
+      assigned: boolean;
       replaces: string | null;
       player: string;
       payload: Uint8Array | null;
     })[]
   >`
     SELECT request_id AS id,form_id AS form,state,delivery,created_at AS created,player_id AS player,payload,
-      clarification AS clarify,replaces,
+      clarification AS clarify,replaces,reviewer_id IS NOT NULL AS assigned,
       CASE WHEN reviewer_id=${actor} THEN 'mine'
         WHEN NOT EXISTS (SELECT 1 FROM admin_users WHERE id=reviewer_id AND role='DEV' AND is_active)
           THEN 'vacant' ELSE 'other' END AS assignment
@@ -292,7 +293,12 @@ export async function inbox80(
     ORDER BY (state='pending') DESC, created_at DESC, request_id LIMIT 11 OFFSET ${input.page * 10}`;
   return {
     more: rows.length > 10,
-    items: rows.slice(0, 10).map(({ player, payload, ...row }) => {
+    items: rows.slice(0, 10).map(({ player, payload, assigned, ...rest }) => {
+      // The former reviewer lost their role. A new DEV must explicitly claim
+      // the request before a decision. Never return the former reviewer's ID.
+      const row = assigned && rest.assignment === 'vacant' && rest.state === 'pending'
+        ? { ...rest, requiresClaim: true }
+        : rest;
       if (!payload) return { ...row, values: null };
       const form = forms.find((t) => t.id === row.form);
       if (!form) reject50();

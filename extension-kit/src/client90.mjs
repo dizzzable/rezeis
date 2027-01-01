@@ -14,7 +14,7 @@ export function createClient90(bridge, methods, controls) {
     int:number, bool:value=>typeof value==='boolean', text:clean,
     scalar:value=>clean(value)||number(value)||typeof value==='boolean',
     id, cursor:value=>value===''||id(value),
-    revision:value=>typeof value==='string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value),
+    revision:value=>typeof value==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value),
     external:value=>clean(value)&&!/\p{Cc}/u.test(value),
   };
   const contract=new Map(methods.map(m=>[m.name,m]));

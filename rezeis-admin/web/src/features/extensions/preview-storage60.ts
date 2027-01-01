@@ -6,12 +6,24 @@ type Tables = Map<string, Map<string, Row>>
 const encoder = new TextEncoder()
 const size = (object: unknown) => encoder.encode(JSON.stringify(object)).byteLength
 
+// PostgreSQL orders text by UTF-8 bytes (COLLATE "C"), not by the browser locale.
+function compare(x: Row[string], y: Row[string]) {
+  if (x === y) return 0
+  if (x == null || y == null) return x == null ? 1 : -1
+  if (typeof x === 'string' && typeof y === 'string') {
+    const a=encoder.encode(x), b=encoder.encode(y)
+    for (let i=0; i<Math.min(a.length,b.length); i++) if (a[i]!==b[i]) return a[i]-b[i]
+    return a.length-b.length
+  }
+  return x < y ? -1 : 1
+}
+
 // Deliberately independent of the admin client and storage. One disposable
 // dataset per preview, including for a guest that names a shared table.
 export type PreviewFacts = { principal:string; ageDays:number; points:number; daysLeft:number; planId:string }
 export function previewStorage60(app: Platform50, records: Record<string, PlatformRows['rows']>, facts?:PreviewFacts): PlatformProvider {
   let state: Tables = new Map()
-  let revision = 1
+  let revision = 0
   const day = Math.floor(Date.now() / 86_400_000)
   return async (call, signal, deliver) => {
     const route = app.routes.find(r => r.name === call.route && r.trigger === 'api')
@@ -30,6 +42,8 @@ export function previewStorage60(app: Platform50, records: Record<string, Platfo
         let changed=false
         for (const op of ops) {
           if (op.op==='revision' || op.op==='expect') {
+            if (op.op==='expect' && !next) return deliver(null)
+            next ||= 1
             const token='00000000-0000-4000-8000-'+String(next).padStart(12,'0')
             if(op.op==='expect' && op.revision!==token) return deliver(null)
             rows.push([{revision:token}])
@@ -55,14 +69,11 @@ export function previewStorage60(app: Platform50, records: Record<string, Platfo
             const dir = op.desc ? -1 : 1
             rows.push(Array.from(table.values()).filter(row =>
               Object.entries(op.where ?? {}).every(([k,v]) => row[k] === v)).sort((a,b) => {
-              const x = a[by], y = b[by]
-              if (x === y) return String(a.id).localeCompare(String(b.id))
-              if (x == null || y == null) return x == null ? 1 : -1
-              return (x < y ? -1 : 1) * dir
+              return compare(a[by], b[by]) * dir || compare(a.id, b.id)
             }).slice(0, op.limit ?? 20))
             continue
           }
-          if(op.op !== 'get' && !changed){changed=true; next++}
+          if(op.op !== 'get' && !changed){changed=true; if (next) next++}
           const old = table.get(op.id)
           if (op.op === 'get') rows.push(old ? [old] : [])
           else if (op.op === 'delete') rows.push(table.delete(op.id) ? [{ id: op.id }] : [])
@@ -85,7 +96,8 @@ export function previewStorage60(app: Platform50, records: Record<string, Platfo
         }
         if (count > Math.min(256, app.storage.maxRows) || bytes > Math.min(262144, app.storage.maxBytes) ||
           size({rows}) > 65536) return deliver(null)
-        if (!call.readonly) { state=draft; revision=next }
+        if (!call.readonly) state=draft
+        revision=next
         deliver({ rows })
       } catch { deliver(null) }
     }

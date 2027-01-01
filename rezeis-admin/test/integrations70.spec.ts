@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
+import { EventEmitter } from 'node:events';
+import https from 'node:https';
 import { test } from 'node:test';
 import { platform70, platform60 } from '../src/modules/extensions/platform-spec50';
 import { checkedTargets60, storeApproval60 } from '../src/modules/extensions/fullstack60';
@@ -12,6 +15,38 @@ const spec = { ui: 'dom', fullstack: { trust: 'extended', integrations: [schema]
   storage: { version: 1, maxBytes: 2048, maxRows: 10,
     tables: [{ name: 'history', columns: [{ name: 'value', type: 'int' }] }] }, routes: [] };
 const policy = { trust: 'extended', hooks: [], maxRows: 10, maxBytes: 2048, tables: 1, columns: 1, routes: 1 };
+
+test('a connector deadline still applies while a successful access check commits', async t => {
+  const key = randomUUID();
+  const target = { alias: 'lookup', url: 'https://forms.example.org/search', secret: randomUUID() };
+  const app = platform70.parse(spec);
+  const sealed = storeApproval60(app, { ...policy, integrations:[target] }, key, 'one', 5).apiKey!;
+  const grant = { installationId:'one', generation:5, principal:'synthetic', token:randomUUID() };
+  t.mock.timers.enable({apis:['Date'],now:1000});
+  t.mock.method(Resolver.prototype,'resolve4',async () => ['1.1.1.1']);
+  const send = t.mock.method(https,'request',(_options:unknown, reply:(response:EventEmitter)=>void) => {
+    const req = new EventEmitter();
+    return Object.assign(req,{end(){
+      const response = Object.assign(new EventEmitter(),{statusCode:200,headers:{'content-type':'application/json'}});
+      reply(response);
+      response.emit('data',Buffer.from('{"label":"ok"}'));
+      response.emit('end');
+    }});
+  });
+  const call = (expireAtCheck:number) => {
+    let checks=0;
+    return request70(schema,['topic'],key,sealed,'forms.example.org',grant,async () => {
+      if (++checks===expireAtCheck) t.mock.timers.tick(100);
+      return true;
+    },Date.now()+100);
+  };
+  assert.equal(await call(1),null);
+  assert.equal(send.mock.callCount(),0);
+  assert.equal(await call(2),null);
+  assert.equal(send.mock.callCount(),1);
+  assert.deepEqual(await call(0),{rows:[[{label:'ok'}]]});
+  assert.equal(send.mock.callCount(),2);
+});
 
 test('only signed host destinations explicitly approved for a 7.0 method become callable', () => {
   const app = platform70.parse(spec);

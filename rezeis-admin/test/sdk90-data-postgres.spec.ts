@@ -118,6 +118,17 @@ const pkg=(storage:Storage50)=>({
     await assert.rejects(execute(a,[count]));
   });
 
+  it('rounds a large integer average only once, ignoring nulls, with both signs',async()=>{
+    const id=await setup();
+    for (const sign of [1,-1]) {
+      // 51/101 = 0.504950495... . Rounding to 8 places first would give 0.504951 at 6.
+      for (let i=0;i<101;i+=25) await execute(id,Array.from({length:Math.min(25,101-i)},(_,j)=>
+        put('row'+(i+j),sign*(1_000_000_000+Number(i+j<51)))));
+      await execute(id,[{op:'put',table:'items',id:'missing',values:{score:null}}]);
+      assert.equal((await execute(id,[metric('avg')]))[0][0].value,(sign<0?'-':'')+'1000000000.504950');
+    }
+  });
+
   it('blocks stale writes after generation change and after restoring data even at the same generation',async()=>{
     const id=await setup();
     const key=randomUUID();

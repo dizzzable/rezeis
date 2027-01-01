@@ -93,21 +93,31 @@ function syntheticArgs(app:Platform50,route:Route50) {
 
 export type Outcome = 'ready'|'ok'|'expired'|'closed'|'signedOut'|'denied'|'stale'|'timeout'|'lost'|'missing'|'changed'
 export type Result = {status:Outcome;count?:number}
-export async function replay(business:Business35, raw:ScenarioStep[], reference?:Platform50) {
-  const steps=schema.parse({version:2,steps:raw}).steps
+// One disposable simulation per build. Interleave API probes with the actual
+// lab steps so both see the same member's writes, consent and one-shot faults.
+export function createScenario80(business:Business35, reference?:Platform50, interactive=false) {
   if(!business.platform?.fullstack) throw new Error('Unsupported')
   const app=business.platform
-  const history:Result[]=[]
   const calls=probes(app)
   const base=reference && probes(reference)
   const stores=new Map<string,PlatformProvider>()
-  const approved=new Set<string>()
+  const approved=new Set<string>(interactive?['regular']:[])
   const subscriptions=new Map<string,keyof typeof plans>()
   let user:keyof typeof personas='regular'
-  let signed=true, failure=false, timeout=false, drop=false
+  let signed=true
+  const faults={offline:false,timeout:false,drop:false}
   const signal=new AbortController().signal
+  function backend() {
+    const plan=subscriptions.get(user) ?? 'active'
+    const scope=user+'/'+plan
+    let provider=stores.get(scope)
+    if(!provider){
+      provider=mockProvider(app,'{}',{...personas[user],...plans[plan]}) ?? undefined
+      if(provider) stores.set(scope,provider)
+    }
+    return provider
+  }
   async function run(action:ScenarioStep):Promise<Result> {
-    if(action.type==='lab') return {status:'ready'}
     if(action.type==='account'){ user=action.value; signed=true; return {status:'ready'} }
     if(action.type==='plan'){ subscriptions.set(user,action.value); return {status:'ready'} }
     if(action.type==='event') {
@@ -116,10 +126,10 @@ export async function replay(business:Business35, raw:ScenarioStep[], reference?
         case 'signin': signed=true;return {status:'ready'}
         case 'revoke': approved.delete(user);return {status:'denied'}
         case 'expire': subscriptions.set(user,'expired');return {status:'expired'}
-        case 'restore': timeout=false;failure=false;drop=false;return {status:'ready'}
-        case 'failure': failure=true;return {status:'ready'}
-        case 'timeout': timeout=true;return {status:'ready'}
-        case 'dropAck': drop=true;return {status:'ready'}
+        case 'restore': faults.timeout=faults.offline=faults.drop=false;return {status:'ready'}
+        case 'failure': faults.offline=true;return {status:'ready'}
+        case 'timeout': faults.timeout=true;return {status:'ready'}
+        case 'dropAck': faults.drop=true;return {status:'ready'}
         case 'closed': return {status:'closed'}
         case 'stale': return {status:'stale'}
         case 'link': {
@@ -134,33 +144,40 @@ export async function replay(business:Business35, raw:ScenarioStep[], reference?
     if(!signed) return {status:'signedOut'}
     if(business.readSubscription && plans[plan].daysLeft<=0) return {status:'expired'}
     if(action.type==='event' && action.value==='consent'){ approved.add(user);return {status:'ok'} }
-    if(!approved.has(user) || failure) return {status:'denied'}
+    if(!approved.has(user)) return {status:'denied'}
+    if(action.type==='lab'){
+      if(action.value==='offline'||action.value==='online') faults.offline=action.value==='offline'
+      return {status:'ready'}
+    }
+    if(faults.offline) return {status:'denied'}
     if(action.type==='event') return {status:business.moves.length?'ok':'missing'}
     const name=calls[action.value][action.slot]
     if(!name) return {status:'missing'}
     if(base && base[action.value][action.slot]!==name) return {status:'changed'}
-    if(action.value==='integration' && timeout){timeout=false;return {status:'timeout'}}
-    const scope=user+'/'+plan
-    let provider=stores.get(scope)
-    if(!provider){
-      provider=mockProvider(app,'{}',{...personas[user],...plans[plan]}) ?? undefined
-      if(!provider) return {status:'denied'}
-      stores.set(scope,provider)
-    }
+    if(action.value==='integration' && faults.timeout){faults.timeout=false;return {status:'timeout'}}
+    const provider=backend()
+    if(!provider) return {status:'denied'}
     const local=app.routes.find(r=>r.name===name)
     const integration=app.fullstack?.integrations?.find(i=>i.route===name)
     const args=local?syntheticArgs(app,local):integration?.fields.map(()=> 'demo') ?? []
     let result:Result={status:'denied'}
     await provider({route:name,args,readonly:action.value==='read',intervalMs:0},signal,reply=>{
       if(!reply) return
-      if(drop && action.value!=='read') {
+      if(faults.drop && action.value!=='read') {
         // The isolated write has already committed. Never replay it here.
-        drop=false
+        faults.drop=false
         result={status:'lost'}
       } else result={status:'ok', count:reply.rows.reduce((total,row)=>total+row.length,0)}
     })
     return result
   }
+  return {run,backend,faults}
+}
+
+export async function replay(business:Business35, raw:ScenarioStep[], reference?:Platform50) {
+  const steps=schema.parse({version:2,steps:raw}).steps
+  const {run}=createScenario80(business,reference,steps.some(action=>action.type==='lab'))
+  const history:Result[]=[]
   for(const action of steps) history.push(await run(action))
   return history
 }

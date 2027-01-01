@@ -1,4 +1,4 @@
-// RZX-generated route types, body SHA-256 edcda8847d81bcf5ccb0deb02ff946fe1b0bf9c5603758c059b05b63c9e6ec4d
+// RZX-generated route types, body SHA-256 fddb91d04fc57a26371a398fd7b70e9ee40986577fa3d843d8e91f53b7756838
 /* Generated SDK client */
 const client = (function createClient90(bridge, methods, controls) {
   const fail=reason=>{ throw new RangeError(reason); };
@@ -9,7 +9,7 @@ const client = (function createClient90(bridge, methods, controls) {
     int:number, bool:value=>typeof value==='boolean', text:clean,
     scalar:value=>clean(value)||number(value)||typeof value==='boolean',
     id, cursor:value=>value===''||id(value),
-    revision:value=>typeof value==='string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value),
+    revision:value=>typeof value==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value),
     external:value=>clean(value)&&!/\p{Cc}/u.test(value),
   };
   const contract=new Map(methods.map(m=>[m.name,m]));

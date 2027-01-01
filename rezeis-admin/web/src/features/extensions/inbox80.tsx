@@ -13,6 +13,7 @@ type Submission = {
   created: string
   clarify?: string | null
   replaces?: string | null
+  requiresClaim?: boolean
   assignment?: 'vacant' | 'mine' | 'other'
   delivery: 'delivered' | 'local' | 'unconfirmed'
   values: Record<string, string> | null
@@ -303,7 +304,9 @@ function InboxPage({ workflow, base, generation, forms }: Omit<Props, 'locked'>)
                       ? t('У вас на проверке', 'Assigned to you')
                       : r.assignment === 'other'
                         ? t('На проверке у коллеги', 'Assigned to another reviewer')
-                        : t('Без ответственного', 'Unassigned')}
+                        : r.requiresClaim
+                          ? t('Чтобы продолжить, возьмите заявку на проверку.', 'Assign this request to yourself to continue.')
+                          : t('Без ответственного', 'Unassigned')}
                   </p>
                   {r.assignment !== 'other' && (
                     <Button
@@ -324,7 +327,7 @@ function InboxPage({ workflow, base, generation, forms }: Omit<Props, 'locked'>)
                       {f?.fields.find((x) => x.name === r.clarify)?.label[locale]}
                     </p>
                   ) : (
-                    r.assignment !== 'other' && (
+                    r.assignment !== 'other' && !r.requiresClaim && (
                       <div className="grid gap-2">
                         <Select90
                           aria-label={t('Поле для уточнения', 'Field to clarify')}
@@ -355,7 +358,7 @@ function InboxPage({ workflow, base, generation, forms }: Omit<Props, 'locked'>)
                   )}
                 </div>
               )}
-              {r.state === 'pending' && r.assignment !== 'other' && (
+              {r.state === 'pending' && r.assignment !== 'other' && !r.requiresClaim && (
                 <div className="flex flex-wrap gap-2">
                   <Button
                     type="button"

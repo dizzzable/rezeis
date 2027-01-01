@@ -225,6 +225,25 @@ function build(spec: Business35, id: string, version = '1.0.0') {
     await command(3,'disable');
   });
 
+  it('keeps the approved runner-up eligible when the winner leaves after issuance',async()=>{
+    const {id,view,apply,play,command}=await scenario('-locked-ranking');
+    await apply('configure',{stock:2,budget:6,threshold:1});
+    await apply('recalculate');
+    await apply('reserve',{place:1});
+    await apply('reserve',{place:2});
+    await apply('issue',{place:1});
+    assert.equal((await play({action:'leave',id,revision:3,sequence:3,subscriptionId:null,
+      requestId:randomUUID()}))?.reason,null);
+    await assert.rejects(apply('recalculate'));
+    await db.user.update({where:{id:other},data:{isBlocked:true}});
+    try { await assert.rejects(apply('issue',{place:2})); }
+    finally { await db.user.update({where:{id:other},data:{isBlocked:false}}); }
+    assert.equal((await apply('issue',{place:2})).outcome,'issued');
+    assert.deepEqual((await view()).places.map(p=>[p.place,p.points,p.state]),[[1,5,'issued'],[2,3,'issued']]);
+    await assert.rejects(apply('issue',{place:2}));
+    await command(3,'disable');
+  });
+
   it('rejects a stale reservation and compensates an earlier award after a payment reversal',async()=>{
     const {id,view,apply,play,order,command}=await scenario('-paid',true);
     if(!order) throw Error('missing fixture payment');

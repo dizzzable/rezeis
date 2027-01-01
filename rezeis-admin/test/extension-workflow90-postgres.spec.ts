@@ -286,7 +286,15 @@ function build(version = '1.0.0', model = spec) {
       await db.adminUser.update({ where: { id: colleague.id }, data: { isActive: false } });
       const free = await api.submissions(actor, id, { generation, page: 0, owner: 'vacant' });
       assert.ok('items' in free && free.items[0]?.assignment === 'vacant');
+      assert.equal('requiresClaim' in free.items[0] && free.items[0].requiresClaim, true);
+      assert.equal(JSON.stringify(free).includes(colleague.id), false);
+      await assert.rejects(decide('accepted'));
+      await assert.rejects(decide('declined'));
+      await assert.rejects(decide('clarify', 'topic'));
       await decide('claim');
+      const mine = await api.submissions(actor, id, { generation, page: 0, owner: 'mine' });
+      assert.ok('items' in mine && mine.items[0]?.assignment === 'mine');
+      assert.equal('requiresClaim' in mine.items[0], false);
     } finally {
       await db.adminAuditLog.deleteMany({ where: { adminUserId: colleague.id } });
       await db.adminUser.delete({ where: { id: colleague.id } });

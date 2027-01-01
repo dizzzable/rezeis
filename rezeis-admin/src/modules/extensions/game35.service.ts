@@ -364,7 +364,9 @@ export class Game35Service {
           const grant = { installationId: input.id, generation: input.revision,
             principal: principal35(input.id, user.id), token: input.requestId };
           if (reserve && !await reserve70(tx, grant, input.route, policy.quota)) return null;
-          return { grant, sealed, host: origin.host, joined: player.joinedAt.getTime(), sequence: player.sequence };
+          const expiresAt = game.spec.platform?.fullstack?.connector?.route === input.route
+            ? policy.caps?.connectorExpiresAt : undefined;
+          return { grant, sealed, host: origin.host, joined: player.joinedAt.getTime(), sequence: player.sequence, expiresAt };
         }
         return call50(tx, { game, player, f, now, score: player.values[0], sequence: player.sequence, move: 0 }, input);
       });
@@ -376,8 +378,8 @@ export class Game35Service {
         const check = await verify(false);
         return !!check && 'grant' in check && check.grant.principal === prepared.grant.principal &&
           check.host === prepared.host && check.sealed === prepared.sealed &&
-          check.joined === prepared.joined && check.sequence === prepared.sequence;
-      });
+          check.joined === prepared.joined && check.sequence === prepared.sequence && check.expiresAt === prepared.expiresAt;
+      }, prepared.expiresAt);
     } catch { return null; }
   }
 

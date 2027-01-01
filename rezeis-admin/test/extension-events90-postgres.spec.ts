@@ -19,7 +19,7 @@ import { dropStorage50 } from '../src/modules/extensions/storage50';
 import { deliverJob70, dueJobs70 } from '../src/modules/extensions/jobs70.service';
 import { seal50 } from '../src/modules/extensions/platform-webhook50';
 import { AdminEvents90Controller } from '../src/modules/extensions/admin-events90.controller';
-import { saveGroup90 } from '../src/modules/extensions/events90';
+import { domain90, saveGroup90 } from '../src/modules/extensions/events90';
 import { sealScope70 } from '../src/modules/extensions/jobs70';
 
 const database = process.env.TEST_DATABASE_URL;
@@ -129,6 +129,16 @@ function build() {
 
   const center=()=>new AdminEvents90Controller(db,config);
   const state=async()=>({generation,revision:(await jobs.status(actor,id)).revision!});
+  const protectedPolicy=async()=>{
+    const active=await state();
+    const service=center();
+    const health=await service.status(actor,id,active);
+    if(!('decision' in health)) throw Error('missing policy');
+    const settings={...active,parallel:2,rate:30,group:null,receipts:true,confirm:true};
+    const current=health.decision?.receipts ? health.decision :
+      await service.configure(actor,id,{...settings,decision:health.decision?.decision??null});
+    return {...settings,...current};
+  };
   const enqueue=async()=>{
     const order=await db.transaction.create({data:pay()});
     const row=await db.extensionJob.findFirstOrThrow({where:{installationId:id,source:order.id}});
@@ -211,6 +221,7 @@ function build() {
   });
 
   it('reconciles an unknown outcome only with a fresh receiver proof for the exact ID',async()=>{
+    await protectedPolicy();
     const service=center();
     const active=await state();
     const job=await enqueue();
@@ -253,6 +264,42 @@ function build() {
     await deliverJob70(db,job.id,key,uncertain);
     assert.equal(sent,2);
     await assert.rejects(service.reconcile(actor,id,received));
+  });
+
+  it('keeps protection when a send crosses the receipt opt-out decision',async()=>{
+    const active=await state();
+    const service=center();
+    const settings={...await protectedPolicy(),receipts:false};
+    const job=await enqueue();
+    let change:Promise<boolean>|undefined;
+    let marked=false;
+    const peer=new PrismaService();
+    await peer.$connect();
+    try {
+      await deliverJob70(db,job.id,key,async (target,_message,allowed)=>{
+        await peer.$transaction(async tx=>{
+          // An admitted transport is waiting on DNS. Stop the concurrent
+          // edit at the domain lock, then let that transport mark its send.
+          const lock='delivery80:'+domain90(target.url).toString('hex');
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lock},0))`;
+          change=service.configure(actor,id,settings).then(()=>true,()=>false);
+          const deadline=Date.now()+3000;
+          while(Date.now()<deadline) {
+            const [row]=await tx.$queryRaw<{waiting:boolean}[]>`
+              SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted
+                AND pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS waiting`;
+            if(row.waiting){ marked=await allowed(); break; }
+            await new Promise(resolve=>setTimeout(resolve,10));
+          }
+        });
+        return false;
+      });
+      assert.equal(marked,true);
+      assert.equal(await change,false);
+      const current=await service.status(actor,id,active);
+      assert.ok('decision' in current&&current.decision?.receipts);
+      assert.equal((await db.extensionJob.findUniqueOrThrow({where:{id:job.id}})).reason,'unknown');
+    } finally { await peer.$disconnect(); }
   });
 
   it('keeps abandoned sends fenced and rejects stale diagnostics or retries after revocation',async()=>{

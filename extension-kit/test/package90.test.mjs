@@ -49,12 +49,14 @@ test('9.0 packages validate and simulate query, host receipt and verified tourna
   assert.deepEqual([count[0].value,sum[0].value,avg[0].value],[4,'50','12.500000']);
   assert.deepEqual(read.trace[6].calls[0].rows[1],[{id:'000004',points:20}]);
   const stale=scenario('app-data');
+  assert.equal(debug(data,{steps:[stale.steps[1]]}).failure.reason,'STALE');
   stale.steps[2].args[0]=stale.steps[1].args[0];
   const rejected=debug(data,stale);
   assert.equal(rejected.failure.reason,'STALE');
   assert.equal(rejected.trace.length,2);
   assert.equal(metric90Value('avg',[-1,0,0]),'-0.333333');
   assert.equal(metric90Value('sum',[2147483647,2147483647]),'4294967294');
+  assert.equal(metric90Value('avg',Array.from({length:101},(_,i)=>1_000_000_000+Number(i<51))),'1000000000.504950');
   assert.equal(metric90Value('min',[null]),null);
   const forms=scenario('app-workflow');
   const review=debug(workflow,forms);
@@ -105,6 +107,7 @@ test('generated JS checks methods, cursor, revision, types, expiry-independent g
   const client=createClient90(bridge,clientMethods90(app.platform),null);
   for(const args of [
     [],['', 'a', 1],['00000000-0000-4000-8000-000000000001','bad key',1],
+    ['00000000-0000-4000-0000-000000000001','a',1],
     ['00000000-0000-4000-8000-000000000001','a',1.2],
     ['00000000-0000-4000-8000-000000000001','a',2147483648],
   ])await assert.rejects(client.routes.record(...args),RangeError);

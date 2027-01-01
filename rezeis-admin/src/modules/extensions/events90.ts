@@ -27,9 +27,6 @@ export async function saveGroup90(tx:Tx35,policy:ExtensionJobPolicy,key:string,d
   const {revision,installationId,generation}=policy;
   const previous=await currentGroup90(tx,policy);
   if(generation!==input.generation || revision!==input.revision || input.decision!==(previous?.decision??null)) conflict90();
-  if(previous?.receipts && !input.receipts && await tx.extensionJob.count({
-    where:{revision,reason:{in:['unknown','awaiting-receipt']},expiresAt:{gt:new Date()}},
-  })) conflict90();
   const targets=targets70(policy,key);
   if(!targets.length || !policy.destinations) conflict90();
   const domains=[...new Set(targets.map(t=>new URL(t.url).hostname))].sort();
@@ -49,6 +46,14 @@ export async function saveGroup90(tx:Tx35,policy:ExtensionJobPolicy,key:string,d
     if(bad) conflict90();
   }
   const {group,receipts}=input;
+  if(previous?.receipts && !receipts) {
+    // Serialize the opt-out with the dispatch marker. Check in a *new*
+    // statement after waiting, so a marker committed during the wait is visible.
+    await tx.$executeRaw`SELECT revision FROM extension_event_policy90 WHERE revision=${revision} FOR UPDATE`;
+    if(await tx.extensionJob.count({
+      where:{revision,reason:{in:['unknown','awaiting-receipt']},expiresAt:{gt:new Date()}},
+    })) conflict90();
+  }
   const parallel=group?input.parallel:2;
   const rate=group?input.rate:30;
   await tx.$executeRaw`INSERT INTO extension_event_policy90(installation_id,generation,revision,decision,group_name,parallel,rate,receipts)

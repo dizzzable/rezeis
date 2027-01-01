@@ -125,11 +125,11 @@ export function ScenarioEditor80({business,candidate,installation,steps,setSteps
         await new Promise(resolve=>window.setTimeout(resolve,30))
       }
       async function evaluate(project:Business35,target:HTMLDivElement|null){
-        const results=await replay(project,steps,project===business?undefined:business.platform)
-        if(!interactive)return results
+        const reference=project===business?undefined:business.platform
+        if(!interactive)return replay(project,steps,reference)
         if(!target)throw new Error('Missing lab')
         target.className=''
-        return playLab90(target,project,steps,results,locale,action.signal)
+        return playLab90(target,project,steps,locale,action.signal,reference)
       }
       const results=await evaluate(business,first.current)
       const other=comparison && await evaluate(comparison.business,second.current)

@@ -115,9 +115,9 @@ export default function Builder90({inspect}:{inspect:(file:File)=>void}){
         <ol className="space-y-2">{draft.blocks.map((block,i)=>{
           const label=labels90[block.kind][locale]+' '+(i+1)
           return <li key={i} className="min-w-0 rounded-lg border p-2">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <strong className="min-w-0 [overflow-wrap:anywhere]">{label}</strong>
-              <div className="flex gap-1">
+              <div className="flex flex-wrap gap-1">
                 <button className={icon} type="button" aria-label={t('Выше','Move up')+' '+label} disabled={!i} onClick={()=>move(i,-1)}><ArrowUp className="size-4" aria-hidden/></button>
                 <button className={icon} type="button" aria-label={t('Ниже','Move down')+' '+label} disabled={i===draft.blocks.length-1} onClick={()=>move(i,1)}><ArrowDown className="size-4" aria-hidden/></button>
                 <button className={icon} type="button" aria-label={t('Удалить','Delete')+' '+label} onClick={()=>change({blocks:draft.blocks.filter((_,n)=>n!==i)})}><Trash2 className="size-4" aria-hidden/></button>

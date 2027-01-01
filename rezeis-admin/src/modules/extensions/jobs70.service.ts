@@ -176,7 +176,9 @@ export async function deliverJob70(db: PrismaService, id: string, key: string, t
         // request to HTTPS. A process lost after this point cannot resend it.
         const marked = await db.$executeRaw`
           UPDATE extension_jobs j SET reason='awaiting-receipt'
-          FROM extension_event_policy90 p WHERE p.revision=j.revision AND p.receipts
+          FROM (SELECT revision FROM extension_event_policy90
+            WHERE revision=${job.revision} AND receipts FOR SHARE) p
+          WHERE p.revision=j.revision
             AND j.id=${id} AND j.state='queued' AND j.attempts=${job.attempts} AND j.next_at=${leaseEnd}`;
         protectedAttempt = marked===1;
         // The account check stays last even for legacy at-least-once delivery.

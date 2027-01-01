@@ -38,8 +38,9 @@ export async function reserve70(tx: Tx35, grant: Approval, route: string, quota:
 
 let active = 0;
 export async function request70(schema: Integration70, args: unknown[], key: string, sealed: string,
-  disclosedHost: string, grant: Approval, current: () => Promise<boolean>) {
-  if (active >= 16 || !validArgs70(schema, args)) return null;
+  disclosedHost: string, grant: Approval, current: () => Promise<boolean>, expiresAt?: number) {
+  const remaining = () => expiresAt === undefined ? 3000 : Math.min(3000, expiresAt - Date.now());
+  if (active >= 16 || !validArgs70(schema, args) || !(remaining() > 0)) return null;
   active++;
   try {
     const target = open50(sealed, key, 'integration:' + grant.installationId, grant.generation)
@@ -55,11 +56,15 @@ export async function request70(schema: Integration70, args: unknown[], key: str
     const body = JSON.stringify({ id, route: schema.route, fields });
     const ts = String(Math.floor(Date.now() / 1000));
     const signature = createHmac('sha256', target.secret).update(ts + '.' + body).digest('hex');
+    // The policy read can succeed just before expiry and commit just after.
+    // Never start the call late or let the normal timeout extend that lease.
+    const timeout = remaining();
+    if (!(timeout > 0)) return null;
     const response = await new Promise<unknown>(resolve => {
       const fail = () => resolve(null);
       const req = request({
         hostname: ips[0], servername: url.hostname, path: url.pathname, port: 443, method: 'POST',
-        agent: false, rejectUnauthorized: true, signal: AbortSignal.timeout(3000), maxHeaderSize: 8192,
+        agent: false, rejectUnauthorized: true, signal: AbortSignal.timeout(timeout), maxHeaderSize: 8192,
         headers: { Host: url.hostname, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body),
           'X-Rezeis-Timestamp': ts, 'X-Rezeis-Signature': 'v1=' + signature, 'Idempotency-Key': id },
       }, res => {
@@ -84,7 +89,7 @@ export async function request70(schema: Integration70, args: unknown[], key: str
       req.end(body);
     });
     const result = project70(schema, response, target.secret);
-    return result && await current() ? result : null;
+    return result && await current() && remaining() > 0 ? result : null;
   } catch { return null; }
   finally { active--; }
 }

@@ -126,8 +126,16 @@ async function issueOrReserve(tx:Tx35,comp:Competition,policy:Policy,slots:Slot[
   if(subscriptionId) await tx.$queryRaw`SELECT id FROM subscriptions WHERE id=${subscriptionId} AND user_id=${userId} FOR UPDATE`;
   const facts=await facts35(tx,game,userId,subscriptionId,now);
   if(!facts || eligible35(game.spec,game.policy,facts,0) || needsSub35(game.spec,game.policy) && !facts.active) rejectAward90();
-  const fresh=(await calculate(tx,game,season))[place-1];
-  if(!fresh || fresh.player!==winner.player || fresh.score!==winner.score || fresh.joined!==winner.joined) rejectAward90();
+  // The first issuance freezes the places. Recheck this player's actual
+  // results and current membership, without promoting a runner-up if an
+  // earlier winner has left or lost their eligibility since settlement.
+  if(slots.some(s=>s.entry)) {
+    const [fresh]=await top37(tx,game,season,player,true);
+    if(fresh?.score!==winner.score) rejectAward90();
+  } else {
+    const fresh=(await calculate(tx,game,season))[place-1];
+    if(!fresh || fresh.player!==winner.player || fresh.score!==winner.score || fresh.joined!==winner.joined) rejectAward90();
+  }
   const principal=principal35(id,userId);
   if(!await withinBudget(tx,game,principal,now,prize.kind,prize.amount,issue?{season,place}:undefined)) rejectAward90();
   if(!issue) {

@@ -88,3 +88,21 @@ it('clears every filtered inbox page and sends only the selected field for clari
   await waitFor(() => expect(client.getQueryCache().findAll({queryKey:key})).toHaveLength(0))
   client.clear()
 })
+
+it('requires a new assignment before acting on an orphaned request', async () => {
+  const orphan = { ...reply.data.items[0], assignment: 'vacant', requiresClaim: true }
+  const post = vi.spyOn(api, 'post')
+    .mockResolvedValueOnce({ data: { more: false, items: [orphan] } })
+    .mockResolvedValueOnce({ data: { ok: true } })
+    .mockResolvedValue(reply)
+  renderWithProviders(<Inbox80 base={base} generation={5} forms={[form]} locked={false} workflow />)
+  fireEvent.click(screen.getByText('View requests'))
+  await screen.findByText('Assign this request to yourself to continue.')
+  expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Decline' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Request clarification' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Assign to me' }))
+  expect(await screen.findByRole('button', { name: 'Accept' })).toBeEnabled()
+  expect(post).toHaveBeenNthCalledWith(2, base + '/forms',
+    { generation: 5, requestId: orphan.id, confirm: true, state: 'claim' }, expect.anything())
+})

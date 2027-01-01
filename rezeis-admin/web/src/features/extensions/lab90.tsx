@@ -1,8 +1,9 @@
 import type { Business35 } from './business35'
-import { mockProvider,previewView } from './platform-preview50'
+import { previewView } from './platform-preview50'
+import type { Platform50 } from './platform-spec50'
 import { parseMarkup } from './runtime40/markup'
 import { acquireRuntime,releaseRuntime,preferences,snapshot,readMove,platformBridge,type RuntimeProps } from './runtime40/bridge'
-import { decodeScenario,encodeScenario,interactions90,personas,plans,type ScenarioStep,type Result } from './scenario80'
+import { createScenario80,decodeScenario,encodeScenario,interactions90,type ScenarioStep,type Result } from './scenario80'
 
 type Action=typeof interactions90[number]
 const commands:Record<Action,[string,string]>={
@@ -22,18 +23,20 @@ const png='iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAGElEQVR4nGMIZ9z6P7U56
 export type Observation = Result & {mark?:number;buttons?:number;elapsed:number;moves:number;calls:number;stepState:string}
 type Sample = {ok:boolean;mark:number;buttons:number;size:number}
 type Input = {op:'button';slot:number}|{op:'tap';x:number;y:number}|{op:'tick';elapsed:number}|{op:'sample'}
-type Control = {offline:boolean;timeout:boolean;drop:boolean;reduced:boolean;elapsed:number;calls:number;moves:number;last:string}
-const empty=():Control=>({offline:false,timeout:false,drop:false,reduced:false,elapsed:0,calls:0,moves:0,last:''})
+type Simulation=ReturnType<typeof createScenario80>
+type Control = {reduced:boolean;elapsed:number;calls:number;moves:number;last:string}
+const empty=():Control=>({reduced:false,elapsed:0,calls:0,moves:0,last:''})
 const stamp=(values:number[])=>values.reduce((sum,n)=>(Math.imul(sum,31)+n)>>>0,0)
 
 // The editor's lab has no account id, API transport, live movement callback,
 // external credentials, or reward processing. Both builds get separate stores.
 async function start(target:HTMLElement,business:Business35,control:Control,locale:'ru'|'en',signal:AbortSignal,
-  user:keyof typeof personas,plan:keyof typeof plans){
+  simulation:Simulation){
   const {platform,runtime}=business
   if(!platform?.fullstack||!runtime||signal.aborted)throw new Error('Unsupported')
   const spec=previewView(platform)
-  const backend=mockProvider(platform,'{}',{...personas[user],...plans[plan]})
+  const {faults}=simulation
+  const backend=simulation.backend()
   if(!backend)throw new Error('Invalid simulation')
   const app={...parseMarkup(runtime.html,runtime.css,platform.ui!=='canvas',true),
     simulation90:true,js:runtime.js,width:runtime.width,height:runtime.height,surface:runtime.surface,
@@ -52,12 +55,12 @@ async function start(target:HTMLElement,business:Business35,control:Control,loca
     onPlatform:async(call,abort,deliver)=>{
       control.calls++
       const remote=platform.fullstack?.integrations?.some(i=>i.route===call.route)
-      if(control.offline || (remote&&control.timeout)){
-        if(remote)control.timeout=false
-        control.last=control.offline?'unavailable':'timeout'; deliver(null);return
+      if(faults.offline || (remote&&faults.timeout)){
+        if(!faults.offline)faults.timeout=false
+        control.last=faults.offline?'unavailable':'timeout'; deliver(null);return
       }
       await backend({...call,intervalMs:0},abort,value=>{
-        if(!call.readonly&&control.drop){control.drop=false;control.last='lost';deliver(null);return}
+        if(value&&!call.readonly&&faults.drop){faults.drop=false;control.last='lost';deliver(null);return}
         control.last=value?'ok':'denied'
         deliver(value)
       })
@@ -132,50 +135,32 @@ export function simulateForm90(business:Business35,filled:boolean,image:boolean)
   return {id:form.id,values,valid:form.fields.every(f=>!f.required||!!values[f.name])}
 }
 
-export async function playLab90(target:HTMLElement,business:Business35,raw:ScenarioStep[],base:Result[],
-  locale:'ru'|'en',signal:AbortSignal){
+export async function playLab90(target:HTMLElement,business:Business35,raw:ScenarioStep[],
+  locale:'ru'|'en',signal:AbortSignal,reference?:Platform50){
   const steps=decodeScenario(encodeScenario(raw))
   const output:Observation[]=[]
   const control=empty()
   target.className=''
   let player:Awaited<ReturnType<typeof start>>|undefined
-  let user:keyof typeof personas='regular',plan:keyof typeof plans='active'
-  let signed=true,permission=true,paused=false,filled=false,image=false,pending=false
+  const simulation=createScenario80(business,reference,true)
+  const {faults}=simulation
+  let paused=false,filled=false,image=false,pending=false
   const stop=()=>{player?.stop();player=undefined;filled=image=pending=false;control.elapsed=0;paused=false}
-  function apply(action:ScenarioStep) {
-    if(action.type==='account'){stop();user=action.value;signed=true;permission=false}
-    if(action.type==='plan'){stop();plan=action.value}
-    if(action.type!=='event')return
-    switch(action.value){
-      case 'signout':stop();signed=false;break
-      case 'signin':signed=true;break
-      case 'consent':permission=true;break
-      case 'revoke':stop();permission=false;break
-      case 'expire':plan='expired';if(business.readSubscription)stop();break
-      case 'restore':control.timeout=control.offline=control.drop=false;break
-      case 'failure':control.offline=true;break
-      case 'timeout':control.timeout=true;break
-      case 'dropAck':control.drop=true;break
-    }
-  }
   try{
-    for(const [index,action] of steps.entries()){
+    for(const action of steps){
       if(signal.aborted)throw new Error('Stopped')
-      apply(action)
-      let result={...base[index]}
+      if(action.type==='account'||action.type==='plan'||action.type==='event'&&
+        (action.value==='revoke'||action.value==='signout'||action.value==='expire'))stop()
+      let result=await simulation.run(action)
       let sample:Sample|undefined
       if(action.type==='lab'){
         const value=action.value
-        if(!signed)result={status:'signedOut'}
-        else if(!permission)result={status:'denied'}
-        else if(business.readSubscription && plans[plan].daysLeft<=0)result={status:'expired'}
-        else {
+        if(result.status==='ready') {
           if(value==='sun'||value==='moon')target.className=value==='moon'?'dark':'preview-light'
           if(value==='still')control.reduced=true
-          if(value==='offline'||value==='online')control.offline=value==='offline'
           if(value==='pause'||value==='resume')paused=value==='pause'
           if(value.startsWith('wait')&&!paused)control.elapsed+=Number(value.slice(4))*1000
-          if(!player)player=await start(target,business,control,locale,signal,user,plan)
+          if(!player)player=await start(target,business,control,locale,signal,simulation)
           let input:Input={op:'sample'}
           const tap=interactions90.filter(x=>x.startsWith('tap')).indexOf(value)
           if(tap>=0)input={op:'tap',x:[125,500,875][tap%3],y:[125,500,875][Math.floor(tap/3)]}
@@ -189,11 +174,11 @@ export async function playLab90(target:HTMLElement,business:Business35,raw:Scena
             if(pending)result={status:'denied'}
             else if(!form||(value==='attach'&&!hasImage))result={status:'missing'}
             else if(value==='submit'){
-              if(control.offline||!form.valid||pending)result={status:'denied'}
+              if(faults.offline||!form.valid||pending)result={status:'denied'}
               else{
                 pending=true
-                result={status:control.drop?'lost':'ok',count:Object.keys(form.values).length}
-                control.drop=false
+                result={status:faults.drop?'lost':'ok',count:Object.keys(form.values).length}
+                faults.drop=false
               }
             }else result={status:'ok',count:Object.values(form.values).filter(Boolean).length}
           }
@@ -201,7 +186,7 @@ export async function playLab90(target:HTMLElement,business:Business35,raw:Scena
             const full=business.platform?.fullstack
             const form=full?.forms?.[0]
             if(!form||!full?.receipts)result={status:'missing'}
-            else if(!pending||control.offline) result={status:'denied'}
+            else if(!pending||faults.offline) result={status:'denied'}
             else{pending=filled=image=false;player.receipt(form.id,value);result={status:'ok'}}
           }
           const before=control.calls
@@ -215,7 +200,7 @@ export async function playLab90(target:HTMLElement,business:Business35,raw:Scena
           }
         }
       }
-      const stepState=[control.last,Number(paused),Number(control.offline),Number(pending),Number(filled),
+      const stepState=[control.last,Number(paused),Number(faults.offline),Number(pending),Number(filled),
         Number(image),target.className,Number(control.reduced)].join('|')
       output.push({...result,mark:sample?.mark,buttons:sample?.buttons,elapsed:control.elapsed,moves:control.moves,calls:control.calls,stepState})
     }
