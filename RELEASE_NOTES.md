@@ -56,7 +56,11 @@
 
 [Суммы SHA-256](https://github.com/dizzzable/rezeis/releases/download/v0.9.7.95/SHA256SUMS.txt) · [Руководство SDK](https://rezeiwa.rest/docs/modules/how-to/extensions/) · [Переход NEIX](https://rezeiwa.rest/docs/modules/how-to/neix-connect/) · [Все изменения](https://github.com/dizzzable/rezeis/compare/v0.9.7.94...v0.9.7.95)
 
+**Внутренняя подпись для NEIX обязательна.** До включения убедитесь, что все экземпляры Reiwa и бота используют тот же случайный `REZEIS_INTERNAL_SHARED_SECRET` (от 32 символов), что и панель. Убедитесь по журналу, что все запросы подписаны, затем задайте `REZEIS_INTERNAL_SIGNATURE_MODE=require` для API и worker Rezeis и примените окружение. В режиме `log` модуль кабинету не выдаётся.
+
 ## English
+
+NEIX requires matching internal secrets on all peers. Check signatures in log mode before enabling `REZEIS_INTERNAL_SIGNATURE_MODE=require` on the Rezeis API and worker.
 
 Plugin SDK 9 adds a visual builder, server-verified games, tournament prize reservations, scoped data and connectors, request review, delivery receipts and a two-build test lab. Download the Kit or start with one of 52 unsigned examples on a test host.
 

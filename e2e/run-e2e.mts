@@ -530,7 +530,8 @@ async function obtainImages(options: Options): Promise<{ panel: ImageInfo; cabin
 // ── The stack ─────────────────────────────────────────────────────────────
 
 class Stack {
-  testModules?: () => Promise<void>;
+  testModules?: (cabinetVersion: string | null) => Promise<void>;
+  requireSignatures = Boolean(process.env.E2E_NATIVE_DIR);
   readonly options: Options;
   readonly panelImage: string;
   readonly cabinetImage: string;
@@ -556,7 +557,7 @@ class Stack {
       E2E_PANEL_IMAGE: this.panelImage,
       E2E_CABINET_IMAGE: this.cabinetImage,
       E2E_ADMIN_PORT: String(this.options.adminPort),
-      E2E_NATIVE_SIGNATURE_MODE: process.env.E2E_NATIVE_DIR ? 'require' : 'log',
+      E2E_NATIVE_SIGNATURE_MODE: this.requireSignatures ? 'require' : 'log',
       E2E_CABINET_PORT: String(this.options.cabinetPort),
       E2E_DB_PORT: String(this.options.dbPort),
     };
@@ -1005,8 +1006,10 @@ async function bootstrapCabinetToken(stack: Stack, panelVersion: string | null):
     };
     if (supports(panelVersion, 95)) {
       const peer = await inspectImage(stack.cabinetImage);
-      const hasUI = peer?.official && supports(peer.version, 77);
-      stack.testModules = () => verifyOfficialCatalog(api, auth, hasUI ? stack.cabinetBase : undefined, true);
+      // A main image may carry the OCI version 'main'. Health reports the
+      // actual cabinet version after startup, so use it for the UI check.
+      stack.testModules = (cabinetVersion) => verifyOfficialCatalog(api, auth,
+        peer?.official && supports(cabinetVersion, 77) ? stack.cabinetBase : undefined, true);
     } else await verifyOfficialCatalog(api, auth);
   }
   return token;
@@ -1205,6 +1208,13 @@ async function main(): Promise<number> {
     images = await stage('Images', () => obtainImages(options));
     const current = new Stack(options, images.panel.ref, images.cabinet.ref);
     stack = current;
+    // The executable loader refuses delivery unless the panel enforces the
+    // internal signature. Select the mode before starting the API and worker.
+    // The old compatibility floor has no native loader or signed transport.
+    if (!current.requireSignatures) {
+      const [panel, cabinet] = await Promise.all([inspectImage(current.panelImage), inspectImage(current.cabinetImage)]);
+      current.requireSignatures = Boolean(panel?.official && cabinet?.official);
+    }
 
     await stage('Clean slate', async () => {
       // A run that crashed or was killed leaves its project behind; this one
@@ -1236,7 +1246,7 @@ async function main(): Promise<number> {
     });
 
     await stage('Every container up', () => current.assertEveryContainerUp());
-    if (current.testModules) await stage('Signed native modules', current.testModules);
+    if (current.testModules) await stage('Signed native modules', () => current.testModules!(versions.cabinet));
 
     say('');
     say(cyan(`  pair: panel ${versions.panel ?? '?'} (${images.panel.ref}) ↔ cabinet ${versions.cabinet ?? '?'} (${images.cabinet.ref})`));
