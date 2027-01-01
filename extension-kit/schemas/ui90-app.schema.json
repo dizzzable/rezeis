@@ -1,0 +1,145 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "FullStack application / Приложение SDK 9.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "component",
+    "slots",
+    "defaults",
+    "business"
+  ],
+  "properties": {
+    "component": {
+      "const": "app"
+    },
+    "slots": {
+      "const": [
+        "cabinet.profile"
+      ]
+    },
+    "defaults": {
+      "$ref": "ui.schema.json#/definitions/settings"
+    },
+    "business": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtime",
+        "platform",
+        "schema",
+        "moves",
+        "rewards",
+        "leaderboard",
+        "events",
+        "readUser",
+        "readSubscription",
+        "sdk70",
+        "app",
+        "sdk90"
+      ],
+      "properties": {
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "moves": {
+          "const": []
+        },
+        "rewards": {
+          "const": []
+        },
+        "runtime": {
+          "allOf": [
+            {
+              "$ref": "runtime60.schema.json"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "inputs": {
+                  "const": []
+                },
+                "inventory": {
+                  "const": 0
+                },
+                "rooms": {
+                  "const": 0
+                },
+                "tournament": false
+              }
+            }
+          ]
+        },
+        "platform": {
+          "allOf": [
+            {
+              "$ref": "platform90.schema.json"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "routes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "trigger": {
+                        "const": "api"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "leaderboard": {
+          "const": false
+        },
+        "readUser": {
+          "const": false
+        },
+        "readSubscription": {
+          "const": false
+        },
+        "events": {
+          "const": []
+        },
+        "sdk70": {
+          "const": true
+        },
+        "app": {
+          "const": true
+        },
+        "sdk90": {
+          "const": true
+        }
+      }
+    }
+  },
+  "definitions": {
+    "label": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ru",
+        "en"
+      ],
+      "properties": {
+        "ru": {
+          "$ref": "#/definitions/text"
+        },
+        "en": {
+          "$ref": "#/definitions/text"
+        }
+      }
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 120,
+      "pattern": "\\S"
+    }
+  }
+}

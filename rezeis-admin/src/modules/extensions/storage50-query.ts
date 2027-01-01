@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import type { Operation50 } from './platform-spec50';
+import type { Operation90 } from './platform-spec50';
 import { column50, ident50, indexKey50, reject50, table50, type Table50, type Tx50 } from './storage50-schema';
 
 type Value50 = string | number | boolean | null;
@@ -24,8 +24,26 @@ function compare(table: Table50, key: string, value: Value50) {
 
 // Only called with a validated declaration and a bound operation. SQL
 // structure is fixed here; the Kit's authoring syntax is never executed.
-export async function query50(tx: Tx50, id: string, principal: string, table: Table50, op: Operation50) {
+export async function query50(tx: Tx50, id: string, principal: string, table: Table50, op: Exclude<Operation90,{op:'revision'|'expect'}>) {
   const ref = table50(id, table.name);
+  if (op.op === 'page' || op.op === 'aggregate') {
+    const where = Object.entries(op.where ?? {}).map(([key, value]) => compare(table,key,value));
+    const filters = where.length ? Prisma.sql`AND ${Prisma.join(where,' AND ')}` : Prisma.empty;
+    if (op.op === 'page') {
+      const result = await tx.$queryRaw<Row50[]>(Prisma.sql`
+        SELECT ${projection(table)} FROM ${ref} AS t WHERE principal=${principal}
+          AND t.id > ${op.after} ${filters} ORDER BY t.id LIMIT ${op.limit}::int`);
+      return { result, rows:0, bytes:0 };
+    }
+    const col = op.column ? column50(op.column) : Prisma.empty;
+    const metric = {
+      count: Prisma.sql`count(*)::int`, min: Prisma.sql`min(${col})`, max: Prisma.sql`max(${col})`,
+      sum: Prisma.sql`sum(${col})::text`, avg: Prisma.sql`round(avg(${col}),6)::text`,
+    }[op.fn];
+    const result = await tx.$queryRaw<Row50[]>(Prisma.sql`
+      SELECT ${metric} AS value FROM ${ref} AS t WHERE principal=${principal} ${filters}`);
+    return { result, rows:0, bytes:0 };
+  }
   if (op.op === 'list' || op.op === 'get') {
     const filter = op.op === 'list' ? op.where : { id: op.id };
     const conditions = Object.entries(filter ?? {}).map(([key, value]) => compare(table, key, value));

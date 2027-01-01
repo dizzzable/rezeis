@@ -4,7 +4,7 @@ import { z } from 'zod/v4';
 import { isDeepStrictEqual } from 'node:util';
 import { encode33 } from './build33.mjs';
 import { parseSql50 } from './sql50.ts';
-import { types80 } from './types80.mjs';
+import { types80, writeClient90 } from './types80.mjs';
 import { compare60, develop60, doctor60 } from './develop60.mjs';
 import { template50, template60, placements60, replacePlacements60 } from './platform-spec50.ts';
 import { studio37 } from './studio37.ts';
@@ -18,7 +18,7 @@ import { Preview, preview, runtimeSummary40 } from './preview.mjs';
 const formulas = ['data-planner', 'capacity-planner', 'compute-example'];
 const gallery = ['pages/home.json', 'pages/info.json', 'components/hero.json', 'assets/art/hills.png'];
 const templates = [
-  'app-support', 'app-tournament', 'app-guide', 'app-service', 'game-diary', 'fullstack-guide', 'fullstack-offers', 'compute-chain', 'platform-diary', 'platform-tasks', 'runtime-cup', 'runtime-portal', 'runtime-referral', 'runtime-pulse', 'studio-arcade', 'treasure-island', 'snow-delivery', 'tap-star',
+  'app-data', 'app-workflow', 'game-league', 'app-support', 'app-tournament', 'app-guide', 'app-service', 'game-diary', 'fullstack-guide', 'fullstack-offers', 'compute-chain', 'platform-diary', 'platform-tasks', 'runtime-cup', 'runtime-portal', 'runtime-referral', 'runtime-pulse', 'studio-arcade', 'treasure-island', 'snow-delivery', 'tap-star',
   ...formulas, 'entry-theme', 'trail-game', 'studio-gallery', 'studio-entry', 'studio-club', 'studio-home', 'studio-calculator', 'home-layout', 'club-tab', 'adaptive-entry', 'split-entry', 'transaction-links', 'entry-layout', 'renewal-guide', 'partner-links', 'withdrawal-links',
   'service-status', 'operator-notes', 'support-hours', 'loyalty-demo', 'summit-club',
   'personal-goal', 'club-actions', 'search-fix', 'csv-header', 'signal-station', 'station-modes', 'club-settings',
@@ -106,12 +106,20 @@ function run(command, target, ...extra) {
           : slot === 'admin.dashboard' ? ['notice', 'compute', 'home', 'studio'] : slot === 'cabinet.dashboard' ? ['notice', 'placement', 'home', 'studio'] : ['notice', 'placement', 'studio'],
     })) };
   }
+  let hosts;
+  if (command === 'doctor' && extra.includes('--hosts')) {
+    const index = extra.indexOf('--hosts');
+    hosts = extra[index+1];
+    if (!hosts || !hosts.startsWith('@') || extra.lastIndexOf('--hosts') !== index)
+      throw new ContractError('HOSTS','args','Укажите --hosts @hosts.json','Use --hosts @hosts.json');
+    extra.splice(index,2);
+  }
   const invalidArgs = command === 'studio' || command === 'debug' ? extra.length !== 1
     : command === 'simulate' ? extra.length < 1 || extra.length > 2
-    : command === 'types' ? extra.length > 1 || (extra.length === 1 && extra[0] !== '--check')
+    : command === 'types' || command === 'client' ? extra.length > 1 || (extra.length === 1 && extra[0] !== '--check')
     : command === 'create' || command === 'doctor' ? extra.length > 1 : extra.length !== 0;
   if (!target || invalidArgs ||
-      !['studio', 'simulate', 'debug', 'doctor', 'types', 'create', 'validate', 'inspect', 'build', 'preview', 'image'].includes(command)) {
+      !['studio', 'simulate', 'debug', 'doctor', 'types', 'client', 'create', 'validate', 'inspect', 'build', 'preview', 'image'].includes(command)) {
     throw new ContractError('USAGE', 'args',
       'Укажите команду и путь, для simulate добавьте ввод', 'Specify a command and path, plus input for simulate');
   }
@@ -133,7 +141,7 @@ function run(command, target, ...extra) {
         ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/' + template.slice(10) + '.wat', 'scenario.json'] :
       template === 'platform-tasks' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/tasks.wat', 'scenario.json'] :
       template === 'platform-diary' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/diary.wat', 'scenario.json'] :
-      template === 'runtime-cup' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/cup.wat', 'scenario.json'] :
+      template === 'runtime-cup' || template === 'game-league' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/cup.wat', 'scenario.json'] :
       template === 'runtime-referral' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/referral.wat', 'scenario.json'] :
       template === 'runtime-pulse' ? ['runtime/main.js', 'runtime/view.html', 'runtime/style.css', 'modules/pulse.wat', 'scenario.json'] :
       template === 'studio-arcade' ? ['modules/arcade.wat'] :
@@ -152,7 +160,11 @@ function run(command, target, ...extra) {
     if (['runtime-cup', 'runtime-pulse', 'runtime-referral'].includes(template)) {
       copyFileSync(new URL('./sdk40.d.ts', import.meta.url), join(path, 'runtime/sdk40.d.ts'));
     }
-    if (template === 'app-support' || template === 'app-tournament' || template === 'app-service') {
+    if (template === 'app-data' || template === 'app-workflow' || template === 'game-league') {
+      const pkg=inspect(build(path));
+      types80(path,pkg);
+      writeClient90(path,pkg);
+    } else if (template === 'app-support' || template === 'app-tournament' || template === 'app-service') {
       types80(path,inspect(build(path)));
     } else if (template.startsWith('app-') || template === 'game-diary') {
       copyFileSync(new URL('./sdk70.d.ts', import.meta.url), join(path, 'runtime/sdk70.d.ts'));
@@ -189,7 +201,12 @@ function run(command, target, ...extra) {
   const { manifest, ui, sha256, packageStats } = pkg;
   const result = { id: manifest.id, version: manifest.version, permissions: manifest.permissions, sha256 };
   if (command === 'types') return { ...result, declarations:types80(path,pkg,extra[0] === '--check') };
-  if (command === 'doctor') return { ...result, ...doctor60(bytes,pkg,extra[0]) };
+  if (command === 'client') return { ...result, client:writeClient90(path,pkg,extra[0] === '--check') };
+  if (command === 'doctor') {
+    const report=doctor60(bytes,pkg,extra[0],hosts);
+    if (report.hostCheck && !report.hostCheck.compatible) process.exitCode = 1;
+    return { ...result, ...report, ok:!process.exitCode };
+  }
   if (command === 'inspect') {
     const business = ui.business?.runtime ? { ...ui.business, runtime: runtimeSummary40(ui.business.runtime) } : ui.business;
     return { ...result, manifest, slots: ui.slots, ...(business && { business }), publisherVerified: false,
@@ -197,7 +214,7 @@ function run(command, target, ...extra) {
   }
   if (packageStats) Object.assign(result, { kind: manifest.kind, bytes: bytes.length, files: packageStats.files });
   if (command === 'debug' && !ui.business?.runtime) {
-    throw new ContractError('RUNTIME', 'debug', 'Нужен модуль SDK 4.0–8.0', 'Expected a runtime module for SDK 4.0–8.0');
+    throw new ContractError('RUNTIME', 'debug', 'Нужен модуль SDK 4.0–9.0', 'Expected a runtime module for SDK 4.0–9.0');
   }
   if (command === 'simulate' || command === 'debug') {
     const policy = { grants: manifest.permissions, supported: ui.slots, panelVersion: ui.hotfix?.panelVersion };

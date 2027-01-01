@@ -1,0 +1,34 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "9.0",
+  "type": "module",
+  "kind": "game",
+  "id": "org.example.game-league",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Орбитальная лига",
+    "en": "Orbital League"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "run.module.compute",
+    "game.state",
+    "game.canvas",
+    "game.runtime",
+    "game.inventory",
+    "game.audio",
+    "runtime.home",
+    "runtime.subscriptions",
+    "runtime.bonuses",
+    "runtime.admin",
+    "game.leaderboard",
+    "promocode.issue",
+    "platform.storage",
+    "platform.api",
+    "platform.shared",
+    "platform.query",
+    "catalog.launch",
+    "fullstack.ui"
+  ]
+}

@@ -45,7 +45,7 @@ type Member = { userId: string; subscriptionId: string | null; schemaId: number 
 // Authorization, membership, source and the *exact lease* must still agree
 // in the same PostgreSQL snapshot after the slower eligibility checks. No
 // transaction spans DNS or the network request. This is the last DB read.
-async function currentDelivery(db: PrismaService, job: ExtensionJob, policy: ExtensionJobPolicy,
+async function currentDelivery(db: Tx35, job: ExtensionJob, policy: ExtensionJobPolicy,
   grants: string[], member: Member | null) {
   const [record] = await db.$queryRaw<Parameters<typeof paid35>[0][]>`
     SELECT t.status::text AS status,t.fulfilled_at AS "fulfilledAt",t.amount,t.gateway_data AS "gatewayData"
@@ -109,7 +109,7 @@ async function currentDelivery(db: PrismaService, job: ExtensionJob, policy: Ext
   return !!record && (job.event !== 'purchaseConfirmed' || paid35(record));
 }
 
-async function prepare(db: PrismaService, job: ExtensionJob, key: string, now: Date) {
+export async function prepareDelivery90(db: Tx35, job: ExtensionJob, key: string, now: Date) {
   const { installationId, generation, revision, event, source } = job;
   if (!source || recovery() || job.expiresAt <= now || job.nextAt <= now) return;
   const policy = await db.extensionJobPolicy.findFirst({ where: { installationId, generation, revision } });
@@ -156,23 +156,33 @@ export async function deliverJob70(db: PrismaService, id: string, key: string, t
   const now = new Date();
   const leaseEnd = new Date(+now + lease);
   const claim = await db.extensionJob.updateManyAndReturn({
-    where: { id, state: 'queued', nextAt: { lte: now }, expiresAt: { gt: now }, attempts: { lt: attempts } },
-    data: { attempts: { increment: 1 }, nextAt: leaseEnd },
+    where: { id, state: 'queued', nextAt: { lte: now }, expiresAt: { gt: now }, attempts: { lt: attempts },
+      OR: [{reason:null},{reason:{not:'awaiting-receipt'}}] },
+    data: { attempts: { increment: 1 }, nextAt: leaseEnd, reason:null },
   });
   const job = claim[0];
   if (!job) return;
   let sent: boolean | 'throttled' = false;
   let revoked = false;
+  let protectedAttempt = false;
   try {
-    const payload = await prepare(db, job, key, new Date());
+    const payload = await prepareDelivery90(db, job, key, new Date());
     if (!payload) revoked = true;
     else {
       const approved = async () => {
         if (revoked) return false;
-        const live = await prepare(db, job, key, new Date());
-        revoked = !live || live.target.url !== payload.target.url || live.target.secret !== payload.target.secret ||
-          recovery() || Date.now() >= Math.min(+leaseEnd, +job.expiresAt);
-        return !revoked;
+        if (recovery() || Date.now() >= Math.min(+leaseEnd, +job.expiresAt)) return false;
+        // Set the durable unknown-outcome fence before handing the
+        // request to HTTPS. A process lost after this point cannot resend it.
+        const marked = await db.$executeRaw`
+          UPDATE extension_jobs j SET reason='awaiting-receipt'
+          FROM extension_event_policy90 p WHERE p.revision=j.revision AND p.receipts
+            AND j.id=${id} AND j.state='queued' AND j.attempts=${job.attempts} AND j.next_at=${leaseEnd}`;
+        protectedAttempt = marked===1;
+        // The account check stays last even for legacy at-least-once delivery.
+        const checked = await prepareDelivery90(db, job, key, new Date());
+        revoked = !checked || checked.target.url!==payload.target.url || checked.target.secret!==payload.target.secret;
+        return !revoked && !recovery() && Date.now()<Math.min(+leaseEnd,+job.expiresAt);
       };
       sent = await budgetedDelivery80(db, transport, payload.target, payload.message, approved);
     }
@@ -185,6 +195,10 @@ export async function deliverJob70(db: PrismaService, id: string, key: string, t
       state: nextAt >= job.expiresAt ? 'expired' : 'queued', reason: 'domain-limit',
       attempts: { decrement: 1 }, nextAt,
     } });
+    return;
+  }
+  if (protectedAttempt && !sent && !revoked) {
+    await db.extensionJob.updateMany({where:fence,data:{state:'failed',reason:'unknown'}});
     return;
   }
   const nextAt = new Date(Date.now() + 30_000 * (2 ** (job.attempts - 1)));
@@ -222,6 +236,7 @@ export function dueJobs70(db: PrismaService, now: Date, after: string) {
       ) AS position
       FROM extension_jobs
       WHERE state='queued' AND next_at <= ${now} AND expires_at > ${now} AND attempts < ${attempts}
+        AND reason IS DISTINCT FROM 'awaiting-receipt'
     ) ranked
     WHERE position <= ${batchSize}
     ORDER BY position, CASE WHEN installation_id > ${after} THEN 0 ELSE 1 END, installation_id
@@ -271,6 +286,8 @@ export class Jobs70Service {
         try { await scheduleJobs70(this.db, policy, key, now); }
         catch { this.log.warn('Calendar reconciliation deferred'); }
       }
+      await this.db.extensionJob.updateMany({where:{state:'queued',reason:'awaiting-receipt',nextAt:{lte:now}},
+        data:{state:'failed',reason:'unknown'}});
       await this.db.extensionJob.updateMany({ where: { state: 'queued', expiresAt: { lte: now } },
         data: { state: 'expired', reason: 'deadline' } });
       await this.db.extensionJob.updateMany({ where: { state: 'queued', nextAt: { lte: now }, attempts: { gte: attempts } },

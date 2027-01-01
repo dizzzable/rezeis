@@ -1,0 +1,8 @@
+.panel {display:flex;flex-direction:column;gap:10px;padding:12px;color:var(--text)}
+#title {font-size:20px;font-weight:700}
+#rows {display:flex;flex-direction:column;gap:4px;padding:8px;background:var(--surface);border-radius:14px}
+.actions {display:flex;flex-wrap:wrap;gap:6px}
+.primary {background:var(--accent);color:var(--accent-text);padding:10px 16px;border-radius:18px}
+.muted {background:var(--surface);color:var(--text);padding:10px 14px;border-radius:18px}
+#status {font-size:13px;color:var(--muted)}
+#message {font-size:14px}

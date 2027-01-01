@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { client90 } from './client90.mjs';
 import { ContractError } from './contract.mjs';
 import { isRead50, routeBindings80 } from './platform-spec50.ts';
 
@@ -20,7 +21,12 @@ function localRoute(route, tables, scalar) {
   if (conflict !== null) throw new ContractError('TYPES_ARGUMENT','routes/' + route.name + '/args/' + conflict,
     'Один аргумент связан с несовместимыми типами полей',
     'One argument is bound to incompatible column types');
-  const output = route.operations.map(op => op.op === 'delete' ? '{ id: string }[]' : tab(op.table) + '[]');
+  const output = route.operations.map(op => {
+    if(op.op==='expect'||op.op==='revision')return '[{ revision: string }]';
+    if(op.op==='aggregate')return '[{ value: '+(op.fn==='count'?'number':
+      op.fn==='sum'||op.fn==='avg'?'string | null':'number | null')+' }]';
+    return op.op === 'delete' ? '{ id: string }[]' : tab(op.table) + '[]';
+  });
   const args = Array.from({length:values.length},(_,i) =>
     'arg' + i + (values[i] ? '_' + values[i].key + ': ' + typeOf[values[i].type] : ': ' + scalar));
   return { name:route.name, read:isRead50(route), args:tuple(args), rows:'[' + output.join(', ') + ']' };
@@ -87,6 +93,13 @@ function declaration(pkg, base, suffix, routes) {
   if (business.sdk70 && !business.app) {
     lines.push('interface ExtensionSDK' + suffix + ' { move(index: number, values?: readonly number[]): void }');
   }
+  if(platform.fullstack?.receipts) {
+    lines.push("interface ExtensionSDK90 { onRequest(callback: (receipt: {form: string; state: 'accepted' | 'declined' | 'withdrawn'}) => void): () => void }");
+  }
+  if(runtime.js.startsWith('/* Generated SDK client */') && suffix==='90') {
+    lines.push("declare const client: Pick<ExtensionSDK90, 'api'|'watch'"+(business.app?'':"|'move'")+"> & {",
+      "  readonly routes: { [K in keyof SdkRouteMap]: (...args: SdkRouteMap[K]['args']) => Promise<{rows: SdkRouteMap[K]['rows']}> }","}");
+  }
   lines.push(body);
   const output = lines.join('\n');
   return marker + digest(output) + '\n' + output;
@@ -105,10 +118,10 @@ function read(file) {
 export function types80(project, pkg, check = false) {
   const { manifest, ui } = pkg;
   const platform = ui.business?.platform;
-  if (!platform || !['5.0','6.0','7.0','8.0'].includes(manifest.apiVersion)) {
+  if (!platform || !['5.0','6.0','7.0','8.0','9.0'].includes(manifest.apiVersion)) {
     throw new ContractError('TYPES','manifest.json/apiVersion',
-      'Для генерации типов нужен проект SDK 5.0–8.0 с API',
-      'Project types require an SDK 5.0–8.0 platform app or game');
+      'Для генерации типов нужен проект SDK 5.0–9.0 с API',
+      'Project types require an SDK 5.0–9.0 platform app or game');
   }
   const folder = join(project,'runtime');
   if (!safeStat(project)?.isDirectory() || !safeStat(folder)?.isDirectory()) {
@@ -125,7 +138,7 @@ export function types80(project, pkg, check = false) {
     'Сохраните ручные изменения или прежние типы отдельно перед генерацией',
     'Move edited or previous SDK declarations aside before regenerating');
   if (ui.business.app && safeStat(join(folder,'sdk' + suffix + '-game.d.ts'))) throw conflict();
-  for (const other of ['40','50','60','70','80']) {
+  for (const other of ['40','50','60','70','80','90']) {
     if (other !== suffix && (safeStat(join(folder,'sdk' + other + '.d.ts')) ||
         safeStat(join(folder,'sdk' + other + '-game.d.ts')))) throw conflict();
   }
@@ -148,4 +161,33 @@ export function types80(project, pkg, check = false) {
   }
   return { file, check, changed:before !== output, routes:routes.map(r => r.name),
     watched:routes.filter(r => r.read).map(r => r.name), sha256:digest(output) };
+}
+
+export function writeClient90(project,pkg,check=false) {
+  if(!pkg.ui.business?.platform || !safeStat(project)?.isDirectory()) throw new ContractError(
+    'CLIENT','runtime','Выберите проект SDK 5.0–9.0','Choose an SDK 5.0–9.0 project');
+  const folder=join(project,'runtime');
+  if(!safeStat(folder)?.isDirectory()) throw new ContractError('PATH','runtime','Нужен каталог runtime','Expected runtime directory');
+  const file=join(folder,'client.generated.js');
+  const before=read(file);
+  const body=client90(pkg.ui.business);
+  const output=marker+digest(body)+'\n'+body;
+  if(before!==output){
+    if(check) throw new ContractError('CLIENT_STALE','runtime/client.generated.js',
+      'Обновите клиент командой client','Regenerate with the client command');
+    const conflict=()=>new ContractError('CLIENT_CONFLICT','runtime/client.generated.js',
+      'Сохраните ручные изменения отдельно','Move custom edits aside before regenerating');
+    if(before===null)writeFileSync(file,output,{flag:'wx'});
+    else {
+      const first=before.indexOf('\n');
+      if(first<0||before.slice(0,first)!==marker+digest(before.slice(first+1)))throw conflict();
+      const temp=join(folder,'.client-'+randomUUID()+'.tmp');
+      writeFileSync(temp,output,{flag:'wx'});
+      try {
+        if(read(file)!==before)throw conflict();
+        renameSync(temp,file);
+      } catch(error){unlinkSync(temp);throw error;}
+    }
+  }
+  return {file,changed:before!==output,check,sha256:digest(output)};
 }

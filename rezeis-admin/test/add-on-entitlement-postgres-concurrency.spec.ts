@@ -644,7 +644,7 @@ run('add-on entitlement PostgreSQL concurrency', () => {
         planSnapshot: { id: 'plan-x', trafficLimitStrategy: 'MONTH' },
         trafficLimit: 100,
         deviceLimit: 3,
-        expiresAt: new Date('2027-01-01T00:00:00.000Z'),
+        expiresAt: new Date(Date.now() + 30 * 86_400_000),
       },
     });
     const cutover = new EntitlementCutoverService(prisma, terms, new EffectiveProjectionService());

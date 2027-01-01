@@ -1,0 +1,148 @@
+{
+  "component": "app",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Личный журнал с подсчётом баллов. Тестовые отметки не меняют баланс сервиса.",
+      "en": "A personal score log. Demo entries do not affect your account balance."
+    }
+  },
+  "business": {
+    "runtime": {
+      "placements": [
+        "home",
+        "profile",
+        "admin"
+      ]
+    },
+    "platform": {
+      "ui": "dom",
+      "fullstack": {
+        "trust": "server",
+        "integrations": [
+          {
+            "route": "lookup",
+            "fields": [
+              "topic"
+            ],
+            "result": [
+              "status",
+              "message"
+            ]
+          }
+        ],
+        "connector": {
+          "route": "lookup",
+          "ttlMinutes": 15
+        }
+      },
+      "storage": {
+        "version": 1,
+        "maxRows": 10000,
+        "maxBytes": 2097152,
+        "tables": [
+          {
+            "name": "marks",
+            "columns": [
+              {
+                "name": "points",
+                "type": "int"
+              }
+            ],
+            "indexes": [
+              "points"
+            ]
+          },
+          {
+            "name": "meta",
+            "columns": [
+              {
+                "name": "recent",
+                "type": "text",
+                "references": "marks"
+              }
+            ]
+          }
+        ]
+      },
+      "routes": [
+        {
+          "name": "read",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "op": "revision"
+            },
+            {
+              "op": "page",
+              "table": "marks",
+              "after": {
+                "arg": 0
+              },
+              "limit": 3
+            },
+            {
+              "op": "aggregate",
+              "table": "marks",
+              "fn": "count"
+            },
+            {
+              "op": "aggregate",
+              "table": "marks",
+              "fn": "sum",
+              "column": "points"
+            },
+            {
+              "op": "aggregate",
+              "table": "marks",
+              "fn": "avg",
+              "column": "points"
+            }
+          ]
+        },
+        {
+          "name": "record",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "op": "expect",
+              "revision": {
+                "arg": 0
+              }
+            },
+            {
+              "op": "put",
+              "table": "marks",
+              "id": {
+                "arg": 1
+              },
+              "values": {
+                "points": {
+                  "arg": 2
+                }
+              }
+            },
+            {
+              "op": "put",
+              "table": "meta",
+              "id": "recent",
+              "values": {
+                "recent": {
+                  "arg": 1
+                }
+              }
+            },
+            {
+              "op": "revision"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

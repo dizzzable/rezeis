@@ -1,0 +1,200 @@
+{
+  "component": "compute",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Коснитесь цели за 30 секунд. Раунд стоит две попытки. Лучшие трое за неделю получают коды на 7, 3 и 1 день.",
+      "en": "Hit the target within 30 seconds. Each round uses two attempts. The weekly top three receive codes for 7, 3 and 1 day."
+    }
+  },
+  "compute": {
+    "modules": [
+      "modules/cup.wasm"
+    ],
+    "action": {
+      "ru": "Сделать ход",
+      "en": "Take a turn"
+    },
+    "inputs": [
+      {
+        "label": {
+          "ru": "Ход",
+          "en": "Move"
+        },
+        "min": 1,
+        "max": 2,
+        "initial": 1
+      }
+    ],
+    "parameters": [],
+    "outputs": [
+      {
+        "label": {
+          "ru": "Счёт",
+          "en": "Score"
+        }
+      },
+      {
+        "label": {
+          "ru": "Броски",
+          "en": "Throws"
+        }
+      },
+      {
+        "label": {
+          "ru": "Серия",
+          "en": "Streak"
+        }
+      },
+      {
+        "label": {
+          "ru": "Приз",
+          "en": "Prize"
+        }
+      }
+    ]
+  },
+  "business": {
+    "schema": 1,
+    "leaderboard": true,
+    "events": [],
+    "readUser": false,
+    "readSubscription": false,
+    "moves": [
+      {
+        "label": {
+          "ru": "Старт",
+          "en": "Start"
+        },
+        "cost": 0
+      },
+      {
+        "label": {
+          "ru": "Бросок",
+          "en": "Throw"
+        },
+        "cost": 0
+      }
+    ],
+    "rewards": [
+      {
+        "kind": "promocode.issue",
+        "amount": 7,
+        "label": {
+          "ru": "Код на 7 дней",
+          "en": "7-day code"
+        }
+      },
+      {
+        "kind": "promocode.issue",
+        "amount": 3,
+        "label": {
+          "ru": "Код на 3 дня",
+          "en": "3-day code"
+        }
+      },
+      {
+        "kind": "promocode.issue",
+        "amount": 1,
+        "label": {
+          "ru": "Код на 1 день",
+          "en": "1-day code"
+        }
+      }
+    ],
+    "runtime": {
+      "width": 720,
+      "height": 380,
+      "surface": "2d",
+      "audio": true,
+      "inputs": [
+        {
+          "min": 0,
+          "max": 999
+        }
+      ],
+      "inventory": 2,
+      "rooms": 0,
+      "placements": [
+        "profile",
+        "home",
+        "subscriptions",
+        "bonuses",
+        "admin"
+      ],
+      "tournament": {
+        "days": 7,
+        "scoring": "sum",
+        "prizes": [
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    "platform": {
+      "ui": "canvas",
+      "fullstack": {
+        "trust": "standard"
+      },
+      "storage": {
+        "version": 1,
+        "maxRows": 10000,
+        "maxBytes": 2097152,
+        "tables": [
+          {
+            "name": "scores",
+            "columns": [
+              {
+                "name": "points",
+                "type": "int"
+              }
+            ]
+          }
+        ]
+      },
+      "routes": [
+        {
+          "name": "update",
+          "trigger": "move",
+          "scope": "shared",
+          "operations": [
+            {
+              "op": "put",
+              "table": "scores",
+              "id": {
+                "fact": "principal"
+              },
+              "values": {
+                "points": {
+                  "fact": "score"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "overview",
+          "trigger": "api",
+          "scope": "shared",
+          "operations": [
+            {
+              "op": "aggregate",
+              "table": "scores",
+              "fn": "count"
+            },
+            {
+              "op": "aggregate",
+              "table": "scores",
+              "fn": "max",
+              "column": "points"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

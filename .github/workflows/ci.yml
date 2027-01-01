@@ -407,6 +407,10 @@ jobs:
           test/extension-delivery80-postgres.spec.ts
           test/extension-favorites-postgres.spec.ts
           test/extension-workspace80-postgres.spec.ts
+          test/extension-workflow90-postgres.spec.ts
+          test/extension-awards90-postgres.spec.ts
+          test/extension-events90-postgres.spec.ts
+          test/sdk90-data-postgres.spec.ts
           test/economy35-postgres.spec.ts
           test/extensions-registry-postgres.spec.ts
           test/extensions-hot-postgres.spec.ts

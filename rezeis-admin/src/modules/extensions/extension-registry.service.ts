@@ -13,14 +13,15 @@ import { z } from 'zod';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CurrentAdminInterface } from '../auth/interfaces/current-admin.interface';
-import { readApproval60, sectionLayout60 } from './fullstack60';
+import { active35 } from './game35-shared';
+import { connectorAllowed90, readApproval60, sectionLayout60 } from './fullstack60';
 import { rehearse80 } from './rehearsal80';
 import { cancel50 } from './platform-data50';
 import { activateGame35 } from './policy35';
 import { calculateChain, diagnostics34, inspectChain } from './wasm-registry';
 import { accepts, runCompute, verifyProgram } from './extension-compute';
 import { runFlow, searchOverride, type PanelFix } from './extension-runtime';
-import { PANEL_VERSION } from '../reiwa-peers/panel-capabilities';
+import { PANEL_VERSION, panelAnnouncement } from '../reiwa-peers/panel-capabilities';
 import { CABINET_CAPABILITY } from '../reiwa-peers/cabinet-capabilities';
 import { ReiwaPeerRegistry } from '../reiwa-peers/reiwa-peer-registry.service';
 import { NOT_ANONYMIZED_USER } from '../users/utils/anonymized-user.util';
@@ -125,10 +126,11 @@ function checked(pkg: ExtensionPackage | null, key?: string): NoticePackage {
   return parsed;
 }
 
-type ProfileSupport = { forms?: boolean; catalog?: boolean; fullstack?: boolean; platform?: boolean; runtime?: boolean; gameStudio?: boolean; canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
+type ProfileSupport = { sdk90?: boolean; forms?: boolean; catalog?: boolean; fullstack?: boolean; platform?: boolean; runtime?: boolean; gameStudio?: boolean; canvas?: boolean; business?: boolean; packages: boolean; studio: boolean; tabs: boolean; placements: boolean; cards: boolean; points: boolean; actions: boolean; flows: boolean; compute: boolean };
 
 function supported({ ui, index }: NoticePackage, support: ProfileSupport): boolean {
   if ((ui.business?.arena || ui.business?.board || ui.business?.studio) && !support.canvas) return false;
+  if (ui.business?.sdk90 && !support.sdk90) return false;
   if (ui.business?.platform?.fullstack?.forms && !support.forms) return false;
   if (ui.business?.sdk70 && (!support.catalog ||
       (!support.placements && ui.business.runtime?.placements.some(place => !['profile','admin'].includes(place))))) return false;
@@ -196,6 +198,37 @@ export class ExtensionRegistryService {
     return this.config.get<string>('REZEIS_CRYPT_KEY');
   }
 
+  public async developerSnapshot(actor: Actor, target?: unknown) {
+    const input=target===undefined ? null : validate(z.strictObject({
+      id:z.uuid(),generation:z.int().positive(),
+    }),target,'snapshot');
+    const status=await this.peers.surfaceStatus('api');
+    if (recovery() || status.state!=='live' || !status.version || !/^\d+(?:\.\d+){1,3}$/.test(status.version)) conflict();
+    const panel=panelAnnouncement(true);
+    const scope = await this.db.$transaction(async tx=>{
+      await lockRegistry(tx,actor);
+      if (!input) return {};
+      if (!this.registryKey) conflict();
+      const {row,spec}=await active35(tx,input.id,this.registryKey);
+      if (row.generation!==input.generation || !spec.platform?.fullstack || !spec.runtime) conflict();
+      const policy=await tx.extensionPlatform.findFirst({where:{installationId:row.id,generation:row.generation}});
+      if (!policy) conflict();
+      const caps=readApproval60(spec.platform,policy.approval);
+      const hidden=sectionLayout60(spec.platform,caps,spec.runtime.placements)
+        .filter(p=>p.position==='hidden').map(p=>p.place);
+      const disabled=new Set(policy.disabled);
+      for(const entry of spec.platform.fullstack.integrations??[]) {
+        if (!caps.origins?.some(o=>o.alias===entry.route) || !connectorAllowed90(spec.platform,caps,entry.route)) disabled.add(entry.route);
+      }
+      return {permissions:row.grants, hidden, disabled:[...disabled]};
+    });
+    return {
+      panel: { version:panel.version, capabilities:panel.capabilities.filter(c=>c.startsWith('panel.extension-')) },
+      cabinet: { version:status.version, capabilities:status.view.capabilities.filter(c=>c.startsWith('web.extension-')) },
+      ...scope,
+    };
+  }
+
   public limits() {
     return readLimits(this.db);
   }
@@ -211,6 +244,7 @@ export class ExtensionRegistryService {
       cards,
       business: cards && status.view.can(CABINET_CAPABILITY.extensionBusiness),
       canvas: cards && status.view.can(CABINET_CAPABILITY.extensionCanvas),
+      sdk90: cards && status.view.can(CABINET_CAPABILITY.extensionSdk90),
       forms: cards && status.view.can(CABINET_CAPABILITY.extensionForms),
       catalog: cards && status.view.can(CABINET_CAPABILITY.extensionCatalog),
       fullstack: cards && status.view.can(CABINET_CAPABILITY.extensionFullstack),
@@ -252,7 +286,7 @@ export class ExtensionRegistryService {
 
   public async trial(actor: Actor, id:string, body:unknown, bytes?:Buffer) {
     const input=validate(z.strictObject({ generation:z.coerce.number().int().positive(),
-      version:archivedVersion, sha256:z.hash('sha256') }),body,'trial');
+      version:archivedVersion, sha256:z.hash('sha256'), sample:z.literal('true').optional() }),body,'trial');
     if (recovery()) conflict();
     const upload=bytes && inspectUpload(bytes);
     return this.db.$transaction(async tx=>{
@@ -267,7 +301,7 @@ export class ExtensionRegistryService {
           (upload && await incompatibleUpdate(tx, row, a, b))) conflict();
       if (upload) await checkLimits(tx,b);
       resolveSettings(b,row.settings);
-      return rehearse80(tx,id,a,b);
+      return rehearse80(tx,id,a,b,input.sample==='true');
     },{timeout:90_000}).catch(()=>conflict());
   }
 
@@ -602,6 +636,7 @@ export class ExtensionRegistryService {
         !caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements)) return [];
     const support = await this.profileSupport();
     if (!support.placements) return [];
+    support.sdk90 &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionSdk90);
     support.forms &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionForms);
     support.catalog &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionCatalog);
     support.fullstack &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionFullstack);
@@ -627,6 +662,7 @@ export class ExtensionRegistryService {
         !caller.capabilities.includes(CABINET_CAPABILITY.extensionPlacements)) return null;
     const support = await this.profileSupport();
     if (!support.tabs || !support.placements) return null;
+    support.sdk90 &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionSdk90);
     support.forms &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionForms);
     support.catalog &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionCatalog);
     support.fullstack &&= caller.capabilities.includes(CABINET_CAPABILITY.extensionFullstack);

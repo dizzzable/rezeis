@@ -31,6 +31,7 @@ export interface Economy35Input {
   readonly amount: number;
   readonly referenceKey: string;
   readonly allowedPlanIds?: readonly string[];
+  readonly tournament?: { readonly place: number; readonly season: number };
   readonly message?: { readonly ru: string; readonly en: string };
 }
 
@@ -148,9 +149,11 @@ export class Economy35Service {
         // This is an inbox row only. Never invoke a delivery channel.
         const notice = await tx.userNotificationEvent.create({
           data: { userId, type: 'PLUGIN_PROMOCODE', payload: user.language === 'RU' ? {
-            title: 'Промокод от расширения', text: `Ваш код ${promo.code} на продление подписки. Дней продления — ${amount}. Используйте код в течение 30 дней.`,
+            title: input.tournament ? `Место №${input.tournament.place} · Сезон ${input.tournament.season}` : 'Промокод от расширения',
+            text: `Ваш код ${promo.code} на продление подписки. Дней продления — ${amount}. Используйте код в течение 30 дней.`,
           } : {
-            title: 'Extension promo code', text: `Use code ${promo.code} to extend your subscription. Days added upon redemption — ${amount}. Redeem within 30 days.`,
+            title: input.tournament ? `Place #${input.tournament.place} · Season ${input.tournament.season}` : 'Extension promo code',
+            text: `Use code ${promo.code} to extend your subscription. Days added upon redemption — ${amount}. Redeem within 30 days.`,
           } },
           select: { id: true },
         });

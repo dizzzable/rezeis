@@ -88,11 +88,19 @@ export async function facts35(db: Tx35, game: Active35, userId: string, subscrip
 }
 type Facts = NonNullable<Awaited<ReturnType<typeof facts35>>>;
 
-async function withinBudget(tx: Tx35, game: Active35, principal: string, now: Date, kind: string, amount: number) {
+export async function withinBudget(tx: Tx35, game: Active35, principal: string, now: Date, kind: string, amount: number,
+  consuming?: {season:number; place:number}) {
   const budget = game.policy.budgets.find(b => b.kind === kind);
   if (!budget || amount > budget.perAction) return false;
   const debit = kind === 'points.debit';
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const league = kind === 'promocode.issue' && tournament35(game);
+  const held = league ? await tx.$queryRaw<{userId:string;days:number}[]>`
+    SELECT p.user_id AS "userId",r.days FROM extension_prizes90 r
+    JOIN extension_players p ON p.id=r.player_id AND p.installation_id=r.installation_id
+    WHERE r.installation_id=${game.row.id} AND r.generation=${game.row.generation}
+      AND r.season=${seasonWindow37(league,+now).index-1} AND r.state='held'
+      AND NOT (r.season=${consuming?.season ?? -1} AND r.place=${consuming?.place ?? 0})` : [];
   // Gross totals deliberately survive refunds, upgrades, restores and policy edits.
   const sum = async (since: Date, personal: boolean) => {
     const totals = await tx.extensionGameEntry.aggregate({
@@ -100,7 +108,8 @@ async function withinBudget(tx: Tx35, game: Active35, principal: string, now: Da
         ...(debit ? { cost: { gt: 0 } } : { kind }) },
       _sum: { cost: true, amount: true },
     });
-    return (debit ? totals._sum.cost : totals._sum.amount) ?? 0;
+    const reserved = held.reduce((n,r)=>n+(!personal || principal35(game.row.id,r.userId)===principal?r.days:0),0);
+    return ((debit ? totals._sum.cost : totals._sum.amount) ?? 0) + reserved;
   };
   return await sum(new Date(intDay(now) * day), true) + amount <= budget.perUserDay &&
     await sum(start, true) + amount <= budget.perUserMonth && await sum(start, false) + amount <= budget.totalMonth;

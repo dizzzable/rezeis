@@ -1,0 +1,119 @@
+{
+  "component": "app",
+  "slots": [
+    "cabinet.profile"
+  ],
+  "defaults": {
+    "tone": "info",
+    "message": {
+      "ru": "Отправьте обращение через кабинет. Приложение увидит только вид заявки и её итог.",
+      "en": "Submit via the cabinet. This app sees only the form name and decision."
+    }
+  },
+  "business": {
+    "runtime": {
+      "placements": [
+        "profile",
+        "support",
+        "admin"
+      ]
+    },
+    "platform": {
+      "ui": "dom",
+      "fullstack": {
+        "trust": "server",
+        "forms": [
+          {
+            "id": "support",
+            "title": {
+              "ru": "Обращение в поддержку",
+              "en": "Contact support"
+            },
+            "fields": [
+              {
+                "name": "topic",
+                "label": {
+                  "ru": "Тема",
+                  "en": "Topic"
+                },
+                "type": "select",
+                "required": true,
+                "options": [
+                  "Подключение / Connection",
+                  "Оплата / Payment",
+                  "Другое / Other"
+                ]
+              },
+              {
+                "name": "details",
+                "label": {
+                  "ru": "Описание",
+                  "en": "Description"
+                },
+                "type": "text",
+                "required": true
+              },
+              {
+                "name": "attachment",
+                "label": {
+                  "ru": "Снимок экрана",
+                  "en": "Screenshot"
+                },
+                "type": "image",
+                "required": false
+              }
+            ]
+          }
+        ],
+        "receipts": true
+      },
+      "storage": {
+        "version": 1,
+        "maxRows": 10000,
+        "maxBytes": 2097152,
+        "tables": [
+          {
+            "name": "tips",
+            "columns": [
+              {
+                "name": "expanded",
+                "type": "bool"
+              }
+            ]
+          }
+        ]
+      },
+      "routes": [
+        {
+          "name": "load",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "op": "get",
+              "table": "tips",
+              "id": "recent"
+            }
+          ]
+        },
+        {
+          "name": "save",
+          "trigger": "api",
+          "scope": "personal",
+          "operations": [
+            {
+              "op": "put",
+              "table": "tips",
+              "id": "recent",
+              "values": {
+                "expanded": {
+                  "arg": 0
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

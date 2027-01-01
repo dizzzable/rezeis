@@ -1,6 +1,7 @@
 import { Button } from '@/components/ui/button'
 import { TabsContent } from '@/components/ui/tabs'
 import { GameEconomy } from './game-economy'
+import { Tournament90 } from './tournament90'
 import { GameJournal } from './game-journal'
 import { GamePlayground } from './game-playground'
 import type { Economy } from './use-business'
@@ -13,6 +14,7 @@ export function GamePanels({ game, economy, id, enabled, dirty, busy, onError, r
 }) {
   const { text } = useLabels()
   const { read, write, data, policy, stale } = economy
+  const tournament=game.studio?.tournament??game.runtime?.tournament
   const locked = busy || write.isPending || dirty
   if (read.isError) return <p role="alert" className="rounded-lg border p-3 text-sm">
     {text('loadError')} <Button type="button" variant="outline" onClick={() => void read.refetch()}>{text('retry')}</Button>
@@ -36,6 +38,8 @@ export function GamePanels({ game, economy, id, enabled, dirty, busy, onError, r
         locked={locked} onError={onError} />
     </TabsContent>
     <TabsContent value="journal">
+      {enabled&&tournament?.prizes.every(index=>game.rewards[index-1]?.kind==='promocode.issue')&&
+        <Tournament90 id={id} generation={data.generation} locked={locked||economy.edited} refresh={()=>void read.refetch()} />}
       <GameJournal key={data.generation} id={id} data={data} economy={economy} enabled={enabled}
         locked={locked} birthday={game.events.includes('birthday')} onError={onError} />
     </TabsContent></>}

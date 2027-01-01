@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import { adminQueryKeys } from '@/lib/admin-query-keys'
 import { calendar70, serviceEventKinds70, serviceEvents70, type ServiceEvent70 } from './platform-spec50'
+import { Events90 } from './events90'
 import { Delivery80 } from './delivery80'
 import { delivery80 } from './delivery80-state'
 import { useLabels, useOperationsWords } from './use-extensions'
@@ -173,6 +174,8 @@ function Editor({id,data,refresh,locked}:{id:string;data:State;refresh:()=>void;
         setTargets({}); setSchedules(data.schedules); setKinds(data.kinds); setConfirm(false); setEditing(!editing)
       }}>{editing ? t('jobsBack70','Отмена','Cancel') : t('jobsEdit70','Изменить','Edit')}</Button>}
     </div>
+    {data.revision&&!data.unavailable&&<Events90 id={id} generation={data.generation} revision={data.revision}
+      locked={blocked} recent={data.recent} names={names} refresh={refresh}/>}
     {data.delivery && <Delivery80 delivery={data.delivery} id={id} generation={data.generation}
       names={names} locked={blocked} variants={[...data.events?.kinds ?? [], ...(data.calendar ? ['calendar' as const] : [])]} />}
     <details className="border-t pt-3">

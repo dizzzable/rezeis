@@ -16,7 +16,14 @@ export const plans = {
 export const events = [
   'signout','signin','consent','revoke','expire','link','closed','stale','failure','restore','timeout','dropAck','move',
 ] as const
+export const interactions90 = [
+  'begin','sun','moon','still','offline','online','fill','attach','submit','accepted','declined','withdrawn',
+  'button1','button2','button3','button4','button5','button6',
+  'tapNW','tapN','tapNE','tapW','tapCenter','tapE','tapSW','tapS','tapSE',
+  'wait1','wait5','wait30','pause','resume',
+] as const
 const step = z.discriminatedUnion('type',[
+  z.strictObject({type:z.literal('lab'),value:z.enum(interactions90)}),
   z.strictObject({type:z.literal('account'),value:z.enum(['new','regular','veteran'])}),
   z.strictObject({type:z.literal('plan'),value:z.enum(['none','active','expiring','expired'])}),
   z.strictObject({type:z.literal('event'),value:z.enum(events)}),
@@ -24,11 +31,12 @@ const step = z.discriminatedUnion('type',[
   // user input, uploaded files, field values or responses from a package.
   z.strictObject({type:z.literal('probe'),value:z.enum(['read','write','integration']),slot:z.int().min(0).max(95)}),
 ])
-const schema=z.strictObject({version:z.literal(1),steps:z.array(step).min(1).max(64)})
+const schema=z.strictObject({version:z.union([z.literal(1),z.literal(2)]),steps:z.array(step).min(1).max(64)})
+  .refine(plan=>plan.version===2 || !plan.steps.some(s=>s.type==='lab'))
 export type ScenarioStep = z.infer<typeof step>
 export type Probe = Extract<ScenarioStep,{type:'probe'}>
 export function encodeScenario(steps:ScenarioStep[]) {
-  return JSON.stringify(schema.parse({version:1,steps}),null,2)
+  return JSON.stringify(schema.parse({version:steps.some(s=>s.type==='lab')?2:1,steps}),null,2)
 }
 export function decodeScenario(raw:string) {
   if (raw.length>16384) throw new RangeError('size')
@@ -66,6 +74,12 @@ export function captureProbe(app:Platform50, name:string): Probe|undefined {
 function syntheticArgs(app:Platform50,route:Route50) {
   const args:(string|number|boolean)[]=[]
   for(const op of route.operations) {
+    if (op.op==='revision') continue
+    if (op.op==='expect') {
+      args[op.revision.arg]='00000000-0000-4000-8000-000000000001'
+      continue
+    }
+    if (op.op==='page' && typeof op.after==='object') args[op.after.arg]=''
     const fields=app.storage.tables.find(t=>t.name===op.table)?.columns
     const values='values' in op ? op.values : 'where' in op ? op.where : {}
     for(const [key,value] of Object.entries({...values,...('id' in op && {id:op.id})})) {
@@ -80,7 +94,7 @@ function syntheticArgs(app:Platform50,route:Route50) {
 export type Outcome = 'ready'|'ok'|'expired'|'closed'|'signedOut'|'denied'|'stale'|'timeout'|'lost'|'missing'|'changed'
 export type Result = {status:Outcome;count?:number}
 export async function replay(business:Business35, raw:ScenarioStep[], reference?:Platform50) {
-  const steps=schema.parse({version:1,steps:raw}).steps
+  const steps=schema.parse({version:2,steps:raw}).steps
   if(!business.platform?.fullstack) throw new Error('Unsupported')
   const app=business.platform
   const history:Result[]=[]
@@ -93,6 +107,7 @@ export async function replay(business:Business35, raw:ScenarioStep[], reference?
   let signed=true, failure=false, timeout=false, drop=false
   const signal=new AbortController().signal
   async function run(action:ScenarioStep):Promise<Result> {
+    if(action.type==='lab') return {status:'ready'}
     if(action.type==='account'){ user=action.value; signed=true; return {status:'ready'} }
     if(action.type==='plan'){ subscriptions.set(user,action.value); return {status:'ready'} }
     if(action.type==='event') {

@@ -137,11 +137,11 @@ function verified<T extends z.infer<typeof artifact>>(pkg: T): T {
   const gameStudio = manifest.apiVersion === '3.7'
   const portal = manifest.apiVersion === '4.0' && ui.component === 'notice'
   if (portal && (!ui.studio || ui.auth || ui.skin || ui.compute || business)) throw new Error('SDK 4.0')
-  const seven = manifest.apiVersion === '7.0' || manifest.apiVersion === '8.0'
+  const seven = manifest.apiVersion === '7.0' || manifest.apiVersion === '8.0' || manifest.apiVersion === '9.0'
   const app = ui.component === 'app'
-  if (manifest.apiVersion === '8.0' && business?.platform && invalidRoute80(business.platform)) throw new Error('SDK 8.0')
-  if (business?.platform?.fullstack?.forms && (manifest.apiVersion !== '8.0' || !app)) throw new Error('SDK 8.0')
-  if (seven !== !!business?.sdk70 || app !== !!business?.app) throw new Error('SDK 7.0')
+  if ((manifest.apiVersion === '8.0' || manifest.apiVersion === '9.0') && business?.platform && invalidRoute80(business.platform)) throw new Error('SDK 8.0')
+  if (business?.platform?.fullstack?.forms && ((manifest.apiVersion !== '8.0' && manifest.apiVersion !== '9.0') || !app)) throw new Error('SDK 8.0')
+  if ((manifest.apiVersion === '9.0') !== !!business?.sdk90 || seven !== !!business?.sdk70 || app !== !!business?.app) throw new Error('SDK 7.0')
   const runtime = seven || (manifest.apiVersion === '4.0' && !portal) || manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0'
   if ((seven || manifest.apiVersion === '6.0') !== !!business?.platform?.fullstack ||
     (seven || manifest.apiVersion === '5.0' || manifest.apiVersion === '6.0') !== !!business?.platform) throw new Error('SDK 5.0')

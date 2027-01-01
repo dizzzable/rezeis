@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
+import { rowBytes50 } from './storage50-query';
 import type { NoticePackage } from './extension-package';
 import {
   type Tx50,
@@ -65,7 +66,7 @@ export function compare80(current: NoticePackage, next: NoticePackage) {
 
 // Reuse the production DDL, with an independent namespace and savepoint.
 // Only metadata leaves Postgres. Never execute the uploaded guest.
-export async function rehearse80(tx: Tx50, id: string, a: NoticePackage, b: NoticePackage) {
+export async function rehearse80(tx: Tx50, id: string, a: NoticePackage, b: NoticePackage, sample=false) {
   const report = compare80(a, b);
   const current = a.ui.business?.platform?.storage,
     next = b.ui.business?.platform?.storage;
@@ -81,10 +82,12 @@ export async function rehearse80(tx: Tx50, id: string, a: NoticePackage, b: Noti
         .filter((h) => typeof h === 'string' && /^[a-z0-9.-]{1,253}$/.test(h)),
     ),
   ];
-  const base = { ...report, hosts };
+  const volumes:{table:string; rows:number; bytes:number; copied:number}[]=[];
+  const base = { ...report, hosts, sample, volumes };
   if (!current && !next) return { ...base, status: 'none', rows: 0 };
   await tx.$executeRaw`SAVEPOINT sdk80_trial`;
   let prior: Catalog50 | null = null;
+  let count=0;
   try {
     prior = await lockedCatalog50(tx, id, 'offline');
     if (!current || !next) reject50();
@@ -92,17 +95,46 @@ export async function rehearse80(tx: Tx50, id: string, a: NoticePackage, b: Noti
     let meta = evolve50(prior, current);
     await migrate50(tx, stage, undefined, meta.ceiling);
     if (prior) {
-      let count = 0;
       for (const t of prior.ceiling.tables) {
-        const cols = Prisma.join([
-          Prisma.sql`principal`,
-          Prisma.sql`id`,
-          ...t.columns.map((c) => column50(c.name)),
-        ]);
-        count += await tx.$executeRaw(Prisma.sql`INSERT INTO ${table50(stage, t.name)} (${cols})
-          SELECT ${cols} FROM ${table50(id, t.name)}`);
+        const source = table50(id,t.name);
+        const [stats] = await tx.$queryRaw<{rows:number;bytes:number}[]>(Prisma.sql`
+          SELECT count(*)::int AS rows,coalesce(sum(${rowBytes50}),0)::int AS bytes FROM ${source} AS t`);
+        const cols = Prisma.join([Prisma.sql`principal`,Prisma.sql`id`, ...t.columns.map(c=>column50(c.name))]);
+        const limit = sample ? Prisma.sql`ORDER BY principal,id LIMIT 32` : Prisma.empty;
+        const copied = await tx.$executeRaw(Prisma.sql`INSERT INTO ${table50(stage, t.name)} (${cols})
+          SELECT ${cols} FROM ${source} ${limit}`);
+        volumes.push({ table:t.name,rows:stats.rows,bytes:stats.bytes,copied });
+        count+=copied;
       }
-      if (count !== prior.rows) reject50();
+      if (!sample && count!==prior.rows) reject50();
+      if (sample) {
+        // Close references for the same principal only. Cycles terminate as
+        // soon as no unseen parent is found. Large graphs require a full trial.
+        let budget=512;
+        for (;;) {
+          const start=count;
+          for (const table of prior.ceiling.tables) for (const ref of table.columns) {
+            if (!ref.references) continue;
+            if (--budget<0) reject50();
+            const parent=prior.ceiling.tables.find(t=>t.name===ref.references) ?? reject50();
+            const target=table50(stage,parent.name);
+            const columns=[Prisma.sql`principal`, Prisma.sql`id`, ...parent.columns.map(c=>column50(c.name))];
+            const added=await tx.$executeRaw(Prisma.sql`
+              INSERT INTO ${target} (${Prisma.join(columns)})
+              SELECT ${Prisma.join(columns.map(c=>Prisma.sql`p.${c}`))}
+              FROM ${table50(id,parent.name)} AS p
+              JOIN (SELECT DISTINCT principal, ${column50(ref.name)} AS target
+                FROM ${table50(stage,table.name)}) AS r ON p.principal=r.principal AND p.id=r.target
+              WHERE NOT EXISTS (SELECT 1 FROM ${target} AS d WHERE d.principal=p.principal AND d.id=p.id)
+              LIMIT 4097`);
+            count+=added;
+            if (count>4096) reject50();
+            const info=volumes.find(v=>v.table===parent.name) ?? reject50();
+            info.copied+=added;
+          }
+          if (start===count) break;
+        }
+      }
       // The copied rows can queue deferred FK checks. PostgreSQL will reject
       // ALTER TABLE until the copy's references have been verified.
       await checkLinks50(tx, stage, meta.ceiling);
@@ -117,9 +149,9 @@ export async function rehearse80(tx: Tx50, id: string, a: NoticePackage, b: Noti
       }
       meta = after;
     }
-    return { ...base, status: 'passed', rows: meta.rows };
+    return { ...base, status: 'passed', rows: count };
   } catch {
-    return { ...base, status: 'blocked', rows: prior?.rows ?? 0 };
+    return { ...base, status: 'blocked', rows: count };
   } finally {
     await tx.$executeRaw`ROLLBACK TO SAVEPOINT sdk80_trial`;
     await tx.$executeRaw`RELEASE SAVEPOINT sdk80_trial`;

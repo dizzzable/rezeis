@@ -1,4 +1,4 @@
-// Canonical SDK 3.3/3.4/3.5/3.7/4.0/5.0/6.0/7.0/8.0 archive reader. Run scripts/sync-package33.mjs after editing.
+// Canonical SDK 3.3/3.4/3.5/3.7/4.0/5.0/6.0/7.0/8.0/9.0 archive reader. Run scripts/sync-package33.mjs after editing.
 // Shared by the offline CLI and Nest. No extraction, path resolution or package code.
 import { brotliDecompressSync, crc32, inflateSync } from 'node:zlib';
 
@@ -50,7 +50,7 @@ function object(v: unknown): v is JsonObject {
 }
 export function packageKind33(manifest: JsonObject): Kind33 {
   const kind = manifest.kind;
-  if (kind === 'app' && (manifest.apiVersion === '7.0' || manifest.apiVersion === '8.0')) return 'app';
+  if (kind === 'app' && (manifest.apiVersion === '7.0' || manifest.apiVersion === '8.0' || manifest.apiVersion === '9.0')) return 'app';
   if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(limits33, kind)) fail('manifest.json/kind', 'KIND');
   return kind as Kind33;
 }
@@ -192,8 +192,8 @@ export function parsePackage33(archive: Buffer): Package33 | null {
   const length = archive.readUInt32LE(18);
   if (length > 8192 || 43 + length > archive.length) return null;
   const manifest = json33(archive.subarray(43, 43 + length), 'manifest.json');
-  if (!object(manifest) || (manifest.apiVersion !== '3.3' && manifest.apiVersion !== '3.4' && manifest.apiVersion !== '3.5' && manifest.apiVersion !== '3.7' && manifest.apiVersion !== '4.0' && manifest.apiVersion !== '5.0' && manifest.apiVersion !== '6.0' && manifest.apiVersion !== '7.0' && manifest.apiVersion !== '8.0')) return null;
-  const sdk70 = manifest.apiVersion === '7.0' || manifest.apiVersion === '8.0';
+  if (!object(manifest) || (manifest.apiVersion !== '3.3' && manifest.apiVersion !== '3.4' && manifest.apiVersion !== '3.5' && manifest.apiVersion !== '3.7' && manifest.apiVersion !== '4.0' && manifest.apiVersion !== '5.0' && manifest.apiVersion !== '6.0' && manifest.apiVersion !== '7.0' && manifest.apiVersion !== '8.0' && manifest.apiVersion !== '9.0')) return null;
+  const sdk70 = manifest.apiVersion === '7.0' || manifest.apiVersion === '8.0' || manifest.apiVersion === '9.0';
   const app = sdk70 && manifest.kind === 'app';
   const fullstack = sdk70 || manifest.apiVersion === '6.0';
   const game = fullstack || manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' ||
@@ -263,13 +263,13 @@ export function parsePackage33(archive: Buffer): Package33 | null {
   const ui = expand(parts, assets, fullstack);
   if (game) {
     if (!object(ui.business)) fail('ui.json/business', 'KIND');
-    if (sdk70 !== (ui.business.sdk70 === true) || app !== (ui.business.app === true) ||
+    if ((manifest.apiVersion === '9.0') !== (ui.business.sdk90 === true) || sdk70 !== (ui.business.sdk70 === true) || app !== (ui.business.app === true) ||
         (app && (ui.component !== 'app' || 'compute' in ui || assets.length || files !== 2))) {
       fail('ui.json/business/app', 'KIND');
     }
     const platform = ui.business.platform;
     if (object(platform) && object(platform.fullstack) && 'forms' in platform.fullstack &&
-        (!app || manifest.apiVersion !== '8.0')) fail('ui.json/business/platform/fullstack/forms','KIND');
+        (!app || (manifest.apiVersion !== '8.0' && manifest.apiVersion !== '9.0'))) fail('ui.json/business/platform/fullstack/forms','KIND');
     if (fullstack !== (object(ui.business.platform) && Object.prototype.hasOwnProperty.call(ui.business.platform, 'fullstack'))) {
       fail('ui.json/business/platform/fullstack', 'KIND');
     }

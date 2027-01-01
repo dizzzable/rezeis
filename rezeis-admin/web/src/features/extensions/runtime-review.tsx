@@ -1,5 +1,6 @@
 import { Boxes, CodeXml, MonitorPlay, Users } from 'lucide-react'
 import type { Business35, Runtime40 } from './business35'
+import { describeOperations90 } from './route-description90'
 import { useLabels } from './use-extensions'
 
 export function RuntimeReview({ app, platform, rewards, sdk70, sdkVersion, simple, inspect = false }: { sdk70?: boolean; sdkVersion?: string; simple?: boolean; app: Runtime40;
@@ -30,6 +31,7 @@ export function RuntimeReview({ app, platform, rewards, sdk70, sdkVersion, simpl
         <summary className="cursor-pointer font-medium">{ru ? 'Проверить методы и события' : 'Review methods and events'} · {platform.routes.length}</summary>
         {platform.routes.map(route => <div key={route.name} className="mt-2 border-t pt-2 [overflow-wrap:anywhere]">
           <strong>{route.name}</strong> · {route.trigger} · {route.scope === 'shared' ? (ru ? 'Общие' : 'Shared') : (ru ? 'Личные' : 'Private')}
+          <p>{describeOperations90(route,ru)}</p>
           {route.webhook && <span> · Webhook ({route.webhook})</span>}
           <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-2 text-xs">
             {JSON.stringify(route.operations, null, 2)}
@@ -52,6 +54,7 @@ export function RuntimeReview({ app, platform, rewards, sdk70, sdkVersion, simpl
       <summary className="cursor-pointer font-medium">
         {ru ? 'Проверить формы и получателей' : 'Review forms and recipients'} · {platform.fullstack.forms.length}
       </summary>
+      {platform.fullstack.receipts && <p className="mt-2">{ru ? 'По нажатию участника приложение получит тип формы и итог. Номер, поля и файлы остаются у оператора.' : 'At the member’s request, the app receives the form type and decision. The ID, fields and files stay with the operator.'}</p>}
       {platform.fullstack.forms.map(form => <section key={form.id} className="mt-3 space-y-2 border-t pt-3">
         <h5 className="font-semibold"><bdi>{form.title[locale]}</bdi> · <code>{form.id}</code></h5>
         <p>{form.route

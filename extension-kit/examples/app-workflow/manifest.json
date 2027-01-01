@@ -1,0 +1,26 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "9.0",
+  "type": "module",
+  "kind": "app",
+  "id": "org.example.app-workflow",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Мои заявки",
+    "en": "My requests"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "catalog.launch",
+    "app.runtime",
+    "runtime.support",
+    "runtime.admin",
+    "platform.storage",
+    "platform.api",
+    "platform.ui",
+    "fullstack.ui",
+    "fullstack.forms",
+    "fullstack.receipts"
+  ]
+}

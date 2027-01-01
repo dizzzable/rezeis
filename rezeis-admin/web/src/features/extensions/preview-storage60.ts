@@ -1,4 +1,4 @@
-import { bind60, isRead50, validOperations50, type Platform50 } from './platform-spec50'
+import { bind90, isRead50, metric90Value, validOperations50, type Platform50 } from './platform-spec50'
 import type { PlatformProvider, PlatformRows } from './runtime40/bridge'
 
 type Row = PlatformRows['rows'][number][number]
@@ -11,6 +11,7 @@ const size = (object: unknown) => encoder.encode(JSON.stringify(object)).byteLen
 export type PreviewFacts = { principal:string; ageDays:number; points:number; daysLeft:number; planId:string }
 export function previewStorage60(app: Platform50, records: Record<string, PlatformRows['rows']>, facts?:PreviewFacts): PlatformProvider {
   let state: Tables = new Map()
+  let revision = 1
   const day = Math.floor(Date.now() / 86_400_000)
   return async (call, signal, deliver) => {
     const route = app.routes.find(r => r.name === call.route && r.trigger === 'api')
@@ -19,17 +20,36 @@ export function previewStorage60(app: Platform50, records: Record<string, Platfo
     function evaluate() {
       if (!route || signal.aborted) return
       try {
-        const ops = bind60(route, call.args, { principal: 'demo', ...facts, day, score: 0, sequence: 0, move: 0 })
+        const ops = bind90(route, call.args, { principal: 'demo', ...facts, day, score: 0, sequence: 0, move: 0 })
         if (!validOperations50(app.storage, ops)) return deliver(null)
         if (call.readonly && Object.hasOwn(records, route.name)) return deliver({ rows: records[route.name] })
         const draft: Tables = new Map(Array.from(state, ([name, rows]) => [name, new Map(rows)]))
         const rows: PlatformRows['rows'] = []
         const prefix = route.scope + '/'
+        let next=revision
+        let changed=false
         for (const op of ops) {
+          if (op.op==='revision' || op.op==='expect') {
+            const token='00000000-0000-4000-8000-'+String(next).padStart(12,'0')
+            if(op.op==='expect' && op.revision!==token) return deliver(null)
+            rows.push([{revision:token}])
+            continue
+          }
           const key = prefix + op.table
           const table = draft.get(key) ?? new Map<string, Row>()
           const fields = app.storage.tables.find(t => t.name === op.table)!.columns
           draft.set(key, table)
+          if(op.op==='page' || op.op==='aggregate') {
+            const filtered=[...table.values()].filter(row=>Object.entries(op.where ?? {}).every(([k,v])=>row[k]===v))
+            if(op.op==='aggregate'){
+              const values=filtered.map(row=>op.column ? row[op.column] as number|null : null)
+              rows.push([{value:metric90Value(op.fn,values)}])
+            } else {
+              rows.push(filtered.filter(row=>String(row.id)>op.after)
+                .sort((a,b)=>String(a.id)<String(b.id)?-1:1).slice(0,op.limit))
+            }
+            continue
+          }
           if (op.op === 'list') {
             const by = op.orderBy ?? 'id'
             const dir = op.desc ? -1 : 1
@@ -42,6 +62,7 @@ export function previewStorage60(app: Platform50, records: Record<string, Platfo
             }).slice(0, op.limit ?? 20))
             continue
           }
+          if(op.op !== 'get' && !changed){changed=true; next++}
           const old = table.get(op.id)
           if (op.op === 'get') rows.push(old ? [old] : [])
           else if (op.op === 'delete') rows.push(table.delete(op.id) ? [{ id: op.id }] : [])
@@ -64,7 +85,7 @@ export function previewStorage60(app: Platform50, records: Record<string, Platfo
         }
         if (count > Math.min(256, app.storage.maxRows) || bytes > Math.min(262144, app.storage.maxBytes) ||
           size({rows}) > 65536) return deliver(null)
-        if (!call.readonly) state = draft
+        if (!call.readonly) { state=draft; revision=next }
         deliver({ rows })
       } catch { deliver(null) }
     }

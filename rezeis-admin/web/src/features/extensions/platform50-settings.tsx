@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { Doctor90 } from './doctor90'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Database, Download, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { z } from 'zod'
@@ -9,6 +10,7 @@ import { api } from '@/lib/api'
 import { adminQueryKeys } from '@/lib/admin-query-keys'
 import { extensionsChanged } from './extension-sync'
 import { useLabels, useOperationsWords } from './use-extensions'
+import { describeOperations90 } from './route-description90'
 import { isRead50, type Platform50 } from './platform-spec50'
 import { approval60, decision60, initial60 } from './fullstack-policy60'
 import { Permissions60, Server60 } from './fullstack-controls60'
@@ -22,6 +24,7 @@ const count = z.number().nonnegative()
 const status = z.object({
   accessUnavailable: z.boolean().optional(), approval: decision60.optional(), generation: z.int(), disabled: z.array(z.string()), quota: z.int(), calls: count, elapsed: count,
   storage: z.object({ version: count, rows: count, bytes: count, maxRows: count, maxBytes: count }),
+  connectorExpiresAt: z.int().positive().optional(),
   integrations: z.array(z.object({ alias: z.string(), host: z.string() })).optional(),
   destinations: z.array(z.object({ alias: z.string(), origin: z.string() })),
   deliveries: z.record(z.string(), count),
@@ -46,6 +49,17 @@ export function PlatformSettings(props: Props) {
   return <Controls key={id + ':' + generation} {...props} data={read.data} refresh={() => void read.refetch()} />
 }
 
+function Lease90({expires}:{expires:number}) {
+  const {locale}=useLabels()
+  const [expired,mark]=useState(()=>expires<=Date.now())
+  useEffect(()=>{
+    if (expired) return
+    const handle=window.setTimeout(()=>mark(true), Math.max(0,expires-Date.now()))
+    return ()=>window.clearTimeout(handle)
+  },[expired,expires])
+  return <p role="status">{locale==='ru'?(expired?'Срок доступа истёк':'Доступ к данным до'):(expired?'Access expired':'Data access until')} · {new Date(expires).toLocaleString(locale)}</p>
+}
+
 function Controls({ sdkVersion, sdk70, simple, id, generation, app, places, enabled, locked, approved, data, refresh }: Props & {
   data: z.infer<typeof status>; refresh: () => void
 }) {
@@ -63,12 +77,15 @@ function Controls({ sdkVersion, sdk70, simple, id, generation, app, places, enab
   const [restart, setRestart] = useState(false)
   const [progress, setProgress] = useState<number>()
   const [connections, setConnections] = useState<Target[]>([])
+  const connector = app.fullstack?.connector
+  const [minutes, setMinutes] = useState<number>()
+  const connected = connector && connections.some(d => d.alias===connector.route)
   const [targets, setTargets] = useState<Target[]>([])
   const aliases = [...new Set(app.routes.flatMap(r => r.webhook && !disabled.includes(r.name) ? [r.webhook] : []))]
   const blocked = enabled || locked || busy
   const storage = data.storage
   const endpoints = targets.filter(d => aliases.includes(d.alias) && (d.url || d.secret))
-  const valid = fullstack !== null && quota >= 1 && quota <= 120 && Number.isInteger(quota) &&
+  const valid = (!connected || (minutes!==undefined && Number.isInteger(minutes) && minutes>=5 && minutes<=connector.ttlMinutes)) && fullstack !== null && quota >= 1 && quota <= 120 && Number.isInteger(quota) &&
     [...endpoints, ...connections].every(d => d.url.startsWith('https://') && /^[a-zA-Z0-9_=-]{32,128}$/.test(d.secret))
   const states: Record<string, string> = {
     queued: t('queue', 'В очереди', 'Queued'), delivered: t('sent', 'Доставлено', 'Delivered'),
@@ -103,7 +120,7 @@ function Controls({ sdkVersion, sdk70, simple, id, generation, app, places, enab
         await api.post(base(id) + '/restore', form, { timeout: 95000 })
       } else {
         await api.post(base(id), { action, generation, confirm: true,
-          ...(action === 'configure' && { endpoints, disabled, quota, ...(fullstack && { fullstack: { ...fullstack, ...(connections.length && { integrations: connections }) } }) }) })
+          ...(action === 'configure' && { endpoints, disabled, quota, ...(fullstack && { fullstack: { ...fullstack, ...(connected && {connectorMinutes: minutes}), ...(connections.length && { integrations: connections }) } }) }) })
       }
       toast.success(text('saved'))
     } catch { toast.error(t('platformError', 'Проверьте версию, параметры и права доступа.', 'Check the revision, settings and permissions.')) }
@@ -146,7 +163,7 @@ function Controls({ sdkVersion, sdk70, simple, id, generation, app, places, enab
     {enabled && app.fullstack?.service && data.approval?.control &&
       <Server60 url={base(id)} generation={generation} locked={locked || busy} />}
     <fieldset disabled={blocked || !approved} className="space-y-3">
-      {app.fullstack && <Permissions60 app={app} places={places} enabled={enabled} options={options} set={setOptions} />}
+      {app.fullstack && <Permissions60 installationId={id} app={app} places={places} enabled={enabled} options={options} set={setOptions} />}
       <Amount label={t('quota50','Запросов в минуту на участника','Requests per member per minute')} value={quota} min={1} max={120} set={setQuota} />
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="outline"
@@ -167,7 +184,7 @@ function Controls({ sdkVersion, sdk70, simple, id, generation, app, places, enab
             disabled.filter(d => d !== r.name) : [...disabled, r.name])} />
           <span className="min-w-0 [overflow-wrap:anywhere]"><strong>{r.name}</strong> · {r.trigger}
             <span className="block text-xs text-muted-foreground">{r.scope === 'shared' ? t('shared50','Общие','Shared') : t('personal50','Личные','Personal')}
-              {' · '}{isRead50(r) ? t('read50','Чтение','Read') : t('write50','Изменение','Write')}{' · '}{[...new Set(r.operations.map(o => o.table))].join(', ')}</span>
+              {' · '}{isRead50(r) ? t('read50','Чтение','Read') : t('write50','Изменение','Write')}{' · '}{describeOperations90(r,locale==='ru')}</span>
           </span>
         </label>)}
       </div>
@@ -186,6 +203,11 @@ function Controls({ sdkVersion, sdk70, simple, id, generation, app, places, enab
           <p className="text-muted-foreground">{t('externalHelp70',
             'Участник сможет передавать эти поля внешнему сервису. Используйте отдельный секрет подписи. Без адреса метод недоступен.',
             'Members can send these fields to the external service. Use a separate signing secret. No endpoint means no access.')}</p>
+          {target && connector && connector.route===method.route && <label className="block">
+            {t('lease90','Срок доступа к данным в минутах','Data access duration in minutes')} · 5–{connector.ttlMinutes}
+            <Input required type="number" min={5} max={connector.ttlMinutes} value={minutes??''} onChange={event=>setMinutes(event.target.value ? Number(event.target.value) : undefined)} />
+            <span className="text-muted-foreground">{t('leaseHelp90','Срок начинается при сохранении. Автоматического продления нет. Для нового доступа введите адрес, секрет и срок заново.','Starts when saved. No automatic renewal. Re-enter the endpoint, secret and duration to grant access again.')}</span>
+          </label>}
           {target && <div className="grid gap-3 lg:grid-cols-2">
             <label>HTTPS URL<Input type="url" maxLength={512} value={target.url} autoComplete="off"
               onChange={e => update({ url: e.target.value })} /></label>
@@ -210,6 +232,8 @@ function Controls({ sdkVersion, sdk70, simple, id, generation, app, places, enab
         })}
       </div>}
     </fieldset>
+    {data.connectorExpiresAt && <Lease90 key={data.connectorExpiresAt} expires={data.connectorExpiresAt} />}
+    {enabled && app.fullstack && !locked && <Doctor90 scope={{id,generation}} />}
     {data.integrations?.map(item => <p className="break-all" key={item.alias}>{item.alias} → {item.host}</p>)}
     {app.fullstack?.forms && <div className="space-y-2 rounded-xl border p-3">
       <strong>{t('forms80','Формы кабинета','Cabinet forms')}</strong>
@@ -217,7 +241,7 @@ function Controls({ sdkVersion, sdk70, simple, id, generation, app, places, enab
         <bdi>{f.title[locale]}</bdi> · {f.route??t('local80','только панель','panel only')}
         <p className="text-sm text-muted-foreground">{f.fields.map(field=>field.label[locale]+(field.required?' *':'')).join(' · ')}</p>
       </div>)}
-      {enabled&&<Inbox80 key={id+':'+generation} forms={app.fullstack.forms} base={base(id)} generation={generation} locked={locked||busy}/>}
+      {enabled&&<Inbox80 workflow={sdkVersion==='9.0'} key={id+':'+generation} forms={app.fullstack.forms} base={base(id)} generation={generation} locked={locked||busy}/>}
     </div>}
     {enabled && (app.fullstack?.events || app.fullstack?.calendar) && <Jobs70 locked={locked || busy} id={id} generation={generation} enabled={enabled} />}
     {data.destinations.map(d => <p key={d.alias} className="break-all">{d.alias} → {d.origin}</p>)}

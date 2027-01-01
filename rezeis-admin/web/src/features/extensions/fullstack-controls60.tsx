@@ -10,7 +10,8 @@ import { useOperationsWords } from './use-extensions'
 import { SectionLayout60 } from './section-layout60'
 import type { Options } from './fullstack-policy60'
 
-export function Permissions60({ app, places, options, enabled, set }: {
+export function Permissions60({ installationId, app, places, options, enabled, set }: {
+  installationId?: string;
   app: Platform50; places?: readonly string[]; options: Options; enabled: boolean; set: (options: Options) => void
 }) {
   const t = useOperationsWords()
@@ -52,7 +53,7 @@ export function Permissions60({ app, places, options, enabled, set }: {
     </div>
     {options.maxBytes > 8 * 1024 * 1024 && <p>{t('largeArchive70','Для больших объёмов используйте зашифрованную копию .rzx70. Для восстановления нужен исходный ключ панели.',
       'Use encrypted .rzx70 archives for large datasets. Restoring requires the original panel key.')}</p>}
-    {options.layout && <SectionLayout60 layout={options.layout} allowReplace={!!full.replace}
+    {options.layout && <SectionLayout60 installationId={installationId} layout={options.layout} allowReplace={!!full.replace}
       otherLaunch={!!places?.some(p => p === 'profile' || p === 'bonuses')} update={layout => patch({ layout })} />}
     {!!hooks.length && <div className="space-y-3 border-t pt-3">
       <h5 className="font-medium">{t('prices60','Скидки для участников','Member discounts')}</h5>

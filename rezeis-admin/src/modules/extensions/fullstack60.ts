@@ -21,8 +21,9 @@ const policy = z.strictObject({
   tables: z.int().positive().max(64), columns: z.int().positive().max(64),
   routes: z.int().nonnegative().max(96),
 });
-export const approve60 = policy.extend({ control: endpoints50.optional(), integrations: endpoints50.optional() });
+export const approve60 = policy.extend({ connectorMinutes:z.int().min(5).max(1440).optional(), control: endpoints50.optional(), integrations: endpoints50.optional() });
 const saved = policy.extend({
+  connectorExpiresAt:z.int().positive().optional(),
   apiKey: z.string().optional(), origins: z.array(z.strictObject({ alias: z.string(), host: z.string().max(253) })).max(8).optional(),
   sealed: z.string().nullable() });
 export type Approval60 = z.infer<typeof saved>;
@@ -35,6 +36,7 @@ export function readApproval60(app: Platform50, value: unknown): Approval60 {
       app.storage.tables.some(table => table.columns.length > grant.columns) ||
       grant.routes < app.routes.length + (full.integrations?.length ?? 0) ||
       !!grant.apiKey !== !!grant.origins?.length ||
+      !!grant.connectorExpiresAt !== !!grant.origins?.some(o => o.alias === full.connector?.route) ||
       grant.origins?.some(origin => !full.integrations?.some(i => i.route === origin.alias)) || grant.maxBytes > app.storage.maxBytes || grant.maxRows > app.storage.maxRows ||
       new Set(grant.hooks).size !== grant.hooks.length ||
       grant.hooks.some(id => !full.hooks?.some(rule => rule.id === id)) ||
@@ -81,13 +83,27 @@ export function sectionLayout60(app: Platform50, grant: Approval60, places: read
   return sections.map(place => ({ place, position: 'after' as const, order: 90, replace: !!app.fullstack?.replace }));
 }
 
+// A connector can expire between opening a card, DNS resolution and
+// receiving the response. Call again from the ordinary access recheck.
+export function connectorAllowed90(app: Platform50, grant: Approval60 | undefined, route: string, now = Date.now()) {
+  const connector = app.fullstack?.connector;
+  if (!connector || route !== connector.route) return true;
+  return !!grant?.connectorExpiresAt && grant.connectorExpiresAt > now &&
+    grant.connectorExpiresAt <= now + connector.ttlMinutes * 60_000 &&
+    !!grant.origins?.some(o => o.alias === route) && !!grant.apiKey;
+}
+
 export function storeApproval60(app: Platform50, raw: unknown, key: string, id: string, generation: number) {
-  const { control = [], integrations = [], ...options } = approve60.parse(raw);
+  const { control = [], integrations = [], connectorMinutes, ...options } = approve60.parse(raw);
+  const connector = app.fullstack?.connector;
+  const connected = !!connector && integrations.some(t => t.alias === connector.route);
+  if (connected !== !!connectorMinutes || (connectorMinutes && (!connector || connectorMinutes > connector.ttlMinutes))) reject60();
   if (control.length > 1 || control.some(t => t.alias !== 'control' || new URL(t.url).pathname !== '/v1/control')) reject60();
   if (new Set(integrations.map(t => t.secret)).size !== integrations.length || integrations.some(t => !app.fullstack?.integrations?.some(i => i.route === t.alias) ||
       t.url.endsWith('/v1/control') || control.some(c => c.url === t.url || c.secret === t.secret))) reject60();
   const apiKey = seal50(integrations, key, 'integration:' + id, generation);
   return readApproval60(app, { ...options,
+    ...(connectorMinutes && { connectorExpiresAt:Date.now() + connectorMinutes * 60_000 }),
     ...(apiKey && { apiKey, origins: integrations.map(t => ({ alias: t.alias, host: new URL(t.url).hostname })) }),
     sealed: seal50(control, key, 'control:' + id, generation) });
 }

@@ -4,8 +4,8 @@ import { parseMarkup } from './markup.ts';
 import { studio37 } from './studio37.ts';
 
 import {
-  events35, placements60, replacePlacements60, platform50, platform60, platform80, platformGrants50,
-  platformPermissions50, platformPermissions60, platformPermissions70, platformPermissions80,
+  events35, placements60, replacePlacements60, platform50, platform60, platform90, platformGrants50, isNewOp90, invalidRoute80,
+  platformPermissions50, platformPermissions60, platformPermissions70, platformPermissions80, platformPermissions90,
   validRoutes50, type Platform50,
 } from './platform-spec50.ts';
 export { events35 };
@@ -24,7 +24,7 @@ export const businessPermissions35 = [
   'game.state', 'game.leaderboard', 'game.canvas', 'game.studio',
   'game.runtime', 'game.rooms', 'game.audio', 'game.inventory',
   'runtime.home', 'runtime.subscriptions', 'runtime.bonuses', 'runtime.admin', 'user.read.self', 'subscription.read.self',
-  'points.debit', 'events.subscribe', 'scheduler.run', ...rewardKinds35, ...platformPermissions50, ...platformPermissions60, ...platformPermissions70, ...platformPermissions80,
+  'points.debit', 'events.subscribe', 'scheduler.run', ...rewardKinds35, ...platformPermissions50, ...platformPermissions60, ...platformPermissions70, ...platformPermissions80, ...platformPermissions90,
 ] as const;
 
 const text = z.string().min(1).max(120).regex(/^(?=.*\S)[^\p{Cc}\u202a-\u202e\u2066-\u2069]+$/u)
@@ -91,9 +91,9 @@ export const runtime60 = runtimeBody60.superRefine((runtime, ctx) => validMarkup
 export type Runtime40 = z.infer<typeof runtime60>;
 
 export const business35 = z.strictObject({
-  sdk70: z.literal(true).optional(), app: z.literal(true).optional(),
+  sdk90: z.literal(true).optional(), sdk70: z.literal(true).optional(), app: z.literal(true).optional(),
   runtime: runtimeBody60.optional(),
-  platform: z.union([platform50, platform60, platform80]).transform((value): Platform50 => value).optional(),
+  platform: z.union([platform50, platform60, platform90]).transform((value): Platform50 => value).optional(),
   studio: studio37.optional(),
   board: z.strictObject({
     columns: z.int().min(1).max(5),
@@ -113,6 +113,10 @@ export const business35 = z.strictObject({
   readSubscription: z.boolean(),
 }).superRefine((game, ctx) => {
   const full = game.platform?.fullstack;
+  if (game.sdk90 ? (!game.sdk70 || !game.platform || !!invalidRoute80(game.platform)) :
+      (full?.receipts || full?.connector || game.platform?.routes.some(r => r.operations.some(isNewOp90)))) {
+    ctx.addIssue({code:'custom',path:['sdk90']});
+  }
   if (game.sdk70 ? !full : !!(game.app || full?.integrations || full?.events || full?.calendar)) {
     ctx.addIssue({ code: 'custom', path: ['sdk70'] });
   }

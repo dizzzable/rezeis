@@ -12,11 +12,13 @@ export const formAction80 = z.strictObject({
   sequence: z.int().nonnegative(),
   command: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('list') }),
+    z.strictObject({ type: z.literal('receipt'), requestId: z.uuid() }),
     z.strictObject({ type: z.literal('withdraw'), requestId: z.uuid() }),
     z.strictObject({
       type: z.literal('submit'),
       requestId: z.uuid(),
       form: token,
+      replaces: z.uuid().optional(),
       confirm: z.literal(true),
       host: z.string().max(253).nullable(),
       values,

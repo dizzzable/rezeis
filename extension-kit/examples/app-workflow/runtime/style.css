@@ -1,0 +1,6 @@
+.tips {display:flex;flex-direction:column;gap:12px;padding:12px;color:var(--text)}
+#title {font-size:18px;font-weight:700}
+.toggle {background:var(--accent);color:var(--accent-text);padding:10px 16px;border-radius:20px;font-weight:700;align-self:flex-start}
+#details {font-size:14px}
+#status {font-size:13px;color:var(--muted)}
+#outcome {background:var(--surface);color:var(--accent);padding:10px;border-radius:12px}

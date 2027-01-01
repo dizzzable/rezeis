@@ -1,7 +1,7 @@
 // Offline application simulator. No host identities, network, guest JS or real
 // storage. Restrict each simulation to a disposable, synthetic principal.
 import { z } from 'zod/v4';
-import { bind50, bind60, serviceEventKinds70, selectCheckout60, checkout50, isRead50, validOperations50 } from './platform-spec50.ts';
+import { bind50, bind60, bind90, metric90Value, serviceEventKinds70, selectCheckout60, checkout50, isRead50, validOperations50 } from './platform-spec50.ts';
 import { validAttachment80 } from './png.mjs';
 import { simulateGame35 } from './game35.mjs';
 
@@ -66,6 +66,10 @@ function calendarTick70(step, schedule, emitted) {
 
 // Synthetic host action only. Values never enter a guest method, trace,
 // database, webhook or the generated route declarations.
+const receiptStep90 = z.strictObject({
+  receipt:z.strictObject({form:z.string().min(1).max(32),state:z.enum(['accepted','declined','withdrawn'])}),
+  now:nowField,
+});
 const formStep80 = z.strictObject({
   hostForm:z.string().min(1).max(32), confirm:z.literal(true), now:nowField,
   values:z.record(z.string().regex(/^[a-z][a-z0-9_]{0,30}$/),z.string().max(40960)),
@@ -112,6 +116,11 @@ function query(store, table, op) {
   const prior = store.get(op.id);
   if (op.op === 'get') return prior ? [prior] : [];
   if (op.op === 'delete') return store.delete(op.id) ? [{ id: op.id }] : [];
+  if (op.op==='page' || op.op==='aggregate') {
+    const rows=[...store.values()].filter(row=>Object.entries(op.where??{}).every(([key,v])=>row[key]===v));
+    if (op.op==='aggregate') return [{value:metric90Value(op.fn,rows.map(row=>op.column?row[op.column]:null))}];
+    return rows.filter(row=>row.id>op.after).sort((a,b)=>compare(a.id,b.id)).slice(0,op.limit);
+  }
   if (op.op === 'list') {
     const key = op.orderBy ?? 'id';
     return [...store.values()]
@@ -147,11 +156,22 @@ function checkStore(storage, db) {
   return { rows: total, estimatedBytes: bytes };
 }
 
-function execute(route, db, storage, args, facts, fullstack) {
-  const operations = (fullstack ? bind60 : bind50)(route, args, facts);
+function execute(route, db, storage, args, facts, fullstack, revision) {
+  const operations = (revision ? bind90 : fullstack ? bind60 : bind50)(route, args, facts);
   check(validOperations50(storage, operations), 'FIELD');
-  const rows = operations.map(op => query(db.get(route.scope).get(op.table),
-    storage.tables.find(t => t.name === op.table), op));
+  let changed=false;
+  const rows = operations.map(op => {
+    if (op.op==='expect' || op.op==='revision') {
+      const token='00000000-0000-4000-8000-'+String(revision[route.scope]).padStart(12,'0');
+      if (op.op==='expect') check(op.revision===token,'STALE');
+      return [{revision:token}];
+    }
+    if (revision && !changed && ['put','patch','delete'].includes(op.op)) {
+      changed=true;
+      revision[route.scope]++;
+    }
+    return query(db.get(route.scope).get(op.table),storage.tables.find(t => t.name === op.table),op);
+  });
   check(Buffer.byteLength(JSON.stringify({ rows })) <= 65536, 'REPLY');
   const usage = checkStore(storage, db);
   return { route:route.name, scope:route.scope, readonly:isRead50(route), rows, usage,
@@ -163,7 +183,7 @@ function execute(route, db, storage, args, facts, fullstack) {
 export function simulate50(game, modules, fixture, debug = false) {
   const trace = [];
   const { storage, routes, fullstack } = game.platform;
-  const events = new Map(), reversed = new Set(), emitted = new Set();
+  const events = new Map(), reversed = new Set(), emitted = new Set(), pendingForms=new Set();
   const db = new Map(scopes.map(scope => [scope, new Map(storage.tables.map(t => [t.name, new Map()]))]));
   const failure = (field, reason) => debug ? { completed:false, trace, failure:{
     field, reason, ru:'Проверьте входные данные и права маршрута', en:'Check inputs and route permissions',
@@ -171,6 +191,7 @@ export function simulate50(game, modules, fixture, debug = false) {
   const parsed = input50.safeParse(fixture);
   if (!parsed.success) return failure(parsed.error.issues[0].path.join('/'), 'SCENARIO');
   const facts = parsed.data.facts ?? {};
+  const revision = game.sdk90 ? {personal:1,shared:1} : null;
   let sequence = 0;
   let previous;
   let now = 0;
@@ -182,7 +203,15 @@ export function simulate50(game, modules, fixture, debug = false) {
       now = at;
       if ('hostForm' in step) {
         check(game.app && fullstack?.forms,'FORM');
-        trace.push({ ...hostForm80(step,fullstack), now:at });
+        const result=hostForm80(step,fullstack);
+        pendingForms.add(result.form);
+        trace.push({ ...result, now:at });
+        continue;
+      }
+      if ('receipt' in step) {
+        const {receipt}=receiptStep90.parse(step);
+        check(game.sdk90 && fullstack?.receipts && pendingForms.delete(receipt.form),'RECEIPT');
+        trace.push({trigger:'receipt',receipt,now:at,sent:false});
         continue;
       }
       if ('serviceEvent' in step) {
@@ -262,7 +291,7 @@ export function simulate50(game, modules, fixture, debug = false) {
       };
       const calls = selected.map(route => {
         if (step.readonly) check(isRead50(route), 'READONLY');
-        return execute(route, db, storage, args, context, !!game.platform.fullstack);
+        return execute(route, db, storage, args, context, !!game.platform.fullstack,revision);
       });
       trace.push({ trigger, now:at, ...gameStep, calls });
     } catch (error) {

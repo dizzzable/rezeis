@@ -22,7 +22,7 @@ import { day, intDay, principal35, active35, identity35, input35, locked35, obje
 import { eligible35, needsSub35 } from './policy35';
 import { schemaId35, validMove40, view40 } from './runtime40';
 
-import { sectionLayout60 } from './fullstack60';
+import { connectorAllowed90, sectionLayout60 } from './fullstack60';
 import { request70, reserve70, validArgs70 } from './integrations70';
 import { apiInput50, call50, client50, policy50 } from './platform-data50';
 
@@ -56,7 +56,8 @@ export class Game35Service {
     const compute = caller.capabilities.includes(CABINET_CAPABILITY.extensionCompute) &&
       peers.view.can(CABINET_CAPABILITY.extensionCompute);
     const forms = caller.capabilities.includes(CABINET_CAPABILITY.extensionForms) && peers.view.can(CABINET_CAPABILITY.extensionForms);
-    return items.flatMap(({forms:needed,...item})=>(compute||item.kind==='app') && (!needed||forms) ? [item] : []);
+    const sdk = caller.capabilities.includes(CABINET_CAPABILITY.extensionSdk90) && peers.view.can(CABINET_CAPABILITY.extensionSdk90);
+    return items.flatMap(({forms:needed,sdk90,...item})=>(!sdk90 || sdk) && (compute||item.kind==='app') && (!needed||forms) ? [item] : []);
   }
 
   private async games(headers: HeaderBag, target?: string, onlyCatalog = false) {
@@ -80,6 +81,8 @@ export class Game35Service {
     for (const { id } of records) {
       try {
         const game = await active35(this.db, id, this.key);
+        if (game.spec.sdk90 && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionSdk90) ||
+            !peers.view.can(CABINET_CAPABILITY.extensionSdk90))) continue;
         if (game.spec.platform?.fullstack?.forms && (!caller.capabilities.includes(CABINET_CAPABILITY.extensionForms) ||
             !peers.view.can(CABINET_CAPABILITY.extensionForms))) continue;
         if (!!game.spec.sdk70 !== !!selected) continue;
@@ -354,6 +357,7 @@ export class Game35Service {
         if (external) {
           if (input.readonly || !game.row.grants.includes('fullstack.integrations')) return null;
           const policy = await policy50(tx, game);
+          if (!connectorAllowed90(game.spec.platform!, policy.caps, input.route)) return null;
           const sealed = policy.caps?.apiKey;
           const origin = policy.caps?.origins?.find(t => t.alias === input.route);
           if (!sealed || !origin) return null;

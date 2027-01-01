@@ -3,6 +3,12 @@ name: rezeis-extension-development
 description: Create and check bilingual notices, game modules and version-specific fixes for Rezeis Extensions preview. Создание и проверка карточек, игр и временных исправлений Rezeis на двух языках.
 ---
 
+## SDK 9.0
+
+See FIRST-PLUGIN.en.md and SDK-9.0.en.md. Generate client and types, then check both with --check. Run doctor with an offline --hosts snapshot. Use app-data to handle revision conflicts and connector expiry, app-workflow for decisions and game-league for shared statistics. Event receipts belong to the server.
+
+Смотрите FIRST-PLUGIN.md и SDK-9.0.md. Сгенерируйте клиент и типы, проверьте оба файла через --check. Запустите doctor с локальным снимком --hosts. В app-data проверьте конфликт ревизии и срок доступа, в app-workflow — решения по заявке, в game-league — общую статистику. Серверные квитанции остаются на сервере.
+
 ## SDK 8.0
 
 See SDK-8.0.en.md. Use app-support for local forms and app-tournament for a form with confirmed external delivery. Use `types <project>` to generate project declarations, `types <project> --check` to verify them. Never invoke a form destination in guest code. Use synthetic fixtures only.

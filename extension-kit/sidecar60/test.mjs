@@ -119,10 +119,27 @@ test('a fresh private PostgreSQL serves only authorised consumers and counts a d
   assert.equal((await post({ ...request, body: request.body + ' ' })).status, 401);
   assert.equal((await post(signed({ ...first, extra: true }))).status, 401);
   assert.equal((await post(signed({ ...first, at: new Date(Date.now() - 8 * 86400000).toISOString() }))).status, 401);
+  const receipt = (id, headers = token) => fetch(base+'/v1/receipts/'+id,{headers});
+  assert.equal((await receipt(first.id,{})).status,401);
+  assert.equal((await receipt(first.id,{...token,Origin:'https://example.test'})).status,401);
+  assert.equal((await receipt(first.id,{...token,Cookie:'unused=1'})).status,401);
+  assert.equal((await receipt('invalid')).status,400);
+  const checkReceipt = async expected => {
+    const response = await receipt(first.id);
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    const data = await response.json();
+    assert.ok(Number.isInteger(data.timestamp));
+    const signature = createHmac('sha256',webhookKey)
+      .update(['rezeis/receipt/1',data.timestamp,first.id,expected].join('.')).digest('hex');
+    assert.deepEqual(data,{ id:first.id,timestamp:data.timestamp,outcome:expected,signature });
+  };
+  await checkReceipt('absent');
   const notification = once(ws, 'message', { signal: AbortSignal.timeout(3000) });
   const responses = await Promise.all([post(request), post(request)]);
   assert.deepEqual(responses.map(r => r.status).sort(), [200, 201]);
   await notification;
+  await checkReceipt('received');
   assert.equal((await post(signed({ ...first, route: 'other' }))).status, 409);
   assert.deepEqual(frames, [{ event: 'move', route: 'record', day: first.at.slice(0, 10), total: '1' }]);
   assert.deepEqual(await (await api(token)).json(), { records: frames });

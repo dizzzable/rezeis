@@ -26,7 +26,7 @@ export function tournament35(game: Active35): Studio37['tournament'] {
 
 // Only server-replayed Studio results and accepted positive WASM deltas
 // count. Neither the lifetime score nor a client-supplied result is a turn.
-function settled37(game: Active35, season: number, onlyPlayer?: ExtensionPlayer) {
+function settled37(game: Active35, season: number, onlyPlayer?: ExtensionPlayer, currentMembership = false) {
   const league = tournament35(game)!;
   const start = seasonWindow37(league, 0).start + season * league.days * day;
   const result = game.spec.runtime
@@ -44,17 +44,18 @@ function settled37(game: Active35, season: number, onlyPlayer?: ExtensionPlayer)
       WHERE e.installation_id = ${game.row.id} AND e.generation = ${game.row.generation}
         AND e.created_at >= ${new Date(start)} AND e.created_at < ${new Date(start + league.days * day)}
         AND e.status = 'applied' AND ${result}
+        ${currentMembership ? Prisma.sql`AND e.created_at>=p.joined_at AND e.created_at>=${game.since}` : Prisma.empty}
         ${league.sceneIds ? Prisma.sql`AND e.snapshot->'studio'->>'sceneId' IN (${Prisma.join(league.sceneIds)})` : Prisma.empty}
         ${onlyPlayer ? Prisma.sql`AND e.player_id = ${onlyPlayer.id} AND e.principal = ${principal35(game.row.id, onlyPlayer.userId)}` : Prisma.empty}
         AND ((e.source_id IS NULL AND NOT ${game.policy.paidOnly}) OR (${eligiblePayment37}))`;
 }
 
-async function top37(tx: Tx35, game: Active35, season: number, onlyPlayer?: ExtensionPlayer) {
+export async function top37(tx: Tx35, game: Active35, season: number, onlyPlayer?: ExtensionPlayer, currentMembership = false) {
   const league = tournament35(game);
   if (!league || season < 0) return [];
   const ranking = league.scoring === 'best' ? Prisma.sql`max(points)` : Prisma.sql`sum(points)`;
   const rows = await tx.$queryRaw<{ player: string; score: number }[]>(Prisma.sql`
-    WITH settled AS (${settled37(game, season, onlyPlayer)})
+    WITH settled AS (${settled37(game, season, onlyPlayer, currentMembership)})
     SELECT player, (${ranking})::float8 AS score
     FROM settled
     GROUP BY player
@@ -67,7 +68,7 @@ async function top37(tx: Tx35, game: Active35, season: number, onlyPlayer?: Exte
 // must not substitute a new payment for the one that earned a winning score.
 // Bound both the lock set and the private receipt, independent of round count.
 export async function lockPrizeSources37(tx: Tx35, game: Active35, player: ExtensionPlayer,
-  award: Prize37, currentPayment: string) {
+  award: Prize37, currentPayment: string, currentMembership = false) {
   const league = tournament35(game);
   const winner = award.winners[award.rank - 1];
   if (!league || winner?.player !== player.id) return null;
@@ -78,7 +79,7 @@ export async function lockPrizeSources37(tx: Tx35, game: Active35, player: Exten
     : Prisma.sql`SELECT payment, min(entry) AS entry, sum(points)::float8 AS score FROM settled
         WHERE points > 0 GROUP BY payment LIMIT ${limit + 1}`;
   const rows = await tx.$queryRaw<{ payment: string; entry: string; score: number }[]>(Prisma.sql`
-    WITH settled AS (${settled37(game, award.season, player)}) ${contributions}`);
+    WITH settled AS (${settled37(game, award.season, player, currentMembership)}) ${contributions}`);
   if (rows.length > limit || rows.reduce((sum, item) => sum + item.score, 0) !== winner.score) return null;
   const sources = rows.map(item => item.payment);
   const needed = [...new Set([...sources, currentPayment])];
@@ -120,6 +121,12 @@ export async function podium37(tx: Tx35, game: Active35, player: ExtensionPlayer
     select: { id: true },
   });
   if (!previous) return null;
+  // A managed or explicitly closed season cannot also be claimed via the
+  // historical self-service route. perform35 rechecks after locked35.
+  const [managed] = await tx.$queryRaw<{mode:string}[]>`
+    SELECT mode FROM extension_seasons90 WHERE installation_id=${game.row.id}
+      AND generation=${game.row.generation} AND season=${season}`;
+  if (managed && managed.mode !== 'automatic') return null;
   const claims = await tx.extensionGameEntry.findMany({
     where: { installationId: game.row.id, generation: game.row.generation, token: { startsWith: prefix },
       createdAt: { gte: new Date(current.start) } },

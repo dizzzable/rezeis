@@ -3,6 +3,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, opendirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod/v4';
 import { isDeepStrictEqual } from 'node:util';
 import { build, ContractError, inspect } from './contract.mjs';
 import { MAX_PACKAGE33, MAX_JSON33, MAX_JSON60, json33, limitOf33 } from './package33.ts';
@@ -92,13 +93,46 @@ function readScenario(input) {
 
 // A strict, non-interactive check for CI. Keep trace data, source text and
 // literal values out of the report, including on an invalid scenario.
-export function doctor60(bytes, pkg, input) {
+const hostList = z.array(z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/)).max(1024);
+const host = z.strictObject({
+  version:z.string().regex(/^\d{1,8}(?:\.\d{1,8}){1,3}$/),capabilities:hostList,
+});
+const snapshot = z.strictObject({ panel:host, cabinet:host, permissions:hostList.optional(),
+  disabled:hostList.optional(), hidden:hostList.optional() });
+function hostReport(path, cabinet, pkg) {
+  let profile;
+  try { profile=snapshot.parse(readScenario(path)); }
+  catch {
+    throw new ContractError('HOSTS','hosts',
+      'Нужен обезличенный JSON возможностей панели и кабинета','Use a sanitized host capability JSON');
+  }
+  const panel=cabinet.filter(c=>['web.extension-cards','web.extension-placements','web.extension-catalog-v70',
+    'web.extension-forms-v80','web.extension-sdk-v90'].includes(c)).map(c=>c.replace(/^web\./,'panel.'));
+  const missing={
+    panel:minus(panel,profile.panel.capabilities), cabinet:minus(cabinet,profile.cabinet.capabilities),
+    permissions:profile.permissions?minus(pkg.manifest.permissions,profile.permissions):null,
+  };
+  const supported=!missing.panel.length&&!missing.cabinet.length;
+  const app=pkg.ui.business;
+  const methods=[...app.platform?.routes.map(r=>r.name)??[],...app.platform?.fullstack?.integrations?.map(i=>i.route)??[]];
+  return { compatible:supported&&!missing.permissions?.length,
+    permissionsChecked:profile.permissions!==undefined, panelVersion:profile.panel.version, cabinetVersion:profile.cabinet.version,
+    missing, hidden:app.runtime.placements.filter(p=>profile.hidden?.includes(p)),
+    disabled:methods.filter(m=>profile.disabled?.includes(m)),
+    ...(supported && !missing.permissions?.length ? {} : {
+      ru:'Проверьте недостающие возможности хостов и разрешения установки',
+      en:'Check missing host capabilities and installation permissions',
+    }),
+  };
+}
+
+export function doctor60(bytes, pkg, input, hosts) {
   const { manifest, ui, packageStats: stats } = pkg;
   const game = ui.business;
   if (!game?.runtime || !stats) {
     throw new ContractError('RUNTIME','doctor',
-      'Выберите приложение с runtime SDK 4.0–8.0',
-      'Choose a runtime app built with SDK 4.0–8.0');
+      'Выберите приложение с runtime SDK 4.0–9.0',
+      'Choose a runtime app built with SDK 4.0–9.0');
   }
   const { runtime, platform } = game;
   const full = platform?.fullstack;
@@ -109,6 +143,7 @@ export function doctor60(bytes, pkg, input) {
     ...(full ? ['web.extension-fullstack-v60'] : []),
     ...(game.sdk70 ? ['web.extension-catalog-v70'] : []),
     ...(full?.forms ? ['web.extension-forms-v80'] : []),
+    ...(game.sdk90 ? ['web.extension-sdk-v90'] : []),
     ...(runtime.placements.some(p => p !== 'profile' && p !== 'admin') ? ['web.extension-placements'] : []),
   ];
   const formRoutes = new Set(full?.forms?.map(form => form.route));
@@ -155,6 +190,7 @@ export function doctor60(bytes, pkg, input) {
   const json = stats.entries.reduce((n, file) => n + (file.path.endsWith('.json') ? file.bytes : 0),0);
   return {
     apiVersion:manifest.apiVersion, kind:manifest.kind, modules:stats.modules?.length ?? 0, publisherVerified:false, guestJsExecuted:false, sent:false, charged:false,
+    ...(hosts && {hostCheck:hostReport(hosts,caps,pkg)}),
     requiredCapabilities:caps, placements:runtime.placements,
     layoutCandidates:full ? runtime.placements.filter(p => replacePlacements60.includes(p)) : [],
     replacementCandidates:full?.replace ? runtime.placements.filter(p => replacePlacements60.includes(p)) : [],
@@ -164,6 +200,7 @@ export function doctor60(bytes, pkg, input) {
     },
     approval: {
       trust:full?.trust ?? null,
+      ...(game.sdk90 && {receipts:!!full.receipts,connector:full.connector??null}),
       storage: declarations ? {
         version:declarations.version, maxRows:declarations.maxRows, maxBytes:declarations.maxBytes,
         tables:declarations.tables.length, columns:Math.max(...declarations.tables.map(t => t.columns.length)),

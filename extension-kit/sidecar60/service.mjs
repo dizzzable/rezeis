@@ -93,6 +93,17 @@ export async function createService({ pool, webhookKey, readToken, lookupKey }) 
         await pool.query('SELECT 1');
         return finish(200);
       }
+      if (req.method === 'GET' && req.url.startsWith('/v1/receipts/')) {
+        if (!authorized(req)) return finish(401);
+        const id = req.url.slice('/v1/receipts/'.length);
+        if (!uuid.test(id)) return finish(400);
+        const {rowCount} = await pool.query('SELECT 1 FROM sidecar.inbox WHERE id=$1', [id]);
+        const outcome = rowCount ? 'received' : 'absent';
+        const timestamp = Math.floor(Date.now()/1000);
+        const signature = createHmac('sha256',webhookKey)
+          .update('rezeis/receipt/1.' + timestamp + '.' + id + '.' + outcome).digest('hex');
+        return finish(200,{ id, timestamp, outcome, signature });
+      }
       if (req.method === 'GET' && req.url === '/v1/jobs') {
         if (!authorized(req)) return finish(401);
         return finish(200, { records: await jobs(pool) });

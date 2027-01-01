@@ -1,4 +1,7 @@
-import { useState } from 'react'
+import { Select90 } from './select90'
+import { useEffect, useRef, useState } from 'react'
+import { firstChange90, labLabel, playLab90, type Observation } from './lab90'
+import { LabSteps90 } from './lab-controls90'
 import { Download, Play, RotateCcw, Upload } from 'lucide-react'
 import { useLabels } from './use-extensions'
 import { extensionsApi } from './extensions-api'
@@ -43,6 +46,15 @@ export function ScenarioEditor80({business,candidate,installation,steps,setSteps
   const [status,setStatus]=useState<string>()
   const [message,setMessage]=useState('')
   const [busy,setBusy]=useState(false)
+  const first=useRef<HTMLDivElement>(null)
+  const second=useRef<HTMLDivElement>(null)
+  const execution=useRef<AbortController|null>(null)
+  const interactive=steps.some(item=>item.type==='lab')
+  useEffect(()=>{
+    function cancel(){ if(document.hidden)execution.current?.abort() }
+    document.addEventListener('visibilitychange',cancel)
+    return ()=>{document.removeEventListener('visibilitychange',cancel);execution.current?.abort()}
+  },[])
   const [comparison,setComparison]=useState<Comparison>()
   const [output,setOutput]=useState<{input:ScenarioStep[];results:Result[];other?:Result[]}>()
   const routes=business.platform && probes(business.platform)
@@ -53,6 +65,7 @@ export function ScenarioEditor80({business,candidate,installation,steps,setSteps
     ...(['read','write','integration'] as const).flatMap(value=>routes?.[value].map((_,slot)=>({type:'probe' as const,value,slot}))??[]),
   ]
   function describe(step:ScenarioStep) {
+    if(step.type==='lab')return labLabel(step.value,language)
     return labels[step.value][language]+(step.type==='probe' ?
       ' · '+(routes?.[step.value][step.slot] ?? '#'+(step.slot+1)):'')
   }
@@ -102,17 +115,44 @@ export function ScenarioEditor80({business,candidate,installation,steps,setSteps
     }catch{failed()}finally{setBusy(false)}
   }
   async function run(){
-    record(false);setBusy(true);setMessage('')
+    if(execution.current)return
+    const action=new AbortController()
+    execution.current=action
+    record(false);setBusy(true);setMessage('');setOutput(undefined)
     try{
-      const results=await replay(business,steps)
-      const other=comparison && await replay(comparison.business,steps,business.platform)
-      setOutput({input:steps,results,other})
-    }catch{failed()}finally{setBusy(false)}
+      if(interactive){
+        launch('/')
+        await new Promise(resolve=>window.setTimeout(resolve,30))
+      }
+      async function evaluate(project:Business35,target:HTMLDivElement|null){
+        const results=await replay(project,steps,project===business?undefined:business.platform)
+        if(!interactive)return results
+        if(!target)throw new Error('Missing lab')
+        target.className=''
+        return playLab90(target,project,steps,results,locale,action.signal)
+      }
+      const results=await evaluate(business,first.current)
+      const other=comparison && await evaluate(comparison.business,second.current)
+      if(!action.signal.aborted)setOutput({input:steps,results,other})
+    }catch{setMessage(action.signal.aborted?t('Повтор остановлен','Replay stopped'):t(
+      'Не удалось воспроизвести шаги. Закройте другие приложения и проверьте сборку.',
+      'Unable to replay. Close other apps and check the build.'))}
+    finally{execution.current=null;setBusy(false)}
   }
   function result(cell:Result){
-    return outcome[cell.status][language]+(cell.count!==undefined?' · '+cell.count:'')
+    const text=outcome[cell.status][language]+(cell.count!==undefined?' · '+cell.count:'')
+    if(!('stepState' in cell))return text
+    const point=cell as Observation
+    return <>{text}<small className="mt-1 block text-muted-foreground">
+      {point.elapsed} ms · {t('ходы','moves')} {point.moves} · API {point.calls}
+      {point.stepState.split('|')[1]==='1' && t(' · Пауза',' · Paused')}
+      {point.stepState.split('|')[2]==='1' && t(' · Без сети',' · Offline')}
+      {point.stepState.split('|')[3]==='1' && t(' · Заявка ожидает',' · Request pending')}
+      {point.mark!==undefined && <> · {t('кнопки','buttons')} {point.buttons} · #{point.mark.toString(16)}</>}
+    </small></>
   }
   const current=output?.input===steps?output:undefined
+  const difference=current?.other?firstChange90(current.results,current.other):undefined
   return <div className="space-y-2">
     {business.sdk70 && <details className={outline}>
       <summary className="cursor-pointer font-medium">{t('Ссылка из карты бота','Bot map link')}</summary>
@@ -143,13 +183,25 @@ export function ScenarioEditor80({business,candidate,installation,steps,setSteps
         <button type="button" className={button} disabled={busy} onClick={()=>{record(false);setSteps([]);setOutput(undefined);setMessage('')}}>
           <RotateCcw className="size-4" aria-hidden/>{t('Очистить','Clear')}</button>
       </div>
-      <div className="my-2 flex flex-wrap gap-2">
-        <select className={button+' min-w-0 max-w-full flex-1'} aria-label={t('Шаг сценария','Scenario step')}
+      <div className="my-2 grid min-w-0 gap-2">
+        <Select90 aria-label={t('Шаг сценария','Scenario step')}
           value={choice} onChange={event=>choose(Number(event.target.value))}>
           {options.map((step,index)=><option key={index} value={index}>{describe(step)}</option>)}
-        </select>
+        </Select90>
         <button type="button" className={button} disabled={!canEdit} onClick={()=>add(options[choice])}>{t('Добавить шаг','Add step')}</button>
       </div>
+      <LabSteps90 business={business} add={add} disabled={!canEdit}/>
+      {interactive && <div className="space-y-2">
+        <p className="text-xs text-muted-foreground">{t(
+          'Повтор откроет код в изоляции и сбросит обычный просмотр. Сравниваются состояние интерфейса, локальные вызовы и ходы. Время внешних библиотек может отличаться.',
+          'Replay opens isolated code and resets preview. Compares interface state, local calls and moves. Third-party timing may vary.')}</p>
+        <div className="grid gap-2 sm:grid-cols-2" hidden={!busy}>
+          <div ref={first} data-extension-preview=""/>
+          {comparison && <div ref={second} data-extension-preview=""/>}
+        </div>
+        {busy && <button className={button} type="button" onClick={()=>execution.current?.abort()}>
+          {t('Прервать повтор','Cancel replay')}</button>}
+      </div>}
       {candidate && <details className="my-2">
         <summary className="cursor-pointer">{t('Сравнить с другой сборкой','Compare another build')}</summary>
         <p className="my-2 text-xs text-muted-foreground">{t(
@@ -163,6 +215,10 @@ export function ScenarioEditor80({business,candidate,installation,steps,setSteps
         {comparison && <button className={button} type="button" disabled={busy} onClick={()=>{setComparison(undefined);setOutput(undefined)}}>
           {t('Убрать версию','Remove version')} {comparison.version}</button>}
       </details>}
+      {difference!==undefined && <p role="status" className="my-2 rounded-lg border p-3 font-medium">
+        {difference<0?t('Различий в проверенных шагах нет.','No differences in the steps checked.'):
+          t('Первое различие на шаге ','First difference at step ')+(difference+1)+' · '+describe(steps[difference])}
+      </p>}
       {!!steps.length && <div className="my-2 max-h-80 overflow-auto">
         <table className="w-full text-start text-xs">
           <thead><tr className="text-muted-foreground">
@@ -173,7 +229,7 @@ export function ScenarioEditor80({business,candidate,installation,steps,setSteps
           <tbody>{steps.map((step,index)=>{
             const cell=current?.results[index]
             const other=current?.other?.[index]
-            const changed=other && (other.status!==cell?.status || other.count!==cell?.count)
+            const changed=other && JSON.stringify(cell)!==JSON.stringify(other)
             return <tr key={index} className="border-t">
               <td className="py-2 pe-2 [overflow-wrap:anywhere]">{index+1}. {describe(step)}</td>
               <td className="pe-2">{cell?result(cell):'—'}</td>
@@ -183,8 +239,8 @@ export function ScenarioEditor80({business,candidate,installation,steps,setSteps
         </table>
       </div>}
       <p className="my-2 text-xs text-muted-foreground">{t(
-        'В браузере сохраняется один сценарий. Файл содержит только тестовые команды и номера методов.',
-        'The browser stores one scenario. The file contains test commands and method indexes only.')}</p>
+        'В браузере сохраняется один сценарий. Файл содержит только тестовые команды, готовые действия и номера методов.',
+        'The browser stores one scenario. The file contains only test commands, presets and method indexes.')}</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={!steps.length||busy} onClick={()=>local('save')}>{t('Сохранить','Save')}</button>
         <button type="button" className={button} disabled={busy} onClick={()=>local('load')}>{t('Загрузить','Load')}</button>

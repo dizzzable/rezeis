@@ -66,7 +66,7 @@ export async function game35(db: Tx35, id: string, key: string): Promise<Game35>
   const pkg = readRegistered(Buffer.from(file.archive), file.sha256, key);
   const version = pkg.manifest.apiVersion;
   const spec = pkg.ui.business;
-  if (!spec || (spec.sdk70 ? version !== '7.0' && version !== '8.0' :
+  if (!spec || (version === '9.0') !== !!spec.sdk90 || (spec.sdk70 ? version !== '7.0' && version !== '8.0' && version !== '9.0' :
       version !== (spec.platform?.fullstack ? '6.0' : spec.platform ? '5.0' : spec.runtime ? '4.0' : spec.studio ? '3.7' : '3.5')) ||
       pkg.manifest.id !== row.extensionId ||
       pkg.manifest.version !== row.currentVersion || pkg.manifest.publisher !== row.publisher || pkg.sha256 !== file.sha256) {

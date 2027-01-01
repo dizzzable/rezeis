@@ -12,7 +12,7 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check:types": "node src/cli.mjs types examples/app-service --check && node src/cli.mjs types examples/app-support --check && node src/cli.mjs types examples/app-tournament --check"
+    "check:types": "node src/cli.mjs types examples/app-service --check && node src/cli.mjs types examples/app-support --check && node src/cli.mjs types examples/app-tournament --check && node src/cli.mjs types examples/app-data --check && node src/cli.mjs client examples/app-data --check && node src/cli.mjs types examples/app-workflow --check && node src/cli.mjs client examples/app-workflow --check && node src/cli.mjs types examples/game-league --check && node src/cli.mjs client examples/game-league --check"
   },
   "dependencies": {
     "ajv": "8.18.0",

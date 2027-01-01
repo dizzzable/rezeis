@@ -154,6 +154,9 @@ export async function checkLinks50(tx: Tx50, id: string, spec: Storage50) {
 export async function destroy50(tx: Tx50, id: string, spec: Storage50) {
   // Drop mutually referencing tables in a single RESTRICT command. A foreign
   // object outside this namespace must roll the entire operation back.
+  // The intent may be removal, import or an atomic schema replacement.
+  // Never bring a participant's stale revision across those boundaries.
+  await tx.$executeRaw`DELETE FROM extension_revisions90 WHERE installation_id=${id}`;
   const tables = spec.tables.map(t => table50(id, t.name));
   await tx.$executeRaw(Prisma.sql`DROP TABLE ${Prisma.join([...tables, catalog(id)])} RESTRICT`);
   await tx.$executeRaw(Prisma.sql`DROP SCHEMA ${ident50(schema50(id))} RESTRICT`);

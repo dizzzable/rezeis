@@ -1,0 +1,8 @@
+.hud { display:flex; flex-direction:column; gap:8px; padding:10px; color:var(--text); }
+.stats { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+#streak { color:var(--text); }
+#status { font-size:14px; margin:0; text-align:center; }
+#start { font-weight:700; color:var(--accent-text); background:var(--accent); border-style:none; border-radius:14px; padding:12px; }
+.lanes { display:flex; flex-wrap:wrap; justify-content:space-evenly; gap:4px; }
+.lane { color:var(--text); background:var(--surface); padding:12px 14px; border-width:1px; border-style:solid; border-color:var(--accent); border-radius:14px; }
+#total {color:var(--muted);font-size:13px}

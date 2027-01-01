@@ -20,7 +20,7 @@ import { endpoints50, seal50 } from './platform-webhook50';
 import { active35 } from './game35-shared';
 import { sectionLayout60, approve60, checkedTargets60, control60, manager60, readApproval60, storeApproval60 } from './fullstack60';
 import { chunk70, download70, export70, maximum70, restore70, upload70 } from './backup70';
-import { inbox80, review80 } from './forms80';
+import { filter90, inbox80, review80 } from './forms80';
 import { stage80, reader80, export80, part80 } from './transfer80';
 import { cancel50 } from './platform-data50';
 
@@ -69,7 +69,7 @@ export class AdminPlatform50Controller {
         ...(decision && { approval: { trust: decision.trust, hooks: decision.hooks,
           ...(decision.layout && { layout: decision.layout }), control: !!decision.sealed,
           maxRows: decision.maxRows, maxBytes: decision.maxBytes, tables: decision.tables, columns: decision.columns, routes: decision.routes } }),
-        storage, destinations, integrations: decision?.origins ?? [], disabled: settings?.disabled ?? [],
+        connectorExpiresAt: decision?.connectorExpiresAt, storage, destinations, integrations: decision?.origins ?? [], disabled: settings?.disabled ?? [],
         quota: settings?.quota ?? 60, calls: calls._count, elapsed: calls._sum.duration ?? 0, wasm, recent,
         deliveries: Object.fromEntries(deliveries.map(item => [item.status, item._count])) };
     });
@@ -153,16 +153,34 @@ export class AdminPlatform50Controller {
   @HttpCode(200)
   @Header('Cache-Control', 'private, no-store')
   async submissions(@CurrentAdmin() actor:CurrentAdminInterface,@Param('id',ParseUUIDPipe) id:string,@Body() body:unknown) {
-    const input=z.union([review80,z.strictObject({generation,page:z.int().min(0).max(499)})]).safeParse(body).data;
+    const input=z.union([review80,filter90]).safeParse(body).data;
     if (!input||recovery()) reject();
     return this.db.$transaction(async tx=>{
       await lockRegistry(tx,actor);
       const {row,spec}=await active35(tx,id,this.key);
       const forms=spec.platform?.fullstack?.forms;
       if (!forms||!row.grants.includes('fullstack.forms')||row.generation!==input.generation||recovery()) reject();
-      if ('page' in input) return inbox80(tx,this.key,id,row.generation,forms,input.page);
-      const changed=await tx.$executeRaw`UPDATE extension_submissions80 SET state=${input.state},payload=NULL
-        WHERE request_id=${input.requestId} AND installation_id=${id} AND generation=${row.generation} AND state='pending'`;
+      if ('page' in input) return inbox80(tx,this.key,id,row.generation,forms,input,actor.id);
+      if ((input.state==='clarify') !== !!input.field) reject();
+      if (!spec.sdk90 && input.state!=='accepted' && input.state!=='declined') reject();
+      const [current]=await tx.$queryRaw<{reviewer:string|null; form:string; clarify:string|null}[]>`
+        SELECT reviewer_id AS reviewer,form_id AS form,clarification AS clarify FROM extension_submissions80
+        WHERE request_id=${input.requestId} AND installation_id=${id} AND generation=${row.generation}
+        AND state='pending' AND created_at>now()-interval '30 days' FOR UPDATE`;
+      if (!current) reject();
+      if (current.reviewer && current.reviewer!==actor.id) {
+        if (input.state!=='claim' || await tx.adminUser.findFirst({where:{id:current.reviewer,isActive:true,role:'DEV'}})) reject();
+      }
+      const {state}=input;
+      if ((state==='release' && current.reviewer!==actor.id) ||
+          (state==='accepted' && current.clarify) ||
+          (state==='clarify' && (current.clarify || !forms.find(f=>f.id===current.form)?.fields.some(f=>f.name===input.field)))) reject();
+      const changed=state==='claim'||state==='release'
+        ? await tx.$executeRaw`UPDATE extension_submissions80 SET reviewer_id=${state==='claim'?actor.id:null} WHERE request_id=${input.requestId}`
+        : state==='clarify'
+          ? await tx.$executeRaw`UPDATE extension_submissions80 SET reviewer_id=${actor.id},clarification=${input.field} WHERE request_id=${input.requestId}`
+          : await tx.$executeRaw`UPDATE extension_submissions80 SET state=${state},payload=NULL,clarification=NULL,reviewer_id=${actor.id}
+            WHERE request_id=${input.requestId}`;
       if (!changed) reject();
       await tx.adminAuditLog.create({data:{adminUserId:actor.id,action:'extensions.forms.'+input.state,
         metadata:{installationId:id,generation:row.generation,request:input.requestId}}});
@@ -289,6 +307,7 @@ export class AdminPlatform50Controller {
         ...(input.action === 'configure' && { disabled: input.disabled, quota: input.quota,
           ...(input.fullstack && { trust: input.fullstack.trust, hooks: input.fullstack.hooks,
             ...(input.fullstack.integrations?.length && { integrations: input.fullstack.integrations.map(t => ({ alias: t.alias, host: new URL(t.url).hostname })) }),
+            ...(input.fullstack.connectorMinutes && { connectorMinutes: input.fullstack.connectorMinutes }),
             ...(input.fullstack.layout && { layout: input.fullstack.layout }),
             control: !!input.fullstack.control?.length, maxRows: input.fullstack.maxRows, maxBytes: input.fullstack.maxBytes }),
           destinations: input.endpoints.map(t => ({ alias: t.alias, origin: new URL(t.url).origin })) }) };

@@ -1,4 +1,6 @@
 import { lstatSync, opendirSync, readFileSync } from 'node:fs';
+import { marker90, client90 } from './client90.mjs';
+import { business35 } from './business35.ts';
 import { parseSql50 } from './sql50.ts';
 import { compileFunction } from 'node:vm';
 import { join } from 'node:path';
@@ -79,7 +81,7 @@ export function encode33(root, uiOverride) {
   const entries = {};
   const manifest = json33(regular(root, 'manifest.json', 8192), 'manifest.json', true);
   let remaining = limitOf33(packageKind33(manifest));
-  const sdk70 = manifest.apiVersion === '7.0' || manifest.apiVersion === '8.0';
+  const sdk70 = manifest.apiVersion === '7.0' || manifest.apiVersion === '8.0' || manifest.apiVersion === '9.0';
   const app = sdk70 && manifest.kind === 'app';
   const fullstack = sdk70 || manifest.apiVersion === '6.0';
   const game = fullstack || manifest.apiVersion === '3.5' || manifest.apiVersion === '3.7' || manifest.apiVersion === '5.0' ||
@@ -152,7 +154,7 @@ export function encode33(root, uiOverride) {
           // Preserve supplied values so contradictory declarations fail strict
           // validation. A normal app author supplies no game ABI or WAT.
           value.business = {
-            sdk70:true, ...(app && {
+            sdk70:true, ...(manifest.apiVersion === '9.0' && {sdk90:true}), ...(app && {
               app:true, schema:1, moves:[], rewards:[], leaderboard:false, events:[], readUser:false, readSubscription:false,
             }), ...spec,
           };
@@ -169,6 +171,13 @@ export function encode33(root, uiOverride) {
         if (fullstack || manifest.apiVersion === '5.0') compileRoutes50(value.business?.platform, fullstack);
         if (game && (fullstack || manifest.apiVersion === '4.0' || manifest.apiVersion === '5.0')) {
           embedRuntime(root, value.business?.runtime, fullstack);
+          const script=value.business.runtime.js;
+          if (manifest.apiVersion === '9.0' && script.startsWith(marker90)) {
+            const spec=business35.safeParse(value.business);
+            if (!spec.success || !spec.data.platform || !spec.data.runtime) throw new Package33Error('ui.json/business','RUNTIME');
+            value.business.runtime.js=client90(spec.data)+script.slice(marker90.length);
+            checkWorkerSyntax(value.business.runtime.js);
+          }
         }
       }
       entries[path] = Buffer.from(JSON.stringify(value));

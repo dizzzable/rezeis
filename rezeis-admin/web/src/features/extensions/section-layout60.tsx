@@ -1,9 +1,11 @@
 import { ChevronDown, PanelsTopLeft } from 'lucide-react'
+import { SlotPreview90 } from './slot-preview90'
 import { Amount } from './game-fields'
 import type { Section } from './fullstack-policy60'
 import { useOperationsWords } from './use-extensions'
 
-export function SectionLayout60({ layout, allowReplace, otherLaunch, update }: {
+export function SectionLayout60({ installationId, layout, allowReplace, otherLaunch, update }: {
+  installationId?: string;
   layout: Section[]; allowReplace: boolean; otherLaunch: boolean; update: (layout: Section[]) => void
 }) {
   const t = useOperationsWords()
@@ -56,6 +58,7 @@ export function SectionLayout60({ layout, allowReplace, otherLaunch, update }: {
             <input type="checkbox" checked={item.replace} onChange={e => change({ replace: e.target.checked })} />
             {t('anchorReplace60', 'Предлагать замену раздела', 'Offer section replacement')}
           </label>}
+          {installationId && <SlotPreview90 own={installationId} current={item}/>}
         </fieldset>
       })}
     </div>

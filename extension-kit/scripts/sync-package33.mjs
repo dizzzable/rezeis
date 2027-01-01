@@ -1,6 +1,6 @@
 // The CLI runs directly on Node. Nest builds a local copy with tsc.
 import { z } from 'zod/v4';
-import { platform50, platform60, platform70, platform80, platformPermissions60, platformPermissions70, platformPermissions80 } from '../src/platform-spec50.ts';
+import { platform50, platform60, platform70, platform80, platform90, platformPermissions60, platformPermissions70, platformPermissions80, platformPermissions90 } from '../src/platform-spec50.ts';
 import { runtime40, runtime60 } from '../src/business35.ts';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
@@ -33,7 +33,7 @@ sync('web/src/features/extensions/runtime40/markup.ts', markup);
 if (process.argv.includes('--reiwa')) sync('../../reiwa/web/src/features/extensions/runtime40/markup.ts', markup);
 sync('../extension-kit/schemas/runtime40.schema.json', JSON.stringify(z.toJSONSchema(runtime40, { target: 'draft-7' }), null, 2) + '\n');
 sync('../extension-kit/schemas/platform50.schema.json', JSON.stringify(z.toJSONSchema(platform50, { target: 'draft-7' }), null, 2) + '\n');
-for (const [file, contract] of [['runtime60', runtime60], ['platform60', platform60], ['platform70', platform70], ['platform80', platform80]]) {
+for (const [file, contract] of [['runtime60', runtime60], ['platform60', platform60], ['platform70', platform70], ['platform80', platform80], ['platform90', platform90]]) {
   sync('../extension-kit/schemas/' + file + '.schema.json', JSON.stringify(z.toJSONSchema(contract, { target: 'draft-7' }), null, 2) + '\n');
 }
 function schema50(name) {
@@ -98,6 +98,24 @@ app80.properties.business.properties.platform.allOf[0].$ref = 'platform80.schema
 const game80 = structuredClone(game70);
 game80.title = 'FullStack game / Игра SDK 8.0';
 for (const [file, schema] of [['manifest80',manifest80],['ui80',game80],['ui80-app',app80]]) {
+  sync('../extension-kit/schemas/' + file + '.schema.json', JSON.stringify(schema, null, 2) + '\n');
+}
+const manifest90 = structuredClone(manifest80);
+manifest90.title = 'Rezeis FullStack 9.0';
+manifest90.properties.apiVersion.const = '9.0';
+manifest90.properties.permissions.items.enum.push(...platformPermissions90);
+manifest90.then.properties.permissions.items.enum.push(...platformPermissions90);
+manifest90.else.properties.permissions.items.not.enum.push('fullstack.receipts');
+const app90 = structuredClone(app80);
+const game90 = structuredClone(game80);
+for (const schema of [app90,game90]) {
+  schema.title = schema.title.replace('8.0','9.0');
+  schema.properties.business.required.push('sdk90');
+  schema.properties.business.properties.sdk90 = {const:true};
+}
+app90.properties.business.properties.platform.allOf[0].$ref = 'platform90.schema.json';
+game90.properties.business.properties.platform.$ref = 'platform90.schema.json';
+for (const [file,schema] of [['manifest90',manifest90],['ui90',game90],['ui90-app',app90]]) {
   sync('../extension-kit/schemas/' + file + '.schema.json', JSON.stringify(schema, null, 2) + '\n');
 }
 const common = business.replace("from './platform-spec50.ts'", "from './platform-spec50'").replace("from './markup.ts'", "from './markup'").replace("from './studio37.ts'", "from './studio37'");

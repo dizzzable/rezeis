@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 
 import assert from 'node:assert/strict';
-import { after, before, describe, it } from 'node:test';
+import { after, before, describe, it, type TestContext } from 'node:test';
 
 import {
   AddOnLifetime,
@@ -62,9 +62,9 @@ import { CabinetView } from '../src/modules/reiwa-peers/cabinet-capabilities';
  * Remnawave no longer runs, and no incident blames Remnawave for it.
  *
  * The add-ons are sold under MONTH (the 1st at 00:20, UTC unless the case sets
- * «Часовой пояс Remnawave») unless a case says DAY, so a switch to DAY always
- * has an earlier reset (tonight's 00:05) and a switch from DAY to MONTH never
- * an earlier one. Skipped without TEST_DATABASE_URL; listed in the PostgreSQL
+ * «Часовой пояс Remnawave») unless a case says DAY. Cases requiring DAY to
+ * precede MONTH choose an explicit time. On the first between 00:05 and
+ * 00:20 UTC the order is reversed. Skipped without TEST_DATABASE_URL; listed in the PostgreSQL
  * job of ci.yml.
  */
 
@@ -232,6 +232,15 @@ async function activeStrategy(subscriptionId: string): Promise<string> {
 
 async function strategyPushes(subscriptionId: string) {
   return prisma.profileSyncJob.findMany({ where: { subscriptionId, cause: PLAN_STRATEGY_UPDATE_CAUSE } });
+}
+
+// Freeze Date only for scenarios which depend on this ordering. Stay close to
+// the database clock and leave timeouts and the performance benchmark real.
+function dayBeforeMonth(t: TestContext) {
+  const now = new Date();
+  now.setUTCHours(12, 0, 0, 0);
+  t.mock.timers.enable({ apis: ['Date'], now });
+  assert.ok(nextReset('DAY') < nextReset('MONTH'));
 }
 
 function nextReset(strategy: ResetStrategy, timeZone?: string): Date {
@@ -423,7 +432,26 @@ run('a plan\'s reset rule changes mid-period (PostgreSQL)', () => {
     await prisma.$disconnect();
   });
 
-  it('a plan edit MONTH → DAY ends the add-on at tonight\'s DAY reset, the terms take DAY, and the push goes out at once', async () => {
+  it('keeps the earlier deadline between the DAY and MONTH resets on the first', async (t) => {
+    const now = new Date();
+    now.setUTCDate(1);
+    now.setUTCHours(0, 12, 0, 0);
+    t.mock.timers.enable({ apis: ['Date'], now });
+    const monthly = nextReset('MONTH');
+    assert.ok(monthly < nextReset('DAY'));
+    for (const [from, to] of [[TrafficLimitStrategy.MONTH, TrafficLimitStrategy.DAY],
+      [TrafficLimitStrategy.DAY, TrafficLimitStrategy.MONTH]] as const) {
+      const planId = await plan(from);
+      const owner = await subscriptionWithResetAddOn(planId, from);
+      await editStrategy(planId, to);
+      const addOn = await liveAddOn(owner.subscriptionId);
+      assert.equal(addOn.expiresAt?.getTime(), monthly.getTime() + RESET_EXPIRY_MARGIN_MS);
+      assert.equal(addOn.expiryEpoch?.plannedEndsAt.getTime() ?? null, to === 'MONTH' ? monthly.getTime() : null);
+    }
+  });
+
+  it('a plan edit MONTH → DAY ends the add-on at tonight\'s DAY reset, the terms take DAY, and the push goes out at once', async (t) => {
+    dayBeforeMonth(t);
     const planId = await plan(TrafficLimitStrategy.MONTH);
     const owner = await subscriptionWithResetAddOn(planId);
 
@@ -475,7 +503,8 @@ run('a plan\'s reset rule changes mid-period (PostgreSQL)', () => {
     assert.equal((await liveAddOn(owner.subscriptionId)).expiresAt?.toISOString(), soldUnderDay.toISOString());
   });
 
-  it('a plan edit DAY → MONTH keeps the promised date and detaches it from the DAY reset: it ends BY ITS DATE (R3a-02)', async () => {
+  it('a plan edit DAY → MONTH keeps the promised date and detaches it from the DAY reset: it ends BY ITS DATE (R3a-02)', async (t) => {
+    dayBeforeMonth(t);
     const planId = await plan(TrafficLimitStrategy.DAY);
     const owner = await subscriptionWithResetAddOn(planId, 'DAY');
     const before = await liveAddOn(owner.subscriptionId);
@@ -656,7 +685,8 @@ run('a plan\'s reset rule changes mid-period (PostgreSQL)', () => {
     assert.equal(new Set(queue.ids).size, N, 'one push per subscriber, each enqueued');
   });
 
-  it('a follow cut short is finished by the sweep: every subscriber follows, each pushed exactly once (R3a-01)', async () => {
+  it('a follow cut short is finished by the sweep: every subscriber follows, each pushed exactly once (R3a-01)', async (t) => {
+    dayBeforeMonth(t);
     const planId = await plan(TrafficLimitStrategy.MONTH);
     const owners = [];
     for (let index = 0; index < 5; index += 1) owners.push(await subscriptionWithResetAddOn(planId));
@@ -908,7 +938,8 @@ run('a plan\'s reset rule changes mid-period (PostgreSQL)', () => {
     assert.equal((await strategyPushes(failing)).length, 1);
   });
 
-  it('«Тарифы» → «Редактировать тариф»: the edit returns, and its subscribers follow the new rule after the commit (R3a-01)', async () => {
+  it('«Тарифы» → «Редактировать тариф»: the edit returns, and its subscribers follow the new rule after the commit (R3a-01)', async (t) => {
+    dayBeforeMonth(t);
     const planId = await plan(TrafficLimitStrategy.MONTH);
     const owner = await subscriptionWithResetAddOn(planId);
     const outside = await outsideSubscription(planId);
@@ -1047,7 +1078,8 @@ run('a plan\'s reset rule changes mid-period (PostgreSQL)', () => {
     assert.equal(await activeStrategy(owner.subscriptionId), 'MONTH');
   });
 
-  it('a capture after the rule changed binds the quote to the CURRENT rule: DAY quote, plan now MONTH → ends by its date, no card (R3a-02)', async () => {
+  it('a capture after the rule changed binds the quote to the CURRENT rule: DAY quote, plan now MONTH → ends by its date, no card (R3a-02)', async (t) => {
+    dayBeforeMonth(t);
     const planId = await plan(TrafficLimitStrategy.DAY);
     const owner = await liveSubscription(planId, 'DAY');
     const payment = await resetAddOnPayment(owner, 'DAY');
@@ -1076,7 +1108,8 @@ run('a plan\'s reset rule changes mid-period (PostgreSQL)', () => {
     assert.deepEqual(warnings, [], 'no «без привязки к сбросу» card: nothing went wrong');
   });
 
-  it('a capture after the rule changed: MONTH quote, plan now DAY → ends at the first DAY reset, bound to it (R3a-02)', async () => {
+  it('a capture after the rule changed: MONTH quote, plan now DAY → ends at the first DAY reset, bound to it (R3a-02)', async (t) => {
+    dayBeforeMonth(t);
     const planId = await plan(TrafficLimitStrategy.MONTH);
     const owner = await liveSubscription(planId, 'MONTH');
     const payment = await resetAddOnPayment(owner, 'MONTH');
@@ -1093,7 +1126,8 @@ run('a plan\'s reset rule changes mid-period (PostgreSQL)', () => {
     assert.equal(addOn.expiryEpoch?.plannedEndsAt.toISOString(), dayReset.toISOString());
   });
 
-  it('an import re-snapshot that rewrites the reset rule of a row no plan owns is followed after the import', async () => {
+  it('an import re-snapshot that rewrites the reset rule of a row no plan owns is followed after the import', async (t) => {
+    dayBeforeMonth(t);
     // An import's own row: its snapshot names the donor's rule and no plan,
     // and its term was minted with no plan either.
     const userId = `${prefix}-user-${next()}`;
@@ -1160,7 +1194,8 @@ run('a plan\'s reset rule changes mid-period (PostgreSQL)', () => {
     assert.ok(queue.ids.includes(pushes[0]!.id), 'pushed at once');
   });
 
-  it('a plan change onto a DAY plan ends the add-on at the first DAY reset', async () => {
+  it('a plan change onto a DAY plan ends the add-on at the first DAY reset', async (t) => {
+    dayBeforeMonth(t);
     const monthPlan = await plan(TrafficLimitStrategy.MONTH);
     const dayPlan = await plan(TrafficLimitStrategy.DAY);
     const owner = await subscriptionWithResetAddOn(monthPlan);

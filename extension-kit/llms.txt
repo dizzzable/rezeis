@@ -1,4 +1,6 @@
-# Rezeis Extensions · 8.0 + 7.0 + 6.0 + 5.0 + 4.0 + 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 + 2.0 + 1-preview.1
+# Rezeis Extensions · 9.0 + 8.0 + 7.0 + 6.0 + 5.0 + 4.0 + 3.7 + 3.6 + 3.5 + 3.4 + 3.3 + 3.2 + 3.1 + 3.0 + 2.0 + 1-preview.1
+
+[SDK 9.0 RU](SDK-9.0.md) · [SDK 9.0 EN](SDK-9.0.en.md) · [Первое приложение](FIRST-PLUGIN.md) · [First app](FIRST-PLUGIN.en.md) · [Types](src/sdk90.d.ts)
 
 [SDK 8.0 RU](SDK-8.0.md) · [SDK 8.0 EN](SDK-8.0.en.md) · [App types](src/sdk80.d.ts) · [Support](examples/app-support/) · [Tournament](examples/app-tournament/)
 

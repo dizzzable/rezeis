@@ -1,0 +1,28 @@
+{
+  "manifestVersion": 1,
+  "apiVersion": "9.0",
+  "type": "module",
+  "kind": "app",
+  "id": "org.example.app-data",
+  "publisher": "example",
+  "version": "1.0.0",
+  "name": {
+    "ru": "Мои отметки",
+    "en": "My check-ins"
+  },
+  "permissions": [
+    "ui.cabinet.profile",
+    "catalog.launch",
+    "app.runtime",
+    "runtime.home",
+    "runtime.admin",
+    "platform.storage",
+    "platform.api",
+    "platform.ui",
+    "fullstack.ui",
+    "platform.query",
+    "platform.cas",
+    "fullstack.integrations",
+    "fullstack.connector"
+  ]
+}

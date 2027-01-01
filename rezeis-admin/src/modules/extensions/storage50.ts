@@ -1,6 +1,6 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Prisma } from '@prisma/client';
-import { operations60, storage60, validOperations50, type Storage50 } from './platform-spec50';
+import { operations90, storage60, writes90, validOperations50, type Storage50 } from './platform-spec50';
 import { query50, rowBytes50, type Row50 } from './storage50-query';
 import {
   checkLinks50, destroy50, evolve50, fingerprint50, hash50, lockedCatalog50, migrate50,
@@ -39,21 +39,56 @@ export async function ensureStorage50(tx: Tx50, installationId: string, spec: St
 }
 
 export async function executeStorage50(tx: Tx50, installationId: string, spec: Storage50,
-  principal: string, operations: unknown, caps?: { maxRows: number; maxBytes: number }): Promise<Row50[][]> {
+  principal: string, operations: unknown, caps?: { maxRows: number; maxBytes: number }, membership = ''): Promise<Row50[][]> {
   return atomic(tx, async () => {
     const requested = storage60.parse(spec);
-    const ops = operations60.parse(operations);
+    const ops = operations90.parse(operations);
     if (typeof principal !== 'string' || !principal.trim() || principal.length > 256 ||
         !validOperations50(requested, ops)) reject50();
     const meta = await lockedCatalog50(tx, installationId, 'online', principal === 'shared:all');
     if (!meta || meta.active !== requested.version || meta.history[requested.version] !== fingerprint50(requested)) reject50();
     const scope = hash50(JSON.stringify(['storage50', installationId, principal]));
-    let rows = meta.rows, bytes = meta.bytes, writes = false, size = 12;
+    const subject = hash50(membership);
+    const compare = ops.some(op => op.op === 'expect');
+    const cas = compare || ops.some(op => op.op === 'revision');
+    const query = ops.some(op => op.op === 'page' || op.op === 'aggregate');
+    if ((compare && (!ops.some(writes90) || ops.some((op,i) => op.op === 'expect' && i !== 0))) ||
+        (cas && principal === 'shared:all') || ops.filter(op=>op.op==='aggregate').length>4) reject50();
+    // The host row above stays locked through the whole transaction. All
+    // writers, including event handlers without CAS, invalidate a prior read.
+    let generation = 0;
+    let revision: string | null = null;
+    if (cas || query) {
+      const [host] = await tx.$queryRaw<{generation:number; grants:string[]}[]>`
+        SELECT generation, grants FROM extension_installations WHERE id=${installationId}`;
+      if (!host || (cas && !host.grants.includes('platform.cas')) ||
+          (query && !host.grants.includes('platform.query'))) reject50();
+      generation = host.generation;
+      if (cas) {
+        const [record] = await tx.$queryRaw<{ revision:string }[]>`
+          SELECT revision::text FROM extension_revisions90 WHERE installation_id=${installationId}
+            AND generation=${generation} AND scope=${scope} AND membership=${subject}`;
+        if (compare && !record) reject50();
+        revision = record?.revision ?? randomUUID();
+      }
+    }
+    let rows = meta.rows, bytes = meta.bytes, writes = false, size = 10;
     const reply: Row50[][] = [];
     for (const op of ops) {
+      if (op.op === 'expect' || op.op === 'revision') {
+        if (!revision || (op.op === 'expect' && op.revision !== revision)) reject50();
+        const result = [{revision}];
+        size += Buffer.byteLength(JSON.stringify(result)) + 1;
+        if (size > 65536) reject50();
+        reply.push(result);
+        continue;
+      }
       const table = requested.tables.find(t => t.name === op.table) ?? reject50();
       const delta = await query50(tx, installationId, scope, table, op);
-      if (op.op !== 'get' && op.op !== 'list') writes = true;
+      if (writes90(op) && !writes) {
+        writes = true;
+        if (cas) revision = randomUUID();
+      }
       rows += delta.rows;
       bytes += delta.bytes;
       size += Buffer.byteLength(JSON.stringify(delta.result)) + 1;
@@ -68,6 +103,17 @@ export async function executeStorage50(tx: Tx50, installationId: string, spec: S
       await checkLinks50(tx, installationId, meta.ceiling);
       await saveCatalog50(tx, installationId, { ...meta, rows, bytes });
     }
+    if (cas) {
+      if (!revision || !generation) reject50();
+      await tx.$executeRaw`INSERT INTO extension_revisions90 (installation_id,generation,scope,revision,membership)
+        VALUES (${installationId},${generation},${scope},${revision}::uuid,${subject})
+        ON CONFLICT (installation_id,scope) DO UPDATE SET revision=EXCLUDED.revision,generation=EXCLUDED.generation,membership=EXCLUDED.membership
+        WHERE extension_revisions90.revision <> EXCLUDED.revision OR extension_revisions90.generation <> EXCLUDED.generation`;
+    } else if (writes) {
+      await tx.$executeRaw`UPDATE extension_revisions90 SET revision=${randomUUID()}::uuid
+        WHERE installation_id=${installationId} AND scope=${scope}`;
+    }
+    if (Buffer.byteLength(JSON.stringify({rows:reply})) > 65536) reject50();
     return reply;
   });
 }

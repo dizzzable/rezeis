@@ -80,6 +80,18 @@ export class AdminExtensionsController {
     return new StreamableFile(file.bytes, { type: file.mime, length: file.bytes.length });
   }
 
+  @Get('developer-snapshot')
+  @Header('Cache-Control', 'private, no-store')
+  public snapshot90(@CurrentAdmin() actor: CurrentAdminInterface) {
+    return this.registry.developerSnapshot(actor);
+  }
+
+  @Post('developer-snapshot')
+  @Header('Cache-Control', 'private, no-store')
+  public scope90(@CurrentAdmin() actor: CurrentAdminInterface, @Body() input: unknown) {
+    return this.registry.developerSnapshot(actor,input);
+  }
+
   @Get('diagnostics')
   @Header('Cache-Control', 'private, no-store')
   public diagnostics(@Query('panelVersion') panelVersion?: string) {

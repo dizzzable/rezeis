@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PrismaService } from '../../common/prisma/prisma.service';
 import type { Tx35 } from './game35-shared';
+import { groupAdmission90 } from './events90';
 import { recovery } from './extension-operations';
 import type { send50 } from './platform-webhook50';
 
@@ -15,9 +16,11 @@ export async function acquireDomain80(db: PrismaService, url: string) {
   const id = randomUUID();
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'delivery80:'+digest.toString('hex')},0))`;
+    const group = await groupAdmission90(tx,digest);
+    if (!group.allowed) return null;
     const count = await tx.$executeRaw`
-      INSERT INTO extension_delivery_slots80(id,domain,acquired_at,busy_until)
-      SELECT ${id}::uuid,${digest},statement_timestamp(),statement_timestamp()+interval '15 seconds'
+      INSERT INTO extension_delivery_slots80(id,domain,acquired_at,busy_until,approved_group)
+      SELECT ${id}::uuid,${digest},statement_timestamp(),statement_timestamp()+interval '15 seconds',${group.name}::text
       FROM extension_delivery_slots80
       WHERE domain=${digest} AND acquired_at>statement_timestamp()-interval '1 minute'
       HAVING count(*) < ${domainLimits80.perMinute}
@@ -94,6 +97,19 @@ export async function cleanupDelivery80(db: PrismaService, warn: () => void) {
   // Independent statements. A delayed migration of a companion feature or
   // a cleanup failure must not block other maintenance or live deliveries.
   const steps = [
+    () => db.$executeRaw`WITH candidates AS MATERIALIZED (
+      SELECT i.id FROM extension_installations i WHERE EXISTS (
+        SELECT 1 FROM extension_seasons90 s WHERE s.installation_id=i.id AND s.mode='managed' AND s.ends_at<=now()
+      ) ORDER BY i.id LIMIT 64 FOR UPDATE SKIP LOCKED
+    ), ended AS (
+      UPDATE extension_seasons90 SET mode='closed',revision=gen_random_uuid()::text
+      WHERE mode='managed' AND ends_at<=now() AND installation_id IN (SELECT id FROM candidates)
+      RETURNING installation_id,generation,season
+    ) DELETE FROM extension_prizes90 p USING ended
+      WHERE p.installation_id=ended.installation_id AND p.generation=ended.generation
+        AND p.season=ended.season AND p.state='held'`,
+    () => db.$executeRaw`DELETE FROM extension_event_trace90 WHERE at<now()-interval '30 days'`,
+    () => db.$executeRaw`DELETE FROM extension_event_receipts90 WHERE at<now()-interval '30 days'`,
     () => db.$executeRaw`DELETE FROM extension_delivery_slots80 WHERE acquired_at<=now()-interval '2 minutes'`,
     () => db.$executeRaw`DELETE FROM extension_sources80 WHERE expires_at<now()-interval '30 days'`,
     () => db.$executeRaw`DELETE FROM extension_members80 WHERE closed_at<now()-interval '32 days'`,
